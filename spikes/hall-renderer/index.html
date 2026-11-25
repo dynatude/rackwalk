@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rackwalk hall-renderer spike</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #0b0e13; color: #dfe5ee; overflow: hidden;
+    font: 12px/1.35 Consolas, "Lucida Console", "DejaVu Sans Mono", monospace; }
+  #gl { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; display: block; touch-action: none; cursor: grab; }
+  #gl.drag { cursor: grabbing; }
+  #hud, #panel, #resultPanel, #error { position: fixed; background: rgba(8, 11, 16, 0.82); border: 1px solid #2c3644; border-radius: 4px; }
+  #hud { left: 8px; top: 8px; padding: 6px 8px; pointer-events: none; max-width: 62vw; }
+  #stats { margin: 0; white-space: pre-wrap; font: inherit; }
+  #panel { right: 8px; top: 8px; padding: 8px 10px; width: 262px; }
+  #panel label { display: block; margin: 2px 0; cursor: pointer; }
+  #panel input[type=range] { width: 100%; margin: 2px 0 4px; }
+  #panel button, #resultPanel button { font: inherit; color: #dfe5ee; background: #1d2a3c; border: 1px solid #44566e;
+    border-radius: 3px; padding: 4px 8px; cursor: pointer; }
+  #panel button:hover, #resultPanel button:hover { background: #28405e; }
+  #btnBench { width: 100%; padding: 6px 8px; font-weight: bold; margin-bottom: 6px; }
+  kbd { float: right; color: #8fa3bd; border: 1px solid #3a4758; border-radius: 3px; padding: 0 4px; margin-left: 3px; font: inherit; }
+  #hint { color: #8fa3bd; margin-top: 6px; border-top: 1px solid #2c3644; padding-top: 5px; }
+  #benchState { color: #ffd257; min-height: 1.35em; }
+  #error { display: none; left: 8px; right: 8px; bottom: 8px; padding: 8px 10px; background: rgba(90, 10, 10, 0.94);
+    border-color: #ff5a4d; color: #ffe1dd; white-space: pre-wrap; z-index: 10; max-height: 40vh; overflow: auto; user-select: text; }
+  #resultPanel { display: none; left: 0; right: 0; margin: 0 auto; top: 200px; width: min(760px, 92vw);
+    max-height: calc(100vh - 220px); box-sizing: border-box; overflow: auto; padding: 12px 16px; z-index: 5; user-select: text; }
+  #resultPanel.show { display: block; }
+  #verdict { font-size: 22px; margin: 0 0 6px; }
+  #verdict.pass { color: #4be07a; } #verdict.fail { color: #ff6557; } #verdict.invalid { color: #ffd257; }
+  #summary { white-space: pre-wrap; margin-bottom: 8px; }
+  #result { background: #05070a; border: 1px solid #2c3644; padding: 8px; margin: 8px 0 0;
+    white-space: pre-wrap; word-break: break-all; user-select: text; font: inherit; }   /* the panel scrolls, not the pre */
+  body.nohud #hud, body.nohud #panel { display: none; }
+</style>
+<script>
+  // Installed before anything else so every failure is visible in the DOM (a headless run can read #error).
+  window.RW = {
+    failed: false,
+    fail: function (msg) {
+      window.RW.failed = true;
+      var e = document.getElementById('error');
+      if (e) { e.textContent += (e.textContent ? '\n' : '') + msg; e.style.display = 'block'; }
+      else window.addEventListener('DOMContentLoaded', function () { window.RW.fail(msg); });
+      if (document.body) document.body.setAttribute('data-error', '1');
+      document.title = 'ERROR - Rackwalk spike';
+    }
+  };
+  window.onerror = function (msg, src, line, col, err) {
+    window.RW.fail('JavaScript error: ' + msg + ' @ ' + src + ':' + line + ':' + col + (err && err.stack ? '\n' + err.stack : ''));
+  };
+  window.addEventListener('unhandledrejection', function (e) { window.RW.fail('Unhandled rejection: ' + (e.reason && e.reason.stack || e.reason)); });
+</script>
+</head>
+<body data-state="loading">
+<canvas id="gl"></canvas>
+
+<div id="hud"><pre id="stats">building scene...</pre></div>
+
+<div id="panel">
+  <button id="btnBench">Run 60 s benchmark</button>
+  <div id="benchState"></div>
+  <label><input type="checkbox" id="cCables"> Cables <kbd>C</kbd></label>
+  <label><input type="checkbox" id="cRibbons"> Cable ribbons (off = 1 px lines) <kbd>V</kbd></label>
+  <label><input type="checkbox" id="cComponents"> Components (ports, vifs) <kbd>P</kbd></label>
+  <label><input type="checkbox" id="cLabels"> Component labels <kbd>L</kbd></label>
+  <label><input type="checkbox" id="cBlink"> LED blink <kbd>B</kbd></label>
+  <label><input type="checkbox" id="cCull"> Cull off-screen <kbd>U</kbd></label>
+  <label><input type="checkbox" id="cReduced"> Reduced detail preset <kbd>R</kbd></label>
+  <label>Component distance <span id="distVal">10</span> m <kbd>]</kbd><kbd>[</kbd>
+    <input type="range" id="rDist" min="5" max="40" step="1" value="10"></label>
+  <label><input type="checkbox" id="cFixed"> Render at exactly 1920x1080 <kbd>F</kbd></label>
+  <label><input type="checkbox" id="cSync"> GPU sync timing (changes result) <kbd>Y</kbd></label>
+  <label><input type="checkbox" id="cAA"> MSAA (reloads page) <kbd>M</kbd></label>
+  <div id="hint">W A S D / arrows walk, Shift fast, Q E turn, drag mouse to look. <b>G</b> benchmark, <b>Esc</b> abort, <b>H</b> hide overlays.</div>
+</div>
+
+<div id="resultPanel">
+  <h2 id="verdict"></h2>
+  <div id="summary"></div>
+  <button id="btnSelect">Select JSON</button> <button id="btnCopy">Copy JSON</button> <button id="btnClose">Close</button>
+  <pre id="result"></pre>
+</div>
+
+<div id="error"></div>
+
+<script src="rw-scene.js"></script>
+<script src="rw-gl.js"></script>
+<script src="rw-render.js"></script>
+<script src="rw-bench.js"></script>
+<script src="rw-main.js"></script>
+</body>
+</html>
