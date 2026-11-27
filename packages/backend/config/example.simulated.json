@@ -1,0 +1,94 @@
+// Example Backend_Configuration: two simulated Cloud_Connections, no real cloud needed.
+//
+// Start it from the repository root with `npm run start:example`, which builds the workspace once
+// and then runs `node dist/main.js --config config/example.simulated.json` in packages/backend.
+// The file is JSON with `//` and `/* */` comments allowed; trailing commas are not. Durations are
+// whole seconds and rates are per minute. Relative paths resolve against this file's directory.
+{
+  // Where the HTTP and State_Sync server listens. The loopback address only, because Rackwalk has
+  // no sign-in until the access-and-audit spec adds it: do not expose this server to a network.
+  "server": {
+    "host": "127.0.0.1",
+    // The TCP port, from 0 to 65,535 (0 picks a free port).
+    "port": 8081
+  },
+
+  // The SQLite file that holds the stored Layout of every Data_Hall, so that Rack_Slots stay put
+  // across restarts. packages/backend/var/ is git-ignored and created on first start.
+  "storage": {
+    "sqlitePath": "../var/rackwalk.sqlite"
+  },
+
+  // Refresh_Interval: the seconds between full refreshes of each Cloud_Connection, 5 to 300.
+  // The Staleness_Threshold is three times this value.
+  "refreshIntervalSeconds": 30,
+
+  // Host_Slots_Per_Rack (1 to 48), VM_Slots_Per_Rack (1 to 48), and Racks_Per_Row (1 to 50).
+  // These are the defaults, written out so they are easy to change.
+  "hostSlotsPerRack": 20,
+  "vmSlotsPerRack": 40,
+  "racksPerRow": 20,
+
+  // The Extensions, by name. The Compute_Extension (Hosts and VMs) is the only Extension module
+  // compiled into the build so far; it is enabled by default and stated here for clarity.
+  // It declares no settings of its own.
+  "extensions": {
+    "Compute": { "enabled": true }
+  },
+
+  "cloudConnections": [
+    {
+      // A private cloud that exposes its Hosts: Host_Racks and VM_Racks, with the
+      // Hosting_Association shown when a Host_Server or a VM_Server is selected.
+      // The identifier is given once and never changes; the name is shown in the Hall_Selector.
+      "id": "sim-private",
+      "name": "Simulated private cloud",
+      "adapterType": "simulated",
+      "simulated": {
+        // The random seed, 0 to 4,294,967,295. The same seed and counts give the same Inventory.
+        "seed": 1001,
+        // The hide-Hosts setting: false exposes the Hosts and each VM's Hosting_Association.
+        "hideHosts": false,
+        // One Region (one Data_Hall) with two Availability_Zones (Rows of Racks).
+        "regionCount": 1,
+        "availabilityZonesPerRegion": 2,
+        // Per Availability_Zone: 8 Hosts (one Host_Rack) and 60 VMs (two VM_Racks).
+        "hostsPerAvailabilityZone": 8,
+        "vmsPerAvailabilityZone": 60,
+        // Migration_Rate: VM migrations between Hosts per minute, 0 to 1,000. A migrated VM keeps
+        // its Rack_Slot; only its Hosting_Association changes.
+        "migrationRate": 3,
+        // Fault_Rate: simulated faults per minute on Hosts and VMs, 0 to 1,000.
+        "faultRate": 2,
+        // Fault_Duration: the seconds that each simulated fault lasts, 1 to 86,400.
+        "faultDurationSeconds": 120
+      }
+    },
+    {
+      // A public cloud that, like AWS or Azure, does not expose physical Hosts: VM_Racks only,
+      // and no Hosting_Association.
+      "id": "sim-public",
+      "name": "Simulated public cloud",
+      "adapterType": "simulated",
+      "simulated": {
+        // The random seed, 0 to 4,294,967,295.
+        "seed": 2002,
+        // The hide-Hosts setting: true exposes no Hosts, whatever the count of Hosts below.
+        "hideHosts": true,
+        // Two Regions (two Data_Halls), each with two Availability_Zones.
+        "regionCount": 2,
+        "availabilityZonesPerRegion": 2,
+        // The count of Hosts is required but has no effect while the hide-Hosts setting is on.
+        "hostsPerAvailabilityZone": 4,
+        // 50 VMs per Availability_Zone (two VM_Racks).
+        "vmsPerAvailabilityZone": 50,
+        // Migration_Rate: 0, because a migration moves a VM between Hosts and none are exposed.
+        "migrationRate": 0,
+        // Fault_Rate: simulated faults per minute on the VMs, 0 to 1,000.
+        "faultRate": 1,
+        // Fault_Duration: the seconds that each simulated fault lasts, 1 to 86,400.
+        "faultDurationSeconds": 180
+      }
+    }
+  ]
+}

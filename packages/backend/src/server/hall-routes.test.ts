@@ -1,0 +1,307 @@
+// Unit tests of the hall data routes (tasks.md, task 16.3; Req 7.1, 8.1, 8.2, 8.15, 8.24). The hall
+// of `test/support/sync-hall.ts` runs through a real StateSync on fake time, whose sink feeds the
+// HallDataService and the Search_Service, and the routes are reached through `createServer` and
+// `inject`.
+import { gunzipSync } from "node:zlib";
+import {
+  COMPUTE_KINDS,
+  type DataHallId,
+  type DataHallListResponse,
+  HALL_DATA_ROUTES,
+  type LayoutAndState,
+  layoutAndStatePath,
+  MAX_DATA_HALL_ID_LENGTH,
+  type ProviderOrder,
+  type SearchResponse,
+} from "@rackwalk/contract";
+import type { FastifyInstance } from "fastify";
+import { afterEach, describe, expect, it } from "vitest";
+import { FIXTURE_REGISTRY } from "../../test/support/arb/inventory.js";
+import { fakeAdapterRuntime } from "../../test/support/fake-runtime.js";
+import {
+  CONNECTION,
+  ek,
+  hallEntities,
+  hallInventory,
+  host,
+  inventoryOf,
+  NOW,
+  worldOf,
+} from "../../test/support/sync-hall.js";
+import { dataHallId } from "../core/keys.js";
+import { HallDataService } from "../hall-data/hall-data-service.js";
+import { SearchService } from "../search/search-service.js";
+import type { FullRefresh } from "../sync/apply-refresh.js";
+import { fanOut } from "../sync/fan-out.js";
+import { UpdateHub } from "../sync/hub.js";
+import { StateSync, type StateSyncAdapter } from "../sync/state-sync.js";
+import { createServer } from "./create-server.js";
+import { type HallRoutesOptions, JSON_CONTENT_TYPE, negotiateEncoding } from "./hall-routes.js";
+
+const HALL_1 = dataHallId(CONNECTION, "region-1");
+const order = (value: number): ProviderOrder => ({ basis: "sequence", value });
+
+const IDLE_ADAPTER: StateSyncAdapter = {
+  readOne: () => Promise.reject(new Error("not used")),
+};
+
+const apps: FastifyInstance[] = [];
+afterEach(async () => {
+  await Promise.all(apps.splice(0).map((app) => app.close()));
+});
+
+/** The server over a StateSync that feeds both services, after one full refresh. */
+async function harness(
+  inventory: FullRefresh["inventory"] = hallInventory(),
+  override: (services: HallRoutesOptions) => HallRoutesOptions = (services) => services,
+) {
+  const { time } = fakeAdapterRuntime(NOW);
+  const holder: { hallData?: HallDataService; search?: SearchService } = {};
+  const sync = new StateSync({
+    clock: time,
+    timers: time,
+    storage: { saveLayout: () => {} },
+    sink: fanOut(
+      (emission) => holder.hallData?.sink(emission),
+      (emission) => holder.search?.apply(emission),
+    ),
+  });
+  const hallData = new HallDataService({ source: sync, registry: FIXTURE_REGISTRY });
+  const search = new SearchService(FIXTURE_REGISTRY);
+  holder.hallData = hallData;
+  holder.search = search;
+  sync.addConnection({ ...worldOf(), connectionName: "Lab" }, IDLE_ADAPTER);
+  sync.applyFullRefresh(CONNECTION, { inventory, order: order(1) });
+  const app = await createServer({
+    hub: new UpdateHub({ isDataHall: () => false }),
+    hallRoutes: override({ hallData, search }),
+  });
+  apps.push(app);
+  return { app, hallData, search };
+}
+
+async function serialized(hallData: HallDataService, id: DataHallId) {
+  const lookup = await hallData.layoutAndState(id);
+  if (!lookup.found) {
+    throw new Error("expected the Data_Hall to be found");
+  }
+  return lookup.response;
+}
+
+describe("negotiateEncoding (RFC 9110, section 12.5.3)", () => {
+  it.each([
+    [undefined, "identity"],
+    ["", "identity"],
+    ["gzip", "gzip"],
+    ["gzip, deflate, br, zstd", "gzip"],
+    ["GZip;Q=0.8", "gzip"],
+    ["x-gzip", "gzip"],
+    [" br ; q=1 , gzip ; q=0.001 ", "gzip"],
+    ["gzip;q=0", "identity"],
+    ["gzip;q=0.000", "identity"],
+    ["gzip;q=1.5", "identity"],
+    ["gzip;q=abc", "identity"],
+    ["gzip;q=", "identity"],
+    ["*", "gzip"],
+    ["*;q=0", "identity"],
+    ["*, gzip;q=0", "identity"],
+    ["identity", "identity"],
+    ["br, deflate", "identity"],
+    ["gzip;q=0.5, identity;q=0.9", "identity"],
+    ["gzip;q=0.9, identity;q=0.9", "gzip"],
+    ["gzip;q=0.5, *;q=0.9", "identity"],
+    ["identity;q=0, gzip;q=0", "identity"],
+    ["gzip;q=0, gzip;q=1", "gzip"],
+  ] as const)("%j gives %s", (header, expected) => {
+    expect(negotiateEncoding(header)).toBe(expected);
+  });
+
+  it("reads repeated header lines together", () => {
+    expect(negotiateEncoding(["br", "gzip"])).toBe("gzip");
+    expect(negotiateEncoding(["br", "identity"])).toBe("identity");
+  });
+});
+
+describe("GET the Data_Hall list (Req 8.1)", () => {
+  it("returns every Data_Hall with its fields and the public Extension parts", async () => {
+    const { app, hallData } = await harness();
+    const response = await app.inject({ method: "GET", url: HALL_DATA_ROUTES.dataHallList });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-type"]).toBe(JSON_CONTENT_TYPE);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    const body = response.json<DataHallListResponse>();
+    expect(body).toEqual(JSON.parse(JSON.stringify(hallData.dataHallList())));
+    expect(body.dataHalls.find(({ id }) => id === HALL_1)).toEqual({
+      id: HALL_1,
+      regionName: "region-1",
+      connectionId: CONNECTION,
+      connectionName: "Lab",
+      health: expect.any(String),
+    });
+    expect(body.extensions.length).toBeGreaterThan(0);
+  });
+});
+
+describe("GET the Layout and state of one Data_Hall (Req 7.1, 8.2)", () => {
+  it("sends the memoized JSON without a coding when the request does not accept gzip", async () => {
+    const { app, hallData } = await harness();
+    const { json } = await serialized(hallData, HALL_1);
+    for (const headers of [{}, { "accept-encoding": "identity" }, { "accept-encoding": "br" }]) {
+      const response = await app.inject({
+        method: "GET",
+        url: layoutAndStatePath(HALL_1),
+        headers,
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["content-type"]).toBe(JSON_CONTENT_TYPE);
+      expect(response.headers["content-encoding"]).toBeUndefined();
+      expect(response.headers.vary).toBe("accept-encoding");
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.headers["content-length"]).toBe(String(json.length));
+      expect(response.rawPayload.equals(json)).toBe(true);
+      expect(response.json<LayoutAndState>().dataHall.id).toBe(HALL_1);
+    }
+  });
+
+  it("sends the memoized gzip copy when the request accepts gzip", async () => {
+    const { app, hallData } = await harness();
+    const { json, gzip } = await serialized(hallData, HALL_1);
+    for (const acceptEncoding of ["gzip, deflate, br", "*", "br;q=1, GZIP;q=0.5"]) {
+      const response = await app.inject({
+        method: "GET",
+        url: layoutAndStatePath(HALL_1),
+        headers: { "accept-encoding": acceptEncoding },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["content-type"]).toBe(JSON_CONTENT_TYPE);
+      expect(response.headers["content-encoding"]).toBe("gzip");
+      expect(response.headers.vary).toBe("accept-encoding");
+      expect(response.headers["content-length"]).toBe(String(gzip.length));
+      expect(response.rawPayload.equals(gzip)).toBe(true);
+      expect(gunzipSync(response.rawPayload).equals(json)).toBe(true);
+    }
+  });
+
+  it("decodes a percent-encoded identifier that holds reserved characters", async () => {
+    const region = "eu/west?1#a%3A b";
+    const { app } = await harness(inventoryOf([...hallEntities(), host("h9", region)]));
+    const id = dataHallId(CONNECTION, region);
+    const response = await app.inject({ method: "GET", url: layoutAndStatePath(id) });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json<LayoutAndState>().dataHall.id).toBe(id);
+    expect(response.json<LayoutAndState>().entities.map(({ key }) => key)).toEqual([ek("h9")]);
+  });
+
+  it("answers HEAD with the headers and no body", async () => {
+    const { app, hallData } = await harness();
+    const { json } = await serialized(hallData, HALL_1);
+    const response = await app.inject({ method: "HEAD", url: layoutAndStatePath(HALL_1) });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-type"]).toBe(JSON_CONTENT_TYPE);
+    expect(response.headers["content-length"]).toBe(String(json.length));
+    expect(response.rawPayload.length).toBe(0);
+  });
+
+  it("answers 404 for an identifier of no Data_Hall, without repeating it", async () => {
+    const { app } = await harness();
+    for (const id of [dataHallId(CONNECTION, "region-9"), "no-such-hall" as DataHallId]) {
+      const response = await app.inject({ method: "GET", url: layoutAndStatePath(id) });
+
+      expect(response.statusCode).toBe(404);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.json()).toEqual({
+        statusCode: 404,
+        error: "Not Found",
+        message: "No Data_Hall has this identifier.",
+      });
+    }
+  });
+
+  it("answers an identifier that does not decode or is too long with a fixed message", async () => {
+    const { app } = await harness();
+    const badUrl = await app.inject({
+      method: "GET",
+      url: "/api/data-halls/conn-1%3Aregion%E0%A4",
+    });
+    expect(badUrl.statusCode).toBe(400);
+    expect(badUrl.body).not.toContain("region");
+
+    const longId = `conn-1:${"r".repeat(MAX_DATA_HALL_ID_LENGTH)}` as DataHallId;
+    const tooLong = await app.inject({ method: "GET", url: layoutAndStatePath(longId) });
+    expect(tooLong.statusCode).toBe(414);
+    expect(tooLong.body).not.toContain("rrrr");
+  });
+
+  it("answers 500 with a fixed message when the response cannot be built", async () => {
+    const { app } = await harness(hallInventory(), ({ hallData, search }) => ({
+      search,
+      hallData: {
+        dataHallList: () => hallData.dataHallList(),
+        layoutAndState: () => Promise.reject(Object.assign(new Error("detail"), { code: "Z_BUF" })),
+      },
+    }));
+    const response = await app.inject({ method: "GET", url: layoutAndStatePath(HALL_1) });
+
+    expect(response.statusCode).toBe(500);
+    expect(response.json()).toEqual({
+      statusCode: 500,
+      error: "Internal Server Error",
+      message: "The Layout and state could not be built.",
+    });
+  });
+});
+
+describe("GET search (Req 8.15, 8.24)", () => {
+  const searchUrl = (query: string) => `${HALL_DATA_ROUTES.search}?${query}`;
+
+  it("returns the records that match the term", async () => {
+    const { app, search } = await harness();
+    const response = await app.inject({ method: "GET", url: searchUrl("q=H1&page=2") });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-type"]).toBe(JSON_CONTENT_TYPE);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    const body = response.json<SearchResponse>();
+    expect(body).toEqual(JSON.parse(JSON.stringify({ results: search.search("H1") })));
+    expect(body.results.map(({ key }) => key)).toEqual([ek("h1")]);
+    expect(body.results[0]).toMatchObject({
+      kind: COMPUTE_KINDS.host,
+      name: "h1",
+      dataHall: HALL_1,
+    });
+  });
+
+  it("returns no results for an empty or white-space term", async () => {
+    const { app } = await harness();
+    for (const query of ["q=", "q=%20%20", "q=+"]) {
+      const response = await app.inject({ method: "GET", url: searchUrl(query) });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ results: [] });
+    }
+  });
+
+  it("answers 400 for a missing or repeated term, without repeating the input", async () => {
+    const { app } = await harness();
+    for (const query of ["", "term=h1", "q=secret-a&q=secret-b"]) {
+      const response = await app.inject({ method: "GET", url: searchUrl(query) });
+      expect(response.statusCode).toBe(400);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.json()).toMatchObject({ statusCode: 400, error: "Bad Request" });
+      expect(response.body).not.toContain("secret");
+    }
+  });
+});
+
+describe("createServer without the hall data services", () => {
+  it("registers no hall data route", async () => {
+    const app = await createServer({ hub: new UpdateHub({ isDataHall: () => false }) });
+    apps.push(app);
+    const response = await app.inject({ method: "GET", url: HALL_DATA_ROUTES.dataHallList });
+    expect(response.statusCode).toBe(404);
+  });
+});

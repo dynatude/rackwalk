@@ -1,0 +1,356 @@
+// The refresh scheduler (design.md, "State_Sync" and Error Handling; decisions.md items 10 and 69;
+// Req 1.15, 4.9, 5.1, 5.8, 6.1, 6.3, 8.7). The timer part of the State_Sync shell: it drives the
+// Inventory_Service's `tick` for every Cloud_Connection once per Refresh_Interval, feeds each
+// result to the State_Sync pipeline, keeps the Cloud_Connection_Status current, and recomputes the
+// Health_States on every interval tick. Time comes from the injected clock and one-shot timers.
+//
+// Timer alignment: fixed rate. Each Cloud_Connection has its own interval timer, and its interval
+// ticks fall at `start + k × Refresh_Interval`, where `start` is the time of `start()`. The first
+// interval tick runs at once in `start()`, because the first authentication of a Cloud_Connection
+// happens in its first `tick` (Req 1.4, 2.1). Fixed rate gives one full refresh per Refresh_Interval
+// whatever a refresh takes (Req 5.1); a fixed delay after each completion would let the period
+// grow by the time of every read. A timer that fires late is followed by the next boundary that
+// still lies ahead, so a late timer never makes a burst of ticks.
+//
+// A refresh is the attempts of one Refresh_Interval. At each interval tick:
+// 1. The Health_States are recomputed at the current time (`recomputeNow`), also when the refresh
+//    is then skipped or fails, so items turn Unknown past the Staleness_Threshold even when no data
+//    arrives (Req 4.9). The interval ticks give the granularity: an item turns Unknown at the
+//    first interval tick, applied Change_Event, read on request, or status change after its
+//    Health_Signals passed the threshold.
+// 2. Where an attempt of the previous refresh still runs, the refresh that falls due is skipped
+//    (Req 5.8; decisions.md item 69), so at most one `tick` of a Cloud_Connection runs at a time,
+//    which the Inventory_Service relies on. The next refresh starts at the next interval tick.
+// 3. Otherwise a new refresh starts with its first attempt.
+//
+// Retries (Req 6.1). A `read-failed` result (a provider error or a rate-limit response) is retried
+// with exponential backoff from 1 second: the retry after the n-th failed attempt waits
+// 1 s × 2^(n−1), that is 1, 2, 4, and 8 seconds, measured from the time the failed attempt
+// returned. A refresh makes at most 5 attempts (the first and 4 retries), and makes no attempt at
+// or after the next interval tick: a retry that would fall due then is not made, and the refresh
+// has failed. An attempt that is still running at the next interval tick is the last one of its
+// refresh. A rate-limit response counts as one failed attempt like a provider error; the read gate
+// already holds the reads while its pause lasts (Req 6.2, `adapters/read-gate.ts`), so the retry
+// waits there and the scheduler needs no rate-limit logic of its own. A `tick` that throws, which
+// it does not do for a registered Cloud_Connection, counts as a failed attempt and is recorded.
+//
+// Unavailable (Req 1.15, 6.3). An `unavailable` result ends the refresh without retries: the
+// Inventory_Service makes its authentication attempt (with the Secret_References read again) once
+// per Refresh_Interval, at the next interval tick. The other Cloud_Connections have their own
+// timers and attempts and never wait on this one.
+//
+// The Cloud_Connection_Status (Req 8.7; decisions.md item 10):
+// - `lastSuccessfulRefresh`: the time at which a `refreshed` result was applied.
+// - `refreshInterval`: the Refresh_Interval of the Cloud_Connection.
+// - `readRequestsFailing`: true once a refresh has failed after its retries, that is, its last
+//   attempt returned `read-failed` and no further attempt is allowed; false again at the next
+//   `refreshed` result. A failed attempt that will be retried leaves it as it is, and so does an
+//   `unavailable` result, whose state the Unavailable mark reports.
+// - `unavailable` and `unavailableError`, with the errors of the mark: from the availability that
+//   every `tick` result carries.
+// A `refreshed` result and its status go to the pipeline in one step and one update
+// (`applyFullRefresh`, Req 8.10). After any other result, the status is set (`updateStatus`) only
+// where it or the errors of the mark changed, so an unchanged failure sends nothing.
+//
+// `stop()` cancels every timer, starts no new attempt, and resolves once the attempts in flight
+// have returned and their results have been applied; a result that arrives after `stop()` is
+// applied but not retried.
+import type { CloudConnectionError, CloudConnectionStatus, ConnectionId } from "@rackwalk/contract";
+import type { Clock, Timers } from "../adapters/runtime.js";
+import type {
+  ConnectionAvailability,
+  InventoryService,
+  TickResult,
+} from "../inventory/inventory-service.js";
+import type { ConnectionStatusChange, StateSync } from "./state-sync.js";
+
+/** The wait before the first retry of a failed read (Req 6.1): 1 second. */
+export const FIRST_RETRY_DELAY_MS = 1_000;
+
+/** The most attempts that one refresh makes in one Refresh_Interval (Req 6.1). */
+export const MAX_ATTEMPTS_PER_INTERVAL = 5;
+
+/** The wait before the retry that follows the given number of failed attempts: 1, 2, 4, 8 s. */
+export function retryDelay(failedAttempts: number): number {
+  return FIRST_RETRY_DELAY_MS * 2 ** (failedAttempts - 1);
+}
+
+/** One Cloud_Connection that the scheduler refreshes. */
+export interface ScheduledConnection {
+  readonly connectionId: ConnectionId;
+  /** The Refresh_Interval of the Cloud_Connection, in milliseconds. */
+  readonly refreshInterval: number;
+}
+
+/** A problem that the scheduler records; none holds a credential value. */
+export interface SchedulerProblem {
+  /** `tick-threw`: the Inventory_Service threw; `apply-failed`: a State_Sync call threw. */
+  readonly kind: "tick-threw" | "apply-failed";
+  readonly connectionId: ConnectionId;
+  readonly problem: string;
+}
+
+export interface RefreshSchedulerOptions {
+  readonly inventory: Pick<InventoryService, "tick">;
+  readonly sync: Pick<StateSync, "applyFullRefresh" | "updateStatus" | "recomputeNow" | "state">;
+  readonly clock: Clock;
+  readonly timers: Timers;
+  /** The Cloud_Connections to refresh, each of which the State_Sync holds. */
+  readonly connections: readonly ScheduledConnection[];
+  /** Receives every problem as it is recorded, for example to log it. */
+  readonly onProblem?: (problem: SchedulerProblem) => void;
+}
+
+/** The attempts of one Refresh_Interval. */
+interface Refresh {
+  /** The next interval tick; no attempt of this refresh starts at or after it. */
+  readonly deadline: number;
+  attempts: number;
+}
+
+/** The scheduler's state of one Cloud_Connection. */
+interface Entry {
+  readonly connectionId: ConnectionId;
+  readonly interval: number;
+  cancelInterval: (() => void) | undefined;
+  /** Cancels the pending retry; absent while none is pending. */
+  cancelRetry: (() => void) | undefined;
+  /** The attempt that runs; absent while none runs. */
+  inFlight: Promise<void> | undefined;
+  /** The availability of the last `tick` result; none before the first. */
+  availability: ConnectionAvailability | undefined;
+}
+
+/** A short, secret-free description of a thrown value: its error code or name, never its message. */
+function describe(error: unknown): string {
+  if (error instanceof Error) {
+    const code = (error as { code?: unknown }).code;
+    return typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? code : error.name;
+  }
+  return "a non-error value";
+}
+
+function sameStatus(a: CloudConnectionStatus, b: CloudConnectionStatus): boolean {
+  return (
+    a.lastSuccessfulRefresh === b.lastSuccessfulRefresh &&
+    a.refreshInterval === b.refreshInterval &&
+    a.readRequestsFailing === b.readRequestsFailing &&
+    a.unavailable === b.unavailable &&
+    a.unavailableError === b.unavailableError
+  );
+}
+
+function sameErrors(
+  a: readonly CloudConnectionError[],
+  b: readonly CloudConnectionError[],
+): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export class RefreshScheduler {
+  readonly #inventory: Pick<InventoryService, "tick">;
+  readonly #sync: RefreshSchedulerOptions["sync"];
+  readonly #clock: Clock;
+  readonly #timers: Timers;
+  readonly #onProblem: ((problem: SchedulerProblem) => void) | undefined;
+  readonly #entries: Entry[];
+  #started = false;
+  #stopped = false;
+
+  constructor(options: RefreshSchedulerOptions) {
+    this.#inventory = options.inventory;
+    this.#sync = options.sync;
+    this.#clock = options.clock;
+    this.#timers = options.timers;
+    this.#onProblem = options.onProblem;
+    this.#entries = options.connections.map(({ connectionId, refreshInterval }) => {
+      if (!Number.isFinite(refreshInterval) || refreshInterval <= 0) {
+        throw new RangeError(
+          `The Refresh_Interval of Cloud_Connection ${connectionId} must be a positive number of milliseconds`,
+        );
+      }
+      return {
+        connectionId,
+        interval: refreshInterval,
+        cancelInterval: undefined,
+        cancelRetry: undefined,
+        inFlight: undefined,
+        availability: undefined,
+      };
+    });
+  }
+
+  /**
+   * Ticks every Cloud_Connection at once and then once per its Refresh_Interval (file header).
+   *
+   * @throws Error when the scheduler was started before.
+   */
+  start(): void {
+    if (this.#started) {
+      throw new Error("The refresh scheduler was started before");
+    }
+    this.#started = true;
+    const now = this.#clock.now();
+    for (const entry of this.#entries) {
+      this.#onInterval(entry, now);
+    }
+  }
+
+  /** Cancels every timer and waits for the attempts in flight (file header). */
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    for (const entry of this.#entries) {
+      entry.cancelInterval?.();
+      entry.cancelInterval = undefined;
+      entry.cancelRetry?.();
+      entry.cancelRetry = undefined;
+    }
+    await Promise.all(this.#entries.map(({ inFlight }) => inFlight));
+  }
+
+  // -------------------------------------------------------------------------------------------
+
+  /** One interval tick, standing for the boundary `due` (file header, steps 1 to 3). */
+  #onInterval(entry: Entry, due: number): void {
+    entry.cancelInterval = undefined;
+    if (this.#stopped) {
+      return;
+    }
+    const now = this.#clock.now();
+    let next = due + entry.interval;
+    while (next <= now) {
+      next += entry.interval;
+    }
+    entry.cancelInterval = this.#timers.setTimeout(() => this.#onInterval(entry, next), next - now);
+
+    this.#apply(entry, () => this.#sync.recomputeNow(entry.connectionId));
+
+    if (entry.inFlight !== undefined) {
+      return; // Req 5.8: the refresh that falls due is skipped.
+    }
+    if (entry.cancelRetry !== undefined) {
+      // A retry that a late timer left pending: its refresh ends here, having failed.
+      entry.cancelRetry();
+      entry.cancelRetry = undefined;
+      this.#setStatus(entry, entry.availability, true);
+    }
+    this.#attempt(entry, { deadline: next, attempts: 0 });
+  }
+
+  /** Starts one attempt of the refresh. */
+  #attempt(entry: Entry, refresh: Refresh): void {
+    entry.cancelRetry = undefined;
+    refresh.attempts += 1;
+    const run = (async () => {
+      let result: TickResult | undefined;
+      try {
+        result = await this.#inventory.tick(entry.connectionId);
+      } catch (error) {
+        this.#problem({
+          kind: "tick-threw",
+          connectionId: entry.connectionId,
+          problem: `A refresh attempt failed unexpectedly (${describe(error)}).`,
+        });
+      }
+      entry.inFlight = undefined;
+      this.#settle(entry, refresh, result);
+    })();
+    entry.inFlight = run;
+  }
+
+  /** Feeds one attempt's result to the pipeline and decides on a retry (file header). */
+  #settle(entry: Entry, refresh: Refresh, result: TickResult | undefined): void {
+    if (result !== undefined) {
+      entry.availability = result.availability;
+    }
+    if (result?.outcome === "refreshed") {
+      const { refresh: fullRefresh } = result;
+      const change = this.#statusChange(entry, result.availability, false, true);
+      this.#apply(entry, () =>
+        this.#sync.applyFullRefresh(entry.connectionId, fullRefresh, change),
+      );
+      return;
+    }
+    if (result?.outcome === "unavailable" || this.#stopped) {
+      this.#setStatus(entry, entry.availability, undefined);
+      return;
+    }
+    // A failed read (or a `tick` that threw).
+    const delay = retryDelay(refresh.attempts);
+    const retryAt = this.#clock.now() + delay;
+    if (refresh.attempts < MAX_ATTEMPTS_PER_INTERVAL && retryAt < refresh.deadline) {
+      this.#setStatus(entry, entry.availability, undefined);
+      entry.cancelRetry = this.#timers.setTimeout(() => this.#attempt(entry, refresh), delay);
+      return;
+    }
+    this.#setStatus(entry, entry.availability, true);
+  }
+
+  /**
+   * The new Cloud_Connection_Status: the current one with the given availability, the
+   * Refresh_Interval, `readRequestsFailing` where given, and the time of a successful refresh.
+   * Undefined where the State_Sync does not hold the Cloud_Connection.
+   */
+  #statusChange(
+    entry: Entry,
+    availability: ConnectionAvailability | undefined,
+    failing: boolean | undefined,
+    refreshed: boolean,
+  ): ConnectionStatusChange | undefined {
+    const current = this.#sync.state(entry.connectionId)?.connectionStatus;
+    if (current === undefined) {
+      return undefined;
+    }
+    const unavailable = availability?.unavailable ?? current.unavailable;
+    const unavailableError =
+      availability === undefined ? current.unavailableError : availability.unavailableError;
+    const status: CloudConnectionStatus = {
+      lastSuccessfulRefresh: refreshed ? this.#clock.now() : current.lastSuccessfulRefresh,
+      refreshInterval: entry.interval,
+      readRequestsFailing: failing ?? current.readRequestsFailing,
+      unavailable,
+      ...(unavailable && unavailableError !== undefined ? { unavailableError } : {}),
+    };
+    return availability === undefined
+      ? { status }
+      : { status, connectionErrors: availability.connectionErrors };
+  }
+
+  /** Sets the Cloud_Connection_Status where it or the errors of the mark changed. */
+  #setStatus(
+    entry: Entry,
+    availability: ConnectionAvailability | undefined,
+    failing: boolean | undefined,
+  ): void {
+    const state = this.#sync.state(entry.connectionId);
+    const change = this.#statusChange(entry, availability, failing, false);
+    if (state === undefined || change === undefined) {
+      return;
+    }
+    if (
+      sameStatus(state.connectionStatus, change.status) &&
+      (change.connectionErrors === undefined ||
+        sameErrors(state.problems.connectionErrors, change.connectionErrors))
+    ) {
+      return;
+    }
+    this.#apply(entry, () => this.#sync.updateStatus(entry.connectionId, change));
+  }
+
+  /** Runs one State_Sync call; a throw is recorded and does not stop the scheduler. */
+  #apply(entry: Entry, call: () => unknown): void {
+    try {
+      call();
+    } catch (error) {
+      this.#problem({
+        kind: "apply-failed",
+        connectionId: entry.connectionId,
+        problem: `The State_Sync could not apply a refresh step (${describe(error)}).`,
+      });
+    }
+  }
+
+  #problem(problem: SchedulerProblem): void {
+    this.#onProblem?.(problem);
+  }
+}

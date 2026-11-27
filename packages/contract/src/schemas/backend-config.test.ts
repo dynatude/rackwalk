@@ -1,0 +1,537 @@
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import {
+  type BackendConfig,
+  backendConfigSchema,
+  CORE_SETTING_RANGES,
+  CREDENTIAL_FORM_MESSAGE,
+  credentialConfigSchema,
+  type SettingRange,
+  SIMULATION_SEED_RANGE,
+  settingRangeMessage,
+} from "./backend-config.js";
+
+type Issue = z.core.$ZodIssue;
+type Path = readonly PropertyKey[];
+
+/** The issues of a configuration that the schema must reject. */
+function issuesOf(input: unknown): Issue[] {
+  const result = backendConfigSchema.safeParse(input);
+  expect(result.success, "the configuration should be rejected").toBe(false);
+  return result.success ? [] : result.error.issues;
+}
+
+function issueAt(issues: readonly Issue[], path: Path): Issue | undefined {
+  return issues.find(
+    (issue) =>
+      issue.path.length === path.length && issue.path.every((part, index) => part === path[index]),
+  );
+}
+
+/** A minimal simulated Cloud_Connection, with the given Simulated_Adapter settings added. */
+function simulatedConnection(settings: Record<string, unknown> = {}, extra = {}) {
+  return {
+    id: "sim-1",
+    name: "Demo",
+    adapterType: "simulated",
+    simulated: {
+      regionCount: 1,
+      availabilityZonesPerRegion: 2,
+      hostsPerAvailabilityZone: 3,
+      vmsPerAvailabilityZone: 4,
+      ...settings,
+    },
+    ...extra,
+  };
+}
+
+const withConnection = (connection: unknown) => ({ cloudConnections: [connection] });
+
+describe("backendConfigSchema defaults", () => {
+  it("gives an empty configuration the glossary defaults and empty sections", () => {
+    const parsed: BackendConfig = backendConfigSchema.parse({});
+    expect(parsed).toEqual({
+      server: { host: "127.0.0.1", port: 8080 },
+      storage: { sqlitePath: "rackwalk.sqlite" },
+      refreshIntervalSeconds: 30,
+      hostSlotsPerRack: 20,
+      vmSlotsPerRack: 40,
+      racksPerRow: 20,
+      rackKindSlots: {},
+      healthRules: [],
+      extensions: {},
+      cloudConnections: [],
+    });
+  });
+
+  it("fills in the defaults of a Cloud_Connection and its Simulated_Adapter settings", () => {
+    const [connection] = backendConfigSchema.parse(
+      withConnection(simulatedConnection()),
+    ).cloudConnections;
+    expect(connection).toEqual({
+      id: "sim-1",
+      name: "Demo",
+      adapterType: "simulated",
+      credentials: {},
+      capabilityRemovals: [],
+      excludedResourceTypes: [],
+      simulated: {
+        hideHosts: false,
+        regionCount: 1,
+        availabilityZonesPerRegion: 2,
+        hostsPerAvailabilityZone: 3,
+        vmsPerAvailabilityZone: 4,
+        extensionCounts: {},
+      },
+    });
+  });
+
+  it("keeps the configured values and leaves an Extension's enabled flag unset when absent", () => {
+    const parsed = backendConfigSchema.parse({
+      server: { port: 0 },
+      refreshIntervalSeconds: 60,
+      rackKindSlots: { Network_Rack: 42 },
+      extensions: {
+        Compute: {},
+        Network: { enabled: false, settings: { portErrorThreshold: 0.5 } },
+      },
+    });
+    expect(parsed.server).toEqual({ host: "127.0.0.1", port: 0 });
+    expect(parsed.refreshIntervalSeconds).toBe(60);
+    expect(parsed.rackKindSlots).toEqual({ Network_Rack: 42 });
+    expect(parsed.extensions).toEqual({
+      Compute: { settings: {} },
+      Network: { enabled: false, settings: { portErrorThreshold: 0.5 } },
+    });
+  });
+
+  it("rejects an unknown key, so a misspelled setting does not pass unnoticed", () => {
+    const issues = issuesOf({ refreshInterval: 30 });
+    expect(issues.some((issue) => issue.code === "unrecognized_keys")).toBe(true);
+  });
+});
+
+describe("range checks of the core settings", () => {
+  type Case = [string, SettingRange, (value: unknown) => unknown, Path];
+  const simPath = (key: string): Path => ["cloudConnections", 0, "simulated", key];
+  const R = CORE_SETTING_RANGES;
+  const cases: Case[] = [
+    [
+      "Refresh_Interval",
+      R.refreshInterval,
+      (v) => ({ refreshIntervalSeconds: v }),
+      ["refreshIntervalSeconds"],
+    ],
+    [
+      "Host_Slots_Per_Rack",
+      R.hostSlotsPerRack,
+      (v) => ({ hostSlotsPerRack: v }),
+      ["hostSlotsPerRack"],
+    ],
+    ["VM_Slots_Per_Rack", R.vmSlotsPerRack, (v) => ({ vmSlotsPerRack: v }), ["vmSlotsPerRack"]],
+    ["Racks_Per_Row", R.racksPerRow, (v) => ({ racksPerRow: v }), ["racksPerRow"]],
+    [
+      "Migration_Rate",
+      R.migrationRate,
+      (v) => withConnection(simulatedConnection({ migrationRate: v })),
+      simPath("migrationRate"),
+    ],
+    [
+      "Fault_Rate",
+      R.faultRate,
+      (v) => withConnection(simulatedConnection({ faultRate: v })),
+      simPath("faultRate"),
+    ],
+    [
+      "Fault_Duration",
+      R.faultDuration,
+      (v) => withConnection(simulatedConnection({ faultDurationSeconds: v })),
+      simPath("faultDurationSeconds"),
+    ],
+    [
+      "Read_Failure_Percentage",
+      R.readFailurePercentage,
+      (v) => withConnection(simulatedConnection({ readFailurePercentage: v })),
+      simPath("readFailurePercentage"),
+    ],
+    [
+      "Rate_Limit_Rate",
+      R.rateLimitRate,
+      (v) => withConnection(simulatedConnection({ rateLimitRate: v })),
+      simPath("rateLimitRate"),
+    ],
+    [
+      "Authentication_Failure_Period start",
+      R.authenticationFailurePeriodStart,
+      (v) =>
+        withConnection(
+          simulatedConnection({
+            authenticationFailurePeriod: { startSeconds: v, lengthSeconds: 60 },
+          }),
+        ),
+      [...simPath("authenticationFailurePeriod"), "startSeconds"],
+    ],
+    [
+      "Authentication_Failure_Period length",
+      R.authenticationFailurePeriodLength,
+      (v) =>
+        withConnection(
+          simulatedConnection({
+            authenticationFailurePeriod: { startSeconds: 0, lengthSeconds: v },
+          }),
+        ),
+      [...simPath("authenticationFailurePeriod"), "lengthSeconds"],
+    ],
+  ];
+
+  it("give the glossary ranges and defaults", () => {
+    expect(
+      Object.values(R).map(({ setting, min, max, ...rest }) => [
+        setting,
+        min,
+        max,
+        "default" in rest ? rest.default : undefined,
+      ]),
+    ).toEqual([
+      ["Refresh_Interval", 5, 300, 30],
+      ["Host_Slots_Per_Rack", 1, 48, 20],
+      ["VM_Slots_Per_Rack", 1, 48, 40],
+      ["Racks_Per_Row", 1, 50, 20],
+      ["Migration_Rate", 0, 1_000, undefined],
+      ["Fault_Rate", 0, 1_000, undefined],
+      ["Fault_Duration", 1, 86_400, undefined],
+      ["Read_Failure_Percentage", 0, 100, undefined],
+      ["Rate_Limit_Rate", 0, 60, undefined],
+      ["Authentication_Failure_Period start", 0, 86_400, undefined],
+      ["Authentication_Failure_Period length", 1, 86_400, undefined],
+    ]);
+  });
+
+  it("name the setting and its range in the message", () => {
+    expect(settingRangeMessage(R.refreshInterval)).toBe(
+      "Refresh_Interval must be a whole number from 5 to 300 seconds",
+    );
+    expect(settingRangeMessage(R.migrationRate)).toBe(
+      "Migration_Rate must be a number from 0 to 1,000 per minute",
+    );
+    expect(settingRangeMessage(R.faultDuration)).toBe(
+      "Fault_Duration must be a whole number from 1 to 86,400 seconds",
+    );
+  });
+
+  it.each(cases)("accept both ends of the range of %s", (_name, range, build) => {
+    expect(backendConfigSchema.safeParse(build(range.min)).success).toBe(true);
+    expect(backendConfigSchema.safeParse(build(range.max)).success).toBe(true);
+  });
+
+  it.each(cases)("reject values of %s outside its range", (name, range, build, path) => {
+    const invalid: unknown[] = [range.min - 1, range.max + 1, String(range.min), null];
+    if (range.whole) {
+      invalid.push(range.min + 0.5);
+    }
+    for (const value of invalid) {
+      const issue = issueAt(issuesOf(build(value)), path);
+      expect(issue, `an issue for ${String(value)}`).toBeDefined();
+      expect(issue?.message).toContain(name);
+      expect(issue?.message).toContain(
+        `from ${range.min.toLocaleString("en-US")} to ${range.max.toLocaleString("en-US")}`,
+      );
+    }
+  });
+
+  it("accepts fractional rates and percentages", () => {
+    const parsed = backendConfigSchema.parse(
+      withConnection(
+        simulatedConnection({
+          migrationRate: 0.5,
+          readFailurePercentage: 12.5,
+          rateLimitRate: 1.5,
+        }),
+      ),
+    );
+    expect(parsed.cloudConnections[0]).toMatchObject({
+      simulated: { migrationRate: 0.5, readFailurePercentage: 12.5, rateLimitRate: 1.5 },
+    });
+  });
+});
+
+describe("Simulated_Adapter settings", () => {
+  const counts = [
+    "regionCount",
+    "availabilityZonesPerRegion",
+    "hostsPerAvailabilityZone",
+    "vmsPerAvailabilityZone",
+  ];
+
+  it("accept counts of 0 and counts with no upper bound", () => {
+    for (const count of counts) {
+      for (const value of [0, 10_000_000]) {
+        const result = backendConfigSchema.safeParse(
+          withConnection(simulatedConnection({ [count]: value })),
+        );
+        expect(result.success, `${count} = ${value}`).toBe(true);
+      }
+    }
+  });
+
+  it("reject a negative, fractional, or missing count", () => {
+    for (const count of counts) {
+      for (const value of [-1, 1.5, undefined]) {
+        const issue = issueAt(issuesOf(withConnection(simulatedConnection({ [count]: value }))), [
+          "cloudConnections",
+          0,
+          "simulated",
+          count,
+        ]);
+        expect(issue?.message, `${count} = ${String(value)}`).toMatch(
+          /must be a whole number of 0 or more$/,
+        );
+      }
+    }
+  });
+
+  it("take the seed, the hide-Hosts setting, and the simulation counts of each Extension", () => {
+    const parsed = backendConfigSchema.parse(
+      withConnection(
+        simulatedConnection({
+          seed: SIMULATION_SEED_RANGE.max,
+          hideHosts: true,
+          extensionCounts: { Network: { switchesPerRegion: 4 } },
+        }),
+      ),
+    );
+    expect(parsed.cloudConnections[0]).toMatchObject({
+      simulated: {
+        seed: SIMULATION_SEED_RANGE.max,
+        hideHosts: true,
+        extensionCounts: { Network: { switchesPerRegion: 4 } },
+      },
+    });
+  });
+
+  it("reject a seed outside the unsigned 32-bit range and a fractional simulation count", () => {
+    const seedIssue = issueAt(issuesOf(withConnection(simulatedConnection({ seed: -1 }))), [
+      "cloudConnections",
+      0,
+      "simulated",
+      "seed",
+    ]);
+    expect(seedIssue?.message).toBe(settingRangeMessage(SIMULATION_SEED_RANGE));
+    const countIssue = issueAt(
+      issuesOf(
+        withConnection(simulatedConnection({ extensionCounts: { Network: { switches: 1.5 } } })),
+      ),
+      ["cloudConnections", 0, "simulated", "extensionCounts", "Network", "switches"],
+    );
+    expect(countIssue).toBeDefined();
+  });
+});
+
+describe("Cloud_Connections", () => {
+  it("leave the identifier and the name optional and treat blank ones as missing", () => {
+    const parsed = backendConfigSchema.parse({
+      cloudConnections: [
+        { adapterType: "aws" },
+        { id: "  ", name: "", adapterType: "azure" },
+        { id: "conn:1", name: "Production", adapterType: "aws", endpoint: "eu-west-1" },
+      ],
+    });
+    const [first, second, third] = parsed.cloudConnections;
+    expect(first?.id).toBeUndefined();
+    expect(first?.name).toBeUndefined();
+    expect(second?.id).toBeUndefined();
+    expect(second?.name).toBeUndefined();
+    expect(third).toMatchObject({ id: "conn:1", name: "Production", endpoint: "eu-west-1" });
+  });
+
+  it("take the Capability_Set removals and the excluded resource types", () => {
+    const parsed = backendConfigSchema.parse(
+      withConnection(
+        simulatedConnection(
+          {},
+          {
+            capabilityRemovals: ["change-events", "Reboot"],
+            excludedResourceTypes: ["AWS::EC2::Volume"],
+          },
+        ),
+      ),
+    );
+    expect(parsed.cloudConnections[0]).toMatchObject({
+      capabilityRemovals: ["change-events", "Reboot"],
+      excludedResourceTypes: ["AWS::EC2::Volume"],
+    });
+  });
+
+  it("reject an unknown adapter type with the allowed types", () => {
+    const issue = issueAt(issuesOf(withConnection({ name: "x", adapterType: "gcp" })), [
+      "cloudConnections",
+      0,
+      "adapterType",
+    ]);
+    expect(issue?.message).toBe("adapterType must be one of simulated, aws, azure");
+  });
+
+  it("require Simulated_Adapter settings exactly where the adapter type is simulated", () => {
+    const missing = issueAt(issuesOf(withConnection({ name: "x", adapterType: "simulated" })), [
+      "cloudConnections",
+      0,
+      "simulated",
+    ]);
+    expect(missing?.message).toContain("Simulated_Adapter settings");
+    const misplaced = issuesOf(
+      withConnection({ ...simulatedConnection(), adapterType: "aws" }),
+    ).find((issue) => issue.code === "unrecognized_keys");
+    expect(misplaced).toMatchObject({ keys: ["simulated"] });
+  });
+});
+
+describe("credentials", () => {
+  const parseCredential = (credential: unknown) => credentialConfigSchema.safeParse(credential);
+
+  it("accept an env or a store Secret_Reference", () => {
+    expect(parseCredential({ secretRef: { env: "AWS_SECRET_ACCESS_KEY" } }).data).toEqual({
+      secretRef: { env: "AWS_SECRET_ACCESS_KEY" },
+    });
+    expect(parseCredential({ secretRef: { store: "aws/secret-key" } }).data).toEqual({
+      secretRef: { store: "aws/secret-key" },
+    });
+  });
+
+  it("accept a bare string as a plain-text credential and drop its value", () => {
+    const parsed = backendConfigSchema.parse(
+      withConnection(simulatedConnection({}, { credentials: { apiKey: "s3cr3t-plain-value" } })),
+    );
+    expect(parsed.cloudConnections[0]?.credentials).toEqual({ apiKey: { plainText: true } });
+    expect(JSON.stringify(parsed)).not.toContain("s3cr3t-plain-value");
+  });
+
+  it.each([
+    ["both an env and a store", { secretRef: { env: "A", store: "B" } }],
+    ["an empty Secret_Reference", { secretRef: {} }],
+    ["an empty environment variable name", { secretRef: { env: "" } }],
+    ["a Secret_Reference that is a string", { secretRef: "B" }],
+    ["an object without secretRef", { value: "B" }],
+    ["a Secret_Reference with another key", { secretRef: { env: "A" }, value: "B" }],
+    ["a number", 12_345],
+    ["null", null],
+  ])("reject %s", (_label, credential) => {
+    const issue = issueAt(
+      issuesOf(withConnection(simulatedConnection({}, { credentials: { apiKey: credential } }))),
+      ["cloudConnections", 0, "credentials", "apiKey"],
+    );
+    expect(issue?.message).toBe(CREDENTIAL_FORM_MESSAGE);
+  });
+
+  it("never put a credential value in an issue", () => {
+    const secret = "hunter2-credential-value";
+    const credentials = {
+      plain: secret,
+      wrongKey: { value: secret },
+      refAsString: { secretRef: secret },
+      extraKey: { secretRef: { env: "A" }, value: secret },
+      bothForms: { secretRef: { env: "A", store: secret, password: secret } },
+      nestedValue: { secretRef: { env: { value: secret } } },
+    };
+    const input = {
+      refreshIntervalSeconds: 1,
+      cloudConnections: [
+        simulatedConnection({ faultRate: -1 }, { name: "", credentials }),
+        { adapterType: "aws", credentials, password: secret },
+      ],
+    };
+    const result = backendConfigSchema.safeParse(input);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.length).toBeGreaterThan(5);
+      expect(JSON.stringify(result.error.issues)).not.toContain(secret);
+      expect(result.error.message).not.toContain(secret);
+      expect(z.prettifyError(result.error)).not.toContain(secret);
+    }
+  });
+});
+
+describe("configured Health_Rules", () => {
+  const rule = (overrides: Record<string, unknown> = {}) => ({
+    id: "vm-warning-critical",
+    kinds: ["VM"],
+    conditions: [{ signal: "status", op: "equals", value: "warning" }],
+    result: "Critical",
+    ...overrides,
+  });
+
+  it("take an identifier, the kinds, all-of conditions, and the resulting Health_State", () => {
+    const rules = [
+      rule(),
+      rule({
+        id: "port-errors",
+        kinds: ["Network_Port", "Virtual_Interface"],
+        conditions: [
+          { signal: "linkState", op: "oneOf", value: ["Up", "Unknown"] },
+          { signal: "errorRate", op: "greaterThan", value: 1 },
+          { signal: "enabled", op: "notEquals", value: false },
+        ],
+        result: "Degraded",
+      }),
+    ];
+    expect(backendConfigSchema.parse({ healthRules: rules }).healthRules).toEqual(rules);
+  });
+
+  it.each([
+    ["no kinds", rule({ kinds: [] }), ["kinds"]],
+    ["no conditions", rule({ conditions: [] }), ["conditions"]],
+    [
+      "an unknown comparison",
+      rule({ conditions: [{ signal: "s", op: "like", value: "x" }] }),
+      ["conditions", 0, "op"],
+    ],
+    [
+      "a numeric comparison with a string",
+      rule({ conditions: [{ signal: "s", op: "lessThan", value: "5" }] }),
+      ["conditions", 0, "value"],
+    ],
+    [
+      "an empty oneOf",
+      rule({ conditions: [{ signal: "s", op: "oneOf", value: [] }] }),
+      ["conditions", 0, "value"],
+    ],
+    ["a result that is no Health_State", rule({ result: "Fine" }), ["result"]],
+    ["no identifier", rule({ id: "" }), ["id"]],
+  ])("reject a rule with %s", (_label, invalid, path) => {
+    expect(
+      issueAt(issuesOf({ healthRules: [invalid] }), ["healthRules", 0, ...path]),
+    ).toBeDefined();
+  });
+
+  it("reject an identifier given to two rules", () => {
+    const issue = issueAt(issuesOf({ healthRules: [rule(), rule({ result: "Degraded" })] }), [
+      "healthRules",
+      1,
+      "id",
+    ]);
+    expect(issue?.message).toContain('"vm-warning-critical"');
+  });
+});
+
+describe("Extension sections", () => {
+  it("reject a fractional number of Rack_Slots and a setting that is no number", () => {
+    const issues = issuesOf({
+      rackKindSlots: { Network_Rack: 40.5 },
+      extensions: { Network: { settings: { portErrorThreshold: "high" } } },
+    });
+    expect(issueAt(issues, ["rackKindSlots", "Network_Rack"])).toBeDefined();
+    expect(
+      issueAt(issues, ["extensions", "Network", "settings", "portErrorThreshold"]),
+    ).toBeDefined();
+  });
+
+  it("send the Rack_Slots of Host_Rack and VM_Rack to their core settings", () => {
+    const issues = issuesOf({ rackKindSlots: { Host_Rack: 10, VM_Rack: 30 } });
+    expect(issueAt(issues, ["rackKindSlots", "Host_Rack"])?.message).toContain("hostSlotsPerRack");
+    expect(issueAt(issues, ["rackKindSlots", "VM_Rack"])?.message).toContain("vmSlotsPerRack");
+  });
+
+  it("reject a server port outside 0 to 65,535", () => {
+    const issue = issueAt(issuesOf({ server: { port: 65_536 } }), ["server", "port"]);
+    expect(issue?.message).toBe("The server port must be a whole number from 0 to 65,535");
+  });
+});

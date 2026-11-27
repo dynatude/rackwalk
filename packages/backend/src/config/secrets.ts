@@ -1,0 +1,246 @@
+// Secret_Reference resolution (design.md, "ConfigLoader and Storage" and design choice 1;
+// Req 1.17, 1.23, 1.24).
+//
+// A credential of a Cloud_Connection is given as a Secret_Reference: an `env` reference names an
+// environment variable, and a `store` reference names a file in the configured secret store
+// directory. The SecretResolver reads the value that a reference names and hands it back wrapped
+// in a SecretValue, which prints as a redacted marker everywhere except through `reveal()`.
+//
+// Rules:
+// - Every call reads again. The resolver keeps no value between calls, and the environment record
+//   is read at the time of the call, so a changed variable or file is picked up by the next call
+//   (Req 1.24: the Inventory_Service reads each Secret_Reference again before each authentication
+//   attempt of an Unavailable Cloud_Connection).
+// - An `env` value is used exactly as the environment gives it, without trimming.
+// - A `store` file is read as UTF-8. A leading byte order mark and every trailing line break
+//   (`\n` or `\r`) are removed, because files written with `echo` or by Windows editors carry
+//   them and no credential ends in a line break. Other whitespace is kept.
+// - An empty value fails: an unset or empty variable, and a file that is empty after the removals
+//   above. An empty credential can never authenticate, and reporting the Secret_Reference names
+//   the misconfiguration, where an authentication error would hide it.
+// - A `store` entry is a relative path inside the secret store directory. An absolute entry, an
+//   entry that leaves the directory (such as `../x`), and an entry that names the directory
+//   itself fail without reading anything. Symbolic links inside the directory are followed; the
+//   directory is under the Administrator's control. A `store` reference fails when the
+//   Backend_Configuration configures no secret store directory.
+// - A failure is returned, never thrown. Its message names the Secret_Reference, by the variable
+//   or the store entry, and holds no value: a read error contributes its error code (such as
+//   `ENOENT`) only, never its message.
+// - This module logs nothing.
+import { readFile as fsReadFile } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import type { SecretReference } from "@rackwalk/contract";
+
+/** The text that a SecretValue shows in place of its value. */
+export const REDACTED = "[redacted]";
+
+const inspectCustom = Symbol.for("nodejs.util.inspect.custom");
+
+/**
+ * A resolved credential value. `String()`, template literals, `JSON.stringify`, `util.inspect`,
+ * and `console.log` show `[redacted]`; only `reveal()` returns the value. The value is held in a
+ * private field, so it is no enumerable property and `structuredClone` does not copy it.
+ */
+export class SecretValue {
+  readonly #value: string;
+
+  constructor(value: string) {
+    this.#value = value;
+  }
+
+  /** The credential value. Call it only where the value is handed to a provider client. */
+  reveal(): string {
+    return this.#value;
+  }
+
+  toString(): string {
+    return REDACTED;
+  }
+
+  toJSON(): string {
+    return REDACTED;
+  }
+
+  [inspectCustom](): string {
+    return REDACTED;
+  }
+}
+
+/** Why a Secret_Reference could not be read. */
+export type SecretFailureReason =
+  | "env-unset"
+  | "env-empty"
+  | "store-not-configured"
+  | "store-entry-invalid"
+  | "store-unreadable"
+  | "store-empty";
+
+/**
+ * A Secret_Reference that could not be read (Req 1.23). It names the reference and holds no
+ * credential value, so it can go into a CloudConnectionError as it is.
+ */
+export interface SecretReferenceError {
+  readonly reference: SecretReference;
+  readonly reason: SecretFailureReason;
+  /** The credential's setting name, where the failure comes from `resolveAll`. */
+  readonly setting?: string;
+  /** A human-readable description that names the reference and holds no value. */
+  readonly message: string;
+}
+
+/** The result of resolving one Secret_Reference. */
+export type SecretResolution =
+  | { readonly ok: true; readonly value: SecretValue }
+  | { readonly ok: false; readonly error: SecretReferenceError };
+
+/** The result of resolving every credential of one Cloud_Connection. */
+export type CredentialsResolution =
+  | { readonly ok: true; readonly values: Readonly<Record<string, SecretValue>> }
+  | { readonly ok: false; readonly errors: readonly SecretReferenceError[] };
+
+/** Where the SecretResolver reads. Inject the sources in tests instead of the real process. */
+export interface SecretSources {
+  /** The environment; read at each call. Default `process.env`. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  /** The secret store directory of the Backend_Configuration, where one is configured. */
+  readonly storeDirectory?: string | undefined;
+  /** Reads a file as UTF-8 text. Default `fs.promises.readFile(path, "utf8")`. */
+  readonly readFile?: (path: string) => Promise<string>;
+}
+
+/** Names a Secret_Reference for messages: by its variable or its store entry, never a value. */
+export function describeSecretReference(reference: SecretReference): string {
+  return reference.env !== undefined
+    ? `environment variable "${reference.env}"`
+    : `secret store entry "${reference.store}"`;
+}
+
+/** Reads the values that Secret_References name. Holds no value between calls. */
+export class SecretResolver {
+  readonly #env: Readonly<Record<string, string | undefined>>;
+  readonly #storeDirectory: string | undefined;
+  readonly #readFile: (path: string) => Promise<string>;
+
+  constructor(sources: SecretSources = {}) {
+    this.#env = sources.env ?? process.env;
+    this.#storeDirectory =
+      sources.storeDirectory === undefined ? undefined : resolve(sources.storeDirectory);
+    this.#readFile = sources.readFile ?? ((path) => fsReadFile(path, "utf8"));
+  }
+
+  /** Reads the value that one Secret_Reference names, again at every call. */
+  async resolve(reference: SecretReference): Promise<SecretResolution> {
+    return reference.env !== undefined
+      ? this.#resolveEnv(reference, reference.env)
+      : this.#resolveStore(reference, reference.store);
+  }
+
+  /**
+   * Reads every credential of one Cloud_Connection by its setting name. Every failure is
+   * returned, each with its setting name, so one record can name all unreadable references.
+   */
+  async resolveAll(
+    credentials: Readonly<Record<string, SecretReference>>,
+  ): Promise<CredentialsResolution> {
+    const values: Record<string, SecretValue> = {};
+    const errors: SecretReferenceError[] = [];
+    for (const [setting, reference] of Object.entries(credentials)) {
+      const result = await this.resolve(reference);
+      if (result.ok) {
+        values[setting] = result.value;
+      } else {
+        errors.push({
+          ...result.error,
+          setting,
+          message: `Credential "${setting}": ${result.error.message}`,
+        });
+      }
+    }
+    return errors.length === 0 ? { ok: true, values } : { ok: false, errors };
+  }
+
+  #resolveEnv(reference: SecretReference, name: string): SecretResolution {
+    const value = this.#env[name];
+    if (value === undefined) {
+      return failure(reference, "env-unset", "is not set");
+    }
+    if (value === "") {
+      return failure(reference, "env-empty", "is empty");
+    }
+    return { ok: true, value: new SecretValue(value) };
+  }
+
+  async #resolveStore(reference: SecretReference, entry: string): Promise<SecretResolution> {
+    const directory = this.#storeDirectory;
+    if (directory === undefined) {
+      return failure(
+        reference,
+        "store-not-configured",
+        "cannot be read because no secret store directory is configured",
+      );
+    }
+    const path = storeEntryPath(directory, entry);
+    if (path === undefined) {
+      return failure(
+        reference,
+        "store-entry-invalid",
+        "is not a relative path of a file inside the secret store directory",
+      );
+    }
+    let text: string;
+    try {
+      text = await this.#readFile(path);
+    } catch (cause) {
+      const code = errorCode(cause);
+      return failure(
+        reference,
+        "store-unreadable",
+        code === undefined ? "cannot be read" : `cannot be read (${code})`,
+      );
+    }
+    const value = text.replace(/^\uFEFF/, "").replace(/[\r\n]+$/, "");
+    if (value === "") {
+      return failure(reference, "store-empty", "is empty");
+    }
+    return { ok: true, value: new SecretValue(value) };
+  }
+}
+
+function failure(
+  reference: SecretReference,
+  reason: SecretFailureReason,
+  text: string,
+): SecretResolution {
+  return {
+    ok: false,
+    error: {
+      reference,
+      reason,
+      message: `The Secret_Reference to the ${describeSecretReference(reference)} ${text}.`,
+    },
+  };
+}
+
+/** The file of a store entry, or undefined where the entry does not name a file in the directory. */
+function storeEntryPath(directory: string, entry: string): string | undefined {
+  if (entry === "" || isAbsolute(entry)) {
+    return undefined;
+  }
+  const path = resolve(directory, entry);
+  const inside = relative(directory, path);
+  if (inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+    return undefined;
+  }
+  return path;
+}
+
+/** The code of a file system error, such as `ENOENT`; never its message, which names paths. */
+function errorCode(cause: unknown): string | undefined {
+  if (typeof cause === "object" && cause !== null && "code" in cause) {
+    const { code } = cause;
+    if (typeof code === "string" && /^E[A-Z0-9]+$/.test(code)) {
+      return code;
+    }
+  }
+  return undefined;
+}

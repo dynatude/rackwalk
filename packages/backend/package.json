@@ -1,0 +1,31 @@
+{
+  "name": "@rackwalk/backend",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Rackwalk_Backend Node service: Inventory_Service, Layout_Mapper, Health_Aggregator, State_Sync, adapters, and storage.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/main.js",
+    "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
+    "test": "vitest run",
+    "bench": "vitest run --config vitest.bench.config.ts"
+  },
+  "dependencies": {
+    "@fastify/websocket": "^11.3.7",
+    "@rackwalk/contract": "*",
+    "better-sqlite3": "^13.2.0",
+    "fastify": "^5.12.8",
+    "pure-rand": "^8.4.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.10",
+    "@types/ws": "^8.18.2",
+    "fast-check": "^4.11.0",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12",
+    "ws": "^8.23.0"
+  }
+}

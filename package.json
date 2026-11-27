@@ -1,0 +1,26 @@
+{
+  "name": "rackwalk",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": "^26.0.0"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "lint": "biome check",
+    "bench": "npm run bench --workspace=@rackwalk/backend",
+    "start:example": "npm run build && npm run start --workspace=@rackwalk/backend -- --config config/example.simulated.json"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "fast-check": "^4.11.0",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12"
+  }
+}

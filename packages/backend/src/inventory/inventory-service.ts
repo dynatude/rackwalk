@@ -1,0 +1,504 @@
+// The Inventory_Service (design.md, "Inventory_Service" and Error Handling; Req 1.1 to 1.4, 1.15,
+// 1.16, 1.20, 1.23, 1.24, 1.29, 2.1, 2.8). It owns the Cloud_Connections, their Cloud_Adapters,
+// and the credentials that their Secret_References name, and turns each full read into a
+// normalized Inventory that the State_Sync applies (`applyRefresh`).
+//
+// Registration. `load` registers every Cloud_Connection of the Backend_Configuration at startup;
+// `register` registers one, and administration's saving reuses it. Both go one path: the identifier
+// and the name as the configuration gives them (Req 1.20, 1.29), the Simulated_Adapter settings
+// with their seed (Req 1.1), the Cloud_Adapter by adapter type through the adapter factory, and the
+// Capability_Set of that adapter (Req 1.2, 1.3). Where the settings configure no seed, the seed is
+// chosen here, once, when the Cloud_Connection is loaded or saved (Req 1.6), and the registered
+// Cloud_Connection carries it. A Cloud_Connection whose adapter type the build does not provide is
+// a startup fault: `load` then registers nothing and returns the fault of each such
+// Cloud_Connection, which aborts startup; `register` returns the fault of the one.
+//
+// Credentials. Registration reads each credential through its Secret_Reference (Req 1.17). Where
+// one cannot be read, the Cloud_Connection is marked Unavailable with one error per unreadable
+// Secret_Reference, each naming the reference and no value, and the other Cloud_Connections load
+// as usual (Req 1.23). The values stay in this service's memory and reach the adapter only through
+// the `CredentialSource` of its own Cloud_Connection (`adapters/factory.ts`). Nothing here logs,
+// and no exposed value, problem, or result holds a credential value.
+//
+// The Unavailable mark. A Cloud_Connection is Unavailable exactly while it has recorded
+// Cloud_Connection errors. It is marked where its Secret_References cannot be read (Req 1.23),
+// where an authentication attempt does not succeed, and where a read request is answered with an
+// authentication error (Req 1.4). An authentication attempt that the provider answers with a
+// provider error or a rate-limit response counts as not succeeding, because the Inventory_Service
+// may read only after a successful authentication; it is retried with the next `tick` like an
+// authentication error. Only a successful authentication clears the mark (Req 1.16).
+//
+// `tick(connectionId)` is one refresh step, which the refresh scheduler (task 14.2) calls once per
+// Refresh_Interval, at startup first (Req 1.15, 2.1, 5.1):
+// - For an Unavailable Cloud_Connection, it reads every Secret_Reference again (Req 1.24); where one
+//   still cannot be read, the step ends Unavailable with the new errors. Otherwise it tries to
+//   authenticate (Req 1.15).
+// - A Cloud_Connection that has not authenticated since it was registered or marked tries to
+//   authenticate first; on success the mark is cleared and the step goes on to retrieve (Req 1.16).
+// - It retrieves the Inventory (Req 2.1) and normalizes it with the Topology_Definition items in
+//   effect. The result is a `FullRefresh` for `applyRefresh`, with the structure and
+//   `incomplete-data` problems of this read, which replace those of the read before; a failed
+//   retrieval keeps the problems of the last successful one (design choice 17).
+// - A read answered with an authentication error marks the Cloud_Connection Unavailable; one
+//   answered with a provider error or a rate-limit response is returned as a failed read, for the
+//   scheduler's retries and backoff (Req 6.1). The read gate holds the reads after a rate-limit
+//   response (Req 6.2).
+// Every step reports the Cloud_Connection's availability, which the scheduler puts into the
+// Cloud_Connection_Status (Req 8.7).
+//
+// Isolation (Req 2.8). Each Cloud_Connection has its own adapter, read gate, credentials, and
+// state, and no step waits on another Cloud_Connection: `load` does no provider request, and each
+// `tick` concerns one Cloud_Connection. An adapter request that rejects, which the contract does
+// not allow, counts as a provider error of its own Cloud_Connection, without the rejection's
+// message, which could hold anything. The scheduler skips a tick that falls due while the previous
+// tick of the same Cloud_Connection still runs (Req 5.8), so this service runs at most one step of
+// a Cloud_Connection at a time and does not guard against overlapping steps itself.
+import type {
+  AdapterResult,
+  AuthResult,
+  CapabilitySet,
+  CloudAdapter,
+  CloudConnection,
+  CloudConnectionError,
+  CloudConnectionStatus,
+  ConnectionId,
+  IncompleteData,
+  ProviderFailure,
+  RateLimitFailure,
+  RawInventory,
+  RecordedProblem,
+  TopologyItem,
+} from "@rackwalk/contract";
+import {
+  type AdapterConstructors,
+  type AdapterFactoryFault,
+  adapterTypeFaults,
+  type CredentialSource,
+  createCloudAdapter,
+  DEFAULT_ADAPTER_CONSTRUCTORS,
+} from "../adapters/factory.js";
+import type { ReadGate } from "../adapters/read-gate.js";
+import type { AdapterRuntime } from "../adapters/runtime.js";
+import { chooseSimulationSeed, resolveSimulationSeed } from "../adapters/simulated/seed.js";
+import type { SecretResolver, SecretValue } from "../config/secrets.js";
+import type { ExtensionRegistry } from "../extensions/registry.js";
+import type { FullRefresh } from "../sync/apply-refresh.js";
+import { normalize, type StructureProblem } from "./normalize.js";
+
+// ---------------------------------------------------------------------------------------------
+// Options and views
+// ---------------------------------------------------------------------------------------------
+
+export interface InventoryServiceOptions {
+  /** The Extension_Registry of the enabled Extensions. */
+  readonly registry: ExtensionRegistry;
+  /** The adapters' clock, timers, and ticker; the clock also stamps each read's receipt time. */
+  readonly runtime: AdapterRuntime;
+  /** Reads the values that Secret_References name, again at every call (Req 1.24). */
+  readonly secrets: Pick<SecretResolver, "resolveAll">;
+  /** The registered adapter types; `DEFAULT_ADAPTER_CONSTRUCTORS` by default. */
+  readonly constructors?: AdapterConstructors;
+  /** Chooses a Simulated_Adapter seed where the settings configure none (Req 1.6). */
+  readonly chooseSeed?: () => number;
+  /** Receives the error of a Change_Event sink that throws; see the Simulated_Adapter. */
+  readonly onSinkError?: (error: unknown) => void;
+  /**
+   * The items of the Topology_Definitions in effect for a Cloud_Connection, which administration
+   * supplies (administration Req 5.12); none by default.
+   */
+  readonly topology?: (connectionId: ConnectionId) => readonly TopologyItem[];
+}
+
+/** Whether a Cloud_Connection is marked Unavailable, with the errors recorded with the mark. */
+export interface ConnectionAvailability
+  extends Pick<CloudConnectionStatus, "unavailable" | "unavailableError"> {
+  /**
+   * The errors that mark the Cloud_Connection Unavailable (Req 1.4, 1.23); empty exactly while it
+   * is not marked. `unavailableError` joins their problem texts.
+   */
+  readonly connectionErrors: readonly CloudConnectionError[];
+}
+
+/** A registered Cloud_Connection, as the State_Sync and administration see it. Holds no credential. */
+export interface ConnectionRuntime {
+  /**
+   * The Cloud_Connection as registered: its identifier and name as given (Req 1.20, 1.29), its
+   * Simulated_Adapter settings with the seed in effect (Req 1.1, 1.6), and its credentials as
+   * Secret_References only.
+   */
+  readonly connection: CloudConnection;
+  /** The Capability_Set of its Cloud_Adapter, recorded at registration (Req 1.2, 1.3). */
+  readonly capabilitySet: CapabilitySet;
+  /** Its Cloud_Adapter behind its read gate; the State_Sync subscribes and reads on request here. */
+  readonly adapter: CloudAdapter;
+  readonly readGate: ReadGate;
+  readonly availability: ConnectionAvailability;
+}
+
+/** The result of `load`: every Cloud_Connection registered, or the faults that abort startup. */
+export type LoadResult =
+  | { readonly ok: true; readonly connections: readonly ConnectionRuntime[] }
+  | { readonly ok: false; readonly faults: readonly AdapterFactoryFault[] };
+
+/** The result of `register`: the registered Cloud_Connection, or the fault of its adapter type. */
+export type RegisterResult =
+  | { readonly ok: true; readonly connection: ConnectionRuntime }
+  | { readonly ok: false; readonly fault: AdapterFactoryFault };
+
+/** A read that failed without an authentication error, which the scheduler retries (Req 6.1). */
+export type ReadFailure = ProviderFailure | RateLimitFailure;
+
+/** The result of one `tick`. */
+export type TickResult =
+  | {
+      /** The Inventory was retrieved and normalized. */
+      readonly outcome: "refreshed";
+      readonly connectionId: ConnectionId;
+      /** The full refresh, ready for `applyRefresh`. */
+      readonly refresh: FullRefresh;
+      /**
+       * The Topology_Definition items that reported items superseded, which administration shows
+       * (administration Req 5.13).
+       */
+      readonly superseded: readonly TopologyItem[];
+      readonly availability: ConnectionAvailability;
+    }
+  | {
+      /** The Cloud_Connection is marked Unavailable after this step; nothing was retrieved. */
+      readonly outcome: "unavailable";
+      readonly connectionId: ConnectionId;
+      readonly availability: ConnectionAvailability;
+    }
+  | {
+      /** The read request failed with a provider error or a rate-limit response. */
+      readonly outcome: "read-failed";
+      readonly connectionId: ConnectionId;
+      readonly failure: ReadFailure;
+      readonly availability: ConnectionAvailability;
+    };
+
+// ---------------------------------------------------------------------------------------------
+// State of one Cloud_Connection
+// ---------------------------------------------------------------------------------------------
+
+interface Entry {
+  readonly connection: CloudConnection;
+  readonly adapter: CloudAdapter;
+  readonly readGate: ReadGate;
+  /** The values last read through every Secret_Reference; the adapter's `CredentialSource`. */
+  readonly held: { values: Readonly<Record<string, SecretValue>> | undefined };
+  /** Whether an authentication succeeded since registration or the last mark. */
+  authenticated: boolean;
+  /** The errors of the Unavailable mark; non-empty exactly while marked. */
+  errors: CloudConnectionError[];
+  /** The problems of the last successful full read (design choice 17). */
+  structure: StructureProblem[];
+  incompleteData: IncompleteData[];
+}
+
+function availabilityOf(entry: Entry): ConnectionAvailability {
+  const connectionErrors = [...entry.errors];
+  if (connectionErrors.length === 0) {
+    return { unavailable: false, connectionErrors };
+  }
+  return {
+    unavailable: true,
+    unavailableError: connectionErrors.map(({ problem }) => problem).join(" "),
+    connectionErrors,
+  };
+}
+
+function runtimeOf(entry: Entry): ConnectionRuntime {
+  return {
+    connection: entry.connection,
+    capabilitySet: entry.adapter.capabilitySet,
+    adapter: entry.adapter,
+    readGate: entry.readGate,
+    availability: availabilityOf(entry),
+  };
+}
+
+/** The Cloud_Connection with the seed in effect, chosen where the settings configure none. */
+function withSeed(connection: CloudConnection, choose: () => number): CloudConnection {
+  const settings = connection.simSettings;
+  if (settings === undefined || settings.seed !== undefined) {
+    return connection;
+  }
+  return {
+    ...connection,
+    simSettings: { ...settings, seed: resolveSimulationSeed(settings, choose) },
+  };
+}
+
+/** The answer of an adapter request; a rejection counts as a provider error, without its message. */
+async function settled<T extends AuthResult | AdapterResult<unknown>>(
+  request: () => Promise<T>,
+  what: string,
+): Promise<T | ProviderFailure> {
+  try {
+    return await request();
+  } catch {
+    return { outcome: "provider-error", problem: `The ${what} failed unexpectedly.` };
+  }
+}
+
+function authenticationProblem(failure: Exclude<AuthResult, { outcome: "ok" }>): string {
+  switch (failure.outcome) {
+    case "authentication-error":
+      return `The provider rejected the authentication of the Cloud_Connection: ${failure.problem}`;
+    case "provider-error":
+      return `The authentication attempt failed with a provider error: ${failure.problem}`;
+    case "rate-limited":
+      return `The authentication attempt was answered with a rate-limit response: ${failure.problem}`;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Inventory_Service
+// ---------------------------------------------------------------------------------------------
+
+export class InventoryService {
+  readonly #registry: ExtensionRegistry;
+  readonly #runtime: AdapterRuntime;
+  readonly #secrets: Pick<SecretResolver, "resolveAll">;
+  readonly #constructors: AdapterConstructors;
+  readonly #chooseSeed: () => number;
+  readonly #onSinkError: ((error: unknown) => void) | undefined;
+  readonly #topology: (connectionId: ConnectionId) => readonly TopologyItem[];
+  readonly #entries = new Map<ConnectionId, Entry>();
+
+  constructor(options: InventoryServiceOptions) {
+    this.#registry = options.registry;
+    this.#runtime = options.runtime;
+    this.#secrets = options.secrets;
+    this.#constructors = options.constructors ?? DEFAULT_ADAPTER_CONSTRUCTORS;
+    this.#chooseSeed = options.chooseSeed ?? chooseSimulationSeed;
+    this.#onSinkError = options.onSinkError;
+    this.#topology = options.topology ?? (() => []);
+  }
+
+  /** Every registered Cloud_Connection by identifier, in registration order. */
+  get connections(): ReadonlyMap<ConnectionId, ConnectionRuntime> {
+    return new Map([...this.#entries].map(([id, entry]) => [id, runtimeOf(entry)]));
+  }
+
+  /** One registered Cloud_Connection, or undefined. */
+  connection(connectionId: ConnectionId): ConnectionRuntime | undefined {
+    const entry = this.#entries.get(connectionId);
+    return entry === undefined ? undefined : runtimeOf(entry);
+  }
+
+  /**
+   * Registers every Cloud_Connection of the Backend_Configuration, in its order (Req 1.1). Where any
+   * has an adapter type that the build does not provide, it registers none and returns the faults,
+   * which abort startup. An unreadable Secret_Reference marks only its Cloud_Connection Unavailable
+   * (Req 1.23). Makes no provider request.
+   */
+  async load(connections: readonly CloudConnection[]): Promise<LoadResult> {
+    const faults = adapterTypeFaults(connections, this.#constructors);
+    if (faults.length > 0) {
+      return { ok: false, faults };
+    }
+    const entries: Entry[] = [];
+    for (const connection of connections) {
+      const created = this.#create(connection);
+      if (!created.ok) {
+        return { ok: false, faults: [created.fault] };
+      }
+      entries.push(created.entry);
+    }
+    await Promise.all(entries.map((entry) => this.#readCredentials(entry)));
+    for (const entry of entries) {
+      this.#entries.set(entry.connection.id, entry);
+    }
+    return { ok: true, connections: entries.map(runtimeOf) };
+  }
+
+  /**
+   * Registers one Cloud_Connection, in place of a registered one with the same identifier, by the
+   * same path as `load`; administration's saving calls it (Req 1.3). Makes no provider request.
+   */
+  async register(connection: CloudConnection): Promise<RegisterResult> {
+    const created = this.#create(connection);
+    if (!created.ok) {
+      return created;
+    }
+    await this.#readCredentials(created.entry);
+    this.#entries.set(connection.id, created.entry);
+    return { ok: true, connection: runtimeOf(created.entry) };
+  }
+
+  /**
+   * The problems that this service records for Administrators about the Cloud_Connection: the
+   * errors of the Unavailable mark, then the `incomplete-data` and structure problems of the last
+   * successful full read. Empty for an unknown identifier. No problem holds a credential value.
+   */
+  recordedProblems(connectionId: ConnectionId): RecordedProblem[] {
+    const entry = this.#entries.get(connectionId);
+    if (entry === undefined) {
+      return [];
+    }
+    return [...entry.errors, ...entry.incompleteData, ...entry.structure];
+  }
+
+  /**
+   * One refresh step of the Cloud_Connection (file comment).
+   *
+   * @throws RangeError for an identifier that no registered Cloud_Connection has.
+   */
+  async tick(connectionId: ConnectionId): Promise<TickResult> {
+    const entry = this.#entries.get(connectionId);
+    if (entry === undefined) {
+      throw new RangeError(
+        `No Cloud_Connection with the identifier ${JSON.stringify(connectionId)} is registered`,
+      );
+    }
+    if (entry.errors.length > 0 && !(await this.#readCredentials(entry))) {
+      return this.#unavailable(entry);
+    }
+    if (!entry.authenticated) {
+      const auth = await settled(() => entry.adapter.authenticate(), "authentication attempt");
+      if (auth.outcome !== "ok") {
+        this.#mark(entry, authenticationProblem(auth));
+        return this.#unavailable(entry);
+      }
+      entry.authenticated = true;
+      entry.errors = [];
+    }
+
+    const read = await settled(() => entry.adapter.retrieveInventory(), "read request");
+    if (read.outcome === "authentication-error") {
+      this.#mark(
+        entry,
+        `A read request was answered with an authentication error: ${read.problem}`,
+      );
+      return this.#unavailable(entry);
+    }
+    if (read.outcome !== "ok") {
+      return {
+        outcome: "read-failed",
+        connectionId,
+        failure: read,
+        availability: availabilityOf(entry),
+      };
+    }
+    return this.#refreshed(entry, read.value);
+  }
+
+  // -------------------------------------------------------------------------------------------
+
+  #create(
+    given: CloudConnection,
+  ): { ok: true; entry: Entry } | { ok: false; fault: AdapterFactoryFault } {
+    const connection = withSeed(given, this.#chooseSeed);
+    const held: Entry["held"] = { values: undefined };
+    const source: CredentialSource = { current: () => held.values };
+    const creation = createCloudAdapter(connection, {
+      registry: this.#registry,
+      runtime: this.#runtime,
+      constructors: this.#constructors,
+      credentialsOf: () => source,
+      ...(this.#onSinkError !== undefined ? { onSinkError: this.#onSinkError } : {}),
+    });
+    if (!creation.ok) {
+      return creation;
+    }
+    return {
+      ok: true,
+      entry: {
+        connection,
+        adapter: creation.created.adapter,
+        readGate: creation.created.readGate,
+        held,
+        authenticated: false,
+        errors: [],
+        structure: [],
+        incompleteData: [],
+      },
+    };
+  }
+
+  /**
+   * Reads every Secret_Reference of the Cloud_Connection again (Req 1.17, 1.24). On success the
+   * adapter's credential source holds the new values; otherwise it holds none, and the
+   * Cloud_Connection is marked Unavailable with one error per unreadable reference (Req 1.23).
+   */
+  async #readCredentials(entry: Entry): Promise<boolean> {
+    const { connection } = entry;
+    let errors: CloudConnectionError[];
+    try {
+      const resolution = await this.#secrets.resolveAll(connection.credentials);
+      if (resolution.ok) {
+        entry.held.values = resolution.values;
+        return true;
+      }
+      errors = resolution.errors.map((error) => ({
+        kind: "connection-error",
+        connectionId: connection.id,
+        cause: "secret-reference",
+        secretReference: error.reference,
+        problem: error.message,
+      }));
+    } catch {
+      errors = [
+        {
+          kind: "connection-error",
+          connectionId: connection.id,
+          cause: "secret-reference",
+          problem: "The credentials of the Cloud_Connection could not be read.",
+        },
+      ];
+    }
+    entry.held.values = undefined;
+    entry.authenticated = false;
+    entry.errors = errors;
+    return false;
+  }
+
+  /** Marks the Cloud_Connection Unavailable with one authentication error (Req 1.4). */
+  #mark(entry: Entry, problem: string): void {
+    entry.authenticated = false;
+    entry.errors = [
+      {
+        kind: "connection-error",
+        connectionId: entry.connection.id,
+        cause: "authentication",
+        problem,
+      },
+    ];
+  }
+
+  #unavailable(entry: Entry): TickResult {
+    return {
+      outcome: "unavailable",
+      connectionId: entry.connection.id,
+      availability: availabilityOf(entry),
+    };
+  }
+
+  #refreshed(entry: Entry, raw: RawInventory): TickResult {
+    const connectionId = entry.connection.id;
+    const normalized = normalize({
+      raw,
+      topology: this.#topology(connectionId),
+      registry: this.#registry,
+      capabilitySet: entry.adapter.capabilitySet,
+      connectionId,
+      receivedAt: this.#runtime.clock.now(),
+    });
+    entry.structure = normalized.problems;
+    entry.incompleteData = normalized.incompleteData;
+    return {
+      outcome: "refreshed",
+      connectionId,
+      refresh: {
+        inventory: normalized.inventory,
+        order: raw.order,
+        problems: normalized.problems,
+        incompleteData: normalized.incompleteData,
+      },
+      superseded: normalized.superseded,
+      availability: availabilityOf(entry),
+    };
+  }
+}

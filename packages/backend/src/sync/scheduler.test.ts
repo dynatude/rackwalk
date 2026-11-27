@@ -1,0 +1,431 @@
+// Unit tests of the refresh scheduler (tasks.md, task 14.2; design.md, "State_Sync" and Error
+// Handling; Req 1.15, 4.9, 5.1, 5.8, 6.1, 6.3, 8.7), with fake time, a scripted Inventory_Service,
+// and the real State_Sync pipeline. Task 14.6 adds the timing integration tests.
+import {
+  type AdapterResult,
+  COMPUTE_KINDS,
+  type ConnectionId,
+  type Entity,
+  type ReadResult,
+  STATUS_SIGNAL,
+} from "@rackwalk/contract";
+import { describe, expect, it } from "vitest";
+import { FIXTURE_REGISTRY } from "../../test/support/arb/inventory.js";
+import { FakeTime } from "../../test/support/fake-runtime.js";
+import { entityKey } from "../core/keys.js";
+import type { ConnectionAvailability, TickResult } from "../inventory/inventory-service.js";
+import { resolveLayoutOptions } from "../layout/options.js";
+import { RefreshScheduler, retryDelay } from "./scheduler.js";
+import { StateSync, type StateSyncAdapter, type StateSyncEmission } from "./state-sync.js";
+import { createWorldState, type WorldState } from "./world-state.js";
+
+const C1 = "conn-1" as ConnectionId;
+const C2 = "conn-2" as ConnectionId;
+const C3 = "conn-3" as ConnectionId;
+const T0 = 1_000_000;
+const INTERVAL = 30_000;
+const FEATURES = FIXTURE_REGISTRY.features.map(({ id }) => id);
+
+// ---------------------------------------------------------------------------------------------
+// Tick results
+// ---------------------------------------------------------------------------------------------
+
+const AVAILABLE: ConnectionAvailability = { unavailable: false, connectionErrors: [] };
+
+function unavailableAvailability(connectionId: ConnectionId): ConnectionAvailability {
+  const problem = "The provider rejected the authentication of the Cloud_Connection: denied";
+  return {
+    unavailable: true,
+    unavailableError: problem,
+    connectionErrors: [
+      { kind: "connection-error", connectionId, cause: "authentication", problem },
+    ],
+  };
+}
+
+function entities(connectionId: ConnectionId, at: number): Entity[] {
+  const signals = [{ name: STATUS_SIGNAL, value: "ok", reportedAt: at }];
+  const base = { region: "region-1", availabilityZone: "zone-a", healthSignals: signals };
+  return [
+    {
+      ...base,
+      key: entityKey(connectionId, "h1"),
+      providerId: "h1",
+      kind: COMPUTE_KINDS.host,
+      name: "h1",
+      fields: {},
+    },
+    {
+      ...base,
+      key: entityKey(connectionId, "v1"),
+      providerId: "v1",
+      kind: COMPUTE_KINDS.vm,
+      name: "v1",
+      fields: {
+        powerState: "Running",
+        vcpuCount: 2,
+        memoryBytes: 1024,
+        ipAddresses: [],
+        lastPowerChange: 0,
+      },
+      pairAssociations: {
+        [COMPUTE_KINDS.hostingAssociation]: [entityKey(connectionId, "h1")],
+      },
+    },
+  ];
+}
+
+/** A refresh as the Inventory_Service returns it, its Health_Signals received at `at`. */
+function refreshed(connectionId: ConnectionId, at: number): TickResult {
+  return {
+    outcome: "refreshed",
+    connectionId,
+    refresh: {
+      inventory: {
+        connectionId,
+        regions: [{ name: "region-1" }],
+        availabilityZones: [{ name: "zone-a", region: "region-1" }],
+        entities: entities(connectionId, at),
+        components: [],
+        links: [],
+      },
+      order: { basis: "sequence", value: at },
+    },
+    superseded: [],
+    availability: AVAILABLE,
+  };
+}
+
+function readFailed(connectionId: ConnectionId, rateLimited = false): TickResult {
+  return {
+    outcome: "read-failed",
+    connectionId,
+    failure: rateLimited
+      ? { outcome: "rate-limited", problem: "Too many requests." }
+      : { outcome: "provider-error", problem: "The provider answered 503." },
+    availability: AVAILABLE,
+  };
+}
+
+function unavailable(connectionId: ConnectionId): TickResult {
+  return {
+    outcome: "unavailable",
+    connectionId,
+    availability: unavailableAvailability(connectionId),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The scripted Inventory_Service and the harness
+// ---------------------------------------------------------------------------------------------
+
+type Script = (call: number, at: number) => TickResult | Promise<TickResult>;
+
+class ScriptedInventory {
+  readonly calls: { readonly connectionId: ConnectionId; readonly at: number }[] = [];
+  readonly scripts = new Map<ConnectionId, Script>();
+
+  readonly time: FakeTime;
+
+  constructor(time: FakeTime) {
+    this.time = time;
+  }
+
+  tick(connectionId: ConnectionId): Promise<TickResult> {
+    const call = this.calls.filter((c) => c.connectionId === connectionId).length;
+    const at = this.time.now();
+    this.calls.push({ connectionId, at });
+    const script = this.scripts.get(connectionId) ?? ((_, when) => refreshed(connectionId, when));
+    return Promise.resolve(script(call, at));
+  }
+
+  /** The times of the ticks of a Cloud_Connection, relative to T0. */
+  times(connectionId: ConnectionId): number[] {
+    return this.calls.filter((c) => c.connectionId === connectionId).map(({ at }) => at - T0);
+  }
+}
+
+/** A Cloud_Adapter for the pipeline that reads nothing on request and offers no Change_Events. */
+const NO_READS: StateSyncAdapter = {
+  readOne: (): Promise<AdapterResult<ReadResult>> =>
+    Promise.resolve({ outcome: "provider-error", problem: "No read is scripted." }),
+};
+
+function worldOf(connectionId: ConnectionId, refreshInterval: number): WorldState {
+  return createWorldState({
+    connectionId,
+    settings: {
+      registry: FIXTURE_REGISTRY,
+      layoutOptions: resolveLayoutOptions({
+        registry: FIXTURE_REGISTRY,
+        config: {},
+        layoutDefinition: null,
+      }),
+      layoutDefinition: null,
+      configuredRules: [],
+    },
+    capabilitySet: FEATURES,
+    refreshInterval,
+  });
+}
+
+interface Emitted extends StateSyncEmission {
+  readonly at: number;
+}
+
+function harness(connections: readonly ConnectionId[] = [C1], refreshInterval = INTERVAL) {
+  const time = new FakeTime(T0);
+  const emissions: Emitted[] = [];
+  const sync = new StateSync({
+    clock: time,
+    timers: time,
+    storage: { saveLayout: () => {} },
+    sink: (emission) => emissions.push({ ...emission, at: time.now() }),
+  });
+  for (const connectionId of connections) {
+    sync.addConnection(worldOf(connectionId, refreshInterval), NO_READS);
+  }
+  const inventory = new ScriptedInventory(time);
+  const scheduler = new RefreshScheduler({
+    inventory,
+    sync,
+    clock: time,
+    timers: time,
+    connections: connections.map((connectionId) => ({ connectionId, refreshInterval })),
+  });
+  /** Lets every settled tick be handled. */
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+  /** Moves time forward in steps of one second, handling the ticks after each step. */
+  const run = async (ms: number) => {
+    const end = time.now() + ms;
+    await flush();
+    while (time.now() < end) {
+      time.advance(Math.min(1_000, end - time.now()));
+      await flush();
+    }
+  };
+  const status = (connectionId: ConnectionId = C1) => sync.state(connectionId)?.connectionStatus;
+  return { time, sync, emissions, inventory, scheduler, flush, run, status };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------------------------
+
+describe("RefreshScheduler timing", () => {
+  it("ticks every Cloud_Connection at once at start, then once per Refresh_Interval (Req 5.1)", async () => {
+    const h = harness([C1, C2]);
+    h.scheduler.start();
+    expect(h.inventory.times(C1)).toEqual([0]);
+    expect(h.inventory.times(C2)).toEqual([0]);
+
+    await h.run(3 * INTERVAL);
+    expect(h.inventory.times(C1)).toEqual([0, INTERVAL, 2 * INTERVAL, 3 * INTERVAL]);
+    expect(h.inventory.times(C2)).toEqual([0, INTERVAL, 2 * INTERVAL, 3 * INTERVAL]);
+    expect(h.status()?.lastSuccessfulRefresh).toBe(T0 + 3 * INTERVAL);
+    await h.scheduler.stop();
+  });
+
+  it("skips a refresh that falls due while the previous one still runs (Req 5.8)", async () => {
+    const h = harness();
+    const slow = deferred<TickResult>();
+    h.inventory.scripts.set(C1, (call, at) => (call === 0 ? slow.promise : refreshed(C1, at)));
+    h.scheduler.start();
+
+    await h.run(INTERVAL + 5_000);
+    expect(h.inventory.times(C1)).toEqual([0]);
+
+    slow.resolve(refreshed(C1, h.time.now()));
+    await h.flush();
+    expect(h.status()?.lastSuccessfulRefresh).toBe(T0 + INTERVAL + 5_000);
+
+    await h.run(INTERVAL - 5_000);
+    expect(h.inventory.times(C1)).toEqual([0, 2 * INTERVAL]);
+    await h.scheduler.stop();
+  });
+});
+
+describe("RefreshScheduler retries", () => {
+  it("waits 1, 2, 4, and 8 seconds between attempts", () => {
+    expect([1, 2, 3, 4].map(retryDelay)).toEqual([1_000, 2_000, 4_000, 8_000]);
+  });
+
+  it("retries a failed read with backoff from 1 second, at most 5 attempts per Refresh_Interval (Req 6.1, 8.7)", async () => {
+    const h = harness();
+    // Provider errors and rate-limit responses alike count as failed attempts.
+    h.inventory.scripts.set(C1, (call, at) =>
+      call < 5 ? readFailed(C1, call % 2 === 1) : refreshed(C1, at),
+    );
+    h.scheduler.start();
+
+    await h.run(14_000);
+    expect(h.inventory.times(C1)).toEqual([0, 1_000, 3_000, 7_000]);
+    expect(h.status()?.readRequestsFailing).toBe(false);
+
+    await h.run(1_000);
+    expect(h.inventory.times(C1)).toEqual([0, 1_000, 3_000, 7_000, 15_000]);
+    expect(h.status()?.readRequestsFailing).toBe(true);
+
+    await h.run(INTERVAL - 15_000 - 1_000);
+    expect(h.inventory.times(C1)).toHaveLength(5);
+
+    await h.run(1_000);
+    expect(h.inventory.times(C1)).toEqual([0, 1_000, 3_000, 7_000, 15_000, INTERVAL]);
+    expect(h.status()).toEqual({
+      lastSuccessfulRefresh: T0 + INTERVAL,
+      refreshInterval: INTERVAL,
+      readRequestsFailing: false,
+      unavailable: false,
+    });
+    await h.scheduler.stop();
+  });
+
+  it("makes no attempt at or after the next interval tick, which starts a new refresh", async () => {
+    const interval = 5_000;
+    const h = harness([C1], interval);
+    h.inventory.scripts.set(C1, () => readFailed(C1));
+    h.scheduler.start();
+
+    await h.run(3_000);
+    expect(h.inventory.times(C1)).toEqual([0, 1_000, 3_000]);
+    expect(h.status()?.readRequestsFailing).toBe(true);
+
+    await h.run(7_000);
+    expect(h.inventory.times(C1)).toEqual([0, 1_000, 3_000, 5_000, 6_000, 8_000, 10_000]);
+    expect(h.status()?.refreshInterval).toBe(interval);
+    await h.scheduler.stop();
+  });
+
+  it("tries an Unavailable Cloud_Connection once per Refresh_Interval, without backoff (Req 1.15)", async () => {
+    const h = harness();
+    // A first refresh gives the Cloud_Connection Data_Halls, whose updates carry its status.
+    h.inventory.scripts.set(C1, (call, at) =>
+      call === 0 || call > 3 ? refreshed(C1, at) : unavailable(C1),
+    );
+    h.scheduler.start();
+
+    await h.run(3 * INTERVAL);
+    expect(h.inventory.times(C1)).toEqual([0, INTERVAL, 2 * INTERVAL, 3 * INTERVAL]);
+    const marked = unavailableAvailability(C1);
+    expect(h.status()).toEqual({
+      lastSuccessfulRefresh: T0,
+      refreshInterval: INTERVAL,
+      readRequestsFailing: false,
+      unavailable: true,
+      unavailableError: marked.unavailableError,
+    });
+    expect(h.sync.state(C1)?.problems.connectionErrors).toEqual(marked.connectionErrors);
+    // The status goes out once; the repeated, unchanged result sends nothing more.
+    expect(h.emissions.filter(({ step }) => step === "status").map(({ at }) => at)).toEqual([
+      T0 + INTERVAL,
+    ]);
+
+    await h.run(INTERVAL);
+    expect(h.status()).toEqual({
+      lastSuccessfulRefresh: T0 + 4 * INTERVAL,
+      refreshInterval: INTERVAL,
+      readRequestsFailing: false,
+      unavailable: false,
+    });
+    expect(h.sync.state(C1)?.problems.connectionErrors).toEqual([]);
+    await h.scheduler.stop();
+  });
+
+  it("keeps every other Cloud_Connection on its schedule while one hangs and one fails (Req 6.3)", async () => {
+    const h = harness([C1, C2, C3]);
+    h.inventory.scripts.set(C1, () => new Promise<TickResult>(() => {}));
+    h.inventory.scripts.set(C2, () => readFailed(C2));
+    h.scheduler.start();
+
+    await h.run(2 * INTERVAL);
+    expect(h.inventory.times(C1)).toEqual([0]);
+    expect(h.inventory.times(C2)).toEqual([
+      0,
+      1_000,
+      3_000,
+      7_000,
+      15_000,
+      INTERVAL,
+      INTERVAL + 1_000,
+      INTERVAL + 3_000,
+      INTERVAL + 7_000,
+      INTERVAL + 15_000,
+      2 * INTERVAL,
+    ]);
+    expect(h.inventory.times(C3)).toEqual([0, INTERVAL, 2 * INTERVAL]);
+    expect(h.status(C3)?.lastSuccessfulRefresh).toBe(T0 + 2 * INTERVAL);
+    expect(h.status(C3)?.readRequestsFailing).toBe(false);
+    expect(h.status(C2)?.readRequestsFailing).toBe(true);
+    expect(h.status(C1)?.lastSuccessfulRefresh).toBeNull();
+  });
+});
+
+describe("RefreshScheduler status and health", () => {
+  it("sends a refresh and its Cloud_Connection_Status in one update (Req 8.7, 8.10)", async () => {
+    const h = harness();
+    h.scheduler.start();
+    await h.flush();
+
+    expect(h.emissions.map(({ step }) => step)).toEqual(["full-refresh"]);
+    expect(h.emissions[0]?.state.connectionStatus).toEqual({
+      lastSuccessfulRefresh: T0,
+      refreshInterval: INTERVAL,
+      readRequestsFailing: false,
+      unavailable: false,
+    });
+    await h.scheduler.stop();
+  });
+
+  it("recomputes on every interval tick, so items turn Unknown past the Staleness_Threshold without new data (Req 4.9)", async () => {
+    const h = harness();
+    h.inventory.scripts.set(C1, (call, at) => (call === 0 ? refreshed(C1, at) : unavailable(C1)));
+    const vm = entityKey(C1, "v1");
+    const vmHealth = () => h.sync.state(C1)?.health.items.get(vm)?.state;
+    h.scheduler.start();
+    await h.flush();
+    expect(vmHealth()).toBe("Healthy");
+
+    await h.run(3 * INTERVAL);
+    expect(vmHealth()).toBe("Healthy");
+
+    await h.run(INTERVAL);
+    expect(vmHealth()).toBe("Unknown");
+    const last = h.emissions.at(-1);
+    expect(last?.step).toBe("recompute");
+    expect(last?.at).toBe(T0 + 4 * INTERVAL);
+    await h.scheduler.stop();
+  });
+});
+
+describe("RefreshScheduler start and stop", () => {
+  it("stop cancels every timer, waits for the attempt in flight, and starts no new one", async () => {
+    const h = harness();
+    const slow = deferred<TickResult>();
+    h.inventory.scripts.set(C1, () => slow.promise);
+    h.scheduler.start();
+    await h.flush();
+
+    let stopped = false;
+    const stopping = h.scheduler.stop().then(() => {
+      stopped = true;
+    });
+    await h.flush();
+    expect(stopped).toBe(false);
+    expect(h.time.pendingTimers()).toBe(0);
+
+    slow.resolve(readFailed(C1));
+    await stopping;
+    expect(h.time.pendingTimers()).toBe(0);
+    await h.run(2 * INTERVAL);
+    expect(h.inventory.times(C1)).toEqual([0]);
+    expect(() => h.scheduler.start()).toThrow();
+  });
+});

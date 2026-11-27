@@ -1,0 +1,563 @@
+// The Backend_Configuration file and its Zod schema (design.md, design choice 1; "ConfigLoader and
+// Storage"; Data Models, "Cloud_Connection and status").
+//
+// The schema describes the JSON file that the ConfigLoader reads at startup, in the file's units:
+// durations in whole seconds and rates per minute. The ConfigLoader converts the durations to
+// milliseconds for the loaded `CloudConnection` and `SimSettings`. The schema checks types, fills in
+// the defaults that the shared glossary gives, and checks the ranges that the glossary gives for
+// the core settings (Req 1.19, 1.22), with issue messages that name the setting and its range.
+//
+// Three checks are left to the ConfigLoader, which reports them by Cloud_Connection name or
+// position: a credential given as plain text (Req 1.18), a Cloud_Connection without a name
+// (Req 1.21), and a missing or repeated identifier (Req 1.29, 1.30). The schema therefore accepts a
+// credential given as a bare string, and leaves the identifier and the name optional. The Extension
+// sections are records that the Extension_Registry checks against the declarations: which
+// Extensions exist, the ranges of their settings and simulation counts, and the range of each
+// configured number of Rack_Slots (Req 1.28, 9.2, 9.7, 9.25, 9.26).
+//
+// No issue holds a credential value. A credential given as plain text parses to a marker without
+// the value, every message of this file is fixed text, and Zod's own messages name expected types
+// and key names only. Zod issues carry no input values unless a parse asks for them.
+import { z } from "zod";
+import type { CloudAdapterType, SecretReference } from "../connection.js";
+import { type HealthState, SEVERITY_ORDER } from "../health.js";
+import { COMPUTE_KINDS, type FieldScalar } from "../inventory.js";
+import type { ExpectTrue, IsJson } from "../json.js";
+import type { ConnectionId, FeatureId, HealthRuleId, KindName } from "../keys.js";
+
+// ---------------------------------------------------------------------------------------------
+// Ranges of the core settings
+// ---------------------------------------------------------------------------------------------
+
+/** The allowed values of one numeric setting, both ends included. */
+export interface SettingRange {
+  /** The name of the setting in the shared glossary, which the issue messages use. */
+  readonly setting: string;
+  readonly min: number;
+  readonly max: number;
+  /** Whether only whole numbers are allowed. */
+  readonly whole: boolean;
+  /** The unit of the value in the Backend_Configuration file, where it has one. */
+  readonly unit?: "seconds" | "per minute";
+  /** The value where the Backend_Configuration sets none; absent where the setting is optional. */
+  readonly default?: number;
+}
+
+/**
+ * The core settings of this spec whose range the shared glossary gives (Req 1.22; decisions.md
+ * items 8 and 16), with the glossary defaults where the glossary gives one. Durations are whole
+ * seconds; rates and percentages may be fractional.
+ */
+export const CORE_SETTING_RANGES = {
+  refreshInterval: {
+    setting: "Refresh_Interval",
+    min: 5,
+    max: 300,
+    whole: true,
+    unit: "seconds",
+    default: 30,
+  },
+  hostSlotsPerRack: { setting: "Host_Slots_Per_Rack", min: 1, max: 48, whole: true, default: 20 },
+  vmSlotsPerRack: { setting: "VM_Slots_Per_Rack", min: 1, max: 48, whole: true, default: 40 },
+  racksPerRow: { setting: "Racks_Per_Row", min: 1, max: 50, whole: true, default: 20 },
+  migrationRate: {
+    setting: "Migration_Rate",
+    min: 0,
+    max: 1_000,
+    whole: false,
+    unit: "per minute",
+  },
+  faultRate: { setting: "Fault_Rate", min: 0, max: 1_000, whole: false, unit: "per minute" },
+  faultDuration: {
+    setting: "Fault_Duration",
+    min: 1,
+    max: 86_400,
+    whole: true,
+    unit: "seconds",
+  },
+  readFailurePercentage: { setting: "Read_Failure_Percentage", min: 0, max: 100, whole: false },
+  rateLimitRate: { setting: "Rate_Limit_Rate", min: 0, max: 60, whole: false, unit: "per minute" },
+  authenticationFailurePeriodStart: {
+    setting: "Authentication_Failure_Period start",
+    min: 0,
+    max: 86_400,
+    whole: true,
+    unit: "seconds",
+  },
+  authenticationFailurePeriodLength: {
+    setting: "Authentication_Failure_Period length",
+    min: 1,
+    max: 86_400,
+    whole: true,
+    unit: "seconds",
+  },
+} as const satisfies Record<string, SettingRange>;
+
+/**
+ * The allowed number of Rack_Slots of every Rack_Kind (Req 9.6, 9.7), which Host_Slots_Per_Rack and
+ * VM_Slots_Per_Rack share. The Extension_Registry checks the configured counts of the Rack_Kinds of
+ * the other Extensions against it.
+ */
+export const RACK_SLOT_COUNT_RANGE = { min: 1, max: 48 } as const;
+
+/**
+ * The allowed Simulated_Adapter seeds: the unsigned 32-bit integers, which a 32-bit seeded
+ * generator such as those of `pure-rand` takes without two seeds giving the same stream. The
+ * glossary gives the seed no range.
+ */
+export const SIMULATION_SEED_RANGE = {
+  setting: "The Simulated_Adapter seed",
+  min: 0,
+  max: 4_294_967_295,
+  whole: true,
+} as const satisfies SettingRange;
+
+const numberFormat = new Intl.NumberFormat("en-US");
+
+/** The allowed range of a setting as message text, such as `from 5 to 300 seconds`. */
+export function settingRangeText(range: SettingRange): string {
+  const unit = range.unit === undefined ? "" : ` ${range.unit}`;
+  return `from ${numberFormat.format(range.min)} to ${numberFormat.format(range.max)}${unit}`;
+}
+
+/** The issue message of a value outside a setting's range, which names the setting and the range. */
+export function settingRangeMessage(range: SettingRange): string {
+  return `${range.setting} must be ${range.whole ? "a whole number" : "a number"} ${settingRangeText(range)}`;
+}
+
+function rangedNumber(range: SettingRange): z.ZodNumber {
+  const message = settingRangeMessage(range);
+  const base = range.whole ? z.int({ error: message }) : z.number({ error: message });
+  return base.min(range.min, { error: message }).max(range.max, { error: message });
+}
+
+/** A whole number from 0 with no upper bound, for the counts that the glossary gives no range. */
+function wholeCount(subject: string): z.ZodNumber {
+  const message = `${subject} must be a whole number of 0 or more`;
+  return z.int({ error: message }).min(0, { error: message });
+}
+
+/** A non-empty string, with a message that names what the string is. */
+function text(subject: string): z.ZodString {
+  const message = `${subject} must be a non-empty string`;
+  return z.string({ error: message }).min(1, { error: message });
+}
+
+/**
+ * An optional string in which a blank value counts as absent, so the ConfigLoader reports an empty
+ * name or identifier as a missing one (Req 1.21, 1.30).
+ */
+function optionalText(subject: string) {
+  return z
+    .string({ error: `${subject} must be a string` })
+    .optional()
+    .transform((value) => (value === undefined || value.trim() === "" ? undefined : value));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Credentials
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * A credential setting as the schema gives it. `secretRef` holds the Secret_Reference that the
+ * Inventory_Service resolves (Req 1.17). `plainText` marks a credential that the file gives as a
+ * plain value, for which the ConfigLoader aborts startup (Req 1.18); the value itself is dropped
+ * during the parse, so it never reaches the parsed configuration, a message, or a log.
+ */
+export type CredentialConfig =
+  | { secretRef: SecretReference; plainText?: never }
+  | { plainText: true; secretRef?: never };
+
+/** The issue message of a credential that is neither a Secret_Reference nor a string. */
+export const CREDENTIAL_FORM_MESSAGE =
+  'A credential must be a Secret_Reference, { "secretRef": { "env": "NAME" } } or { "secretRef": { "store": "entry" } }';
+
+const secretReferenceSchema = z.union([
+  z.strictObject({ env: text("The environment variable of a Secret_Reference") }),
+  z.strictObject({ store: text("The secret store entry of a Secret_Reference") }),
+]);
+
+/**
+ * One credential: a `{ "secretRef": { "env": ... } }` or `{ "secretRef": { "store": ... } }` object
+ * (design choice 1), or a bare string, which parses to the plain-text marker without its value.
+ */
+export const credentialConfigSchema = z.union(
+  [
+    z.string().transform((): CredentialConfig => ({ plainText: true })),
+    z
+      .strictObject(
+        { secretRef: secretReferenceSchema },
+        // A union reports the issues of an option that matched apart from extra keys, so the extra
+        // keys get the same message as every other malformed credential.
+        {
+          error: (issue) =>
+            issue.code === "unrecognized_keys" ? CREDENTIAL_FORM_MESSAGE : undefined,
+        },
+      )
+      .transform(({ secretRef }): CredentialConfig => ({ secretRef })),
+  ],
+  { error: CREDENTIAL_FORM_MESSAGE },
+);
+
+// ---------------------------------------------------------------------------------------------
+// Simulated_Adapter settings
+// ---------------------------------------------------------------------------------------------
+
+const R = CORE_SETTING_RANGES;
+
+/**
+ * The Simulated_Adapter settings of one Cloud_Connection (Req 1.5 to 1.14, 1.25, 1.26). The counts
+ * of Regions, Availability_Zones, Hosts, and VMs are required whole numbers from 0 with no upper
+ * bound, so a simulated Cloud_Connection can have no Host and no VM (design choice 15). The rates
+ * and periods are optional, because the requirements apply them only where they are configured;
+ * the glossary gives them no default.
+ */
+export const simulatedSettingsConfigSchema = z.strictObject(
+  {
+    /** The random seed (Req 1.6); absent where none is configured. */
+    seed: rangedNumber(SIMULATION_SEED_RANGE).optional(),
+    /** The hide-Hosts setting (Req 1.14). */
+    hideHosts: z.boolean({ error: "The hide-Hosts setting must be true or false" }).default(false),
+    regionCount: wholeCount("The count of Regions per Cloud_Connection"),
+    availabilityZonesPerRegion: wholeCount("The count of Availability_Zones per Region"),
+    hostsPerAvailabilityZone: wholeCount("The count of Hosts per Availability_Zone"),
+    vmsPerAvailabilityZone: wholeCount("The count of VMs per Availability_Zone"),
+    migrationRate: rangedNumber(R.migrationRate).optional(),
+    faultRate: rangedNumber(R.faultRate).optional(),
+    faultDurationSeconds: rangedNumber(R.faultDuration).optional(),
+    readFailurePercentage: rangedNumber(R.readFailurePercentage).optional(),
+    rateLimitRate: rangedNumber(R.rateLimitRate).optional(),
+    /** The Authentication_Failure_Period (Req 1.25); the start counts from load or save. */
+    authenticationFailurePeriod: z
+      .strictObject({
+        startSeconds: rangedNumber(R.authenticationFailurePeriodStart),
+        lengthSeconds: rangedNumber(R.authenticationFailurePeriodLength),
+      })
+      .optional(),
+    /**
+     * The counts of each Extension's simulation definition, by Extension name and count name
+     * (Req 1.26). The Extension_Registry checks each against its declared range (Req 1.28); a
+     * count that is absent takes the declared default.
+     */
+    extensionCounts: z
+      .record(
+        text("An Extension name"),
+        z.record(
+          text("A simulation count name"),
+          z.int({ error: "A simulation count must be a whole number" }),
+        ),
+      )
+      .default({}),
+  },
+  {
+    error: (issue) =>
+      issue.code === "invalid_type"
+        ? 'A Cloud_Connection with adapterType "simulated" needs its Simulated_Adapter settings in "simulated"'
+        : undefined,
+  },
+);
+
+// ---------------------------------------------------------------------------------------------
+// Cloud_Connections
+// ---------------------------------------------------------------------------------------------
+
+/** Every Cloud_Adapter type that a Cloud_Connection may name. */
+export const CLOUD_ADAPTER_TYPES = [
+  "simulated",
+  "aws",
+  "azure",
+] as const satisfies readonly CloudAdapterType[];
+
+const ADAPTER_TYPE_MESSAGE = `adapterType must be one of ${CLOUD_ADAPTER_TYPES.join(", ")}`;
+
+const connectionShape = {
+  /**
+   * The identifier (Req 1.29). Optional here, so the ConfigLoader reports a missing one by name
+   * (Req 1.30); a blank value counts as missing.
+   */
+  id: optionalText("A Cloud_Connection identifier").transform(
+    (value) => value as ConnectionId | undefined,
+  ),
+  /**
+   * The name (Req 1.20). Optional here, so the ConfigLoader reports a missing one by position
+   * (Req 1.21); a blank value counts as missing.
+   */
+  name: optionalText("A Cloud_Connection name"),
+  endpoint: text("A Cloud_Connection endpoint").optional(),
+  /** Each credential by its setting name (Req 1.17, 1.18). */
+  credentials: z.record(text("A credential setting name"), credentialConfigSchema).default({}),
+  /** The Capability_Set items that the Backend_Configuration removes (Req 1.12). */
+  capabilityRemovals: z
+    .array(text("A Capability_Set item").transform((value) => value as FeatureId))
+    .default([]),
+  /** The types of resources, as the provider names them, to leave out (Req 9.31). */
+  excludedResourceTypes: z.array(text("An excluded resource type")).default([]),
+};
+
+/**
+ * One Cloud_Connection of the Backend_Configuration (Req 1.1). The Simulated_Adapter settings are
+ * required where the adapter type is `simulated` and rejected otherwise.
+ */
+export const cloudConnectionConfigSchema = z.discriminatedUnion(
+  "adapterType",
+  [
+    z.strictObject({
+      ...connectionShape,
+      adapterType: z.literal("simulated"),
+      simulated: simulatedSettingsConfigSchema,
+    }),
+    z.strictObject({
+      ...connectionShape,
+      adapterType: z.enum(["aws", "azure"]),
+    }),
+  ],
+  { error: (issue) => (issue.code === "invalid_union" ? ADAPTER_TYPE_MESSAGE : undefined) },
+);
+
+// ---------------------------------------------------------------------------------------------
+// Configured Health_Rules
+// ---------------------------------------------------------------------------------------------
+
+/** The comparisons of a Health_Rule condition. */
+export const HEALTH_CONDITION_OPERATORS = [
+  "equals",
+  "notEquals",
+  "oneOf",
+  "greaterThan",
+  "greaterThanOrEqual",
+  "lessThan",
+  "lessThanOrEqual",
+] as const;
+
+/** The comparison of a Health_Rule condition. */
+export type HealthConditionOperator = (typeof HEALTH_CONDITION_OPERATORS)[number];
+
+const conditionScalarSchema = z.union([z.string(), z.number(), z.boolean()], {
+  error: "A condition value must be a string, a number, or a boolean",
+});
+const conditionSignal = text("The Health_Signal of a condition");
+const numericConditionMessage = "The value of a numeric comparison must be a number";
+
+/**
+ * One condition of a configured Health_Rule: a comparison of the value of one named input
+ * Health_Signal of the item. `equals` and `notEquals` compare with one scalar, `oneOf` holds where
+ * the value is one of the listed scalars, and the other comparisons hold where the value is a
+ * number on that side of `value`. A condition on a Health_Signal that the item lacks, or whose
+ * value is a list, does not hold.
+ */
+export const configuredHealthConditionSchema = z.discriminatedUnion(
+  "op",
+  [
+    z.strictObject({
+      signal: conditionSignal,
+      op: z.enum(["equals", "notEquals"]),
+      value: conditionScalarSchema,
+    }),
+    z.strictObject({
+      signal: conditionSignal,
+      op: z.literal("oneOf"),
+      value: z
+        .array(conditionScalarSchema, { error: "The value of oneOf must be a list of values" })
+        .min(1, { error: "The value of oneOf must list at least one value" }),
+    }),
+    z.strictObject({
+      signal: conditionSignal,
+      op: z.enum(["greaterThan", "greaterThanOrEqual", "lessThan", "lessThanOrEqual"]),
+      value: z.number({ error: numericConditionMessage }),
+    }),
+  ],
+  {
+    error: (issue) =>
+      issue.code === "invalid_union"
+        ? `op must be one of ${HEALTH_CONDITION_OPERATORS.join(", ")}`
+        : undefined,
+  },
+);
+
+/**
+ * One configured Health_Rule (Req 4.12; design choice 9): its identifier, which a HealthReason
+ * records; the entity kinds, Component_Kinds, or Link_Kinds that it applies to; conditions, all of
+ * which hold where the rule matches; and the resulting Health_State. The Health_Aggregator
+ * evaluates the configured rules that list an item's kind in file order, before the default rules.
+ */
+export const configuredHealthRuleSchema = z.strictObject({
+  id: text("A Health_Rule identifier").transform((value) => value as HealthRuleId),
+  kinds: z
+    .array(
+      text("A Health_Rule kind").transform((value) => value as KindName),
+      {
+        error: "The kinds of a Health_Rule must be a list of kind names",
+      },
+    )
+    .min(1, { error: "A Health_Rule must list at least one kind that it applies to" }),
+  conditions: z
+    .array(configuredHealthConditionSchema, {
+      error: "The conditions of a Health_Rule must be a list",
+    })
+    .min(1, { error: "A Health_Rule must have at least one condition" }),
+  result: z.enum(SEVERITY_ORDER, {
+    error: `The result of a Health_Rule must be one of ${SEVERITY_ORDER.join(", ")}`,
+  }),
+});
+
+const healthRulesSchema = z
+  .array(configuredHealthRuleSchema, { error: "healthRules must be a list" })
+  .superRefine((rules, context) => {
+    const seen = new Set<string>();
+    rules.forEach((rule, index) => {
+      if (seen.has(rule.id)) {
+        context.addIssue({
+          code: "custom",
+          path: [index, "id"],
+          message: `The Health_Rule identifier "${rule.id}" is given to more than one Health_Rule`,
+        });
+      }
+      seen.add(rule.id);
+    });
+  });
+
+// ---------------------------------------------------------------------------------------------
+// Extensions, server, and storage
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The section of one Extension, by Extension name. `enabled` absent means the declaration's
+ * `enabledByDefault` (Req 9.33). The Extension_Registry checks each setting against its declared
+ * range and uses the declared default for a setting that is absent (Req 9.25, 9.26).
+ */
+export const extensionConfigSchema = z.strictObject({
+  enabled: z.boolean({ error: "Whether an Extension is enabled must be true or false" }).optional(),
+  settings: z
+    .record(
+      text("An Extension setting name"),
+      z.number({ error: "An Extension setting must be a number" }),
+    )
+    .default({}),
+});
+
+const COMPUTE_RACK_KIND_SETTINGS: Readonly<Record<string, string>> = {
+  [COMPUTE_KINDS.hostRack]: "hostSlotsPerRack",
+  [COMPUTE_KINDS.vmRack]: "vmSlotsPerRack",
+};
+
+/**
+ * The number of Rack_Slots of each Rack_Kind of an Extension, by Rack_Kind name (Req 9.2). The
+ * Extension_Registry checks the range (Req 9.7). Host_Rack and VM_Rack are set through
+ * Host_Slots_Per_Rack and VM_Slots_Per_Rack instead (design choice 16).
+ */
+const rackKindSlotsSchema = z
+  .record(
+    text("A Rack_Kind name"),
+    z.int({ error: "The number of Rack_Slots of a Rack_Kind must be a whole number" }),
+  )
+  .superRefine((slots, context) => {
+    for (const rackKind of Object.keys(slots)) {
+      const setting = COMPUTE_RACK_KIND_SETTINGS[rackKind];
+      if (setting !== undefined) {
+        context.addIssue({
+          code: "custom",
+          path: [rackKind],
+          message: `The number of Rack_Slots of ${rackKind} is set through ${setting}`,
+        });
+      }
+    }
+  });
+
+/** Where the HTTP and WebSocket server listens. The default binds to the loopback interface only. */
+export const serverConfigSchema = z.strictObject({
+  host: text("The server host").default("127.0.0.1"),
+  port: rangedNumber({ setting: "The server port", min: 0, max: 65_535, whole: true }).default(
+    8080,
+  ),
+});
+
+/** The SQLite file of the durable storage (design choice 3). */
+export const storageConfigSchema = z.strictObject({
+  sqlitePath: text("The SQLite file path").default("rackwalk.sqlite"),
+});
+
+/** The directory whose files `store` Secret_References name (design.md, "ConfigLoader"). */
+export const secretStoreConfigSchema = z.strictObject({
+  directory: text("The secret store directory"),
+});
+
+// ---------------------------------------------------------------------------------------------
+// The Backend_Configuration
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The Backend_Configuration file (design choice 1). Every section is optional and takes its
+ * default; an unknown key is rejected, so a misspelled setting does not pass unnoticed.
+ */
+export const backendConfigSchema = z.strictObject({
+  server: serverConfigSchema.prefault({}),
+  storage: storageConfigSchema.prefault({}),
+  secretStore: secretStoreConfigSchema.optional(),
+  refreshIntervalSeconds: rangedNumber(R.refreshInterval).default(R.refreshInterval.default),
+  hostSlotsPerRack: rangedNumber(R.hostSlotsPerRack).default(R.hostSlotsPerRack.default),
+  vmSlotsPerRack: rangedNumber(R.vmSlotsPerRack).default(R.vmSlotsPerRack.default),
+  racksPerRow: rangedNumber(R.racksPerRow).default(R.racksPerRow.default),
+  rackKindSlots: rackKindSlotsSchema.default({}),
+  healthRules: healthRulesSchema.default([]),
+  extensions: z.record(text("An Extension name"), extensionConfigSchema).default({}),
+  cloudConnections: z
+    .array(cloudConnectionConfigSchema, { error: "cloudConnections must be a list" })
+    .default([]),
+});
+
+/** The Backend_Configuration as the file gives it, before defaults. */
+export type BackendConfigInput = z.input<typeof backendConfigSchema>;
+
+/**
+ * The Backend_Configuration after the schema: defaults filled in, core settings in range, and
+ * credentials as Secret_References or plain-text markers. The ConfigLoader's checks follow.
+ */
+export type BackendConfig = z.output<typeof backendConfigSchema>;
+
+/** One Cloud_Connection of the parsed Backend_Configuration. */
+export type CloudConnectionConfig = z.output<typeof cloudConnectionConfigSchema>;
+
+/** The Simulated_Adapter settings of one Cloud_Connection, in seconds and per minute. */
+export type SimulatedSettingsConfig = z.output<typeof simulatedSettingsConfigSchema>;
+
+/**
+ * One condition of a configured Health_Rule, which is data. `HealthCondition` in `extension.ts` is
+ * the condition function of a default Health_Rule.
+ */
+export type ConfiguredHealthCondition = z.output<typeof configuredHealthConditionSchema>;
+
+/** One configured Health_Rule. */
+export type ConfiguredHealthRule = z.output<typeof configuredHealthRuleSchema>;
+
+/** The section of one Extension. */
+export type ExtensionConfig = z.output<typeof extensionConfigSchema>;
+
+/** Where the server listens. */
+export type ServerConfig = z.output<typeof serverConfigSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// Compile-time checks
+// ---------------------------------------------------------------------------------------------
+
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type ParsedConfigIsJson = ExpectTrue<IsJson<BackendConfig>>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type AdapterTypesMatch = ExpectTrue<Same<(typeof CLOUD_ADAPTER_TYPES)[number], CloudAdapterType>>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type AdapterTypeOutputMatches = ExpectTrue<
+  Same<CloudConnectionConfig["adapterType"], CloudAdapterType>
+>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type CredentialOutputMatches = ExpectTrue<
+  Same<z.output<typeof credentialConfigSchema>, CredentialConfig>
+>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type RuleResultIsHealthState = ExpectTrue<Same<ConfiguredHealthRule["result"], HealthState>>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type OperatorsMatch = ExpectTrue<Same<ConfiguredHealthCondition["op"], HealthConditionOperator>>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type ConditionValuesAreScalars = ExpectTrue<
+  ConfiguredHealthCondition["value"] extends FieldScalar | FieldScalar[] ? true : false
+>;

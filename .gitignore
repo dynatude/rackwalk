@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.tsbuildinfo
+packages/backend/var/
+.kiro/specs/*/tasks.meta.json
+semantic-review/
