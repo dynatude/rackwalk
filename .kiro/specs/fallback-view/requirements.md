@@ -67,7 +67,7 @@ One item was open in an earlier draft and is now covered:
 
 ### Additions to Confirm
 
-The Additions to Confirm of this spec, items 1 to 39, are in `.kiro/specs/fallback-view/decisions.md`, under the item numbers that this spec and the other specs cite. Each item records behavior that was added or chosen while these requirements were written, names the criteria that state it, and gives the reason. The items titled "(user decision)" record decisions of the user. The user marked all items as reviewed on 2026-11-25, and each item can still be revised. The criteria below are complete without the items.
+The Additions to Confirm of this spec, items 1 to 40, are in `.kiro/specs/fallback-view/decisions.md`, under the item numbers that this spec and the other specs cite. Each item records behavior that was added or chosen while these requirements were written, names the criteria that state it, and gives the reason. The items titled "(user decision)" record decisions of the user. The user marked items 1 to 39 as reviewed on 2026-11-25. Item 40 was added on 2026-11-27. Each item can still be revised. The criteria below are complete without the items.
 
 ## Glossary
 

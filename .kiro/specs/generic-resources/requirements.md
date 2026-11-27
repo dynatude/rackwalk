@@ -1,4 +1,4 @@
-# Requirements Document: generic-resources
+# Requirements Document
 
 ## Introduction
 
@@ -33,8 +33,8 @@ Parts of this spec take effect in the build order of the spec map. The kinds, th
 This spec relies on the following criteria of the core specs. Together the items list every core extension point that this spec uses (Requirement 8).
 
 1. **Loading and checking the Extension_Declaration** (covered). hall-model Requirement 9, criteria 1 to 8 load the Extension_Declaration of the enabled Generic_Extension, read the Generic_Slots_Per_Rack from the Backend_Configuration, and stop startup on a declaration that breaks the rules for kinds. hall-model Requirement 9, criterion 30 stops startup where more than one fallback kind is declared.
-2. **The fallback kind** (covered). hall-model Requirement 9, criterion 29 has each Cloud_Adapter whose Capability_Set includes the generic resources feature report as a Generic_Resource each resource that the Cloud_Adapter reads for that kind and reports as nothing else. hall-model Requirement 9, criterion 31 leaves out the types of resources that a Cloud_Connection lists to be left out, which administration Requirement 1, criterion 19 lets an Administrator enter. hall-model Requirement 9, criteria 9 to 12 report, include, and identify the Generic_Resources.
-3. **Placement** (covered). hall-model Requirement 3, criteria 3, 10, 24 to 26, 28 to 31, and 33 place each Generic_Equipment item in one Rack_Slot of a Generic_Rack, in a Row of the Generic_Resource's Availability_Zone or in a Row that holds no Availability_Zone, after the Racks of the built-in Rack_Kinds, and keep every existing Rack in place. hall-model Requirement 9, criterion 19 removes only the Generic_Racks, and the Rows that held only Generic_Racks, when the Generic_Extension is disabled.
+2. **The fallback kind** (covered). hall-model Requirement 9, criterion 29 has each Cloud_Adapter whose Capability_Set includes the generic resources feature report as a Generic_Resource each resource that the Cloud_Adapter reads for that kind and reports as nothing else. hall-model Requirement 9, criterion 31 leaves out the types of resources that a Cloud_Connection lists to be left out, which administration Requirement 1, criterion 19 lets an Administrator enter. hall-model Requirement 9, criteria 9 to 12 report, include, and identify the Generic_Resources. hall-model Requirement 2, criterion 10 and administration Requirement 2, criterion 24 give every Region that holds a Generic_Resource a Data_Hall, also in an account without VMs.
+3. **Placement** (covered). hall-model Requirement 3, criteria 3, 10, 24 to 26, 28 to 31, and 33 place each Generic_Equipment item in one Rack_Slot of a Generic_Rack, in a Row of the Generic_Resource's Availability_Zone or in a Row that holds no Availability_Zone, after the Racks that stand first or in the middle of the Row, and keep every existing Rack in place. hall-model Requirement 9, criterion 19 removes only the Generic_Racks, and the Rows that held only Generic_Racks, when the Generic_Extension is disabled.
 4. **Health** (covered). hall-model Requirement 4, criteria 2, 9, 12 to 14, and 22 apply the default Health_Rules of this spec, assign Unknown to a Generic_Resource without a status, and keep a Generic_Equipment item without a status out of the Health_State of its Rack.
 5. **Provider_Support** (covered). hall-model Requirement 9, criterion 28 lets a Production_Adapter include the generic resources feature only where the Provider_Support of this spec covers it, and administration Requirement 2, criteria 7 and 13 have the Production_Adapter read the Generic_Resources as that Provider_Support states, with the Cloud_Connection's credentials.
 6. **Hall data, display, and search** (covered). hall-model Requirement 5 and Requirement 8, criteria 5, 8, 13 to 15, 22, and 23 refresh and send the Generic_Resources and their Health_States. hall-view Requirement 1, criteria 10 and 11, Requirement 2, criterion 6, Requirement 3, and Requirement 4 draw, find, and show them, and fallback-view Requirement 3 presents them in the Fallback_View. hall-view Requirement 10, criterion 12 lists no View_Layer for an Extension that declares none.
@@ -43,16 +43,16 @@ This spec relies on the following criteria of the core specs. Together the items
 
 ### Additions to Confirm
 
-The Additions to Confirm of this spec, items 1 to 15, are in `.kiro/specs/generic-resources/decisions.md`, under the item numbers that this spec and the other specs cite. Each item records behavior that was added or chosen while these requirements were written, names the criteria that state it, and gives the reason. The items titled "(user decision)" record decisions of the user. The user marked all items as reviewed on 2026-11-25, and each item can still be revised. The criteria below are complete without the items.
+The Additions to Confirm of this spec, items 1 to 16, are in `.kiro/specs/generic-resources/decisions.md`, under the item numbers that this spec and the other specs cite. Each item records behavior that was added or chosen while these requirements were written, names the criteria that state it, and gives the reason. The items titled "(user decision)" record decisions of the user. The user marked items 1 to 15 as reviewed on 2026-11-25. Item 16 was added on 2026-11-27. Each item can still be revised. The criteria below are complete without the items.
 
 ## Glossary
 
 Shared terms are defined in #[[file:.kiro/steering/rackwalk-product.md]]. The terms below are new in this spec and also appear in the shared glossary.
 
 - **Generic_Equipment**: The Equipment_Kind of Generic_Resources.
-- **Generic_Extension**: The Extension defined in the generic-resources spec. It shows every resource of a cloud account that no built-in kind and no other enabled Extension shows.
+- **Generic_Extension**: The Extension defined in the generic-resources spec. It shows every resource of a cloud account that no other enabled Extension shows.
 - **Generic_Rack**: The Rack_Kind that holds Generic_Equipment.
-- **Generic_Resource**: A resource that a Cloud_Adapter reports and that is no Host, no VM, and no entity, Component, or Link of a kind of another enabled Extension, such as a disk, a database, or a load balancer. Generic_Resource is the fallback kind of the Generic_Extension. A Generic_Resource is shown as Generic_Equipment in a Generic_Rack and has no Operations.
+- **Generic_Resource**: A resource that a Cloud_Adapter reports and that is no entity, Component, or Link of a kind of another enabled Extension, such as a disk, a database, or a load balancer. Generic_Resource is the fallback kind of the Generic_Extension. A Generic_Resource is shown as Generic_Equipment in a Generic_Rack and has no Operations.
 - **Generic_Slots_Per_Rack**: The number of Rack_Slots in each Generic_Rack. Configurable from 1 to 48. Default 40.
 
 ## Requirements
@@ -78,7 +78,7 @@ Shared terms are defined in #[[file:.kiro/steering/rackwalk-product.md]]. The te
 1. THE Generic_Extension SHALL declare the entity kind Generic_Resource, represented by the Equipment_Kind Generic_Equipment.
 2. THE Generic_Extension SHALL declare the Equipment_Kind Generic_Equipment with a height of 1 Rack_Slot and with the Generic_Rack as the only Rack_Kind that holds Generic_Equipment (hall-model Requirement 3, criteria 3 and 24).
 3. THE Generic_Extension SHALL declare the Rack_Kind Generic_Rack, which holds Generic_Equipment only, with 40 as the declared number of Rack_Slots, so that the Generic_Slots_Per_Rack is 40 where neither the Layout_Definition nor the Backend_Configuration sets the Generic_Slots_Per_Rack (hall-model Requirement 3, criteria 22 and 29).
-4. THE Generic_Extension SHALL declare that the Racks of the Generic_Rack Rack_Kind stand after the Racks of the built-in Rack_Kinds in a Row (hall-model Requirement 3, criterion 33).
+4. THE Generic_Extension SHALL declare that the Racks of the Generic_Rack Rack_Kind stand last in a Row (hall-model Requirement 3, criterion 33).
 5. THE Generic_Extension SHALL declare no Rows for the Generic_Equipment of a Generic_Resource that belongs to no single Availability_Zone, so that the Layout_Mapper places that Generic_Equipment in a Generic_Rack within a Row that holds no Availability_Zone (hall-model Requirement 3, criterion 28).
 6. THE Generic_Extension SHALL declare for the Generic_Resource entity kind the fields provider type, which holds the name that the provider gives the type of the resource, and tags, which holds the names and values of the tags that the provider reports for the resource.
 
@@ -120,7 +120,7 @@ The criteria of this requirement name the Production_Adapter and apply to the Pr
 1. WHERE the provider gives the Production_Adapter a list of the resources of the account, THE Production_Adapter SHALL include the generic resources feature in the Production_Adapter's Capability_Set.
 2. WHERE the Production_Adapter's Capability_Set includes the generic resources feature, THE Production_Adapter SHALL report as one Generic_Resource each resource of the provider's list that the Production_Adapter reports as no VM and as no Extension entity, Component, or Link of another kind (hall-model Requirement 9, criterion 29).
 3. THE Production_Adapter SHALL report for each Generic_Resource the identifier, the name, the provider type, the tags, the Region, and either the Availability_Zone or the statement that the Generic_Resource belongs to no single Availability_Zone, as the table gives (hall-model Requirement 9, criterion 12).
-4. THE Production_Adapter SHALL report each Generic_Resource for which the provider gives no Region in a Region named global, so that these Generic_Resources appear in a Data_Hall of their own (hall-model Requirement 3, criterion 1).
+4. THE Production_Adapter SHALL report each Generic_Resource for which the provider gives no Region in a Region named global, so that these Generic_Resources appear in a Data_Hall of their own (hall-model Requirement 2, criterion 10, and Requirement 3, criterion 1).
 5. THE Generic_Extension SHALL supply, for the Production_Adapter of each supported provider, a Provider_Support that covers the generic resources feature and reads the list of the resources as the table gives (hall-model Requirement 9, criterion 28, and administration Requirement 2, criteria 7 and 13).
 6. IF the list of the resources of a Region is incomplete, as the table gives, THEN THE Production_Adapter SHALL record for Administrators, with the Cloud_Connection and the Region, that the Generic_Resources of that Region may be incomplete (administration Requirement 1, criterion 18).
 
@@ -167,7 +167,7 @@ In this requirement, a Data_Hall is within the generic scale when the Data_Hall 
 #### Acceptance Criteria
 
 1. WHILE the Generic_Extension is the only enabled Extension, WHEN a Rackwalk_Client requests the Layout and state of a Data_Hall within the generic scale, THE Rackwalk_Backend SHALL respond within the time that hall-model Requirement 7, criterion 1 gives.
-2. WHILE the Generic_Extension is the only enabled Extension and every Data_Hall is within the generic scale, THE State_Sync SHALL deliver each update within the time, and for the number of connected Users, that hall-model Requirement 7, criterion 2 gives.
+2. WHILE the Generic_Extension is the only enabled Extension and every Data_Hall is within the generic scale, THE State_Sync SHALL deliver each update that holds the changes of Change_Events or of the read of one entity, Component, or Link on request within the time, and for the number of connected Users, that hall-model Requirement 7, criterion 2 gives, and each update that holds the changes of a full refresh within the time, and for the number of connected Users, that hall-model Requirement 7, criterion 3 gives.
 3. WHILE the Generic_Extension is the only enabled Extension, THE Hall_Renderer SHALL meet, for each Data_Hall within the generic scale, the frame rate, the time to a navigable Hall_View, and the time to show changes that hall-view Requirement 8, criteria 1 to 3 give.
 4. WHILE the Generic_Extension is the only enabled Extension, THE Fallback_View SHALL meet, for each Data_Hall within the generic scale, the load, update, and expansion times that fallback-view Requirement 6, criteria 1 to 4 give.
 
