@@ -1,0 +1,402 @@
+// The instance data of the drawn Components (hall-view tasks.md, task 15.4; design choices 5, 15,
+// and 16; Requirement 3, criterion 18; Requirement 10, criteria 1 to 4). Pure: no `three`, no DOM
+// (design choice 3). `renderer/component-layer.ts` uploads what this module computes.
+//
+// Each Component of `visibleComponents` becomes one instance:
+// - a marker on the face of its Equipment that its Panel_Face names, centred on the Component's
+//   position (`componentPosition`, the centre of its cell of `componentCell`), sized to fit its
+//   cell, in its Component_Kind's appearance or, where the Rackwalk_Client provides none, as the
+//   plain marker (`resolveAppearance`);
+// - the Health_State colour of `HEALTH_COLOURS` on the marker and the Health_State icon shape of
+//   `HEALTH_ICON_SHAPE` (`health-icons.ts`) on the marker's front (Requirement 3, criterion 18);
+// - a label below the marker, 9 mm tall (design choice 15), of the label and value of each field
+//   that the Extension_Declaration marks for display for the Component_Kind (Requirement 10,
+//   criterion 4), led by the Component_Kind's name for a plain marker (Requirement 10, criterion 3).
+//
+// The marker's centre is also the point of the per-instance distance test in the vertex shader,
+// the same point that `visibleComponents` measures against the effective Component_Draw_Distance.
+//
+// Incremental rebuild (task 15.6): `buildComponentInstances` takes the previous set and the keys
+// that a change set named. It reuses the previous instance of every key that the change set does
+// not name, directly or through its entity's key, while the instance's Component record, Health_State
+// entry, and Equipment geometry are the same objects as before, and builds the others anew. The
+// reducer replaces records and entries whole (`displayed-state.ts`), so the identity checks catch
+// every change that a caller did not name.
+import type {
+  ComponentKey,
+  ComponentKindPublic,
+  EntityKey,
+  ExtensionDeclarationPublic,
+  FieldValue,
+  FieldValues,
+  HealthEntry,
+  HealthState,
+  ItemKey,
+  KindName,
+  PanelFace,
+  WireComponent,
+} from "@rackwalk/contract";
+import {
+  COMPONENT_FACE_OFFSET,
+  COMPONENT_GRID_HEIGHT_SHARE,
+  COMPONENT_GRID_WIDTH_SHARE,
+  cellPoint,
+  componentCell,
+  componentFace,
+} from "../geometry/component-position.js";
+import type { EquipmentGeometry, HallGeometry } from "../geometry/place-hall.js";
+import { add3, mat4FromBasis, type PlaneRect, scale3, type Vec3 } from "../geometry/vec.js";
+import { componentHealth } from "../health/displayed-health.js";
+import { HEALTH_COLOURS, TEXT_COLOURS } from "../overlays/palette.js";
+import { srgbHexToLinear, type TextLabel } from "../renderer/glyph-layout.js";
+import type { DisplayedState } from "../state/displayed-state.js";
+import {
+  type AppearanceRegistry,
+  type ResolvedAppearance,
+  resolveAppearance,
+} from "./appearances.js";
+import { HEALTH_ICON_INDEX, HEALTH_ICON_SHAPE, type HealthIconShape } from "./health-icons.js";
+
+// ---- Dimensions -------------------------------------------------------------------------------
+
+/** The em height of a Component label, in metres (design choice 15). */
+export const COMPONENT_LABEL_HEIGHT = 0.009;
+/** The largest marker edge, in metres: about the size of a network port. */
+export const MAX_MARKER_SIZE = 0.016;
+/** The share of its cell's width that a marker may take. */
+export const MARKER_CELL_WIDTH_SHARE = 0.8;
+/** The share of its cell's height that a marker may take; the rest holds the label. */
+export const MARKER_CELL_HEIGHT_SHARE = 0.5;
+/** The depth of a marker along the face normal, in metres; it is centred on the Component position. */
+export const MARKER_DEPTH = 0.006;
+/** The Health_State icon's edge as a share of the marker edge. */
+export const ICON_MARKER_SHARE = 0.7;
+/** How far the icon stands in front of the marker's front surface, in metres. */
+export const ICON_STANDOFF = 0.0005;
+/** The gap between a marker and its label, in metres. */
+export const LABEL_GAP = 0.001;
+/** How far a label stands off its Equipment face, in metres; below the Component position. */
+export const LABEL_FACE_OFFSET = 0.001;
+/** The separator between the parts of a label; U+00B7 is in the glyph atlas. */
+export const LABEL_SEPARATOR = " \u00b7 ";
+/** The text of a field marked for display whose value the item does not report. */
+export const FIELD_NOT_REPORTED = "not reported";
+
+// ---- Health_State icons -----------------------------------------------------------------------
+// The icon on a drawn Component takes its shape from the shared table of `health-icons.ts`, the
+// shapes beside the Status_LEDs and the Rack_Beacons (Requirement 3, criteria 4 and 18).
+
+/** The colour of the icon drawn on a marker in its Health_State colour. */
+export const ICON_COLOUR = TEXT_COLOURS.onHealth;
+/** The colour of the Component labels on the dark Equipment faces. */
+export const LABEL_COLOUR = TEXT_COLOURS.primary;
+
+// ---- Instances --------------------------------------------------------------------------------
+
+/** What the builders read besides the state and the geometry. */
+export interface ComponentInstanceContext {
+  /** The public Extension_Declarations of the Data_Hall list. */
+  declarations: readonly ExtensionDeclarationPublic[];
+  registry: AppearanceRegistry;
+}
+
+/** The shape group of the plain marker. */
+export const PLAIN_MARKER_SHAPE = "plain";
+
+/** The shape group of a registered marker style. */
+export function markerShapeKey(markerStyle: string): string {
+  return `style:${markerStyle}`;
+}
+
+/** One drawn Component. */
+export interface ComponentInstance {
+  key: ComponentKey;
+  entityKey: EntityKey;
+  kind: KindName;
+  panelFace: PanelFace;
+  /** The Component's position (`componentPosition`): the marker centre and the distance-test point. */
+  center: Vec3;
+  /** The face frame: `right` and `up` span the face, `normal` points away from the Rack. */
+  right: Vec3;
+  up: Vec3;
+  normal: Vec3;
+  /** The marker edge, in metres. */
+  size: number;
+  health: HealthState;
+  /** The Health_State colour, `#rrggbb`. */
+  colour: string;
+  icon: HealthIconShape;
+  appearance: ResolvedAppearance<"component">;
+  /** Instances of one shape group share one mesh: `PLAIN_MARKER_SHAPE` or `markerShapeKey(style)`. */
+  shapeKey: string;
+  /** The label below the marker; absent when it would hold no text. */
+  label: TextLabel | undefined;
+  /** The records the instance was built from, for the reuse check. */
+  sources: {
+    component: WireComponent;
+    health: HealthEntry;
+    equipment: EquipmentGeometry;
+  };
+}
+
+/** The instances of one frame, in the order of their keys, and the context they were built in. */
+export interface ComponentInstanceSet {
+  context: ComponentInstanceContext;
+  instances: ComponentInstance[];
+  byKey: ReadonlyMap<ComponentKey, ComponentInstance>;
+}
+
+/** The public declaration of the Component_Kind, where an enabled Extension declares it. */
+export function componentKindOf(
+  declarations: readonly ExtensionDeclarationPublic[],
+  kind: KindName,
+): ComponentKindPublic | undefined {
+  for (const decl of declarations) {
+    const found = decl.componentKinds.find((k) => k.name === kind);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/** The text of one field value: a list joined by commas, a flag as yes or no. */
+export function fieldValueText(value: FieldValue | undefined): string {
+  if (value === undefined) return FIELD_NOT_REPORTED;
+  if (Array.isArray(value)) return value.map((v) => fieldValueText(v)).join(", ");
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  return String(value);
+}
+
+/** "Label: value" for each field that the kind marks for display, in declaration order. */
+export function displayFieldTexts(
+  kind: Pick<ComponentKindPublic, "fields"> | undefined,
+  values: FieldValues,
+): string[] {
+  if (kind === undefined) return [];
+  return kind.fields
+    .filter((field) => field.forDisplay === true)
+    .map((field) => {
+      const value = Object.hasOwn(values, field.name) ? values[field.name] : undefined;
+      return `${field.label}: ${fieldValueText(value)}`;
+    });
+}
+
+/** The label text of a Component: the kind name for a plain marker, then the display fields. */
+export function componentLabelText(
+  component: Pick<WireComponent, "kind" | "fields">,
+  kind: Pick<ComponentKindPublic, "fields"> | undefined,
+  plain: boolean,
+): string {
+  const parts = displayFieldTexts(kind, component.fields);
+  if (plain) parts.unshift(component.kind);
+  return parts.join(LABEL_SEPARATOR);
+}
+
+/** The marker edge that fits a cell of the face's Component grid. */
+export function markerSize(
+  face: Pick<PlaneRect, "width" | "height">,
+  cell: { columns: number; rows: number },
+): number {
+  const cellWidth = (face.width * COMPONENT_GRID_WIDTH_SHARE) / cell.columns;
+  const cellHeight = (face.height * COMPONENT_GRID_HEIGHT_SHARE) / cell.rows;
+  return Math.min(
+    MAX_MARKER_SIZE,
+    cellWidth * MARKER_CELL_WIDTH_SHARE,
+    cellHeight * MARKER_CELL_HEIGHT_SHARE,
+  );
+}
+
+/**
+ * The instance of one Component, or undefined when the Component is unresolved or its entity has
+ * no Equipment in the geometry.
+ */
+export function componentInstance(
+  state: DisplayedState,
+  geometry: HallGeometry,
+  key: ComponentKey,
+  context: ComponentInstanceContext,
+): ComponentInstance | undefined {
+  const component = state.components.get(key);
+  const placed = componentFace(geometry, state, key);
+  const cell = componentCell(geometry, state, key);
+  if (component === undefined || placed === undefined || cell === undefined) return undefined;
+  const { face } = placed;
+  const center = cellPoint(face, cell);
+  const size = markerSize(face, cell);
+  const health = componentHealth(state, key);
+  const kindDecl = componentKindOf(context.declarations, component.kind);
+  const appearance = resolveAppearance(
+    {
+      category: "component",
+      kind: { name: component.kind, appearanceId: kindDecl?.appearanceId ?? "" },
+    },
+    context.registry,
+  );
+  const plain = appearance.source === "plain";
+  const text = componentLabelText(component, kindDecl, plain);
+  const labelDrop = size / 2 + LABEL_GAP + COMPONENT_LABEL_HEIGHT / 2;
+  const label: TextLabel | undefined =
+    text === ""
+      ? undefined
+      : {
+          text,
+          frame: {
+            center: add3(
+              add3(center, scale3(face.up, -labelDrop)),
+              scale3(face.normal, LABEL_FACE_OFFSET - COMPONENT_FACE_OFFSET),
+            ),
+            right: face.right,
+            up: face.up,
+            normal: face.normal,
+          },
+          height: COMPONENT_LABEL_HEIGHT,
+          color: LABEL_COLOUR,
+        };
+  return {
+    key,
+    entityKey: component.entityKey,
+    kind: component.kind,
+    panelFace: placed.panelFace,
+    center,
+    right: face.right,
+    up: face.up,
+    normal: face.normal,
+    size,
+    health: health.state,
+    colour: HEALTH_COLOURS[health.state],
+    icon: HEALTH_ICON_SHAPE[health.state],
+    appearance,
+    shapeKey: plain ? PLAIN_MARKER_SHAPE : markerShapeKey(appearance.appearance.markerStyle),
+    label,
+    sources: { component, health, equipment: placed.equipment },
+  };
+}
+
+/** Whether the previous instance of the key still describes the Component. */
+function reusable(
+  state: DisplayedState,
+  geometry: HallGeometry,
+  previous: ComponentInstance,
+  changed: ReadonlySet<ItemKey>,
+): boolean {
+  if (changed.has(previous.key) || changed.has(previous.entityKey)) return false;
+  const component = state.components.get(previous.key);
+  return (
+    component === previous.sources.component &&
+    componentHealth(state, previous.key) === previous.sources.health &&
+    geometry.equipment.get(previous.entityKey) === previous.sources.equipment
+  );
+}
+
+/**
+ * The instances of the given Components, in their order; a key without an instance is left out.
+ * With `previous`, each key's previous instance is reused where the change set `changed` does not
+ * name the key or its entity and the instance's sources are unchanged (see the file header).
+ */
+export function buildComponentInstances(
+  state: DisplayedState,
+  geometry: HallGeometry,
+  keys: Iterable<ComponentKey>,
+  context: ComponentInstanceContext,
+  previous?: ComponentInstanceSet,
+  changed: ReadonlySet<ItemKey> = new Set(),
+): ComponentInstanceSet {
+  const sameContext =
+    previous !== undefined &&
+    previous.context.declarations === context.declarations &&
+    previous.context.registry === context.registry;
+  const instances: ComponentInstance[] = [];
+  const byKey = new Map<ComponentKey, ComponentInstance>();
+  for (const key of keys) {
+    if (byKey.has(key)) continue;
+    const old = sameContext ? previous.byKey.get(key) : undefined;
+    const instance =
+      old !== undefined && reusable(state, geometry, old, changed)
+        ? old
+        : componentInstance(state, geometry, key, context);
+    if (instance === undefined) continue;
+    instances.push(instance);
+    byKey.set(key, instance);
+  }
+  return { context, instances, byKey };
+}
+
+// ---- Arrays for the GPU -----------------------------------------------------------------------
+
+/** The per-instance arrays of the markers of one shape group, and of their icons. */
+export interface MarkerArrays {
+  shapeKey: string;
+  count: number;
+  keys: ComponentKey[];
+  /** 16 floats per instance, column-major: the unit box onto the marker. */
+  markerMatrices: Float32Array;
+  /** 16 floats per instance: the unit quad onto the icon on the marker's front. */
+  iconMatrices: Float32Array;
+  /** 3 floats per instance: the linear RGB of the Health_State colour. */
+  colors: Float32Array;
+  /** 3 floats per instance: the Component position, for the vertex-shader distance test. */
+  centers: Float32Array;
+  /** 1 float per instance: `HEALTH_ICON_INDEX` of the icon shape. */
+  icons: Float32Array;
+}
+
+/**
+ * The GPU arrays of the instances, one entry per shape group in the order the groups first
+ * appear, and the labels of all instances. A unit box centred on the origin maps onto a marker,
+ * and a unit quad centred on the origin and facing +z onto an icon.
+ */
+export function componentArrays(instances: readonly ComponentInstance[]): {
+  groups: MarkerArrays[];
+  labels: TextLabel[];
+} {
+  const byShape = new Map<string, ComponentInstance[]>();
+  const labels: TextLabel[] = [];
+  for (const instance of instances) {
+    let group = byShape.get(instance.shapeKey);
+    if (group === undefined) {
+      group = [];
+      byShape.set(instance.shapeKey, group);
+    }
+    group.push(instance);
+    if (instance.label !== undefined) labels.push(instance.label);
+  }
+  const groups: MarkerArrays[] = [];
+  for (const [shapeKey, members] of byShape) {
+    const count = members.length;
+    const arrays: MarkerArrays = {
+      shapeKey,
+      count,
+      keys: members.map((m) => m.key),
+      markerMatrices: new Float32Array(count * 16),
+      iconMatrices: new Float32Array(count * 16),
+      colors: new Float32Array(count * 3),
+      centers: new Float32Array(count * 3),
+      icons: new Float32Array(count),
+    };
+    members.forEach((m, i) => {
+      arrays.markerMatrices.set(
+        mat4FromBasis(
+          scale3(m.right, m.size),
+          scale3(m.up, m.size),
+          scale3(m.normal, MARKER_DEPTH),
+          m.center,
+        ),
+        i * 16,
+      );
+      const iconSize = m.size * ICON_MARKER_SHARE;
+      arrays.iconMatrices.set(
+        mat4FromBasis(
+          scale3(m.right, iconSize),
+          scale3(m.up, iconSize),
+          m.normal,
+          add3(m.center, scale3(m.normal, MARKER_DEPTH / 2 + ICON_STANDOFF)),
+        ),
+        i * 16,
+      );
+      arrays.colors.set(srgbHexToLinear(m.colour), i * 3);
+      arrays.centers.set([m.center.x, m.center.y, m.center.z], i * 3);
+      arrays.icons[i] = HEALTH_ICON_INDEX[m.icon];
+    });
+    groups.push(arrays);
+  }
+  return { groups, labels };
+}

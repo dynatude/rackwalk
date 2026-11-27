@@ -9,11 +9,12 @@
 // real events only (a served list, a registered socket, a received update), never a fixed sleep.
 //
 // The script: start the backend, which runs the first refresh of every Cloud_Connection at once;
-// request the Data_Hall list and the Layout and state of every Data_Hall over HTTP; open the
+// request the Data_Hall list, `/` (the client build where it exists, else 404, task 17.3), and
+// the Layout and state of every Data_Hall over HTTP; open the
 // State_Sync socket and report one open Data_Hall; move the fake clock until an update of that
 // Data_Hall arrives; stop the backend and check that nothing is left running.
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -186,6 +187,21 @@ describe("smoke test of the example Backend_Configuration", () => {
       expect(list?.extensions.map(({ name }) => name)).toEqual(
         backend.registry.declarations.map(({ name }) => name),
       );
+
+      // The example serves the client build at `/` where it exists (task 17.3). Before the
+      // client is built, the directory is missing, which is no fault: `/` answers 404 and the
+      // hall data routes above work all the same.
+      const clientAssetsDir = backend.config.parsed.server.clientAssetsDir;
+      expect(clientAssetsDir).toBeDefined();
+      const clientIndex = join(resolve(dirname(file.path), clientAssetsDir ?? ""), "index.html");
+      const root = await fetch(`${url}/`);
+      await root.arrayBuffer();
+      if (existsSync(clientIndex)) {
+        expect(root.status).toBe(200);
+        expect(root.headers.get("content-type")).toMatch(/^text\/html/);
+      } else {
+        expect(root.status).toBe(404);
+      }
 
       // Req 8.2: the Layout and state of every Data_Hall, with Rows, Racks, and placements.
       for (const summary of summaries) {

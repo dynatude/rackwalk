@@ -1,0 +1,201 @@
+// The Preact tree of the Rackwalk_Client shell (hall-view tasks.md, task 17.1; design choices 1, 5,
+// 10, and 22). `bootstrap.ts` renders two roots:
+// - `HallLayer`, inside the Hall_View focus region beside the canvas: the Front_Panel or Rear_Panel
+//   in Interactive_Mode, the tooltip of the item that the pointer points at or that has keyboard
+//   focus (task 21.2; Req 3.11, 3.20, 3.21), and the Screen_Reader_Live_Region. The panel belongs
+//   to the Hall_View focus region, not to the Overlay_Panels (design choice 10).
+// - `OverlayShell`, the Overlay_Panels: banners and messages, the Hall_Selector, search, entity
+//   details, the View_Layer_Control, the Health_Summary, the Next_Issue_Control and the
+//   Clear_Selection_Control, the Association_Panel, the Overview_Map, the Notification_Center, and
+//   the Keyboard_Help.
+//
+// Everything that changes lives in the store's signals or in the shell's own signals of
+// `ShellModel`; the callbacks of `ShellActions` reach the Navigation_Controller, the input
+// controller, and the renderer, which `bootstrap.ts` owns.
+import type { ReadonlySignal, Signal } from "@preact/signals";
+import type { DataHallId, EntityKey, LinkKey, SearchRecord } from "@rackwalk/contract";
+import type { JSX } from "preact";
+import type {
+  InteractivePanel as FocusPanel,
+  HallFocusTarget,
+  PanelEntryFocus,
+} from "../a11y/focus-order.js";
+import { type Announcement, LiveRegion } from "../a11y/LiveRegion.js";
+import type { HallGeometry, Pose } from "../geometry/place-hall.js";
+import type { Vec2 } from "../geometry/vec.js";
+import type { NextIssueTarget } from "../navigation/next-issue.js";
+import { AssociationPanel } from "../overlays/AssociationPanel.js";
+import { Banners } from "../overlays/Banners.js";
+import { EntityDetailsPanel } from "../overlays/EntityDetailsPanel.js";
+import { HallSelector } from "../overlays/HallSelector.js";
+import { HealthSummary } from "../overlays/HealthSummary.js";
+import { KeyboardHelp } from "../overlays/KeyboardHelp.js";
+import { NotificationCenter } from "../overlays/NotificationCenter.js";
+import { OverviewMap } from "../overlays/OverviewMap.js";
+import { ReducedDetailIndicator, ReducedDetailOfferPanel } from "../overlays/ReducedDetail.js";
+import { RemovedDataHallMessage } from "../overlays/RemovedDataHallMessage.js";
+import { SearchPanel } from "../overlays/SearchPanel.js";
+import { SelectionControls } from "../overlays/SelectionControls.js";
+import { BUTTON_STYLE, OVERLAY_CLASS, PANEL_STYLE } from "../overlays/styles.js";
+import { HallTooltip, type TooltipTarget } from "../overlays/Tooltip.js";
+import { ViewLayerControl } from "../overlays/ViewLayerControl.js";
+import { InteractivePanel } from "../panels/InteractivePanel.js";
+import type { Pixel, ViewportSize } from "../panels/placement.js";
+import type { AppearanceRegistry } from "../render-model/appearances.js";
+import type { SearchRoute } from "../search/route-result.js";
+import type { GoToTarget } from "../selection/association-panel.js";
+import type { BackendClient } from "../transport/backend-client.js";
+import type { AppStore } from "./store.js";
+
+/** The entity whose details an Overlay_Panel shows, from a search result (Req 2.9). */
+export interface DetailsTarget {
+  entity: EntityKey;
+  dataHall: DataHallId;
+}
+
+/** What the shell's controls ask of the Navigation_Controller, the input controller, and the renderer. */
+export interface ShellActions {
+  /** The Hall_Selector made the Data_Hall current: the camera goes to its Hall_Entrance (Req 1.8). */
+  openDataHall(id: DataHallId): void;
+  /** A selected search result (design choice 23). */
+  route(route: SearchRoute, record: SearchRecord): void;
+  /** A Go_To_Control of the Association_Panel (Req 5.9). */
+  goTo(target: GoToTarget): void;
+  /** The Next_Issue_Control found a target (Req 2.8). */
+  nextIssue(target: NextIssueTarget): void;
+  /** A point picked on the Overview_Map (Req 2.5). */
+  moveTo(point: Vec2): void;
+  /** The User accepted the Reduced_Detail_Mode offer (Req 8.5). */
+  acceptReducedDetail(): void;
+  /** The Rear_Panel control of the details (Req 4.16, 4.17). */
+  goToRearPanel(entityKey: EntityKey): void;
+  /** `InteractivePanel.onFocusTarget`. */
+  panelFocused(target: PanelEntryFocus): void;
+  /** `InteractivePanel.onTabOrder`. */
+  panelTabOrder(panel: FocusPanel | null): void;
+}
+
+/** The state and callbacks that the shell renders from. */
+export interface ShellModel {
+  store: AppStore;
+  registry: AppearanceRegistry;
+  backend: Pick<BackendClient, "search">;
+  /** The Focus_Switch_Key of the Rackwalk_Settings, for the Keyboard_Help. */
+  focusSwitchKey(): string;
+  geometry: ReadonlySignal<HallGeometry | null>;
+  pose: ReadonlySignal<Pose | null>;
+  anchor: ReadonlySignal<Pixel | null>;
+  viewport: ReadonlySignal<ViewportSize>;
+  drawnLinks: ReadonlySignal<ReadonlySet<LinkKey>>;
+  focusRequest: ReadonlySignal<HallFocusTarget | null>;
+  /** The item under the pointer or keyboard focus whose tooltip shows, or null for none. */
+  tooltip: ReadonlySignal<TooltipTarget | null>;
+  announcement: ReadonlySignal<Announcement | null>;
+  details: Signal<DetailsTarget | null>;
+  overviewOpen: Signal<boolean>;
+  reducedDetail: ReadonlySignal<boolean>;
+  actions: ShellActions;
+}
+
+export interface ShellProps {
+  model: ShellModel;
+}
+
+/** The element id of the Hall_View tooltip. */
+export const TOOLTIP_ID = "rw-hall-tooltip";
+
+/** The part of the shell inside the Hall_View focus region; see the file header. */
+export function HallLayer({ model }: ShellProps): JSX.Element {
+  const { store, actions } = model;
+  return (
+    <>
+      <InteractivePanel
+        store={store}
+        anchor={model.anchor}
+        viewport={model.viewport}
+        drawnLinks={model.drawnLinks}
+        focusRequest={model.focusRequest}
+        onFocusTarget={actions.panelFocused}
+        onTabOrder={actions.panelTabOrder}
+        onGoToRearPanel={actions.goToRearPanel}
+      />
+      <HallTooltip store={store} target={model.tooltip} viewport={model.viewport} id={TOOLTIP_ID} />
+      <LiveRegion announcement={model.announcement.value} />
+    </>
+  );
+}
+
+const OVERVIEW_TOGGLE_ID = "rw-overview-toggle";
+
+/** The Overview_Map with the button that shows or hides it; M does the same (design choice 13). */
+function OverviewSection({ model }: ShellProps): JSX.Element {
+  const open = model.overviewOpen.value;
+  return (
+    <>
+      <div class={OVERLAY_CLASS} style={PANEL_STYLE}>
+        <button
+          id={OVERVIEW_TOGGLE_ID}
+          type="button"
+          style={BUTTON_STYLE}
+          aria-expanded={open}
+          onClick={() => {
+            model.overviewOpen.value = !model.overviewOpen.peek();
+          }}
+        >
+          {open ? "Hide overview map" : "Show overview map"}
+        </button>
+      </div>
+      {open ? (
+        <OverviewMap
+          store={model.store}
+          geometry={model.geometry.value}
+          pose={model.pose.value}
+          registry={model.registry}
+          onMove={model.actions.moveTo}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** The Overlay_Panels; see the file header. */
+export function OverlayShell({ model }: ShellProps): JSX.Element {
+  const { store, actions } = model;
+  const details = model.details.value;
+  const reducedDetail = model.reducedDetail.value;
+  return (
+    <>
+      <Banners store={store} />
+      <RemovedDataHallMessage store={store} />
+      <ReducedDetailOfferPanel
+        store={store}
+        active={reducedDetail}
+        onAccept={actions.acceptReducedDetail}
+      />
+      <ReducedDetailIndicator active={reducedDetail} />
+      <HallSelector store={store} onOpen={actions.openDataHall} />
+      <SearchPanel store={store} backend={model.backend} onRoute={actions.route} />
+      {details === null ? null : (
+        <EntityDetailsPanel
+          store={store}
+          entity={details.entity}
+          dataHall={details.dataHall}
+          onClose={() => {
+            model.details.value = null;
+          }}
+        />
+      )}
+      <ViewLayerControl store={store} />
+      <HealthSummary store={store} />
+      <SelectionControls
+        store={store}
+        geometry={model.geometry.value}
+        onNextIssue={actions.nextIssue}
+      />
+      <AssociationPanel store={store} onGoTo={actions.goTo} />
+      <OverviewSection model={model} />
+      <NotificationCenter store={store} />
+      <KeyboardHelp focusSwitchKey={model.focusSwitchKey()} />
+    </>
+  );
+}

@@ -6,15 +6,26 @@
 // - GET `HALL_DATA_ROUTES.layoutAndState`: the memoized Layout and state of one Data_Hall, or 404
 //   for an identifier of no current Data_Hall. The client percent-encodes the identifier
 //   (`layoutAndStatePath`), and the router decodes it, `%2F` and `%3A` included.
-// - GET `HALL_DATA_ROUTES.search`: the `SearchResponse` for the term in the `SEARCH_QUERY_PARAMETER`
-//   query parameter. A term that is empty or white space only finds nothing (200 with no results);
-//   a missing or repeated parameter is a 400. Other query parameters are ignored. The results come
-//   in no particular order and without a cap; hall-view adds the order and the paging.
+// - GET `HALL_DATA_ROUTES.search`: one page of the `SearchResponse` for the term in the
+//   `SEARCH_QUERY_PARAMETER` query parameter (hall-view Req 2.6, 2.10, 2.11, 2.12; hall-view design
+//   choice 24). The optional `SEARCH_HALL_PARAMETER` names the current Data_Hall, whose matches
+//   come first; it is validated as the Layout and state route validates a Data_Hall identifier,
+//   and an identifier of no current Data_Hall is valid and simply puts no match first. The
+//   optional `SEARCH_CURSOR_PARAMETER` holds the `nextCursor` of the previous page, as
+//   `encodeSearchCursor` wrote it, and asks for the page after it. The response is the
+//   Search_Service's `searchPage`: at most `SEARCH_PAGE_SIZE` results, the total of all matches,
+//   and the next cursor where more matches follow. A term that is empty or white space only finds
+//   nothing (200 with no results and a total of 0). A missing or repeated term, a repeated or
+//   invalid Data_Hall identifier, and a repeated cursor or one that is no valid `SearchCursor` are
+//   each a 400. Other query parameters are ignored.
 //
 // Validation. The route parameter and the query string pass through Zod schemas in the handlers.
 // An invalid one is a 400 whose message is fixed text that does not repeat the input
 // (`http-errors.ts`). The router itself answers an identifier longer than
-// `MAX_DATA_HALL_ID_LENGTH` with a 414, because `createServer` sets `maxParamLength` to it.
+// `MAX_DATA_HALL_ID_LENGTH` with a 414, because `createServer` sets `maxParamLength` to it. A
+// query parameter is not a path parameter, so the search route's own schema caps the length of the
+// current Data_Hall's identifier at the same `MAX_DATA_HALL_ID_LENGTH`, and answers a longer one
+// with a 400.
 //
 // The Layout and state (Req 7.1). The HallDataService hands every request the same two Buffers
 // until the Data_Hall changes: the JSON and its gzip copy. The route sends one of them as it is,
@@ -42,8 +53,11 @@
 // route answers 500 with a fixed message and logs only the error's code or name.
 import {
   type DataHallId,
+  decodeSearchCursor,
   HALL_DATA_ROUTES,
   MAX_DATA_HALL_ID_LENGTH,
+  SEARCH_CURSOR_PARAMETER,
+  SEARCH_HALL_PARAMETER,
   SEARCH_QUERY_PARAMETER,
   type SearchResponse,
 } from "@rackwalk/contract";
@@ -62,22 +76,71 @@ export const HALL_DATA_CACHE_CONTROL = "no-store";
 /** The services that the hall data routes read. */
 export interface HallRoutesOptions {
   readonly hallData: Pick<HallDataService, "dataHallList" | "layoutAndState">;
-  readonly search: Pick<SearchService, "search">;
+  /**
+   * The Search_Service, whose `searchPage` the search route calls with the term, the current
+   * Data_Hall, and the decoded cursor of the request (file header).
+   */
+  readonly search: Pick<SearchService, "searchPage">;
 }
+
+/** A Data_Hall identifier as the routes accept it: 1 to `MAX_DATA_HALL_ID_LENGTH` characters. */
+const dataHallIdSchema = z
+  .string()
+  .min(1)
+  .max(MAX_DATA_HALL_ID_LENGTH)
+  .transform((value) => value as DataHallId);
 
 /** The route parameters of the Layout and state route. */
 export const layoutAndStateParamsSchema = z.strictObject({
-  dataHallId: z
-    .string()
-    .min(1)
-    .max(MAX_DATA_HALL_ID_LENGTH)
-    .transform((value) => value as DataHallId),
+  dataHallId: dataHallIdSchema,
 });
 
-/** The query string of the search route; other parameters are ignored. */
+/**
+ * The text of `SEARCH_CURSOR_PARAMETER`, decoded by `decodeSearchCursor` (which validates it with
+ * `searchCursorSchema`) into the `SearchCursor` after which the page starts.
+ */
+const searchCursorParameterSchema = z.string().transform((text, context) => {
+  const cursor = decodeSearchCursor(text);
+  if (cursor === undefined) {
+    context.addIssue({ code: "custom", message: "The search cursor is not valid." });
+    return z.NEVER;
+  }
+  return cursor;
+});
+
+/**
+ * The query string of the search route: exactly one term, at most one current Data_Hall, and at
+ * most one cursor. A repeated parameter arrives as an array and fails. Other parameters are ignored.
+ */
 export const searchQuerySchema = z.object({
   [SEARCH_QUERY_PARAMETER]: z.string(),
+  [SEARCH_HALL_PARAMETER]: dataHallIdSchema.optional(),
+  [SEARCH_CURSOR_PARAMETER]: searchCursorParameterSchema.optional(),
 });
+
+/** The fixed messages of the search route's 400s, one per query parameter (file header). */
+export const SEARCH_QUERY_ERRORS = {
+  term: `The search needs exactly one "${SEARCH_QUERY_PARAMETER}" query parameter.`,
+  dataHall: `The "${SEARCH_HALL_PARAMETER}" query parameter is not a valid Data_Hall identifier.`,
+  cursor: `The "${SEARCH_CURSOR_PARAMETER}" query parameter is not a valid search cursor.`,
+} as const;
+
+/**
+ * The fixed message for a search query that failed `searchQuerySchema`: that of the term where the
+ * term failed, else that of the current Data_Hall, else that of the cursor.
+ */
+function searchQueryError(issues: readonly z.core.$ZodIssue[]): string {
+  const failed = new Set(issues.map(({ path }) => path[0]));
+  if (!failed.has(SEARCH_QUERY_PARAMETER)) {
+    if (failed.has(SEARCH_HALL_PARAMETER)) {
+      return SEARCH_QUERY_ERRORS.dataHall;
+    }
+    if (failed.has(SEARCH_CURSOR_PARAMETER)) {
+      return SEARCH_QUERY_ERRORS.cursor;
+    }
+  }
+  return SEARCH_QUERY_ERRORS.term;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Accept-Encoding
@@ -195,13 +258,15 @@ export function registerHallRoutes(app: FastifyInstance, options: HallRoutesOpti
   app.get(HALL_DATA_ROUTES.search, async (request, reply) => {
     const query = searchQuerySchema.safeParse(request.query);
     if (!query.success) {
-      return sendError(
-        reply,
-        400,
-        `The search needs exactly one "${SEARCH_QUERY_PARAMETER}" query parameter.`,
-      );
+      return sendError(reply, 400, searchQueryError(query.error.issues));
     }
-    const response: SearchResponse = { results: search.search(query.data[SEARCH_QUERY_PARAMETER]) };
+    const currentDataHall = query.data[SEARCH_HALL_PARAMETER];
+    const after = query.data[SEARCH_CURSOR_PARAMETER];
+    const response: SearchResponse = search.searchPage({
+      term: query.data[SEARCH_QUERY_PARAMETER],
+      ...(currentDataHall !== undefined ? { currentDataHall } : {}),
+      ...(after !== undefined ? { after } : {}),
+    });
     return reply.header("cache-control", HALL_DATA_CACHE_CONTROL).send(response);
   });
 }

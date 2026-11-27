@@ -3,10 +3,11 @@
 // `vitest.bench.config.ts`, and `npm test` never runs it. It prints the measured times in a table
 // and fails when a measured time exceeds its bound. It never loosens a bound.
 //
-// The Data_Hall. The whole backend runs in-process through `createBackend`, with the
-// Compute_Extension and the fixture Extension (`test/support/fixture-extension.ts`) enabled, real
-// time, real timers, a SQLite file in a temporary directory, and the server on an ephemeral port of
-// 127.0.0.1. One seeded simulated Cloud_Connection with one Region of 4 Availability_Zones gives
+// The Data_Hall. The scale hall of `bench/support/scale-hall.ts`, which the client benchmark also
+// uses: the whole backend runs in-process through `createBackend`, with the Compute_Extension and
+// the fixture Extension (`test/support/fixture-extension.ts`) enabled, real time, real timers, a
+// SQLite file in a temporary directory, and the server on an ephemeral port of 127.0.0.1, serving
+// no client. One seeded simulated Cloud_Connection with one Region of 4 Availability_Zones gives
 // one Data_Hall at the scale target of the hall-model Introduction (`SCALE_TARGET`): 2,000 Hosts,
 // 20,000 VMs, 20,500 Extension Equipment items (500 Fixture_Appliances, 20,000 Fixture_Resources),
 // 4,000 Extension entities without Equipment (Fixture_Segments), 130,000 Components (Fixture_Ports
@@ -33,8 +34,9 @@
 // SHALL deliver each update that holds the changes of Change_Events ... to every connected
 // Rackwalk_Client within 20 seconds of the Rackwalk_Backend receiving the first of those
 // Change_Events"). 50 `ws` clients connect to the State_Sync socket over
-// real WebSockets with permessage-deflate, as browsers do, and each opens the Data_Hall. A probe
-// around the Simulated_Adapter (`probingConstructor`) delivers 1,000 Change_Events at once through
+// real WebSockets with permessage-deflate, as browsers do, and each opens the Data_Hall. The probe
+// around the Simulated_Adapter (`probingConstructor`, `ScaleChanges` in `bench/support/
+// scale-hall.ts`) delivers 1,000 Change_Events at once through
 // the adapter's Change_Event subscription, as a provider would: each gives new values of one
 // distinct Hall_Item, built from the values that the Simulated_Adapter reported in the full read,
 // with one changed Health_Signal (400 VMs to fault, 250 Fixture_Ports to a 100% error rate, 200
@@ -71,61 +73,42 @@
 // every reducer step runs (`mapLayout` and `computeHealth`), timed on the WorldState after the
 // first full refresh. The benchmark does not measure the compute scale of criteria 4 and 5.
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
 import { get as httpGet } from "node:http";
-import { arch, cpus, platform, release, tmpdir, totalmem } from "node:os";
-import { join } from "node:path";
+import { arch, cpus, platform, release, totalmem } from "node:os";
 import { performance } from "node:perf_hooks";
 import { promisify } from "node:util";
 import { gunzipSync, gzip } from "node:zlib";
 import {
   type ChangeEvent,
-  type ChangeEventSink,
-  type CloudAdapter,
   COMPUTE_KINDS,
-  type ConnectionId,
   type DataHallId,
-  type FieldValue,
   type ItemKey,
   type LayoutAndState,
   layoutAndStatePath,
   OPEN_DATA_HALLS_MESSAGE_TYPE,
   type OpenDataHallsMessage,
-  type ProviderOrder,
-  type RawComponent,
-  type RawEntity,
-  type RawFallbackResource,
-  type RawHealthSignal,
-  type RawInventory,
-  type RawItem,
-  type RawLink,
   STATE_SYNC_PATH,
-  STATUS_SIGNAL,
   type StateSyncUpdate,
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import WebSocket, { type RawData } from "ws";
-import { type AdapterConstructor, simulatedAdapterConstructor } from "../src/adapters/factory.js";
-import { type Backend, type BackendProblem, createBackend } from "../src/backend.js";
-import { startupFaultReport } from "../src/config/validate-config.js";
-import { computeExtension } from "../src/extensions/compute.js";
 import { layoutAndStateOf } from "../src/hall-data/hall-data-service.js";
 import { computeHealth } from "../src/health/compute-health.js";
-import { keyOfRawItem } from "../src/inventory/normalize.js";
 import { mapLayout } from "../src/layout/map-layout.js";
 import { diff, hallContentsOf } from "../src/sync/diff.js";
 import { applyChangeEventWindow, CHANGE_EVENT_WINDOW_MS } from "../src/sync/state-sync.js";
 import type { WorldState } from "../src/sync/world-state.js";
-import { FakeTicker } from "../test/support/fake-runtime.js";
+import { SCALE_TARGET } from "../test/support/fixture-extension.js";
 import {
-  FIXTURE_EXTENSION_NAME,
-  FIXTURE_KINDS,
-  FIXTURE_RESOURCE_TYPES,
-  FIXTURE_SCALE_COUNTS,
-  FIXTURE_SIGNALS,
-  fixtureExtension,
-  SCALE_TARGET,
-} from "../test/support/fixture-extension.js";
+  CHANGED_ITEMS,
+  CONNECTION,
+  createScaleHall,
+  ScaleChanges,
+  type ScaleHall,
+  WAIT_LIMIT_MS,
+  waitFor,
+  waitForFirstRefresh,
+} from "./support/scale-hall.js";
 
 // ---------------------------------------------------------------------------------------------
 // The bounds and the setup
@@ -140,224 +123,15 @@ const BOUND_7_3_MS = 30_000;
 
 /** Assumption 7: up to 50 Users are connected at the same time. */
 const CLIENTS = 50;
-/** The changed Hall_Items of one update (hall-view Requirement 8, criterion 3). */
-const CHANGED_ITEMS = 1_000;
 /** The rounds of the 7.2 measurement, each with other Hall_Items. */
 const ROUNDS = 3;
 /** The prefixes of a round's Change_Events whose step the pre-check times (file header). */
 const PRE_CHECK_PREFIXES = [1, 10, 100] as const;
 
-const CONNECTION = "scale" as ConnectionId;
-const ZONES = 4;
-const REFRESH_INTERVAL_SECONDS = 300;
-
-/** How long the benchmark waits for the first full refresh and for each update to arrive. */
-const WAIT_LIMIT_MS = 20 * 60_000;
-const POLL_MS = 5;
-
-const CONFIG = {
-  refreshIntervalSeconds: REFRESH_INTERVAL_SECONDS,
-  extensions: { [FIXTURE_EXTENSION_NAME]: { enabled: true } },
-  cloudConnections: [
-    {
-      id: CONNECTION,
-      name: "Scale target",
-      adapterType: "simulated",
-      simulated: {
-        seed: 170_301,
-        regionCount: 1,
-        availabilityZonesPerRegion: ZONES,
-        hostsPerAvailabilityZone: SCALE_TARGET.hosts / ZONES,
-        vmsPerAvailabilityZone: SCALE_TARGET.vms / ZONES,
-        migrationRate: 0,
-        faultRate: 0,
-        extensionCounts: { [FIXTURE_EXTENSION_NAME]: FIXTURE_SCALE_COUNTS },
-      },
-    },
-  ],
-};
-
 const gzipAsync = promisify(gzip);
 
 // ---------------------------------------------------------------------------------------------
-// The probe around the Simulated_Adapter
-// ---------------------------------------------------------------------------------------------
-
-/** What the probe sees of the Simulated_Adapter, and how the benchmark sends Change_Events. */
-class AdapterProbe {
-  /** The last successful full read, from which the benchmark builds its Change_Events. */
-  raw: RawInventory | undefined;
-  /** When the backend received that read (`performance.now()`). */
-  rawAt: number | undefined;
-  readonly #sinks = new Set<ChangeEventSink>();
-
-  subscribe(sink: ChangeEventSink): () => void {
-    this.#sinks.add(sink);
-    return () => {
-      this.#sinks.delete(sink);
-    };
-  }
-
-  /** Hands each Change_Event, in order, to every subscriber, as the provider's delivery would. */
-  deliver(events: readonly ChangeEvent[]): void {
-    const sinks = [...this.#sinks];
-    for (const event of events) {
-      for (const sink of sinks) {
-        sink(event);
-      }
-    }
-  }
-
-  get subscribers(): number {
-    return this.#sinks.size;
-  }
-}
-
-/**
- * The Simulated_Adapter's constructor, with the probe around the adapter: the full reads pass
- * through and are recorded, and the Change_Event subscription also receives what the probe
- * delivers. Everything else is the Simulated_Adapter's own.
- */
-function probingConstructor(probe: AdapterProbe): AdapterConstructor {
-  return (connection, context) => {
-    const inner = simulatedAdapterConstructor(connection, context);
-    const subscribe = inner.subscribeChangeEvents;
-    const adapter: CloudAdapter = {
-      capabilitySet: inner.capabilitySet,
-      cloudSignIn: inner.cloudSignIn,
-      authenticate: () => inner.authenticate(),
-      retrieveInventory: async () => {
-        const result = await inner.retrieveInventory();
-        if (result.outcome === "ok") {
-          probe.raw = result.value;
-          probe.rawAt = performance.now();
-        }
-        return result;
-      },
-      readOne: (key) => inner.readOne(key),
-      ...(subscribe === undefined
-        ? {}
-        : {
-            subscribeChangeEvents: (sink: ChangeEventSink) => {
-              const own = subscribe(sink);
-              const probed = probe.subscribe(sink);
-              return () => {
-                probed();
-                own();
-              };
-            },
-          }),
-    };
-    return adapter;
-  };
-}
-
-// ---------------------------------------------------------------------------------------------
-// The Change_Events of one round
-// ---------------------------------------------------------------------------------------------
-
-/** The reported items from which the rounds draw, by what they change. */
-interface Candidates {
-  readonly vms: readonly RawEntity[];
-  readonly ports: readonly RawComponent[];
-  readonly interfaces: readonly RawComponent[];
-  readonly resources: readonly RawFallbackResource[];
-  readonly cables: readonly RawLink[];
-}
-
-/** How many Hall_Items of each kind one round changes; the counts add up to CHANGED_ITEMS. */
-const MIX = { vms: 400, ports: 250, interfaces: 200, resources: 100, cables: 50 } as const;
-
-function candidatesOf(raw: RawInventory): Candidates {
-  const resourceTypes = new Set<string>(FIXTURE_RESOURCE_TYPES);
-  return {
-    vms: raw.entities.filter(({ kind }) => kind === COMPUTE_KINDS.vm),
-    ports: raw.components.filter(({ kind }) => kind === FIXTURE_KINDS.port),
-    interfaces: raw.components.filter(({ kind }) => kind === FIXTURE_KINDS.interface),
-    resources: raw.fallbackResources.filter(({ providerType }) => resourceTypes.has(providerType)),
-    cables: raw.links.filter(({ kind }) => kind === FIXTURE_KINDS.cable),
-  };
-}
-
-/** `count` items spread evenly over the list, offset by the round, so rounds take other items. */
-function spread<T>(items: readonly T[], count: number, round: number): T[] {
-  const stride = Math.floor(items.length / count);
-  if (stride <= round) {
-    throw new RangeError(
-      `${items.length} candidates are too few for ${count} items in round ${round}`,
-    );
-  }
-  return Array.from({ length: count }, (_, index) => {
-    const item = items[index * stride + round];
-    if (item === undefined) {
-      throw new RangeError(`no candidate at ${index * stride + round}`);
-    }
-    return item;
-  });
-}
-
-/** The Health_Signals with one signal set to the value. */
-function withSignal(
-  signals: readonly RawHealthSignal[],
-  name: string,
-  value: FieldValue,
-): RawHealthSignal[] {
-  return [...signals.filter((signal) => signal.name !== name), { name, value }];
-}
-
-/** The CHANGED_ITEMS Change_Events of one round, each giving new values of one distinct item. */
-function eventsOf(
-  candidates: Candidates,
-  round: number,
-  nextOrder: () => ProviderOrder,
-): ChangeEvent[] {
-  const items: RawItem[] = [
-    ...spread(candidates.vms, MIX.vms, round).map(
-      (vm): RawItem => ({
-        ...vm,
-        healthSignals: withSignal(vm.healthSignals, STATUS_SIGNAL, "fault"),
-        category: "entity",
-      }),
-    ),
-    ...spread(candidates.ports, MIX.ports, round).map(
-      (port): RawItem => ({
-        ...port,
-        healthSignals: withSignal(port.healthSignals, FIXTURE_SIGNALS.errorRate, 100),
-        category: "component",
-      }),
-    ),
-    ...spread(candidates.interfaces, MIX.interfaces, round).map(
-      (vif): RawItem => ({
-        ...vif,
-        healthSignals: withSignal(vif.healthSignals, FIXTURE_SIGNALS.status, "warning"),
-        category: "component",
-      }),
-    ),
-    ...spread(candidates.resources, MIX.resources, round).map(
-      (resource): RawItem => ({
-        ...resource,
-        healthSignals: withSignal(resource.healthSignals, FIXTURE_SIGNALS.status, "warning"),
-        category: "fallback-resource",
-      }),
-    ),
-    ...spread(candidates.cables, MIX.cables, round).map(
-      (cable): RawItem => ({
-        ...cable,
-        healthSignals: withSignal(cable.healthSignals, FIXTURE_SIGNALS.signalLoss, 10),
-        category: "link",
-      }),
-    ),
-  ];
-  return items.map((item) => ({
-    key: keyOfRawItem(CONNECTION, item),
-    order: nextOrder(),
-    change: "values",
-    item,
-  }));
-}
-
-// ---------------------------------------------------------------------------------------------
-// HTTP, WebSocket clients, and waiting
+// HTTP and WebSocket clients
 // ---------------------------------------------------------------------------------------------
 
 interface TimedResponse {
@@ -414,17 +188,6 @@ function textOf(data: RawData): string {
     return Buffer.concat(data).toString("utf8");
   }
   return Buffer.from(data).toString("utf8");
-}
-
-/** Waits until the condition holds, polling; throws after `limitMs`. */
-async function waitFor(condition: () => boolean, limitMs: number, what: string): Promise<void> {
-  const deadline = performance.now() + limitMs;
-  while (!condition()) {
-    if (performance.now() > deadline) {
-      throw new Error(`timed out after ${limitMs} ms waiting for ${what}`);
-    }
-    await new Promise<void>((resolve) => setTimeout(resolve, POLL_MS));
-  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -523,13 +286,10 @@ function progress(step: string): void {
 
 describe("Requirement 7: backend performance at the scale target", () => {
   it("serves the Layout and state within 8 s (7.1), delivers a 1,000-item update to 50 clients within 20 s (7.2), and applies the first full refresh within 30 s (7.3)", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "rackwalk-bench-"));
-    const probe = new AdapterProbe();
-    const problems: BackendProblem[] = [];
     const rows: Row[] = [];
     const notes: string[] = [];
     const clients: Client[] = [];
-    let backend: Backend | undefined;
+    let hall: ScaleHall | undefined;
     let reported = false;
     /** Prints the table once: at the end, or with what was measured where a step failed. */
     const report = (): void => {
@@ -552,24 +312,8 @@ describe("Requirement 7: backend performance at the scale target", () => {
 
     try {
       progress("creating the backend (the Simulated_Adapter generates the world)");
-      const created = await createBackend(
-        CONFIG,
-        [computeExtension, fixtureExtension],
-        { now: () => Date.now() },
-        {
-          baseDirectory: directory,
-          sqlitePath: join(directory, "rackwalk.sqlite"),
-          listen: { host: "127.0.0.1", port: 0 },
-          ticker: new FakeTicker(),
-          env: {},
-          adapterConstructors: { simulated: probingConstructor(probe) },
-          onProblem: (problem) => problems.push(problem),
-        },
-      );
-      if (!created.ok) {
-        throw new Error(`expected the backend to start:\n${startupFaultReport(created.faults)}`);
-      }
-      backend = created.backend;
+      hall = await createScaleHall();
+      const { backend, probe, problems } = hall;
       const { hub, hallData, sync } = backend;
 
       // Instrumentation: when the hub publishes each update, and which open messages it applied.
@@ -594,11 +338,7 @@ describe("Requirement 7: backend performance at the scale target", () => {
       progress("starting the backend; waiting for the first full refresh");
       const startedAt = performance.now();
       const { url, port } = await backend.start();
-      await waitFor(
-        () => sync.state(CONNECTION)?.connectionStatus.lastSuccessfulRefresh != null,
-        WAIT_LIMIT_MS,
-        "the first full refresh",
-      );
+      await waitForFirstRefresh(backend);
       const refreshMs = performance.now() - startedAt;
       progress(`first full refresh applied after ${integer.format(refreshMs)} ms`);
       // The update of the first full refresh, which no client receives yet.
@@ -721,12 +461,7 @@ describe("Requirement 7: backend performance at the scale target", () => {
       expect(hub.clientCount).toBe(CLIENTS);
       expect(probe.subscribers).toBe(1);
 
-      const candidates = candidatesOf(raw);
-      let order = raw.order.value;
-      const nextOrder = (): ProviderOrder => {
-        order += 1;
-        return { ...raw.order, value: order };
-      };
+      const changes = new ScaleChanges(raw);
 
       /**
        * Delivers the Change_Events at once and measures the update end to end (file header, 7.2):
@@ -875,25 +610,11 @@ describe("Requirement 7: backend performance at the scale target", () => {
 
       // One update of one changed Hall_Item, end to end. It also changes the Data_Hall for the last
       // 7.1 request.
-      const lastVm = candidates.vms[candidates.vms.length - 1];
-      if (lastVm === undefined) {
-        throw new Error("expected VMs among the candidates");
-      }
-      const single: ChangeEvent = {
-        key: keyOfRawItem(CONNECTION, { ...lastVm, category: "entity" }),
-        order: nextOrder(),
-        change: "values",
-        item: {
-          ...lastVm,
-          healthSignals: withSignal(lastVm.healthSignals, STATUS_SIGNAL, "fault"),
-          category: "entity",
-        },
-      };
-      await deliverEndToEnd("7.2 update of 1 Hall_Item", [single]);
+      await deliverEndToEnd("7.2 update of 1 Hall_Item", [changes.singleVmFault()]);
 
       for (let round = 0; round < ROUNDS; round += 1) {
         const label = `7.2 round ${round + 1} (${integer.format(CHANGED_ITEMS)} Hall_Items)`;
-        const events = eventsOf(candidates, round, nextOrder);
+        const events = changes.round(round);
         expect(new Set(events.map(({ key }) => key)).size).toBe(CHANGED_ITEMS);
         const tripped = preCheck(events);
         if (tripped === undefined) {
@@ -946,8 +667,7 @@ describe("Requirement 7: backend performance at the scale target", () => {
       for (const { socket } of clients) {
         socket.terminate();
       }
-      await backend?.stop();
-      rmSync(directory, { recursive: true, force: true });
+      await hall?.dispose();
     }
   });
 });

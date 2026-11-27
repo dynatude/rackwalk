@@ -1,0 +1,990 @@
+// The input controller of the Hall_View (hall-view design.md, design choices 10, 12, 13, and 21;
+// tasks.md, task 16.2). It takes the keyboard and pointer events of the Hall_View focus region
+// (the canvas and the panel in Interactive_Mode) through the minimal `InputEventSource`, so tests
+// drive it without a DOM, and dispatches them:
+// - keys through the key map (`matchKey`, `movementOf`): walking (Req 2.1), Enter to select the
+//   focused Equipment item, Component, or Link (Req 5.1, 5.18; 9.1), Space to put the focused
+//   panel in Interactive_Mode or take it out (Req 4.1), Escape to leave Interactive_Mode with the
+//   selection kept (Req 4.7) or, with no panel in Interactive_Mode, to clear the selection, as C
+//   does (Req 5.13), Tab and Shift+Tab over the Equipment items and over the panel in
+//   Interactive_Mode (`tabInHall`; Req 9.2, 9.14), the comma to face the other panel and, on a
+//   panel in Interactive_Mode, to put the other panel in Interactive_Mode instead (`otherPanel`;
+//   Req 9.12, 9.13), N for the Next_Issue_Control, M for the Overview_Map, and the
+//   Focus_Switch_Key (`FocusModel`; Req 9.7, 9.8);
+// - a primary click through `pickRay` against the current draw set (`drawnItems`): the picked
+//   Equipment item, Component, or Link becomes the Selected_Item (Req 5.1, 5.18, 5.19), and a
+//   picked panel within Interaction_Distance enters Interactive_Mode (Req 4.1);
+// - pointer movement through the same pick, at most once per animation frame (task 21.2): the
+//   Equipment item, Component, or Link under the pointer is reported through `showTooltip`, and so
+//   is the Hall_View target that has keyboard focus, at its projected position, while the pointer
+//   points at nothing (Req 3.11, 3.20, 3.21); leaving the canvas or Pointer_Look_Mode hides the
+//   pointer's tooltip;
+// - the right button as the hold-to-look Pointer_Look_Mode (design choice 12; Req 2.2);
+// - each camera pose: once the camera has come to rest beyond Interaction_Distance from the panel
+//   in Interactive_Mode, that panel leaves Interactive_Mode with the selection kept (Req 4.7).
+//
+// Each focus move and each new Selected_Item is announced through the injected `announce`, which
+// the shell connects to the Screen_Reader_Live_Region (`announcements.ts`; Req 9.3, 9.4, 9.15,
+// 9.16). Only the selections that this controller makes are announced here.
+//
+// The decisions are pure functions (`decideKey`, `decidePointer`, `leavesInteraction`, `isClick`,
+// `pointerRay`, `cameraViewProjection`); the `InputController` class is the thin shell that reads
+// the store, calls the Navigation_Controller, and applies the effects. A key that the controller
+// does not handle, such as Enter or Space on a button of the panel, or Tab past the last target,
+// keeps its default action, so the browser activates the button or moves focus out of the canvas
+// (no keyboard trap; Req 9.10).
+import type { ItemKey } from "@rackwalk/contract";
+import { focusText, selectionText } from "../a11y/announcements.js";
+import {
+  FocusModel,
+  type HallFocusTarget,
+  type InteractivePanel as HallTabPanel,
+  isHallTargetShown,
+  otherPanel,
+  type PanelEntryFocus,
+  type PanelFocus,
+  type PanelRef,
+  panelOf,
+  tabInHall,
+} from "../a11y/focus-order.js";
+import type { AppStore, InteractivePanel as StorePanel } from "../app/store.js";
+import { componentPosition } from "../geometry/component-position.js";
+import type { HallGeometry, Pose } from "../geometry/place-hall.js";
+import {
+  add3,
+  cross3,
+  distanceToPlaneRect,
+  dot3,
+  headingDirection,
+  type Mat4,
+  normalize3,
+  type Ray,
+  scale3,
+  sub3,
+  transformPoint4,
+  type Vec3,
+  vec3,
+} from "../geometry/vec.js";
+import { INTERACTION_DISTANCE } from "../navigation/face-panel.js";
+import type { NavigationClock, NavigationController } from "../navigation/navigation-controller.js";
+import { type PickHit, pickRay } from "../navigation/pick.js";
+import type { TooltipTarget } from "../overlays/Tooltip.js";
+import { interactivePanelModel, panelOrder } from "../panels/panel-model.js";
+import { MIN_PROJECTED_W, type Pixel } from "../panels/placement.js";
+import {
+  type Camera,
+  drawnItems,
+  type RenderSettings,
+  renderSettings,
+} from "../render-model/draw-set.js";
+import { hallCamera } from "../renderer/camera.js";
+import type { Settings } from "../settings/settings.js";
+import type { DisplayedState } from "../state/displayed-state.js";
+import {
+  type HallCommand,
+  type KeyInput,
+  MOVEMENT_OF_COMMAND,
+  type Movement,
+  matchKey,
+  movementOf,
+} from "./key-map.js";
+
+// ---- The event source ---------------------------------------------------------------------------
+
+/** A key event of the Hall_View focus region: the key-map fields, `repeat`, and the default. */
+export interface InputKeyEvent extends KeyInput {
+  readonly repeat: boolean;
+  preventDefault(): void;
+}
+
+/** A pointer event on the canvas, with `x` and `y` in CSS pixels from its top-left corner. */
+export interface InputPointerEvent {
+  /** 0 for the primary button, 2 for the secondary (right) button. */
+  readonly button: number;
+  readonly x: number;
+  readonly y: number;
+  /** The horizontal movement since the last pointer event, in CSS pixels. */
+  readonly movementX: number;
+  preventDefault(): void;
+}
+
+/** What the controller hears from the event source. */
+export interface InputHandlers {
+  keyDown(event: InputKeyEvent): void;
+  keyUp(event: InputKeyEvent): void;
+  pointerDown(event: InputPointerEvent): void;
+  pointerMove(event: InputPointerEvent): void;
+  pointerUp(event: InputPointerEvent): void;
+  /** The pointer left the canvas. */
+  pointerLeave(): void;
+  /** The context menu of the canvas, which the right button would open. */
+  contextMenu(event: { preventDefault(): void }): void;
+  /** Keyboard focus entered the Hall_View focus region. */
+  focus(): void;
+  /** Keyboard focus left the Hall_View focus region, or the window lost focus. */
+  blur(): void;
+}
+
+/** The minimal event source; `listen` returns the function that removes the handlers. */
+export interface InputEventSource {
+  listen(handlers: InputHandlers): () => void;
+}
+
+/** The effects of the controller that need the DOM or other overlays. */
+export interface InputEffects {
+  /** Speaks the text through the Screen_Reader_Live_Region. */
+  announce(text: string): void;
+  /**
+   * Puts DOM keyboard focus on the Hall_View target: the canvas for a panel or null, and the
+   * button of the entry for a Component, Link, or control of the panel in Interactive_Mode.
+   */
+  focusHallTarget(target: HallFocusTarget | null): void;
+  /** Moves DOM keyboard focus to the Overlay_Panels (Req 9.7). */
+  focusOverlays(): void;
+  /** Opens the Overview_Map (M). */
+  openOverviewMap(): void;
+  /**
+   * Shows the tooltip of the item under the pointer or, while the pointer points at nothing, of
+   * the Hall_View target that has keyboard focus; null hides it (Req 3.11, 3.20, 3.21).
+   */
+  showTooltip(target: TooltipTarget | null): void;
+}
+
+/** The viewport size of the canvas, in CSS pixels. */
+export interface Viewport {
+  width: number;
+  height: number;
+}
+
+/** The part of the `AppStore` that the controller uses. */
+export type InputStore = Pick<
+  AppStore,
+  | "displayed"
+  | "declarations"
+  | "layersOn"
+  | "selection"
+  | "interactive"
+  | "associations"
+  | "selectItem"
+  | "escape"
+  | "clearSelection"
+  | "enterInteractive"
+  | "exitInteractive"
+  | "recordFocusedEquipment"
+>;
+
+/** The part of the Navigation_Controller that the controller uses. */
+export type InputNavigation = Pick<
+  NavigationController,
+  | "pose"
+  | "geometry"
+  | "moving"
+  | "press"
+  | "release"
+  | "releaseAll"
+  | "beginLook"
+  | "endLook"
+  | "look"
+  | "goTo"
+  | "faceRearPanel"
+  | "faceOtherPanel"
+  | "nextIssue"
+  | "onPoseChange"
+>;
+
+export interface InputControllerDeps {
+  source: InputEventSource;
+  store: InputStore;
+  navigation: InputNavigation;
+  settings: Pick<Settings, "get">;
+  effects: InputEffects;
+  viewport: () => Viewport;
+  /** The animation frames on which the pointer's pick runs, at most once per frame. */
+  frames: Pick<NavigationClock, "requestFrame" | "cancelFrame">;
+  /** The focus model; a new one, with focus in the Hall_View, when absent. */
+  focus?: FocusModel;
+}
+
+// ---- Pure decisions -----------------------------------------------------------------------------
+
+/** The primary button: a press and release within this many CSS pixels is a click. */
+export const CLICK_TOLERANCE_PX = 5;
+/** The pointer button that holds Pointer_Look_Mode (design choice 12). */
+export const LOOK_BUTTON = 2;
+const PRIMARY_BUTTON = 0;
+
+/** What a key press does. `none` and `leave` keep the key's default action. */
+export type KeyAction =
+  | { kind: "none" }
+  | { kind: "move"; movement: Movement }
+  | { kind: "select"; key: ItemKey }
+  | { kind: "enterInteractive"; panel: PanelFocus }
+  | { kind: "exitInteractive" }
+  | { kind: "escape" }
+  | { kind: "clearSelection" }
+  /** Focus moves to `target`; a panel target is also faced by the camera (Req 9.2). */
+  | { kind: "focus"; target: HallFocusTarget }
+  /** Tab past either end: focus leaves the canvas through the browser's default (Req 9.10). */
+  | { kind: "leave" }
+  /** Face the other panel; `swapInteractive` when the focused panel is in Interactive_Mode. */
+  | { kind: "faceOtherPanel"; from: PanelFocus; swapInteractive: boolean }
+  | { kind: "nextIssue" }
+  | { kind: "overviewMap" }
+  | { kind: "focusSwitch" };
+
+/** What `decideKey` reads. */
+export interface KeyContext {
+  state: DisplayedState | null;
+  /** The Hall_View target that has keyboard focus, or null for the canvas alone. */
+  current: HallFocusTarget | null;
+  /** The panel in Interactive_Mode, as the store holds it. */
+  interactive: StorePanel | null;
+  /** The panel in Interactive_Mode with its tab order, for `tabInHall`. */
+  tabPanel: HallTabPanel | null;
+}
+
+/** Whether the store's panel in Interactive_Mode is the panel. */
+export function isInteractivePanel(interactive: StorePanel | null, panel: PanelRef): boolean {
+  return (
+    interactive !== null &&
+    interactive.equipment === panel.entityKey &&
+    interactive.face === panel.face
+  );
+}
+
+/** The action of a Hall_View command in the context (see the file header). */
+export function decideKey(command: HallCommand, ctx: KeyContext): KeyAction {
+  const movement = MOVEMENT_OF_COMMAND[command];
+  if (movement !== undefined) return { kind: "move", movement };
+  const { current, interactive } = ctx;
+  switch (command) {
+    case "select":
+      if (current === null || current.kind === "control") return { kind: "none" };
+      return { kind: "select", key: current.kind === "panel" ? current.entityKey : current.key };
+    case "toggleInteractive":
+      // On an entry of the panel, Space is the button's own activation.
+      if (current === null || current.kind !== "panel") return { kind: "none" };
+      return isInteractivePanel(interactive, current)
+        ? { kind: "exitInteractive" }
+        : { kind: "enterInteractive", panel: current };
+    case "escape":
+      return { kind: "escape" };
+    case "clearSelection":
+      return { kind: "clearSelection" };
+    case "nextFocus":
+    case "previousFocus": {
+      if (ctx.state === null) return { kind: "leave" };
+      const result = tabInHall(ctx.state, current, ctx.tabPanel, command === "previousFocus");
+      return result.kind === "leave" ? result : { kind: "focus", target: result.target };
+    }
+    case "faceOtherPanel": {
+      if (current === null) return { kind: "none" };
+      const from = panelOf(current);
+      return {
+        kind: "faceOtherPanel",
+        from,
+        swapInteractive: isInteractivePanel(interactive, from),
+      };
+    }
+    case "nextIssue":
+      return { kind: "nextIssue" };
+    case "overviewMap":
+      return { kind: "overviewMap" };
+    case "focusSwitch":
+      return { kind: "focusSwitch" };
+    default:
+      return { kind: "none" };
+  }
+}
+
+/** Whether the action takes the key from its default action. */
+export function isHandled(action: KeyAction): boolean {
+  return action.kind !== "none" && action.kind !== "leave";
+}
+
+/** What a primary click does: the new Selected_Item, the focused panel, and Interactive_Mode. */
+export interface PointerDecision {
+  select: ItemKey;
+  /** The panel that was hit, which takes keyboard focus; absent for a Link. */
+  focus?: PanelFocus;
+  /** The panel to put in Interactive_Mode: the hit panel within Interaction_Distance (Req 4.1). */
+  interactive?: PanelFocus;
+}
+
+/** The decision for a pointer pick, or undefined when the pointer picked nothing. */
+export function decidePointer(hit: PickHit | undefined): PointerDecision | undefined {
+  if (hit === undefined) return undefined;
+  if (hit.kind === "link") return { select: hit.linkKey };
+  const panel: PanelFocus = { kind: "panel", entityKey: hit.entityKey, face: hit.face };
+  const select = hit.kind === "component" ? hit.componentKey : hit.entityKey;
+  return hit.withinInteractionDistance
+    ? { select, focus: panel, interactive: panel }
+    : { select, focus: panel };
+}
+
+/** The Equipment item (by its entity), Component, or Link that a pick hit. */
+export function hitKey(hit: PickHit): ItemKey {
+  switch (hit.kind) {
+    case "link":
+      return hit.linkKey;
+    case "component":
+      return hit.componentKey;
+    case "equipment":
+      return hit.entityKey;
+  }
+}
+
+/** The item whose tooltip a Hall_View focus target shows; null for a control of the panel. */
+export function focusTooltipKey(target: HallFocusTarget): ItemKey | null {
+  switch (target.kind) {
+    case "panel":
+      return target.entityKey;
+    case "component":
+    case "link":
+      return target.key;
+    case "control":
+      return null;
+  }
+}
+
+/**
+ * The viewport pixel of a world point in front of the camera, moved onto the nearest edge of the
+ * viewport where it lies outside, or null for a point behind the camera. A focused panel faced
+ * from its aisle can lie below the view (the camera does not pitch), and its tooltip still shows.
+ */
+export function screenPointOf(viewProjection: Mat4, point: Vec3, viewport: Viewport): Pixel | null {
+  const clip = transformPoint4(viewProjection, point);
+  if (!(clip.w > MIN_PROJECTED_W)) return null;
+  const nx = Math.min(1, Math.max(-1, clip.x / clip.w));
+  const ny = Math.min(1, Math.max(-1, clip.y / clip.w));
+  if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null;
+  return { x: ((nx + 1) / 2) * viewport.width, y: ((1 - ny) / 2) * viewport.height };
+}
+
+/**
+ * Whether the camera at `position` stands beyond Interaction_Distance from the panel, so the
+ * panel leaves Interactive_Mode (Req 4.7). False when the geometry does not place the Equipment.
+ */
+export function leavesInteraction(
+  geometry: HallGeometry,
+  position: Vec3,
+  panel: StorePanel,
+): boolean {
+  const placed = geometry.equipment.get(panel.equipment);
+  if (placed === undefined) return false;
+  const face = panel.face === "front" ? placed.frontFace : placed.rearFace;
+  return distanceToPlaneRect(position, face) > INTERACTION_DISTANCE;
+}
+
+/** Whether a primary press at `down` and its release at `up` form a click. */
+export function isClick(down: { x: number; y: number }, up: { x: number; y: number }): boolean {
+  return Math.hypot(up.x - down.x, up.y - down.y) <= CLICK_TOLERANCE_PX;
+}
+
+/** The camera's forward, right, and up axes (see `draw-set.ts`, `Camera`). */
+function cameraAxes(pose: Pose): { forward: Vec3; right: Vec3; up: Vec3 } {
+  const forward = headingDirection(pose.heading);
+  const up = vec3(0, 1, 0);
+  return { forward, right: cross3(forward, up), up };
+}
+
+/**
+ * The ray from the camera's eye through the viewport pixel (`x`, `y`), in CSS pixels from the
+ * top-left corner of a viewport `width` by `height`, for the draw-set camera.
+ */
+export function pointerRay(camera: Camera, x: number, y: number, viewport: Viewport): Ray {
+  const { forward, right, up } = cameraAxes(camera.pose);
+  const width = viewport.width > 0 ? viewport.width : 1;
+  const height = viewport.height > 0 ? viewport.height : 1;
+  const nx = (2 * x) / width - 1;
+  const ny = 1 - (2 * y) / height;
+  const tan = Math.tan(camera.fovY / 2);
+  const direction = add3(
+    forward,
+    add3(scale3(right, nx * tan * camera.aspect), scale3(up, ny * tan)),
+  );
+  return { origin: camera.pose.position, direction: normalize3(direction) };
+}
+
+/**
+ * The view-projection of the draw-set camera, as three.js builds it for the same camera
+ * (`projectionMatrix` times `matrixWorldInverse`), so clip-space w is the view depth.
+ */
+export function cameraViewProjection(camera: Camera): Mat4 {
+  const eye = camera.pose.position;
+  const { forward, right } = cameraAxes(camera.pose);
+  const back = sub3(vec3(0, 0, 0), forward);
+  const up = cross3(back, right);
+  // biome-ignore format: column-major
+  const view = [
+    right.x, up.x, back.x, 0,
+    right.y, up.y, back.y, 0,
+    right.z, up.z, back.z, 0,
+    -dot3(right, eye), -dot3(up, eye), -dot3(back, eye), 1,
+  ];
+  const { near, far } = camera;
+  const f = 1 / Math.tan(camera.fovY / 2);
+  // biome-ignore format: column-major
+  const projection = [
+    f / camera.aspect, 0, 0, 0,
+    0, f, 0, 0,
+    0, 0, (far + near) / (near - far), -1,
+    0, 0, (2 * far * near) / (near - far), 0,
+  ];
+  const out: number[] = [];
+  for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < 4; r++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) sum += (projection[k * 4 + r] ?? 0) * (view[c * 4 + k] ?? 0);
+      out.push(sum);
+    }
+  }
+  return out as unknown as Mat4;
+}
+
+// ---- The shell ----------------------------------------------------------------------------------
+
+/** The input controller; see the file header. */
+export class InputController {
+  readonly #deps: InputControllerDeps;
+  readonly #focus: FocusModel;
+  readonly #unlisten: () => void;
+  readonly #unpose: () => void;
+  /** The tab order that the panel in Interactive_Mode reported (`InteractivePanel.onTabOrder`). */
+  #reported: HallTabPanel | null = null;
+  #down: { x: number; y: number } | null = null;
+  /** The last pointer position over the canvas; null once the pointer left it. */
+  #pointer: { x: number; y: number } | null = null;
+  /** Whether the right button holds Pointer_Look_Mode. */
+  #looking = false;
+  /** The pending frame of the pointer's pick, or null. */
+  #hoverFrame: unknown = null;
+  /** The tooltip of the item under the pointer, as of the last pick. */
+  #hovered: TooltipTarget | null = null;
+  /** The Hall_View target that has keyboard focus, for its tooltip; null outside the Hall_View. */
+  #focusTip: HallFocusTarget | null = null;
+  /** The tooltip last reported through `showTooltip`. */
+  #shownTip: TooltipTarget | null = null;
+  #disposed = false;
+
+  constructor(deps: InputControllerDeps) {
+    this.#deps = deps;
+    this.#focus = deps.focus ?? new FocusModel("hall");
+    this.#unlisten = deps.source.listen({
+      keyDown: (event) => this.#keyDown(event),
+      keyUp: (event) => this.#keyUp(event),
+      pointerDown: (event) => this.#pointerDown(event),
+      pointerMove: (event) => this.#pointerMove(event),
+      pointerUp: (event) => this.#pointerUp(event),
+      pointerLeave: () => this.#pointerLeave(),
+      contextMenu: (event) => event.preventDefault(),
+      focus: () => this.#focus.focusHall(null),
+      blur: () => this.#blur(),
+    });
+    this.#unpose = deps.navigation.onPoseChange((pose) => this.#poseChanged(pose));
+  }
+
+  /** The focus model of the Hall_View and the Overlay_Panels. */
+  get focus(): FocusModel {
+    return this.#focus;
+  }
+
+  /** The Hall_View target that has keyboard focus, or null; see `#current`. */
+  get focusTarget(): HallFocusTarget | null {
+    const state = this.#deps.store.displayed.peek();
+    return state === null ? null : this.#current(state);
+  }
+
+  /**
+   * The Focus_Switch_Key, from the Hall_View or from the Overlay_Panels' own key handling
+   * (`isFocusSwitchKey`): to the Overlay_Panels (Req 9.7), or back to the Hall_View target that
+   * last had focus where it is still shown (Req 9.8).
+   */
+  focusSwitch(): void {
+    const state = this.#deps.store.displayed.peek();
+    const tabPanel = state === null ? null : this.#tabPanel(state);
+    const result = this.#focus.switchFocus(
+      (target) => state !== null && isHallTargetShown(state, target, tabPanel),
+    );
+    if (result.region === "overlays") {
+      this.#setFocusTip(null);
+      this.#deps.effects.focusOverlays();
+      return;
+    }
+    this.#deps.effects.focusHallTarget(result.target);
+    this.#setFocusTip(result.target);
+    if (result.target !== null) this.#announceFocus(result.target);
+  }
+
+  /** Focus moved into the Overlay_Panels by other means than the Focus_Switch_Key. */
+  overlaysFocused(): void {
+    this.#focus.focusOverlays();
+    this.#setFocusTip(null);
+  }
+
+  /** `InteractivePanel.onFocusTarget`: focus moved onto an entry of the panel (Req 9.15, 9.16). */
+  panelFocused(target: PanelEntryFocus): void {
+    this.#focus.focusHall(target);
+    this.#setFocusTip(target);
+    this.#announceFocus(target);
+  }
+
+  /** `InteractivePanel.onTabOrder`: the panel's tab order changed, or the panel closed. */
+  panelTabOrder(panel: HallTabPanel | null): void {
+    this.#reported = panel;
+  }
+
+  /** Removes the event handlers and the pose listener. */
+  dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    this.#unlisten();
+    this.#unpose();
+    if (this.#hoverFrame !== null) this.#deps.frames.cancelFrame(this.#hoverFrame);
+    this.#hoverFrame = null;
+    this.#deps.navigation.releaseAll();
+    this.#deps.navigation.endLook();
+  }
+
+  // ---- Keys -------------------------------------------------------------------------------------
+
+  #keyDown(event: InputKeyEvent): void {
+    const command = matchKey(event, this.#deps.settings.get().focusSwitchKey);
+    if (command === undefined) return;
+    const state = this.#deps.store.displayed.peek();
+    const action = decideKey(command, {
+      state,
+      current: state === null ? null : this.#current(state),
+      interactive: this.#deps.store.interactive.peek(),
+      tabPanel: state === null ? null : this.#tabPanel(state),
+    });
+    if (!isHandled(action)) return;
+    event.preventDefault();
+    // A held key repeats only walking (ignored by `press`) and Tab.
+    if (event.repeat && action.kind !== "move" && action.kind !== "focus") return;
+    this.#apply(action);
+  }
+
+  #keyUp(event: InputKeyEvent): void {
+    const movement = movementOf(event);
+    if (movement !== undefined) this.#deps.navigation.release(movement);
+  }
+
+  #apply(action: KeyAction): void {
+    const { store, navigation, effects } = this.#deps;
+    switch (action.kind) {
+      case "move":
+        navigation.press(action.movement);
+        return;
+      case "select":
+        this.#select(action.key);
+        return;
+      case "enterInteractive":
+        this.#enterInteractive(action.panel);
+        return;
+      case "exitInteractive":
+        store.exitInteractive();
+        return;
+      case "escape": {
+        const panel = store.interactive.peek();
+        store.escape();
+        if (panel !== null) this.#afterExit(panel);
+        return;
+      }
+      case "clearSelection":
+        store.clearSelection();
+        return;
+      case "focus":
+        if (action.target.kind === "panel") this.#facePanel(action.target);
+        this.#moveFocus(action.target);
+        return;
+      case "faceOtherPanel":
+        this.#faceOther(action.from, action.swapInteractive);
+        return;
+      case "nextIssue": {
+        const target = navigation.nextIssue();
+        if (target !== undefined) {
+          this.#moveFocus({ kind: "panel", entityKey: target.entityKey, face: target.face });
+        }
+        return;
+      }
+      case "overviewMap":
+        effects.openOverviewMap();
+        return;
+      case "focusSwitch":
+        this.focusSwitch();
+        return;
+      case "none":
+      case "leave":
+        return;
+    }
+  }
+
+  /** Space on a panel: faced from within Interaction_Distance first when needed (Req 4.1). */
+  #enterInteractive(panel: PanelFocus): void {
+    const geometry = this.#deps.navigation.geometry;
+    if (geometry === null) return;
+    const ref: StorePanel = { equipment: panel.entityKey, face: panel.face };
+    if (leavesInteraction(geometry, this.#deps.navigation.pose.position, ref)) {
+      if (!this.#facePanel(panel)) return;
+    }
+    this.#deps.store.enterInteractive(panel.entityKey, panel.face);
+  }
+
+  /** The comma (Req 9.12, 9.13): face the other panel, which takes focus and Interactive_Mode. */
+  #faceOther(from: PanelFocus, swapInteractive: boolean): void {
+    const face = this.#deps.navigation.faceOtherPanel(from.entityKey, from.face);
+    if (face === undefined) return;
+    const target = otherPanel(from);
+    if (swapInteractive) this.#deps.store.enterInteractive(target.entityKey, target.face);
+    this.#moveFocus(target);
+  }
+
+  // ---- Pointer ----------------------------------------------------------------------------------
+
+  #pointerDown(event: InputPointerEvent): void {
+    if (event.button === LOOK_BUTTON) {
+      event.preventDefault();
+      this.#deps.navigation.beginLook();
+      this.#looking = true;
+      this.#hovered = null;
+      this.#reportTooltip();
+    } else if (event.button === PRIMARY_BUTTON) {
+      this.#down = { x: event.x, y: event.y };
+    }
+  }
+
+  /** Turns the camera in Pointer_Look_Mode; otherwise picks the hovered item on the next frame. */
+  #pointerMove(event: InputPointerEvent): void {
+    this.#deps.navigation.look(event.movementX);
+    this.#pointer = { x: event.x, y: event.y };
+    if (!this.#looking) this.#scheduleHover();
+  }
+
+  #pointerLeave(): void {
+    this.#pointer = null;
+    this.#hovered = null;
+    this.#reportTooltip();
+  }
+
+  #pointerUp(event: InputPointerEvent): void {
+    if (event.button === LOOK_BUTTON) {
+      this.#deps.navigation.endLook();
+      this.#looking = false;
+      this.#pointer = { x: event.x, y: event.y };
+      this.#scheduleHover();
+      return;
+    }
+    if (event.button !== PRIMARY_BUTTON) return;
+    const down = this.#down;
+    this.#down = null;
+    if (down === null || !isClick(down, event)) return;
+    this.#click(event.x, event.y);
+  }
+
+  /** The Hall_Item that the pointer at (`x`, `y`) picks in the current draw set, if any. */
+  #pick(x: number, y: number): PickHit | undefined {
+    const { store, navigation } = this.#deps;
+    const geometry = navigation.geometry;
+    const state = store.displayed.peek();
+    if (geometry === null || state === null) return undefined;
+    const viewport = this.#deps.viewport();
+    const camera = this.#camera(geometry, viewport);
+    const drawn = drawnItems(state, geometry, camera, this.#renderSettings());
+    return pickRay(
+      geometry,
+      state,
+      pointerRay(camera, x, y, viewport),
+      camera.pose.position,
+      drawn,
+      {
+        viewProjection: cameraViewProjection(camera),
+        width: viewport.width,
+        height: viewport.height,
+      },
+    );
+  }
+
+  /** A primary click: picks, selects, and enters Interactive_Mode (Req 4.1, 5.1, 5.18, 5.19). */
+  #click(x: number, y: number): void {
+    const { store } = this.#deps;
+    const decision = decidePointer(this.#pick(x, y));
+    if (decision === undefined) return;
+    if (decision.focus !== undefined) {
+      this.#focus.focusHall(decision.focus);
+      this.#setFocusTip(decision.focus);
+      store.recordFocusedEquipment(decision.focus.entityKey);
+    }
+    if (decision.interactive !== undefined) {
+      store.enterInteractive(decision.interactive.entityKey, decision.interactive.face);
+    }
+    this.#select(decision.select);
+  }
+
+  #blur(): void {
+    this.#deps.navigation.releaseAll();
+    this.#deps.navigation.endLook();
+    this.#looking = false;
+    this.#down = null;
+    this.#setFocusTip(null);
+  }
+
+  // ---- Tooltip ----------------------------------------------------------------------------------
+
+  /** Requests the pointer's pick on the next frame, unless one is pending (one pick per frame). */
+  #scheduleHover(): void {
+    if (this.#disposed || this.#hoverFrame !== null || this.#pointer === null) return;
+    this.#hoverFrame = this.#deps.frames.requestFrame(() => {
+      this.#hoverFrame = null;
+      this.#hover();
+    });
+  }
+
+  /** The pick of the frame: the item under the pointer, at the pointer. */
+  #hover(): void {
+    const pointer = this.#pointer;
+    const hit = pointer === null || this.#looking ? undefined : this.#pick(pointer.x, pointer.y);
+    this.#hovered =
+      hit === undefined || pointer === null ? null : { key: hitKey(hit), at: { ...pointer } };
+    this.#reportTooltip();
+  }
+
+  #setFocusTip(target: HallFocusTarget | null): void {
+    this.#focusTip = target;
+    this.#reportTooltip();
+  }
+
+  /**
+   * The tooltip of the focused target: its item at the projected position of the Component (for
+   * a Link, of the Component it follows on the panel), else of the panel's face, held on the
+   * screen (`screenPointOf`); null for a control, without a drawn hall, or while that position
+   * lies behind the camera.
+   */
+  #focusTooltip(): TooltipTarget | null {
+    const target = this.#focusTip;
+    if (target === null) return null;
+    const key = focusTooltipKey(target);
+    const geometry = this.#deps.navigation.geometry;
+    const state = this.#deps.store.displayed.peek();
+    if (key === null || geometry === null || state === null) return null;
+    const placed = geometry.equipment.get(target.entityKey);
+    const component =
+      target.kind === "component" ? target.key : target.kind === "link" ? target.after : undefined;
+    const point =
+      (component === undefined ? undefined : componentPosition(geometry, state, component)) ??
+      (target.face === "front" ? placed?.frontFace : placed?.rearFace)?.center;
+    if (point === undefined) return null;
+    const viewport = this.#deps.viewport();
+    const camera = this.#camera(geometry, viewport);
+    const at = screenPointOf(cameraViewProjection(camera), point, viewport);
+    return at === null ? null : { key, at };
+  }
+
+  /** Reports the tooltip: the hovered item's, else the focused target's; only when it changed. */
+  #reportTooltip(): void {
+    if (this.#disposed) return;
+    const next = this.#hovered ?? this.#focusTooltip();
+    const shown = this.#shownTip;
+    if (
+      next === shown ||
+      (next !== null &&
+        shown !== null &&
+        next.key === shown.key &&
+        next.at.x === shown.at.x &&
+        next.at.y === shown.at.y)
+    ) {
+      return;
+    }
+    this.#shownTip = next;
+    this.#deps.effects.showTooltip(next);
+  }
+
+  // ---- Pose -------------------------------------------------------------------------------------
+
+  /** Leaves Interactive_Mode once the camera rests beyond Interaction_Distance (Req 4.7). */
+  #poseChanged(pose: Pose): void {
+    // The camera moved: the item under a resting pointer and the focused item's position change.
+    this.#scheduleHover();
+    this.#reportTooltip();
+    const { store, navigation } = this.#deps;
+    const panel = store.interactive.peek();
+    const geometry = navigation.geometry;
+    if (panel === null || geometry === null || navigation.moving) return;
+    if (!leavesInteraction(geometry, pose.position, panel)) return;
+    store.exitInteractive();
+    this.#afterExit(panel);
+  }
+
+  // ---- Helpers ----------------------------------------------------------------------------------
+
+  /**
+   * The Hall_View target that has focus: the last target where it is still shown, else its panel
+   * where that is shown, else null.
+   */
+  #current(state: DisplayedState): HallFocusTarget | null {
+    const last = this.#focus.lastHallTarget;
+    if (last === null) return null;
+    const tabPanel = this.#tabPanel(state);
+    if (isHallTargetShown(state, last, tabPanel)) return last;
+    const panel = panelOf(last);
+    return isHallTargetShown(state, panel, tabPanel) ? panel : null;
+  }
+
+  /**
+   * The panel in Interactive_Mode with its tab order: the order the panel reported, or, before it
+   * reports one, the order of `panel-model.ts` with View_Details closed.
+   */
+  #tabPanel(state: DisplayedState): HallTabPanel | null {
+    const { store } = this.#deps;
+    const panel = store.interactive.peek();
+    if (panel === null) return null;
+    const ref: PanelRef = { entityKey: panel.equipment, face: panel.face };
+    const reported = this.#reported;
+    if (
+      reported !== null &&
+      reported.panel.entityKey === ref.entityKey &&
+      reported.panel.face === ref.face
+    ) {
+      return reported;
+    }
+    const model = interactivePanelModel(
+      state,
+      panel,
+      store.selection.peek(),
+      false,
+      store.declarations.peek(),
+    );
+    if (model === undefined) return { panel: ref, order: [] };
+    const geometry = this.#deps.navigation.geometry;
+    const links =
+      geometry === null
+        ? new Map()
+        : drawnItems(
+            state,
+            geometry,
+            this.#camera(geometry, this.#deps.viewport()),
+            this.#renderSettings(),
+          ).links;
+    return { panel: ref, order: panelOrder(state, model, (key) => links.has(key)) };
+  }
+
+  #camera(geometry: HallGeometry, viewport: Viewport): Camera {
+    const aspect = viewport.height > 0 ? viewport.width / viewport.height : 1;
+    return hallCamera(this.#deps.navigation.pose, aspect, geometry.bounds);
+  }
+
+  #renderSettings(): RenderSettings {
+    const { store, settings } = this.#deps;
+    return renderSettings(settings.get(), store.layersOn.peek(), store.declarations.peek());
+  }
+
+  /** Faces the panel from within Interaction_Distance; false when its Equipment is not drawn. */
+  #facePanel(panel: PanelRef): boolean {
+    const { navigation } = this.#deps;
+    return panel.face === "front"
+      ? navigation.goTo(panel.entityKey)
+      : navigation.faceRearPanel(panel.entityKey);
+  }
+
+  /** Keyboard focus moves to the target: recorded, put on the DOM, and announced. */
+  #moveFocus(target: HallFocusTarget): void {
+    this.#focus.focusHall(target);
+    if (target.kind === "panel") this.#deps.store.recordFocusedEquipment(target.entityKey);
+    this.#deps.effects.focusHallTarget(target);
+    this.#setFocusTip(target);
+    this.#announceFocus(target);
+  }
+
+  /** After the panel left Interactive_Mode, focus on one of its entries returns to the panel. */
+  #afterExit(panel: StorePanel): void {
+    const last = this.#focus.lastHallTarget;
+    if (last === null || last.kind === "panel" || this.#focus.region !== "hall") return;
+    if (last.entityKey !== panel.equipment || last.face !== panel.face) return;
+    this.#moveFocus(panelOf(last));
+  }
+
+  #select(key: ItemKey): void {
+    const { store } = this.#deps;
+    const before = store.selection.peek();
+    store.selectItem(key);
+    if (store.selection.peek() !== before) {
+      this.#deps.effects.announce(selectionText(store.associations.peek()));
+    }
+  }
+
+  #announceFocus(target: HallFocusTarget): void {
+    const state = this.#deps.store.displayed.peek();
+    if (state === null) return;
+    const text = focusText(state, target);
+    if (text !== undefined) this.#deps.effects.announce(text);
+  }
+}
+
+/** Creates the input controller; its handlers stay until `dispose`. */
+export function createInputController(deps: InputControllerDeps): InputController {
+  return new InputController(deps);
+}
+
+// ---- The browser event source -------------------------------------------------------------------
+
+/** The elements of the Hall_View focus region that the browser event source listens on. */
+export interface DomInputTargets {
+  /** The element that holds the canvas and the panel in Interactive_Mode; it takes the keys. */
+  region: HTMLElement;
+  /** The canvas; it takes the pointer events. */
+  canvas: HTMLElement;
+}
+
+/** The `InputEventSource` of the browser: key, pointer, and focus events of the elements. */
+export function domInputSource(targets: DomInputTargets): InputEventSource {
+  return {
+    listen(handlers) {
+      const { region, canvas } = targets;
+      const pointer = (handler: (event: InputPointerEvent) => void) => (event: PointerEvent) => {
+        const box = canvas.getBoundingClientRect();
+        handler({
+          button: event.button,
+          x: event.clientX - box.left,
+          y: event.clientY - box.top,
+          movementX: event.movementX,
+          preventDefault: () => event.preventDefault(),
+        });
+      };
+      const keyDown = (event: KeyboardEvent) => handlers.keyDown(event);
+      const keyUp = (event: KeyboardEvent) => handlers.keyUp(event);
+      const down = pointer((event) => handlers.pointerDown(event));
+      const move = pointer((event) => handlers.pointerMove(event));
+      const up = pointer((event) => handlers.pointerUp(event));
+      const leave = () => handlers.pointerLeave();
+      const menu = (event: Event) => handlers.contextMenu(event);
+      const focusIn = () => handlers.focus();
+      const focusOut = (event: FocusEvent) => {
+        const next = event.relatedTarget;
+        if (!(next instanceof Node) || !region.contains(next)) handlers.blur();
+      };
+      const windowBlur = () => handlers.blur();
+      region.addEventListener("keydown", keyDown);
+      region.addEventListener("keyup", keyUp);
+      region.addEventListener("focusin", focusIn);
+      region.addEventListener("focusout", focusOut);
+      canvas.addEventListener("pointerdown", down);
+      canvas.addEventListener("pointermove", move);
+      canvas.addEventListener("pointerup", up);
+      canvas.addEventListener("pointerleave", leave);
+      canvas.addEventListener("contextmenu", menu);
+      globalThis.addEventListener("blur", windowBlur);
+      return () => {
+        region.removeEventListener("keydown", keyDown);
+        region.removeEventListener("keyup", keyUp);
+        region.removeEventListener("focusin", focusIn);
+        region.removeEventListener("focusout", focusOut);
+        canvas.removeEventListener("pointerdown", down);
+        canvas.removeEventListener("pointermove", move);
+        canvas.removeEventListener("pointerup", up);
+        canvas.removeEventListener("pointerleave", leave);
+        canvas.removeEventListener("contextmenu", menu);
+        globalThis.removeEventListener("blur", windowBlur);
+      };
+    },
+  };
+}

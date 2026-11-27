@@ -109,6 +109,24 @@ describe("backendConfigSchema defaults", () => {
     const issues = issuesOf({ refreshInterval: 30 });
     expect(issues.some((issue) => issue.code === "unrecognized_keys")).toBe(true);
   });
+
+  it("keeps the client assets directory where given and leaves it absent otherwise", () => {
+    const parsed = backendConfigSchema.parse({ server: { clientAssetsDir: "../client/dist" } });
+    expect(parsed.server).toEqual({
+      host: "127.0.0.1",
+      port: 8080,
+      clientAssetsDir: "../client/dist",
+    });
+    expect("clientAssetsDir" in backendConfigSchema.parse({}).server).toBe(false);
+  });
+
+  it("rejects an empty client assets directory", () => {
+    const issue = issueAt(issuesOf({ server: { clientAssetsDir: "" } }), [
+      "server",
+      "clientAssetsDir",
+    ]);
+    expect(issue?.message).toBe("The client assets directory must be a non-empty string");
+  });
 });
 
 describe("range checks of the core settings", () => {

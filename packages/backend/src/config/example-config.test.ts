@@ -26,6 +26,12 @@ describe("the example Backend_Configuration", () => {
     expect(resolve(PACKAGE_DIRECTORY, "config", parsed.storage.sqlitePath)).toBe(
       join(PACKAGE_DIRECTORY, "var", "rackwalk.sqlite"),
     );
+    // The client's build output; it need not exist, since a missing directory is no fault.
+    const { clientAssetsDir } = parsed.server;
+    expect(clientAssetsDir).toBeDefined();
+    expect(resolve(PACKAGE_DIRECTORY, "config", clientAssetsDir ?? "")).toBe(
+      join(PACKAGE_DIRECTORY, "..", "client", "dist", "app"),
+    );
     expect(registry.declarations.map(({ name }) => name)).toEqual([COMPUTE_EXTENSION_NAME]);
 
     expect(cloudConnections).toHaveLength(2);
@@ -40,7 +46,7 @@ describe("the example Backend_Configuration", () => {
     expect(settings[0]?.migrationRate).toBeGreaterThan(0);
   });
 
-  it("is the file that the root `start:example` script passes to the backend's `start`", async () => {
+  it("is the file that the root `start:example` script passes to the backend's `start`, after the client build", async () => {
     const rootPackage = JSON.parse(
       await readFile(join(PACKAGE_DIRECTORY, "../../package.json"), "utf8"),
     ) as { scripts: Record<string, string> };
@@ -50,7 +56,8 @@ describe("the example Backend_Configuration", () => {
 
     expect(backendPackage.scripts.start).toBe("node dist/main.js");
     expect(rootPackage.scripts["start:example"]).toBe(
-      `npm run build && npm run start --workspace=@rackwalk/backend -- --config ${EXAMPLE_ARGUMENT}`,
+      "npm run build && npm run build --workspace=@rackwalk/client && " +
+        `npm run start --workspace=@rackwalk/backend -- --config ${EXAMPLE_ARGUMENT}`,
     );
   });
 });

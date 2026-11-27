@@ -49,12 +49,31 @@ export const HALL_DATA_ROUTES = {
   dataHallList: "/api/data-halls",
   /** GET: the Layout and state of one Data_Hall (`LayoutAndState`); 404 for an unknown identifier. */
   layoutAndState: "/api/data-halls/:dataHallId",
-  /** GET: the search records that match the term in `SEARCH_QUERY_PARAMETER` (`SearchResponse`). */
+  /**
+   * GET: one page of the search records that match the term in `SEARCH_QUERY_PARAMETER`, ordered
+   * with the current Data_Hall in `SEARCH_HALL_PARAMETER` and continued after the cursor in
+   * `SEARCH_CURSOR_PARAMETER` (`SearchResponse`).
+   */
   search: "/api/search",
 } as const;
 
 /** The query-string parameter of the search route that holds the search term. */
 export const SEARCH_QUERY_PARAMETER = "q";
+
+/**
+ * The optional query-string parameter of the search route that holds the identifier of the
+ * current Data_Hall, whose matches come before those of other Data_Halls (hall-view Req 2.10).
+ */
+export const SEARCH_HALL_PARAMETER = "dataHall";
+
+/**
+ * The optional query-string parameter of the search route that holds the continuation cursor, as
+ * `encodeSearchCursor` writes it: the `nextCursor` of the previous page (hall-view Req 2.11).
+ */
+export const SEARCH_CURSOR_PARAMETER = "cursor";
+
+/** The most search records that one page of the search route holds (hall-view Req 2.6, 2.11). */
+export const SEARCH_PAGE_SIZE = 100;
 
 /**
  * The path of the State_Sync WebSocket. The client sends `OpenDataHallsMessage`s on it and receives
@@ -353,15 +372,95 @@ export interface ComponentSearchRecord extends SearchRecordBase {
   key: ComponentKey;
   /** The entity that the Component belongs to. */
   entityKey: EntityKey;
+  /**
+   * The name of the entity that the Component belongs to, as the index holds it now (hall-view
+   * Req 2.6), so that a result in a Data_Hall that the client does not have open is labelled with
+   * it. Not matched against the term and not part of the sort key.
+   */
+  entityName: string;
   panelFace: PanelFace;
 }
 
 /** One record of the Search_Service index (Req 8.15, 8.24). */
 export type SearchRecord = EntitySearchRecord | ComponentSearchRecord;
 
-/** The response of the search route: the records that match the term. */
+/**
+ * The continuation cursor of the search route (hall-view design choice 24): the full sort key of
+ * the last result on a page. The next page holds the matches whose sort key is strictly greater,
+ * so a record that is present and unchanged before and after an index change between two requests
+ * is neither repeated nor skipped. The sort key orders by `equalsTerm` (true first), then by
+ * `inCurrentDataHall` (true first), then by `name`, then by `providerId`, and last by `key`, each
+ * string in code-unit order, which makes the order total (hall-view Req 2.10).
+ */
+export interface SearchCursor {
+  /** Whether the record's folded name, identifier, or a search field value equals the folded term. */
+  equalsTerm: boolean;
+  /** Whether the record lies in the current Data_Hall of the request. */
+  inCurrentDataHall: boolean;
+  /** The record's name, folded for search. */
+  name: string;
+  /** The record's `providerId`, folded for search. */
+  providerId: string;
+  /** The record's key, which tells apart records whose other parts are equal. */
+  key: SearchRecord["key"];
+}
+
+/**
+ * The Zod schema of a decoded `SearchCursor`, with which the server validates the cursor of a
+ * request. It rejects any property that `SearchCursor` does not declare.
+ */
+export const searchCursorSchema = z.strictObject({
+  equalsTerm: z.boolean(),
+  inCurrentDataHall: z.boolean(),
+  name: z.string(),
+  providerId: z.string(),
+  key: z
+    .string()
+    .min(1)
+    .transform((value) => value as SearchRecord["key"]),
+});
+
+/** The cursor as the text of `SEARCH_CURSOR_PARAMETER`: JSON with the properties in a fixed order. */
+export function encodeSearchCursor(cursor: SearchCursor): string {
+  return JSON.stringify({
+    equalsTerm: cursor.equalsTerm,
+    inCurrentDataHall: cursor.inCurrentDataHall,
+    name: cursor.name,
+    providerId: cursor.providerId,
+    key: cursor.key,
+  });
+}
+
+/**
+ * The cursor that the text of `SEARCH_CURSOR_PARAMETER` holds, or undefined where the text is no
+ * JSON or no valid `SearchCursor`. It never throws, so a server can answer an invalid cursor with
+ * a fixed message.
+ */
+export function decodeSearchCursor(text: string): SearchCursor | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  const parsed = searchCursorSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
+/**
+ * The response of the search route: one page of the records that match the term, in the order of
+ * hall-view Req 2.10, and the count of all matches (hall-view Req 2.6, 2.11, 2.12).
+ */
 export interface SearchResponse {
+  /** At most `SEARCH_PAGE_SIZE` records. */
   results: SearchRecord[];
+  /** The count of all matches of the term, on every page. */
+  total: number;
+  /**
+   * The cursor of the last record in `results`, present exactly when more matches follow this
+   * page; the client sends it, encoded, to request the next page.
+   */
+  nextCursor?: SearchCursor;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -460,6 +559,18 @@ type WireEntityHasNoPairs = ExpectTrue<"pairAssociations" extends keyof WireEnti
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
 type WireComponentHasNoPairs = ExpectTrue<
   "pairAssociations" extends keyof WireComponent ? false : true
+>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type SearchCursorIsJson = ExpectTrue<IsJson<SearchCursor>>;
+// The cursor schema's output is exactly the SearchCursor.
+type SearchCursorOutput = z.output<typeof searchCursorSchema>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type SchemaMatchesCursor = ExpectTrue<
+  [SearchCursorOutput] extends [SearchCursor]
+    ? [SearchCursor] extends [SearchCursorOutput]
+      ? true
+      : false
+    : false
 >;
 // The schema's output is exactly the OpenDataHallsMessage.
 type OpenMessageOutput = z.output<typeof openDataHallsMessageSchema>;

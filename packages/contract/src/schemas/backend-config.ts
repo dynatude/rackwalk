@@ -463,12 +463,21 @@ const rackKindSlotsSchema = z
     }
   });
 
-/** Where the HTTP and WebSocket server listens. The default binds to the loopback interface only. */
+/**
+ * Where the HTTP and WebSocket server listens, and what else it serves. The default binds to the
+ * loopback interface only.
+ */
 export const serverConfigSchema = z.strictObject({
   host: text("The server host").default("127.0.0.1"),
   port: rangedNumber({ setting: "The server port", min: 0, max: 65_535, whole: true }).default(
     8080,
   ),
+  /**
+   * The directory of the built Rackwalk_Client, which the server serves at `/` (hall-view design,
+   * "Backend and contract changes this spec requires"). Named here so the backend does not depend
+   * on the client package; absent means the server serves no client.
+   */
+  clientAssetsDir: text("The client assets directory").optional(),
 });
 
 /** The SQLite file of the durable storage (design choice 3). */

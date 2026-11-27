@@ -3,6 +3,8 @@ import { COMPUTE_KINDS, hostKeyOf, isVm } from "./inventory.js";
 import type { DataHallId, EntityKey, ItemKey, KindName, ProviderId } from "./keys.js";
 import {
   type AssociationRel,
+  decodeSearchCursor,
+  encodeSearchCursor,
   HALL_DATA_ROUTES,
   hostKeyIn,
   layoutAndStatePath,
@@ -10,6 +12,7 @@ import {
   MAX_OPEN_DATA_HALLS,
   OPEN_DATA_HALLS_MESSAGE_TYPE,
   openDataHallsMessageSchema,
+  type SearchCursor,
   type WireEntity,
 } from "./wire.js";
 
@@ -120,5 +123,62 @@ describe("layoutAndStatePath", () => {
 
   it("matches the Layout and state route", () => {
     expect(HALL_DATA_ROUTES.layoutAndState).toBe(`${HALL_DATA_ROUTES.dataHallList}/:dataHallId`);
+  });
+});
+
+describe("search cursor encoding", () => {
+  const cursor: SearchCursor = {
+    equalsTerm: false,
+    inCurrentDataHall: true,
+    name: 'web-1 "edge" é',
+    providerId: "i-0abc",
+    key: entityKey("sim:vm-1"),
+  };
+
+  it("decodes what it encodes, also after the query string round trip", () => {
+    expect(decodeSearchCursor(encodeSearchCursor(cursor))).toEqual(cursor);
+    const parameter = encodeURIComponent(encodeSearchCursor(cursor));
+    expect(parameter).not.toMatch(/[&=#?]/);
+    expect(decodeSearchCursor(decodeURIComponent(parameter))).toEqual(cursor);
+  });
+
+  it("keeps folded empty names and identifiers", () => {
+    const empty: SearchCursor = { ...cursor, name: "", providerId: "" };
+    expect(decodeSearchCursor(encodeSearchCursor(empty))).toEqual(empty);
+  });
+
+  it("keeps a name with a lone surrogate through the query string round trip", () => {
+    const lone: SearchCursor = { ...cursor, name: "a\uD800b" };
+    const parameter = encodeURIComponent(encodeSearchCursor(lone));
+    expect(decodeSearchCursor(decodeURIComponent(parameter))).toEqual(lone);
+  });
+
+  it("writes the same text whatever the property order, and only the declared properties", () => {
+    const reordered: SearchCursor = {
+      key: cursor.key,
+      providerId: cursor.providerId,
+      name: cursor.name,
+      inCurrentDataHall: cursor.inCurrentDataHall,
+      equalsTerm: cursor.equalsTerm,
+    };
+    const widened = { ...cursor, offset: 100 } as SearchCursor;
+    expect(encodeSearchCursor(reordered)).toBe(encodeSearchCursor(cursor));
+    expect(encodeSearchCursor(widened)).toBe(encodeSearchCursor(cursor));
+  });
+
+  it.each([
+    ["text that is no JSON", "{"],
+    ["an empty text", ""],
+    ["JSON that is no object", "42"],
+    ["a JSON array", "[]"],
+    ["null", "null"],
+    ["a key that is no string", JSON.stringify({ ...cursor, key: 7 })],
+    ["a missing property", JSON.stringify({ ...cursor, key: undefined })],
+    ["an empty key", JSON.stringify({ ...cursor, key: "" })],
+    ["a flag that is no boolean", JSON.stringify({ ...cursor, equalsTerm: "true" })],
+    ["a name that is no string", JSON.stringify({ ...cursor, name: 1 })],
+    ["an undeclared property", JSON.stringify({ ...cursor, offset: 100 })],
+  ])("rejects %s without throwing", (_label, text) => {
+    expect(decodeSearchCursor(text)).toBeUndefined();
   });
 });

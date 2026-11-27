@@ -1,0 +1,382 @@
+// Unit tests of the input controller (tasks 16.2 and 16.3). The controller runs against the real
+// AppStore and Navigation_Controller with an event source that the test drives and a fake clock:
+// under reduced motion every camera move is instant, and with `animated` the moves and walking
+// run on the fake clock. Covered: Escape leaves Interactive_Mode before it clears the selection
+// (Req 4.7, 5.13), and walking beyond Interaction_Distance leaves Interactive_Mode with the
+// selection kept (Req 4.7).
+import type {
+  ComponentKey,
+  ConnectionId,
+  DataHallId,
+  DataHallListResponse,
+  EntityKey,
+  LayoutAndState,
+} from "@rackwalk/contract";
+import { afterEach, describe, expect, it } from "vitest";
+import { fixedHall, fixedHallResponse } from "../../test/support/fixed-hall.js";
+import { receiveHall, receiveList } from "../../test/support/store-feed.js";
+import { AppStore } from "../app/store.js";
+import { clampToWalkable, EYE_HEIGHT } from "../geometry/place-hall.js";
+import { transformPoint4, vec2, vec3 } from "../geometry/vec.js";
+import { facePanel } from "../navigation/face-panel.js";
+import { type NavigationClock, NavigationController } from "../navigation/navigation-controller.js";
+import type { TooltipTarget } from "../overlays/Tooltip.js";
+import { LocalStorageSettings } from "../settings/settings.js";
+import {
+  cameraViewProjection,
+  decideKey,
+  decidePointer,
+  focusTooltipKey,
+  hitKey,
+  InputController,
+  type InputHandlers,
+  type InputKeyEvent,
+  leavesInteraction,
+  pointerRay,
+} from "./input-controller.js";
+
+const hall = "c1:region-1" as DataHallId;
+const hostA = "c1:host-a" as EntityKey;
+const hostB = "c1:host-b" as EntityKey;
+const VIEWPORT = { width: 1600, height: 900 };
+
+const ROWS = [
+  {
+    id: "row-1",
+    racks: Array.from({ length: 8 }, (_, i) => ({
+      id: `rack-${i + 1}`,
+      position: i + 1,
+      slotCount: 1,
+      placements: i === 0 ? [[hostA, 1, 1] as const] : i === 1 ? [[hostB, 1, 1] as const] : [],
+    })),
+  },
+];
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
+
+function key(code: string, value: string): InputKeyEvent & { prevented: boolean } {
+  const event = {
+    code,
+    key: value,
+    shiftKey: false,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+    repeat: false,
+    prevented: false,
+    preventDefault: () => {
+      event.prevented = true;
+    },
+  };
+  return event;
+}
+
+/** A clock whose frames run, 16 ms apart, only when the test advances it. */
+function fakeClock(): NavigationClock & { advance(ms: number): void } {
+  let time = 0;
+  let queue: (() => void)[] = [];
+  return {
+    now: () => time,
+    requestFrame: (callback) => {
+      queue.push(callback);
+      return queue.length;
+    },
+    cancelFrame: () => {
+      queue = [];
+    },
+    advance(ms) {
+      const end = time + ms;
+      while (time < end) {
+        time = Math.min(end, time + 16);
+        const frames = queue;
+        queue = [];
+        for (const frame of frames) frame();
+      }
+    },
+  };
+}
+
+/** Under `animated`, camera moves animate on the fake clock; otherwise reduced motion applies. */
+function setup({ animated = false } = {}) {
+  const settings = new LocalStorageSettings(null);
+  const store = new AppStore({
+    settings,
+    serverNow: () => 0,
+    timers: { setInterval: () => 1, clearInterval: () => {} },
+  });
+  const list: DataHallListResponse = {
+    dataHalls: [
+      {
+        id: hall,
+        regionName: "region-1",
+        connectionId: "c1" as ConnectionId,
+        connectionName: "Lab",
+        health: "Healthy",
+      },
+    ],
+    extensions: [],
+  };
+  receiveList(store, list);
+  store.openDataHall(hall);
+  const response: LayoutAndState = fixedHallResponse(ROWS);
+  receiveHall(store, response);
+  const { geometry } = fixedHall(ROWS);
+
+  const clock = fakeClock();
+  const navigation = new NavigationController({
+    store,
+    settings,
+    clock,
+    prefersReducedMotion: () => !animated,
+  });
+  navigation.setGeometry(geometry);
+
+  let handlers: InputHandlers | undefined;
+  const announced: string[] = [];
+  const effects = {
+    overlays: 0,
+    focused: [] as unknown[],
+    announce: (text: string) => announced.push(text),
+    focusHallTarget: (target: unknown) => effects.focused.push(target),
+    focusOverlays: () => {
+      effects.overlays += 1;
+    },
+    openOverviewMap: () => {},
+    tooltips: [] as (TooltipTarget | null)[],
+    showTooltip: (target: TooltipTarget | null) => effects.tooltips.push(target),
+  };
+  const input = new InputController({
+    source: {
+      listen: (h) => {
+        handlers = h;
+        return () => {
+          handlers = undefined;
+        };
+      },
+    },
+    store,
+    navigation,
+    settings,
+    effects,
+    viewport: () => VIEWPORT,
+    frames: clock,
+  });
+  cleanups.push(() => {
+    input.dispose();
+    navigation.dispose();
+    store.dispose();
+  });
+  const press = (code: string, value: string) => {
+    const event = key(code, value);
+    handlers?.keyDown(event);
+    handlers?.keyUp(event);
+    return event;
+  };
+  /** Holds the key down for `ms` of the fake clock, then releases it. */
+  const hold = (code: string, value: string, ms: number) => {
+    handlers?.keyDown(key(code, value));
+    clock.advance(ms);
+    handlers?.keyUp(key(code, value));
+  };
+  const click = (x: number, y: number) => {
+    const event = { button: 0, x, y, movementX: 0, preventDefault: () => {} };
+    handlers?.pointerDown(event);
+    handlers?.pointerUp(event);
+  };
+  const move = (x: number, y: number) => {
+    handlers?.pointerMove({ button: -1, x, y, movementX: 0, preventDefault: () => {} });
+  };
+  const leave = () => handlers?.pointerLeave();
+  return {
+    store,
+    navigation,
+    geometry,
+    input,
+    effects,
+    announced,
+    clock,
+    press,
+    hold,
+    click,
+    move,
+    leave,
+  };
+}
+
+describe("input-controller decisions", () => {
+  it("maps Escape, Space, and a pick to their actions", () => {
+    const panel = { kind: "panel", entityKey: hostA, face: "front" } as const;
+    const ctx = {
+      state: null,
+      current: panel,
+      interactive: { equipment: hostA, face: "front" as const },
+      tabPanel: null,
+    };
+    expect(decideKey("escape", ctx)).toEqual({ kind: "escape" });
+    expect(decideKey("toggleInteractive", ctx)).toEqual({ kind: "exitInteractive" });
+    expect(decideKey("faceOtherPanel", ctx)).toEqual({
+      kind: "faceOtherPanel",
+      from: panel,
+      swapInteractive: true,
+    });
+    expect(decideKey("nextFocus", ctx)).toEqual({ kind: "leave" });
+    expect(
+      decidePointer({
+        kind: "equipment",
+        entityKey: hostA,
+        face: "rear",
+        point: vec3(0, 0, 0),
+        distance: 1,
+        withinInteractionDistance: false,
+      }),
+    ).toEqual({ select: hostA, focus: { kind: "panel", entityKey: hostA, face: "rear" } });
+  });
+
+  it("names the item of a pick hit and of a focus target for the tooltip", () => {
+    const port = "c1:port" as ComponentKey;
+    const at = { point: vec3(0, 0, 0), distance: 1, withinInteractionDistance: true };
+    expect(hitKey({ kind: "equipment", entityKey: hostA, face: "front", ...at })).toBe(hostA);
+    expect(
+      hitKey({ kind: "component", componentKey: port, entityKey: hostA, face: "rear", ...at }),
+    ).toBe(port);
+    const ref = { entityKey: hostA, face: "rear" } as const;
+    expect(focusTooltipKey({ kind: "panel", ...ref })).toBe(hostA);
+    expect(focusTooltipKey({ kind: "component", key: port, ...ref })).toBe(port);
+    expect(focusTooltipKey({ kind: "control", id: "details", ...ref })).toBeNull();
+  });
+
+  it("casts the pointer ray through the pixel that the view-projection maps it to", () => {
+    const camera = {
+      pose: { position: vec3(1, EYE_HEIGHT, 2), heading: 0.7 },
+      fovY: Math.PI / 3,
+      aspect: VIEWPORT.width / VIEWPORT.height,
+      near: 0.05,
+      far: 100,
+    };
+    const ray = pointerRay(camera, 300, 200, VIEWPORT);
+    const p = vec3(
+      ray.origin.x + ray.direction.x * 5,
+      ray.origin.y + ray.direction.y * 5,
+      ray.origin.z + ray.direction.z * 5,
+    );
+    const clip = transformPoint4(cameraViewProjection(camera), p);
+    expect(((clip.x / clip.w + 1) / 2) * VIEWPORT.width).toBeCloseTo(300, 6);
+    expect(((1 - clip.y / clip.w) / 2) * VIEWPORT.height).toBeCloseTo(200, 6);
+  });
+});
+
+describe("InputController", () => {
+  it("walks focus with Tab, toggles Interactive_Mode, and selects and clears with the keyboard", () => {
+    const { store, navigation, geometry, announced, press } = setup();
+    const tab = press("Tab", "Tab");
+    expect(tab.prevented).toBe(true);
+    expect(navigation.pose).toEqual(facePanel(geometry, hostA, "front"));
+    expect(announced.at(-1)).toContain("front panel");
+
+    press("Space", " ");
+    expect(store.interactive.peek()).toEqual({ equipment: hostA, face: "front" });
+    press("Escape", "Escape");
+    expect(store.interactive.peek()).toBeNull();
+
+    press("Enter", "Enter");
+    expect(store.selection.peek()).toEqual({ kind: "item", key: hostA });
+    expect(announced.at(-1)).toBe("No associated items");
+    press("Escape", "Escape");
+    expect(store.selection.peek()).toEqual({ kind: "none" });
+  });
+
+  it("picks by pointer, swaps panels with the comma, and leaves Interactive_Mode on walking away", () => {
+    const { store, navigation, geometry, press, click } = setup();
+    press("Tab", "Tab");
+    click(VIEWPORT.width / 2, VIEWPORT.height / 2);
+    expect(store.selection.peek()).toEqual({ kind: "item", key: hostA });
+    expect(store.interactive.peek()).toEqual({ equipment: hostA, face: "front" });
+
+    press("Comma", ",");
+    expect(store.interactive.peek()).toEqual({ equipment: hostA, face: "rear" });
+    expect(navigation.pose).toEqual(facePanel(geometry, hostA, "rear"));
+
+    const { bounds } = geometry;
+    const far = clampToWalkable(geometry, vec2(bounds.maxX, bounds.maxZ));
+    expect(
+      leavesInteraction(geometry, vec3(far.x, EYE_HEIGHT, far.z), {
+        equipment: hostA,
+        face: "rear",
+      }),
+    ).toBe(true);
+    navigation.moveToPoint(far);
+    expect(store.interactive.peek()).toBeNull();
+    expect(store.selection.peek()).toEqual({ kind: "item", key: hostA });
+  });
+
+  it("Escape leaves Interactive_Mode first and clears the selection only on the next press", () => {
+    const { store, navigation, geometry, clock, press, click } = setup({ animated: true });
+    press("Tab", "Tab");
+    expect(navigation.moving).toBe(true);
+    clock.advance(1_000);
+    expect(navigation.pose).toEqual(facePanel(geometry, hostA, "front"));
+    click(VIEWPORT.width / 2, VIEWPORT.height / 2);
+    expect(store.selection.peek()).toEqual({ kind: "item", key: hostA });
+    expect(store.interactive.peek()).toEqual({ equipment: hostA, face: "front" });
+
+    expect(press("Escape", "Escape").prevented).toBe(true);
+    expect(store.interactive.peek()).toBeNull();
+    expect(store.selection.peek()).toEqual({ kind: "item", key: hostA });
+
+    press("Escape", "Escape");
+    expect(store.selection.peek()).toEqual({ kind: "none" });
+  });
+
+  it("walking beyond Interaction_Distance leaves Interactive_Mode with the selection kept", () => {
+    const { store, navigation, geometry, clock, press, hold, click } = setup({ animated: true });
+    press("Tab", "Tab");
+    clock.advance(1_000);
+    click(VIEWPORT.width / 2, VIEWPORT.height / 2);
+    const panel = { equipment: hostA, face: "front" } as const;
+    expect(store.interactive.peek()).toEqual(panel);
+
+    // A short step along the aisle stays within Interaction_Distance.
+    hold("KeyA", "a", 200);
+    expect(leavesInteraction(geometry, navigation.pose.position, panel)).toBe(false);
+    expect(store.interactive.peek()).toEqual(panel);
+
+    // Walking on down the aisle passes Interaction_Distance.
+    hold("KeyA", "a", 6_000);
+    expect(leavesInteraction(geometry, navigation.pose.position, panel)).toBe(true);
+    expect(store.interactive.peek()).toBeNull();
+    expect(store.selection.peek()).toEqual({ kind: "item", key: hostA });
+  });
+
+  it("picks the hovered item once per frame and falls back to the focused item (Req 3.11)", () => {
+    const { effects, clock, press, move, leave } = setup();
+    press("Tab", "Tab");
+    const focused = effects.tooltips.at(-1);
+    expect(focused?.key).toBe(hostA);
+
+    const reports = effects.tooltips.length;
+    move(790, 440);
+    move(795, 445);
+    move(800, 452);
+    expect(effects.tooltips.length).toBe(reports);
+    clock.advance(16);
+    expect(effects.tooltips.slice(reports)).toEqual([{ key: hostA, at: { x: 800, y: 452 } }]);
+
+    // Once the pointer leaves the canvas, the focused item's tooltip returns.
+    leave();
+    expect(effects.tooltips.at(-1)).toEqual(focused);
+    press("F6", "F6");
+    expect(effects.tooltips.at(-1)).toBeNull();
+  });
+
+  it("switches focus to the Overlay_Panels and back to the last Hall_View target", () => {
+    const { input, effects, press } = setup();
+    press("Tab", "Tab");
+    press("F6", "F6");
+    expect(effects.overlays).toBe(1);
+    input.focusSwitch();
+    expect(effects.focused.at(-1)).toEqual({ kind: "panel", entityKey: hostA, face: "front" });
+  });
+});

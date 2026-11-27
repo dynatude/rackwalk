@@ -1,0 +1,559 @@
+// The session controller of the transport (hall-view design.md, Architecture, "Startup and open
+// flow" and "Reconnection order"; Error Handling, "Transport faults"). It drives the BackendClient
+// and the State_Sync client reducers, and reports to a listener what the view shows.
+//
+// Startup: open the socket, send an empty open set, wait for its acknowledgement, fetch the
+// Data_Hall list, and apply the `data-hall-list` parts buffered since the socket was opened.
+//
+// Open: send the whole open set, wait for the acknowledgement of that message (acks arrive one per
+// message, in order, so a FIFO of pending opens matches them), fetch the Layout and state, build
+// the `DisplayedState`, and replay the `hall` parts buffered since that acknowledgement. A fetched
+// Layout and state whose Data_Hall is no longer current when it arrives is discarded.
+//
+// Lost socket (Requirement 6, criteria 5 to 7): report disconnected for the Disconnected_Banner,
+// reconnect on `nextBackoff`, repeat the handshake with the current open set, reload the Data_Hall
+// list and then, when the current Data_Hall is still listed, its Layout and state, replay, and only
+// then report connected. A current Data_Hall that the reloaded list no longer holds, that the
+// acknowledgement does not list, or whose Layout and state answers 404 is closed without a reload
+// (Requirement 6, criterion 11). The socket attempt counter resets on the acknowledgement of the
+// handshake.
+//
+// A failed HTTP fetch is retried on the same backoff while the last displayed list and state stay
+// shown (Requirement 7, criterion 1). Opening and leaving a Data_Hall each report the open set to
+// the backend (Requirement 6, criterion 12).
+//
+// Timers, the random factor of the backoff, and the clock are injected, so tests drive the flows
+// with fakes.
+import type {
+  DataHallId,
+  DataHallListPart,
+  DataHallSummary,
+  HallPart,
+  OpenDataHallsAck,
+  StateSyncUpdate,
+} from "@rackwalk/contract";
+import { applyHallPart } from "../state/apply-hall-part.js";
+import {
+  applyDataHallListPart,
+  type DataHallListState,
+  fromDataHallListResponse,
+} from "../state/data-hall-list.js";
+import {
+  type DisplayedState,
+  fromLayoutAndState,
+  type HallChangeSet,
+} from "../state/displayed-state.js";
+import { estimatedServerNow, nextClockOffset } from "../status/staleness.js";
+import {
+  type BackendClient,
+  BackendHttpError,
+  type Fetched,
+  type SocketHandle,
+  type TransportLogger,
+} from "./backend-client.js";
+import { nextBackoff } from "./backoff.js";
+
+// ---------------------------------------------------------------------------------------------
+// The interface
+// ---------------------------------------------------------------------------------------------
+
+/** The timer functions that the session uses; the browser's globals satisfy them. */
+export interface SessionTimers {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+/**
+ * The connection status for the Disconnected_Banner: `connecting` until the first handshake and
+ * reloads complete, `disconnected` from a lost socket until the reconnection reloads complete.
+ */
+export type ConnectionStatus = "connecting" | "connected" | "disconnected";
+
+/** Why a `DisplayedState` was loaded: the User opened the Data_Hall, or a reconnection reloaded it. */
+export type HallLoadCause = "open" | "reload";
+
+/** The current Data_Hall that the session closed because the backend no longer has it. */
+export interface RemovedDataHall {
+  dataHall: DataHallId;
+  /** Its last known summary, which names it in the message (design choice 18), where known. */
+  summary: DataHallSummary | undefined;
+}
+
+/** What the session reports. Every handler is optional. */
+export interface HallSessionListener {
+  onConnectionStatus?(status: ConnectionStatus): void;
+  /** A new Data_Hall list for the Hall_Selector (Requirement 6, criterion 10). */
+  onDataHallList?(list: DataHallListState): void;
+  /** A new `DisplayedState` of the current Data_Hall, which replaces the previous one whole. */
+  onHallLoaded?(state: DisplayedState, cause: HallLoadCause): void;
+  /** The reducer advanced the displayed state in place; the change set names what it touched. */
+  onHallChanged?(state: DisplayedState, changes: HallChangeSet): void;
+  /** The current Data_Hall was closed as removed (Requirement 6, criterion 11). */
+  onHallRemoved?(removed: RemovedDataHall): void;
+  /** A State_Sync update of the current socket, before the session applies any of its parts. */
+  onUpdateReceived?(update: StateSyncUpdate): void;
+  /**
+   * The same update once the session has applied its parts and reported the list and the change
+   * sets that they caused. The Notification_Center reads its `critical-equipment` parts here,
+   * whole, because an update with more than ten of them gives one grouped notification.
+   */
+  onUpdateApplied?(update: StateSyncUpdate): void;
+}
+
+export interface HallSessionDeps {
+  client: BackendClient;
+  logger: TransportLogger;
+  listener?: HallSessionListener;
+  /** `setTimeout` and `clearTimeout` unless a test injects fakes. */
+  timers?: SessionTimers;
+  /** The jitter factor of the backoff, in [0, 1); `Math.random` unless a test injects one. */
+  random?: () => number;
+  /** The client clock in epoch milliseconds; `Date.now` unless a test injects one. */
+  now?: () => number;
+}
+
+export interface HallSession {
+  /** Opens the socket and runs the startup flow. Later calls do nothing. */
+  start(): void;
+  /** Makes the Data_Hall current and runs the open flow. Opening the current one does nothing. */
+  openDataHall(id: DataHallId): void;
+  /** Closes the current Data_Hall and reports the empty open set. */
+  leaveDataHall(): void;
+  /** Closes the socket and cancels every timer. No handler is called after this. */
+  dispose(): void;
+  connectionStatus(): ConnectionStatus;
+  dataHallList(): DataHallListState | undefined;
+  currentDataHall(): DataHallId | undefined;
+  /** The displayed state of the current Data_Hall, kept while a reload or retry is under way. */
+  displayedState(): DisplayedState | undefined;
+  /** The estimated server time, from the clock offset of the latest `Date` header (design choice 19). */
+  serverNow(): number;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Internal state
+// ---------------------------------------------------------------------------------------------
+
+interface PendingOpen {
+  seq: number;
+}
+
+interface Connection {
+  handle: SocketHandle | undefined;
+  /** The messages sent on this socket whose acknowledgement has not arrived, oldest first. */
+  pending: PendingOpen[];
+  handshakeSeq: number;
+  handshakeAcked: boolean;
+}
+
+/** A Data_Hall list load: buffers `data-hall-list` parts until the list response is applied. */
+interface ListLoad {
+  buffer: DataHallListPart[];
+  fetching: boolean;
+  attempt: number;
+}
+
+/** A Layout and state load of the current Data_Hall. */
+interface HallLoad {
+  id: DataHallId;
+  /** The message whose acknowledgement gates the fetch: the latest one sent with this open set. */
+  ackSeq: number;
+  /** Undefined until that acknowledgement; then the `hall` parts received since, in order. */
+  buffer: HallPart[] | undefined;
+  /** Whether that acknowledgement listed the Data_Hall as open. */
+  ackListed: boolean;
+  fetching: boolean;
+  attempt: number;
+  cause: HallLoadCause;
+}
+
+interface TimerSlot {
+  handle: unknown;
+}
+
+const defaultTimers: SessionTimers = {
+  setTimeout: (callback, ms) => globalThis.setTimeout(callback, ms),
+  clearTimeout: (handle) =>
+    globalThis.clearTimeout(handle as Parameters<typeof globalThis.clearTimeout>[0]),
+};
+
+function statusOf(error: unknown): number | null {
+  return error instanceof BackendHttpError ? error.status : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The session
+// ---------------------------------------------------------------------------------------------
+
+export function createHallSession(deps: HallSessionDeps): HallSession {
+  const { client, logger } = deps;
+  const listener = deps.listener ?? {};
+  const timers = deps.timers ?? defaultTimers;
+  const random = deps.random ?? Math.random;
+  const now = deps.now ?? Date.now;
+
+  let started = false;
+  let disposed = false;
+  let status: ConnectionStatus = "connecting";
+  let connection: Connection | undefined;
+  let seq = 0;
+  let socketAttempt = 0;
+  let list: DataHallListState | undefined;
+  let listLoad: ListLoad | undefined;
+  let current: DataHallId | undefined;
+  let displayed: DisplayedState | undefined;
+  let hallLoad: HallLoad | undefined;
+  let offset: number | undefined;
+  let reconnectTimer: TimerSlot | undefined;
+  let listRetryTimer: TimerSlot | undefined;
+  let hallRetryTimer: TimerSlot | undefined;
+
+  function later(ms: number, run: () => void): TimerSlot {
+    const slot: TimerSlot = { handle: undefined };
+    slot.handle = timers.setTimeout(() => {
+      if (!disposed) {
+        run();
+      }
+    }, ms);
+    return slot;
+  }
+
+  function cancel(slot: TimerSlot | undefined): undefined {
+    if (slot !== undefined) {
+      timers.clearTimeout(slot.handle);
+    }
+    return undefined;
+  }
+
+  function setStatus(next: ConnectionStatus): void {
+    if (status !== next) {
+      status = next;
+      listener.onConnectionStatus?.(next);
+    }
+  }
+
+  function noteOffset<T>(fetched: Fetched<T>): void {
+    offset = nextClockOffset(offset, fetched.dateHeader, fetched.receivedAt);
+  }
+
+  function newHallLoad(id: DataHallId, ackSeq: number, cause: HallLoadCause): HallLoad {
+    return { id, ackSeq, buffer: undefined, ackListed: false, fetching: false, attempt: 0, cause };
+  }
+
+  function dropHallLoad(): void {
+    hallLoad = undefined;
+    hallRetryTimer = cancel(hallRetryTimer);
+  }
+
+  /** Sends the whole open set on the socket; the sequence number of the message, if sent. */
+  function sendOpenSet(): number | undefined {
+    const conn = connection;
+    if (conn?.handle === undefined) {
+      return undefined;
+    }
+    seq += 1;
+    conn.pending.push({ seq });
+    conn.handle.setOpenDataHalls(current === undefined ? [] : [current]);
+    return seq;
+  }
+
+  /** Reports connected once the handshake is acknowledged and both reloads are done. */
+  function maybeReportConnected(): void {
+    if (
+      status === "connected" ||
+      connection?.handshakeAcked !== true ||
+      listLoad !== undefined ||
+      hallLoad !== undefined
+    ) {
+      return;
+    }
+    setStatus("connected");
+  }
+
+  // --- Socket ---------------------------------------------------------------------------------
+
+  function connectSocket(): void {
+    reconnectTimer = undefined;
+    const conn: Connection = {
+      handle: undefined,
+      pending: [],
+      handshakeSeq: 0,
+      handshakeAcked: false,
+    };
+    connection = conn;
+    // Data_Hall list parts are buffered from the moment the socket exists.
+    listLoad = { buffer: [], fetching: false, attempt: 0 };
+    const handle = client.connect({
+      onOpen: () => {},
+      onAck: (ack) => {
+        if (connection === conn) {
+          handleAck(conn, ack);
+        }
+      },
+      onUpdate: (update) => {
+        if (connection === conn) {
+          handleUpdate(update);
+        }
+      },
+      onClose: () => {
+        if (connection === conn) {
+          handleSocketLoss();
+        }
+      },
+    });
+    if (connection !== conn) {
+      // The socket was lost while connecting; the loss has scheduled the next attempt.
+      handle.close();
+      return;
+    }
+    conn.handle = handle;
+    conn.handshakeSeq = sendOpenSet() ?? 0;
+    if (current !== undefined) {
+      const cause: HallLoadCause = displayed?.dataHallId === current ? "reload" : "open";
+      hallLoad = newHallLoad(current, conn.handshakeSeq, cause);
+    }
+  }
+
+  function handleSocketLoss(): void {
+    connection = undefined;
+    listLoad = undefined;
+    listRetryTimer = cancel(listRetryTimer);
+    // The displayed list and state stay shown; the reconnection reloads them.
+    dropHallLoad();
+    setStatus("disconnected");
+    const delay = nextBackoff(socketAttempt, random);
+    socketAttempt += 1;
+    reconnectTimer = later(delay, connectSocket);
+  }
+
+  function handleAck(conn: Connection, ack: OpenDataHallsAck): void {
+    const entry = conn.pending.shift();
+    if (entry === undefined) {
+      logger.warn("Dropped an open-data-halls acknowledgement without a pending open.");
+      return;
+    }
+    if (entry.seq === conn.handshakeSeq) {
+      conn.handshakeAcked = true;
+      socketAttempt = 0;
+      fetchList();
+    }
+    const load = hallLoad;
+    if (load !== undefined && load.ackSeq === entry.seq) {
+      load.buffer = [];
+      load.ackListed = ack.dataHalls.includes(load.id);
+      advanceHallLoad();
+    }
+  }
+
+  function handleUpdate(update: StateSyncUpdate): void {
+    listener.onUpdateReceived?.(update);
+    for (const part of update.parts) {
+      switch (part.kind) {
+        case "data-hall-list":
+          if (listLoad !== undefined) {
+            listLoad.buffer.push(part);
+          } else if (list !== undefined) {
+            setList(applyDataHallListPart(list, part));
+          }
+          break;
+        case "hall":
+          if (hallLoad !== undefined && hallLoad.id === part.dataHall) {
+            // Before the gating acknowledgement the part is dropped: the fetch holds it.
+            hallLoad.buffer?.push(part);
+          } else if (hallLoad === undefined && displayed?.dataHallId === part.dataHall) {
+            const changes = applyHallPart(displayed, part);
+            listener.onHallChanged?.(displayed, changes);
+          }
+          break;
+        case "critical-equipment":
+          // The listener reads these parts from the whole update, in `onUpdateApplied`.
+          break;
+      }
+    }
+    if (!disposed) {
+      listener.onUpdateApplied?.(update);
+    }
+  }
+
+  // --- The Data_Hall list ---------------------------------------------------------------------
+
+  function setList(next: DataHallListState): void {
+    const previous = list;
+    list = next;
+    listener.onDataHallList?.(next);
+    if (current !== undefined && !next.dataHalls.has(current)) {
+      closeRemoved(previous?.dataHalls.get(current));
+    }
+  }
+
+  function fetchList(): void {
+    const load = listLoad;
+    if (load === undefined || load.fetching) {
+      return;
+    }
+    load.fetching = true;
+    client.fetchDataHallList().then(
+      (fetched) => {
+        if (disposed || listLoad !== load) {
+          return;
+        }
+        noteOffset(fetched);
+        let next = fromDataHallListResponse(fetched.body);
+        for (const part of load.buffer) {
+          next = applyDataHallListPart(next, part);
+        }
+        listLoad = undefined;
+        setList(next);
+        advanceHallLoad();
+        maybeReportConnected();
+      },
+      (error: unknown) => {
+        if (disposed || listLoad !== load) {
+          return;
+        }
+        load.fetching = false;
+        const delay = nextBackoff(load.attempt, random);
+        load.attempt += 1;
+        logger.warn("The Data_Hall list request failed; retrying.", {
+          status: statusOf(error),
+          delay,
+        });
+        listRetryTimer = later(delay, () => {
+          listRetryTimer = undefined;
+          fetchList();
+        });
+      },
+    );
+  }
+
+  // --- The Layout and state -------------------------------------------------------------------
+
+  /** Fetches the Layout and state once its acknowledgement has arrived and the list is loaded. */
+  function advanceHallLoad(): void {
+    const load = hallLoad;
+    if (
+      load === undefined ||
+      load.buffer === undefined ||
+      load.fetching ||
+      listLoad !== undefined
+    ) {
+      return;
+    }
+    if (!load.ackListed || list?.dataHalls.has(load.id) !== true) {
+      closeRemoved(list?.dataHalls.get(load.id));
+      return;
+    }
+    fetchHall(load);
+  }
+
+  function fetchHall(load: HallLoad): void {
+    load.fetching = true;
+    client.fetchLayoutAndState(load.id).then(
+      (fetched) => {
+        if (disposed || hallLoad !== load) {
+          // The Data_Hall is no longer current, or a reconnection replaced this load.
+          return;
+        }
+        noteOffset(fetched);
+        const state = fromLayoutAndState(fetched.body);
+        for (const part of load.buffer ?? []) {
+          applyHallPart(state, part);
+        }
+        hallLoad = undefined;
+        displayed = state;
+        listener.onHallLoaded?.(state, load.cause);
+        maybeReportConnected();
+      },
+      (error: unknown) => {
+        if (disposed || hallLoad !== load) {
+          return;
+        }
+        if (statusOf(error) === 404) {
+          closeRemoved(list?.dataHalls.get(load.id));
+          return;
+        }
+        load.fetching = false;
+        const delay = nextBackoff(load.attempt, random);
+        load.attempt += 1;
+        logger.warn("The Layout and state request failed; retrying.", {
+          status: statusOf(error),
+          delay,
+        });
+        hallRetryTimer = later(delay, () => {
+          hallRetryTimer = undefined;
+          if (hallLoad === load) {
+            advanceHallLoad();
+          }
+        });
+      },
+    );
+  }
+
+  /** Closes the current Data_Hall as removed and reports the open set without it. */
+  function closeRemoved(summary: DataHallSummary | undefined): void {
+    const id = current;
+    if (id === undefined) {
+      return;
+    }
+    current = undefined;
+    displayed = undefined;
+    dropHallLoad();
+    sendOpenSet();
+    listener.onHallRemoved?.({ dataHall: id, summary });
+    maybeReportConnected();
+  }
+
+  // --- The session ----------------------------------------------------------------------------
+
+  return {
+    start() {
+      if (started || disposed) {
+        return;
+      }
+      started = true;
+      connectSocket();
+    },
+    openDataHall(id) {
+      if (disposed || current === id) {
+        return;
+      }
+      current = id;
+      displayed = undefined;
+      dropHallLoad();
+      const sent = sendOpenSet();
+      if (sent !== undefined) {
+        hallLoad = newHallLoad(id, sent, "open");
+      }
+      // Without a socket, the next reconnection's handshake carries the open set.
+    },
+    leaveDataHall() {
+      if (disposed || current === undefined) {
+        return;
+      }
+      current = undefined;
+      displayed = undefined;
+      dropHallLoad();
+      sendOpenSet();
+      maybeReportConnected();
+    },
+    dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      reconnectTimer = cancel(reconnectTimer);
+      listRetryTimer = cancel(listRetryTimer);
+      hallRetryTimer = cancel(hallRetryTimer);
+      const conn = connection;
+      connection = undefined;
+      listLoad = undefined;
+      hallLoad = undefined;
+      conn?.handle?.close();
+    },
+    connectionStatus: () => status,
+    dataHallList: () => list,
+    currentDataHall: () => current,
+    displayedState: () => displayed,
+    serverNow: () => estimatedServerNow(now(), offset),
+  };
+}

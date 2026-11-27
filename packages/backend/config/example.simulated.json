@@ -1,7 +1,8 @@
 // Example Backend_Configuration: two simulated Cloud_Connections, no real cloud needed.
 //
-// Start it from the repository root with `npm run start:example`, which builds the workspace once
-// and then runs `node dist/main.js --config config/example.simulated.json` in packages/backend.
+// Start it from the repository root with `npm run start:example`, which builds the workspace and
+// the client bundle once and then runs `node dist/main.js --config config/example.simulated.json`
+// in packages/backend.
 // The file is JSON with `//` and `/* */` comments allowed; trailing commas are not. Durations are
 // whole seconds and rates are per minute. Relative paths resolve against this file's directory.
 {
@@ -10,7 +11,11 @@
   "server": {
     "host": "127.0.0.1",
     // The TCP port, from 0 to 65,535 (0 picks a free port).
-    "port": 8081
+    "port": 8081,
+    // The built Rackwalk_Client (packages/client/dist/app), served at http://127.0.0.1:8081/.
+    // `npm run start:example` builds it first. A directory that does not exist yet only logs a
+    // warning, and the server then serves the hall data routes but no client.
+    "clientAssetsDir": "../../client/dist/app"
   },
 
   // The SQLite file that holds the stored Layout of every Data_Hall, so that Rack_Slots stay put

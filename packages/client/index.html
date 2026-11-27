@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Rackwalk</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: flex;
+        background: #1b1f24;
+        font-family: system-ui, sans-serif;
+      }
+      /* The Hall_View focus region: the canvas and the panel in Interactive_Mode. */
+      #hall-view {
+        position: relative;
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 100%;
+        overflow: hidden;
+      }
+      #hall-canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      #hall-canvas:focus-visible {
+        outline: 3px solid #ffd54f;
+        outline-offset: -3px;
+      }
+      /* The Overlay_Panels, in a column beside the Hall_View. */
+      #overlay-root {
+        flex: 0 0 360px;
+        height: 100%;
+        overflow-y: auto;
+        box-sizing: border-box;
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .rw-webgl2-unavailable {
+        margin: 32px;
+        max-width: 40em;
+        padding: 16px;
+        color: #000000;
+        background: #ffffff;
+        font-size: 1.1rem;
+        line-height: 1.5;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="hall-view" data-focus-region="hall">
+      <canvas id="hall-canvas" tabindex="0" aria-label="Hall view"></canvas>
+      <div id="hall-panel"></div>
+    </main>
+    <div id="overlay-root" data-focus-region="overlays"></div>
+    <noscript>Rackwalk needs JavaScript.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

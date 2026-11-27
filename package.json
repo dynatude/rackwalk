@@ -15,7 +15,8 @@
     "test": "vitest run",
     "lint": "biome check",
     "bench": "npm run bench --workspace=@rackwalk/backend",
-    "start:example": "npm run build && npm run start --workspace=@rackwalk/backend -- --config config/example.simulated.json"
+    "bench:client": "npm run bench:client --workspace=@rackwalk/backend",
+    "start:example": "npm run build && npm run build --workspace=@rackwalk/client && npm run start --workspace=@rackwalk/backend -- --config config/example.simulated.json"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

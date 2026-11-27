@@ -1,0 +1,70 @@
+// The banners of the Hall_View (hall-view tasks.md, task 14.4; design choice 19; Requirement 6,
+// criteria 4, 5, and 8; Requirement 7, criteria 1 to 3):
+// - the Disconnected_Banner while the State_Sync socket is not connected (Req 6.5);
+// - the Stale_Indicator of the current Data_Hall's Cloud_Connection, with the time of its last
+//   successful refresh, while the last successful refresh is older than the Staleness_Threshold
+//   (Req 6.4, 6.8);
+// - the refresh notice with the time of the last successful refresh while read requests to that
+//   Cloud_Connection are failing, or before its first refresh (Req 7.1);
+// - the Unavailable_Banner naming the Cloud_Connection while it is marked Unavailable (Req 7.2, 7.3).
+//
+// The store evaluates the banner model again on each received status and on its one-second timer
+// against the estimated server time, so each banner appears and clears without further work here.
+// Every Data_Hall of a Cloud_Connection shows that Cloud_Connection's banners; the Data_Hall shown
+// is the current one, so the banners are those of its Cloud_Connection.
+import type { JSX } from "preact";
+import type { AppStore } from "../app/store.js";
+import { bannersOf, type LastRefresh, lastRefreshText } from "../status/banners.js";
+import { ERROR_BANNER_STYLE, NOTICE_STYLE, OVERLAY_CLASS, WARNING_BANNER_STYLE } from "./styles.js";
+
+export interface BannersProps {
+  store: AppStore;
+  /** Formats an epoch-millisecond time; defaults to the browser's local date and time. */
+  formatTime?: (epochMs: number) => string;
+}
+
+function defaultFormatTime(epochMs: number): string {
+  return new Date(epochMs).toLocaleString();
+}
+
+/** The banners; see the file header. */
+export function Banners({ store, formatTime = defaultFormatTime }: BannersProps): JSX.Element {
+  const connected = store.connected.value;
+  const model = store.bannerModel.value;
+  const current = store.currentDataHall.value;
+  const summary = current === null ? undefined : store.dataHallList.value?.dataHalls.get(current);
+  const banners = summary === undefined ? {} : bannersOf(model, summary.connectionId);
+  const refreshed = (lastRefresh: LastRefresh): string =>
+    `Last successful refresh: ${lastRefreshText(lastRefresh, formatTime)}.`;
+
+  return (
+    <div class={OVERLAY_CLASS}>
+      <div role="alert">
+        {connected ? null : (
+          <p style={ERROR_BANNER_STYLE}>
+            The connection to the Rackwalk backend is lost. The data shown may be out of date.
+          </p>
+        )}
+        {banners.unavailableBanner === undefined ? null : (
+          <p style={ERROR_BANNER_STYLE}>{banners.unavailableBanner.text}</p>
+        )}
+      </div>
+      <div role="status">
+        {banners.staleIndicator === undefined ? null : (
+          <p style={WARNING_BANNER_STYLE}>
+            {`The data of ${banners.staleIndicator.connectionName} is stale. `}
+            {refreshed(banners.staleIndicator.lastRefresh)}
+          </p>
+        )}
+        {banners.refreshNotice === undefined ? null : (
+          <p style={NOTICE_STYLE}>
+            {banners.refreshNotice.readRequestsFailing
+              ? `Reading from ${banners.refreshNotice.connectionName} is failing; the last known data is shown. `
+              : `Waiting for the first refresh of ${banners.refreshNotice.connectionName}. `}
+            {refreshed(banners.refreshNotice.lastRefresh)}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}

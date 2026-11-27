@@ -1,9 +1,10 @@
 // The Search_Service (design.md, "HallDataService and Search_Service"; design choice 2; Req 8.15,
 // 8.24, 9.22). It runs in the Rackwalk_Backend and indexes the displayed state of every Data_Hall
 // of every Cloud_Connection, so a search spans Data_Halls that a Rackwalk_Client does not have open
-// (decisions.md item 13). hall-view adds the result order, the first 100 results, the count of all
-// matches, and the paging (hall-view Requirement 2, criteria 6, 10, and 11); this service answers a
-// term with every matching record, in no particular order.
+// (decisions.md item 13). `searchPage` answers a term with one page of at most `SEARCH_PAGE_SIZE`
+// matching records in the order of hall-view Requirement 2, criterion 10, the count of all matches,
+// and the cursor of the next page (hall-view Requirement 2, criteria 6 and 11; hall-view design
+// choice 24; "Order and paging" below).
 //
 // The index. One record per entity and per Component of every Data_Hall (`SearchRecord` in the
 // contract), as the hall data holds them: an entity lies in the Data_Hall of its Region, and a
@@ -13,7 +14,9 @@
 // value for the field. An entity record also carries the Row, the Rack, and the first and last
 // Rack_Slot of the entity's Equipment; an entity without Equipment, such as a group entity, has
 // none of the three (decisions.md item 38). A Component record carries its Panel_Face and the key
-// of its entity, through which hall-view locates it. Links are not indexed.
+// of its entity, through which hall-view locates it, and the entity's name, with which hall-view
+// labels the result also in a Data_Hall that it does not have open (hall-view Req 2.6). The
+// entity's name is not matched and is no part of the sort key. Links are not indexed.
 //
 // The identifier is the provider identifier (`providerId`), the identifier that the Cloud_Adapter
 // reports or the Topology_Definition gives (contract `SearchRecordBase`; Req 2.7, 9.20), and not
@@ -24,7 +27,11 @@
 // update hub, and `removeConnection` when it removes a Cloud_Connection from the State_Sync, which
 // emits nothing for the removal. `apply` updates the index incrementally from the update's `hall`
 // parts: each part's entity, placement, Rack, and Component changes touch only the records that
-// they name, so a step costs time in proportion to its changes rather than to the Inventory. A
+// they name, so a step costs time in proportion to its changes rather than to the Inventory. An
+// entity change that renames the entity also rewrites the records of the entity's Components in
+// its Data_Hall, which the index finds through its Components by entity, so a rename costs time in
+// proportion to that entity's Components. A Component change that arrives before its entity's
+// change in the same part gets the entity's name when the entity change follows. A
 // Data_Hall that the `data-hall-list` part removes is dropped after its `hall` part, which removes
 // everything in it. The first emission of a Cloud_Connection that the index does not hold yet
 // indexes the emission's whole state (`load`), so the index never depends on having seen the
@@ -44,15 +51,33 @@
 //   "120"; a list value matches through each of its elements.
 // - The term is trimmed of leading and trailing white space. A term that is empty after trimming
 //   matches nothing, since every text contains the empty term. The contract sets no length limit
-//   on the term and no cap on the results; hall-view's route returns the first 100 in its order.
+//   on the term.
 //
-// Performance. A search is a linear scan of the folded texts of every record. At the scale target
-// (22,000 Servers and 130,000 Components per Data_Hall, about 150,000 records with two to four
-// texts each), one search of one such Data_Hall took 12 to 21 ms on the development machine
-// (measured once with the built output and synthetic records), well inside the 1 second of
-// hall-view Requirement 2, criterion 6, so no n-gram index is built. Indexing such a Data_Hall
-// whole (`load`, also at a Cloud_Connection's first emission) took about 0.75 s, once; the
-// incremental `apply` of a step costs time in proportion to the step's changes.
+// Order and paging (hall-view Requirement 2, criteria 10 and 11; design choice 24). Each match has
+// a sort key, the `SearchCursor` of the contract: whether its folded name, folded identifier, or a
+// folded search-field value equals the folded trimmed term (true first), whether it lies in the
+// request's current Data_Hall (true first), its folded name, its folded identifier, and its key,
+// each string in code-unit order (`compareSortKeys`). No two records share a key, so the order is
+// total. A page holds the matches whose sort key is strictly greater than the request's cursor, or
+// all matches without one, and of these the `SEARCH_PAGE_SIZE` smallest, in order. The `total`
+// counts every match of the term, on every page. The `nextCursor`, the sort key of the page's last
+// record, is present exactly when more matches follow it. Because the cursor is a sort key and not
+// an offset, a record that is present and unchanged in the index before and after a change between
+// two requests is neither repeated nor skipped. The cursor is only meaningful with the term and the
+// current Data_Hall of the request that returned it.
+//
+// Performance. A search is one linear scan of the folded texts of every record; the matches after
+// the cursor go through a bounded max-heap that keeps the `SEARCH_PAGE_SIZE` smallest sort keys, so
+// a short term that matches most records costs a heap comparison per match and a heap insertion
+// only for a match smaller than the largest kept, never a sort of all matches. A match's sort key
+// is compared with the cursor and the heap without being allocated. At the scale target (22,000
+// Servers and 130,000 Components per Data_Hall, about 150,000 records with two to four texts each),
+// one page took 13 to 28 ms on the development machine, the first page and the pages after a
+// cursor alike, also for a term that matches all 152,000 records (measured once with the built
+// output and synthetic records, five consecutive pages per term), well inside the 1 second of
+// hall-view Requirement 2, criteria 6 and 11, so no n-gram index is built. Indexing such a Data_Hall whole (`load`, also at a
+// Cloud_Connection's first emission) took about 0.75 s, once; the incremental `apply` of a step
+// costs time in proportion to the step's changes.
 import type {
   ComponentKey,
   ComponentSearchRecord,
@@ -66,12 +91,15 @@ import type {
   KindName,
   RackId,
   RowId,
+  SearchCursor,
   SearchRecord,
+  SearchResponse,
   StateSyncUpdate,
   WireComponent,
   WireEntity,
   WirePlacement,
 } from "@rackwalk/contract";
+import { SEARCH_PAGE_SIZE } from "@rackwalk/contract";
 import { dataHallId } from "../core/keys.js";
 import type { ExtensionRegistry } from "../extensions/registry.js";
 import type { WorldState } from "../sync/world-state.js";
@@ -89,8 +117,152 @@ export function foldForSearch(text: string): string {
 /** One record with the folded texts that a term is matched against. */
 interface IndexEntry<R extends SearchRecord> {
   readonly record: R;
+  /** The folded name of the record, a part of its sort key. */
+  readonly foldedName: string;
+  /** The folded identifier (`providerId`) of the record, a part of its sort key. */
+  readonly foldedProviderId: string;
   /** The folded name, identifier, and search-field values of the record. */
   readonly folded: readonly string[];
+}
+
+/** The parameters of one search page request (file header, "Order and paging"). */
+export interface SearchPageRequest {
+  /** The search term, as the User entered it. */
+  readonly term: string;
+  /** The current Data_Hall of the User, whose matches come before those of other Data_Halls. */
+  readonly currentDataHall?: DataHallId | undefined;
+  /** The `nextCursor` of the previous page; without it, the first page. */
+  readonly after?: SearchCursor | undefined;
+}
+
+/**
+ * Compares two sort keys in the order of hall-view Requirement 2, criterion 10 (file header,
+ * "Order and paging"): `equalsTerm` true first, then `inCurrentDataHall` true first, then the
+ * folded name, the folded identifier, and the key, each in code-unit order. Negative when `a`
+ * comes first.
+ */
+export function compareSortKeys(a: SearchCursor, b: SearchCursor): number {
+  return compareParts(a.equalsTerm, a.inCurrentDataHall, a.name, a.providerId, a.key, b);
+}
+
+/** `compareSortKeys` of a sort key given by its parts, so that no object is allocated per match. */
+function compareParts(
+  equalsTerm: boolean,
+  inCurrentDataHall: boolean,
+  name: string,
+  providerId: string,
+  key: string,
+  other: SearchCursor,
+): number {
+  if (equalsTerm !== other.equalsTerm) {
+    return equalsTerm ? -1 : 1;
+  }
+  if (inCurrentDataHall !== other.inCurrentDataHall) {
+    return inCurrentDataHall ? -1 : 1;
+  }
+  return (
+    compareCodeUnits(name, other.name) ||
+    compareCodeUnits(providerId, other.providerId) ||
+    compareCodeUnits(key, other.key)
+  );
+}
+
+/** One kept match of a page: its sort key and its record. */
+interface Candidate {
+  readonly sortKey: SearchCursor;
+  readonly record: SearchRecord;
+}
+
+/**
+ * A max-heap of at most `capacity` candidates by sort key, which keeps the `capacity` smallest of
+ * the candidates offered (file header, "Performance").
+ */
+class BoundedSelection {
+  readonly #capacity: number;
+  readonly #heap: Candidate[] = [];
+
+  constructor(capacity: number) {
+    this.#capacity = capacity;
+  }
+
+  /** Whether a match with these sort key parts would be kept. */
+  admits(
+    equalsTerm: boolean,
+    inCurrentDataHall: boolean,
+    name: string,
+    providerId: string,
+    key: string,
+  ): boolean {
+    const largest = this.#heap[0];
+    return (
+      this.#heap.length < this.#capacity ||
+      (largest !== undefined &&
+        compareParts(equalsTerm, inCurrentDataHall, name, providerId, key, largest.sortKey) < 0)
+    );
+  }
+
+  /** Keeps the candidate, dropping the largest kept where the selection is full; call after `admits`. */
+  add(candidate: Candidate): void {
+    const heap = this.#heap;
+    if (heap.length < this.#capacity) {
+      heap.push(candidate);
+      this.#siftUp(heap.length - 1);
+    } else {
+      heap[0] = candidate;
+      this.#siftDown(0);
+    }
+  }
+
+  /** The kept candidates, smallest sort key first. */
+  sorted(): Candidate[] {
+    return [...this.#heap].sort((a, b) => compareSortKeys(a.sortKey, b.sortKey));
+  }
+
+  #larger(i: number, j: number): boolean {
+    const a = this.#heap[i];
+    const b = this.#heap[j];
+    return a !== undefined && b !== undefined && compareSortKeys(a.sortKey, b.sortKey) > 0;
+  }
+
+  #swap(i: number, j: number): void {
+    const heap = this.#heap;
+    const a = heap[i] as Candidate;
+    heap[i] = heap[j] as Candidate;
+    heap[j] = a;
+  }
+
+  #siftUp(index: number): void {
+    let child = index;
+    while (child > 0) {
+      const parent = (child - 1) >> 1;
+      if (!this.#larger(child, parent)) {
+        return;
+      }
+      this.#swap(child, parent);
+      child = parent;
+    }
+  }
+
+  #siftDown(index: number): void {
+    const size = this.#heap.length;
+    let parent = index;
+    for (;;) {
+      const left = 2 * parent + 1;
+      const right = left + 1;
+      let largest = parent;
+      if (left < size && this.#larger(left, largest)) {
+        largest = left;
+      }
+      if (right < size && this.#larger(right, largest)) {
+        largest = right;
+      }
+      if (largest === parent) {
+        return;
+      }
+      this.#swap(parent, largest);
+      parent = largest;
+    }
+  }
 }
 
 /** The index of one Data_Hall. */
@@ -103,6 +275,8 @@ interface HallIndex {
   readonly placements: Map<EntityKey, WirePlacement>;
   readonly entities: Map<EntityKey, IndexEntry<EntitySearchRecord>>;
   readonly components: Map<ComponentKey, IndexEntry<ComponentSearchRecord>>;
+  /** The Components of the Data_Hall by the key of their entity, so a rename finds them. */
+  readonly componentsOfEntity: Map<EntityKey, Set<ComponentKey>>;
 }
 
 function emptyHall(id: DataHallId, connectionId: ConnectionId): HallIndex {
@@ -113,7 +287,64 @@ function emptyHall(id: DataHallId, connectionId: ConnectionId): HallIndex {
     placements: new Map(),
     entities: new Map(),
     components: new Map(),
+    componentsOfEntity: new Map(),
   };
+}
+
+/** Indexes the Component's entry, in place of an earlier entry of the same key. */
+function setComponent(hall: HallIndex, entry: IndexEntry<ComponentSearchRecord>): void {
+  const { key, entityKey } = entry.record;
+  const previous = hall.components.get(key);
+  if (previous !== undefined && previous.record.entityKey !== entityKey) {
+    unlinkComponent(hall, previous.record);
+  }
+  hall.components.set(key, entry);
+  let keys = hall.componentsOfEntity.get(entityKey);
+  if (keys === undefined) {
+    keys = new Set();
+    hall.componentsOfEntity.set(entityKey, keys);
+  }
+  keys.add(key);
+}
+
+/** Drops the Component's entry; does nothing for a key that the Data_Hall does not hold. */
+function deleteComponent(hall: HallIndex, key: ComponentKey): void {
+  const previous = hall.components.get(key);
+  if (previous !== undefined) {
+    hall.components.delete(key);
+    unlinkComponent(hall, previous.record);
+  }
+}
+
+function unlinkComponent(hall: HallIndex, record: ComponentSearchRecord): void {
+  const keys = hall.componentsOfEntity.get(record.entityKey);
+  keys?.delete(record.key);
+  if (keys?.size === 0) {
+    hall.componentsOfEntity.delete(record.entityKey);
+  }
+}
+
+/**
+ * Indexes the entity's entry and, where the entity's name differs from the one that its
+ * Components' records carry, rewrites those records; the folded texts stay, since the entity's
+ * name is not matched.
+ */
+function setEntity(hall: HallIndex, entry: IndexEntry<EntitySearchRecord>): void {
+  const { key, name } = entry.record;
+  const previous = hall.entities.get(key);
+  hall.entities.set(key, entry);
+  if (previous?.record.name === name) {
+    return;
+  }
+  for (const componentKey of hall.componentsOfEntity.get(key) ?? []) {
+    const component = hall.components.get(componentKey);
+    if (component !== undefined && component.record.entityName !== name) {
+      hall.components.set(componentKey, {
+        ...component,
+        record: { ...component.record, entityName: name },
+      });
+    }
+  }
 }
 
 function compareCodeUnits(a: string, b: string): number {
@@ -134,13 +365,31 @@ function foldedTexts(name: string, providerId: string, searchFields: FieldValues
   return texts;
 }
 
-function matches(entry: IndexEntry<SearchRecord>, term: string): boolean {
+/** The entry of a record, with its folded texts. */
+function entryOf<R extends SearchRecord>(record: R): IndexEntry<R> {
+  const folded = foldedTexts(record.name, record.providerId, record.searchFields);
+  return {
+    record,
+    foldedName: folded[0] ?? "",
+    foldedProviderId: folded[1] ?? "",
+    folded,
+  };
+}
+
+/** How a folded term matches an entry: not at all, by containment, or by an equal text. */
+type Match = "none" | "contains" | "equals";
+
+function matchOf(entry: IndexEntry<SearchRecord>, term: string): Match {
+  let match: Match = "none";
   for (const text of entry.folded) {
-    if (text.includes(term)) {
-      return true;
+    if (text === term) {
+      return "equals";
+    }
+    if (match === "none" && text.includes(term)) {
+      match = "contains";
     }
   }
-  return false;
+  return match;
 }
 
 /** The Row, Rack, and Rack_Slots of an entity's Equipment in the Data_Hall, where it has any. */
@@ -166,7 +415,7 @@ function relocated(
   entry: IndexEntry<EntitySearchRecord>,
 ): IndexEntry<EntitySearchRecord> {
   const { row: _row, rack: _rack, slots: _slots, ...base } = entry.record;
-  return { record: { ...base, ...locationOf(hall, base.key) }, folded: entry.folded };
+  return { ...entry, record: { ...base, ...locationOf(hall, base.key) } };
 }
 
 /** The Search_Service of the Rackwalk_Backend (file header). */
@@ -207,14 +456,14 @@ export class SearchService {
     for (const entity of state.inventory.entities) {
       const index = halls.get(dataHallId(connectionId, entity.region));
       if (index !== undefined) {
-        index.entities.set(entity.key, this.#entityEntry(index, entity));
+        setEntity(index, this.#entityEntry(index, entity));
         hallOfEntity.set(entity.key, index);
       }
     }
     for (const component of state.inventory.components) {
       const index = hallOfEntity.get(component.entityKey);
       if (index !== undefined) {
-        index.components.set(component.key, this.#componentEntry(index, component));
+        setComponent(index, this.#componentEntry(index, component));
       }
     }
     for (const [id, index] of halls) {
@@ -267,29 +516,74 @@ export class SearchService {
   }
 
   /**
-   * The records whose name, identifier, or search-field value contains the term, compared
-   * case-insensitively (file header, "Matching"), in no particular order. Nothing for a term that
-   * is empty or white space only.
+   * One page of the records whose name, identifier, or search-field value contains the term,
+   * compared case-insensitively (file header, "Matching"): of the matches after the request's
+   * cursor, the `SEARCH_PAGE_SIZE` first in the order of hall-view Requirement 2, criterion 10,
+   * with the count of all matches and, where more matches follow the page, the cursor of its last
+   * record (file header, "Order and paging"). Nothing for a term that is empty or white space only.
    */
-  search(term: string): SearchRecord[] {
-    const folded = foldForSearch(term.trim());
-    if (folded.length === 0) {
-      return [];
+  searchPage(request: SearchPageRequest): SearchResponse {
+    const term = foldForSearch(request.term.trim());
+    if (term.length === 0) {
+      return { results: [], total: 0 };
     }
-    const results: SearchRecord[] = [];
-    for (const hall of this.#sortedHalls()) {
+    const { currentDataHall, after } = request;
+    const selection = new BoundedSelection(SEARCH_PAGE_SIZE);
+    let total = 0;
+    let remaining = 0;
+    const consider = (entry: IndexEntry<SearchRecord>, inCurrentDataHall: boolean): void => {
+      const match = matchOf(entry, term);
+      if (match === "none") {
+        return;
+      }
+      total += 1;
+      const equalsTerm = match === "equals";
+      const { foldedName, foldedProviderId, record } = entry;
+      if (
+        after !== undefined &&
+        compareParts(
+          equalsTerm,
+          inCurrentDataHall,
+          foldedName,
+          foldedProviderId,
+          record.key,
+          after,
+        ) <= 0
+      ) {
+        return;
+      }
+      remaining += 1;
+      if (
+        selection.admits(equalsTerm, inCurrentDataHall, foldedName, foldedProviderId, record.key)
+      ) {
+        selection.add({
+          sortKey: {
+            equalsTerm,
+            inCurrentDataHall,
+            name: foldedName,
+            providerId: foldedProviderId,
+            key: record.key,
+          },
+          record,
+        });
+      }
+    };
+    for (const hall of this.#halls.values()) {
+      const inCurrentDataHall = hall.id === currentDataHall;
       for (const entry of hall.entities.values()) {
-        if (matches(entry, folded)) {
-          results.push(entry.record);
-        }
+        consider(entry, inCurrentDataHall);
       }
       for (const entry of hall.components.values()) {
-        if (matches(entry, folded)) {
-          results.push(entry.record);
-        }
+        consider(entry, inCurrentDataHall);
       }
     }
-    return results;
+    const page = selection.sorted();
+    const response: SearchResponse = { results: page.map(({ record }) => record), total };
+    const last = page.at(-1);
+    if (remaining > page.length && last !== undefined) {
+      response.nextCursor = last.sortKey;
+    }
+    return response;
   }
 
   /** Every record of the index, in no particular order (Property 36 reads it). */
@@ -327,7 +621,7 @@ export class SearchService {
           changedRacks.add(change.id);
           break;
         case "entity":
-          hall.entities.set(change.entity.key, this.#entityEntry(hall, change.entity));
+          setEntity(hall, this.#entityEntry(hall, change.entity));
           break;
         case "entity-removed":
           hall.entities.delete(change.key);
@@ -341,10 +635,10 @@ export class SearchService {
           moved.add(change.entityKey);
           break;
         case "component":
-          hall.components.set(change.component.key, this.#componentEntry(hall, change.component));
+          setComponent(hall, this.#componentEntry(hall, change.component));
           break;
         case "component-removed":
-          hall.components.delete(change.key);
+          deleteComponent(hall, change.key);
           break;
         default:
           // Rows, Links, Health_States, the Cloud_Connection_Status, and the Capability_Set do
@@ -379,7 +673,7 @@ export class SearchService {
       searchFields,
       ...locationOf(hall, entity.key),
     };
-    return { record, folded: foldedTexts(entity.name, entity.providerId, searchFields) };
+    return entryOf(record);
   }
 
   #componentEntry(hall: HallIndex, component: WireComponent): IndexEntry<ComponentSearchRecord> {
@@ -393,9 +687,12 @@ export class SearchService {
       dataHall: hall.id,
       searchFields,
       entityKey: component.entityKey,
+      // The hall data places a Component in its entity's Data_Hall, so the entity is there once
+      // the part is applied; an entity change later in the same part sets the name (`setEntity`).
+      entityName: hall.entities.get(component.entityKey)?.record.name ?? "",
       panelFace: component.panelFace,
     };
-    return { record, folded: foldedTexts(component.name, component.providerId, searchFields) };
+    return entryOf(record);
   }
 
   /** The values of the kind's search fields that the item has, by field name (Req 9.22). */

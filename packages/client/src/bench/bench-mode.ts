@@ -1,0 +1,319 @@
+// The bench mode of the Rackwalk_Client (hall-view design.md, design choice 26 and "Performance:
+// the Benchmark_Walk and the owed measurements"; tasks.md, task 19.1; Requirement 8, criteria 1 to
+// 3). `main.ts` loads this module through a dynamic `import()` only when the page URL holds `bench`,
+// so the main chunk carries none of it. Impure: it reads the clock, the animation frames, and the
+// page visibility through `BenchEnvironment`, and drives the client through the `BenchHooks` of
+// `bootstrap`.
+//
+// The URL: `?bench` runs the plain walk; `?bench=lines,nocull,update` adds variants, and
+// `&hall=<Data_Hall id>` picks the Data_Hall (the first of the list by default).
+// - `lines`: the renderer draws Links as simple lines without multisampling, as in the
+//   Reduced_Detail_Mode, and the stored Rackwalk_Settings stay unchanged.
+// - `nocull`: every frame's `RenderSettings.cullDisabled` is set, so nothing is culled against the
+//   view frustum.
+// - `update`: each State_Sync update with changes to the open Data_Hall that arrives after the
+//   Data_Hall is navigable is timed from its receipt to the first frame that shows it. The update
+//   is applied synchronously on receipt, and an animation frame requested at receipt runs after the
+//   renderer's frame in the same rendering step, because the renderer's request is older; the
+//   time read in that callback is the time at which the frame was drawn.
+//
+// The flow, one animation frame at a time: once the Data_Hall list arrives, the bench opens the
+// Data_Hall. The first frame with its geometry draws it, and the start of the next frame is the
+// time of the first navigable frame, in milliseconds from navigation start (the time base of
+// `performance.now()`). From that frame on the frame timestamps are recorded: the first 30 hold the
+// start pose as the warm-up, the 30th starts the walk clock, and the walk runs on visible time,
+// paused while the tab is hidden, until it has lasted its duration. Then `windowStats` gives the
+// window averages, the slowest window, the frame-time percentiles, and the longest time below 20
+// frames per second. Everything is on `window.__rackwalkBench`.
+import type { DataHallId, StateSyncUpdate } from "@rackwalk/contract";
+import type { BenchHooks, BootstrapResult } from "../app/bootstrap.js";
+import type { HallGeometry, Pose } from "../geometry/place-hall.js";
+import type { HiddenInterval } from "../perf/fps-trigger.js";
+import type { DataHallListState } from "../state/data-hall-list.js";
+import type { DisplayedState } from "../state/displayed-state.js";
+import { type BenchmarkWalk, benchmarkWalk, walkPoseAt } from "./benchmark-walk.js";
+import { BENCH_WARMUP_FRAMES, type WindowStats, windowStats } from "./window-stats.js";
+
+export const BENCH_VARIANTS = ["lines", "nocull", "update"] as const;
+export type BenchVariant = (typeof BENCH_VARIANTS)[number];
+
+export interface BenchOptions {
+  variants: BenchVariant[];
+  /** The Data_Hall to walk; null for the first of the list. */
+  dataHall: DataHallId | null;
+}
+
+/** The bench options of the page URL's query, or null when it holds no `bench`. Pure. */
+export function parseBenchOptions(search: string): BenchOptions | null {
+  const params = new URLSearchParams(search);
+  if (!params.has("bench")) return null;
+  const words = new Set(
+    params
+      .getAll("bench")
+      .flatMap((value) => value.split(","))
+      .map((word) => word.trim()),
+  );
+  const hall = params.get("hall");
+  return {
+    variants: BENCH_VARIANTS.filter((variant) => words.has(variant)),
+    dataHall: hall === null || hall === "" ? null : (hall as DataHallId),
+  };
+}
+
+export type BenchStatus = "loading" | "warming-up" | "walking" | "done" | "failed";
+
+/** The time from the receipt of one State_Sync update to the first frame that shows it. */
+export interface UpdateTiming {
+  receivedAt: number;
+  shownAt: number | null;
+  latency: number | null;
+  /** The changes of the update's `hall` parts for the open Data_Hall. */
+  changes: number;
+}
+
+export interface BenchResults {
+  status: BenchStatus;
+  variants: BenchVariant[];
+  error: string | null;
+  dataHall: DataHallId | null;
+  /** The first navigable frame, in milliseconds from navigation start. */
+  navigable: number | null;
+  walk: Omit<BenchmarkWalk, "segments"> | null;
+  walkStartedAt: number | null;
+  walkEndedAt: number | null;
+  hiddenIntervals: HiddenInterval[];
+  stats: WindowStats | null;
+  updates: UpdateTiming[];
+}
+
+declare global {
+  interface Window {
+    __rackwalkBench?: BenchResults;
+  }
+}
+
+/** The clock, the animation frames, and the page visibility of the bench mode. */
+export interface BenchEnvironment {
+  /** Milliseconds from navigation start, as `performance.now()`. */
+  now(): number;
+  requestFrame(callback: (timestamp: number) => void): void;
+  hidden(): boolean;
+  onVisibilityChange(listener: () => void): void;
+}
+
+interface Peekable<T> {
+  peek(): T;
+}
+
+/** The part of the running client that the bench mode reads; `RackwalkClient` has it. */
+export interface BenchClient {
+  readonly store: {
+    readonly dataHallList: Peekable<DataHallListState | null>;
+    readonly displayed: Peekable<DisplayedState | null>;
+  };
+  readonly navigation: {
+    readonly geometry: HallGeometry | null;
+    openDataHall(id: DataHallId): boolean;
+  };
+}
+
+export class BenchMode {
+  readonly results: BenchResults;
+  readonly hooks: BenchHooks;
+  readonly #env: BenchEnvironment;
+  readonly #options: BenchOptions;
+  #client: BenchClient | null = null;
+  #walk: BenchmarkWalk | null = null;
+  #requested: DataHallId | null = null;
+  #drawn = false;
+  readonly #frames: number[] = [];
+  #hiddenSince: number | null = null;
+  #hiddenTotal = 0;
+  #origin = 0;
+
+  constructor(env: BenchEnvironment, options: BenchOptions) {
+    this.#env = env;
+    this.#options = options;
+    this.results = {
+      status: "loading",
+      variants: [...options.variants],
+      error: null,
+      dataHall: null,
+      navigable: null,
+      walk: null,
+      walkStartedAt: null,
+      walkEndedAt: null,
+      hiddenIntervals: [],
+      stats: null,
+      updates: [],
+    };
+    const variants = new Set(options.variants);
+    this.hooks = {
+      pose: () => this.#pose(),
+      cullDisabled: variants.has("nocull"),
+      simpleLines: variants.has("lines"),
+      onUpdateReceived: (update) => {
+        if (variants.has("update")) this.#timeUpdate(update);
+      },
+    };
+    if (env.hidden()) this.#hiddenSince = env.now();
+    env.onVisibilityChange(() => this.#visibilityChanged());
+  }
+
+  /** Starts the frame loop on the running client. */
+  attach(client: BenchClient): void {
+    if (this.#client !== null) return;
+    this.#client = client;
+    this.#env.requestFrame(this.#tick);
+  }
+
+  fail(message: string): void {
+    this.results.status = "failed";
+    this.results.error = message;
+  }
+
+  #visibleNow(): number {
+    return (this.#hiddenSince ?? this.#env.now()) - this.#hiddenTotal;
+  }
+
+  #pose(): Pose | null {
+    const walk = this.#walk;
+    if (walk === null) return null;
+    switch (this.results.status) {
+      case "walking":
+        return walkPoseAt(walk, this.#visibleNow() - this.#origin);
+      case "done":
+        return walkPoseAt(walk, walk.duration);
+      default:
+        return walkPoseAt(walk, 0);
+    }
+  }
+
+  #visibilityChanged(): void {
+    const now = this.#env.now();
+    if (this.#env.hidden()) {
+      if (this.#hiddenSince === null) this.#hiddenSince = now;
+      return;
+    }
+    if (this.#hiddenSince === null) return;
+    const interval = { start: this.#hiddenSince, end: Math.max(now, this.#hiddenSince) };
+    this.#hiddenTotal += interval.end - interval.start;
+    this.results.hiddenIntervals.push(interval);
+    this.#hiddenSince = null;
+  }
+
+  readonly #tick = (timestamp: number): void => {
+    const client = this.#client;
+    if (client === null || this.#finished()) return;
+    if (this.results.status === "loading") this.#load(client, timestamp);
+    else this.#record(timestamp);
+    if (!this.#finished()) this.#env.requestFrame(this.#tick);
+  };
+
+  #finished(): boolean {
+    return this.results.status === "done" || this.results.status === "failed";
+  }
+
+  #load(client: BenchClient, timestamp: number): void {
+    if (this.#requested === null) {
+      const list = client.store.dataHallList.peek();
+      if (list === null) return;
+      const id = this.#options.dataHall ?? list.dataHalls.keys().next().value ?? null;
+      if (id === null || !list.dataHalls.has(id)) return;
+      if (!client.navigation.openDataHall(id)) return;
+      this.#requested = id;
+      this.results.dataHall = id;
+      return;
+    }
+    const geometry = client.navigation.geometry;
+    const state = client.store.displayed.peek();
+    if (geometry?.dataHallId !== this.#requested || state?.dataHallId !== this.#requested) return;
+    if (!this.#drawn) {
+      // The renderer draws the Data_Hall in this frame; the next frame starts once it is shown.
+      this.#drawn = true;
+      return;
+    }
+    const walk = benchmarkWalk(geometry, state);
+    this.#walk = walk;
+    this.results.walk = {
+      dataHallId: walk.dataHallId,
+      lapDuration: walk.lapDuration,
+      laps: walk.laps,
+      duration: walk.duration,
+      row: walk.row,
+      target: walk.target,
+    };
+    this.results.navigable = timestamp;
+    this.results.status = "warming-up";
+    this.#record(timestamp);
+  }
+
+  #record(timestamp: number): void {
+    const walk = this.#walk;
+    if (walk === null) return;
+    this.#frames.push(timestamp);
+    const visible = timestamp - this.#hiddenTotal;
+    if (this.results.status === "warming-up") {
+      if (this.#frames.length < BENCH_WARMUP_FRAMES) return;
+      this.#origin = visible;
+      this.results.walkStartedAt = timestamp;
+      this.results.status = "walking";
+      return;
+    }
+    if (visible - this.#origin < walk.duration) return;
+    this.results.walkEndedAt = timestamp;
+    this.results.stats = windowStats(this.#frames, this.results.hiddenIntervals);
+    this.results.status = "done";
+  }
+
+  #timeUpdate(update: StateSyncUpdate): void {
+    const status = this.results.status;
+    if (status === "loading" || status === "failed") return;
+    let changes = 0;
+    for (const part of update.parts) {
+      if (part.kind === "hall" && part.dataHall === this.#requested) changes += part.changes.length;
+    }
+    if (changes === 0) return;
+    const timing: UpdateTiming = {
+      receivedAt: this.#env.now(),
+      shownAt: null,
+      latency: null,
+      changes,
+    };
+    this.results.updates.push(timing);
+    this.#env.requestFrame(() => {
+      const shownAt = this.#env.now();
+      timing.shownAt = shownAt;
+      timing.latency = shownAt - timing.receivedAt;
+    });
+  }
+}
+
+/** The browser's clock, animation frames, and page visibility. */
+export function browserBenchEnvironment(win: Window): BenchEnvironment {
+  return {
+    now: () => win.performance.now(),
+    requestFrame: (callback) => {
+      win.requestAnimationFrame(callback);
+    },
+    hidden: () => win.document.hidden,
+    onVisibilityChange: (listener) => win.document.addEventListener("visibilitychange", listener),
+  };
+}
+
+/**
+ * Runs the client in bench mode: `start` runs `bootstrap` with the given hooks. The results are on
+ * `window.__rackwalkBench` from the start, and the status is "failed" when the client did not start.
+ */
+export function startBenchMode(
+  win: Window,
+  start: (hooks: BenchHooks) => BootstrapResult,
+): BenchMode {
+  const options = parseBenchOptions(win.location.search) ?? { variants: [], dataHall: null };
+  const mode = new BenchMode(browserBenchEnvironment(win), options);
+  win.__rackwalkBench = mode.results;
+  const result = start(mode.hooks);
+  if (result.kind === "started") mode.attach(result.client);
+  else mode.fail(result.message);
+  return mode;
+}

@@ -36,7 +36,9 @@
 // declarations mark, with the values that the item has. A few terms drawn from the records' names,
 // identifiers, and search-field values, as substrings with their case changed and sometimes padded
 // with white space, and a term that matches nothing, must give exactly the oracle's matching
-// records, compared with `foldForSearch` (whose case folding the unit tests cover).
+// records, compared with `foldForSearch` (whose case folding the unit tests cover), gathered from
+// `searchPage` page by page through its cursors. The order and the paging have their own
+// properties (hall-view Properties 6 and 7).
 //
 // The coverage test counts, over a fixed-seed sample, that the cases reach several indexed
 // connections, removals and reloads, Data_Halls removed and added, entities moving Data_Halls and
@@ -58,9 +60,11 @@ import type {
   Link,
   PairAssociations,
   Region,
+  SearchCursor,
   SearchRecord,
   StateSyncUpdate,
 } from "@rackwalk/contract";
+import { SEARCH_PAGE_SIZE } from "@rackwalk/contract";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
@@ -491,12 +495,14 @@ function oracleRecords(state: WorldState): SearchRecord[] {
   );
   const records: SearchRecord[] = [];
   const hallOfEntity = new Map<EntityKey, DataHallId>();
+  const nameOfEntity = new Map<EntityKey, string>();
   for (const entity of state.inventory.entities) {
     const dataHall = hallOfRegion.get(entity.region);
     if (dataHall === undefined) {
       continue;
     }
     hallOfEntity.set(entity.key, dataHall);
+    nameOfEntity.set(entity.key, entity.name);
     records.push({
       category: "entity",
       key: entity.key,
@@ -522,6 +528,7 @@ function oracleRecords(state: WorldState): SearchRecord[] {
       dataHall,
       searchFields: searchFieldsOf(component.kind, component.fields),
       entityKey: component.entityKey,
+      entityName: nameOfEntity.get(component.entityKey) ?? "",
       panelFace: component.panelFace,
     });
   }
@@ -769,12 +776,28 @@ function run(plan: SearchPlan, visit: (observed: Observed) => void): void {
  */
 const TEST_TIMEOUT_MS = 180_000;
 
+/** Every match of the term, gathered page by page through the cursors of `searchPage`. */
+function allMatches(service: SearchService, term: string): SearchRecord[] {
+  const results: SearchRecord[] = [];
+  let after: SearchCursor | undefined;
+  for (;;) {
+    const page = service.searchPage({ term, after });
+    expect(page.results.length).toBeLessThanOrEqual(SEARCH_PAGE_SIZE);
+    results.push(...page.results);
+    if (page.nextCursor === undefined) {
+      expect(results).toHaveLength(page.total);
+      return results;
+    }
+    after = page.nextCursor;
+  }
+}
+
 function checkIndex(observed: Observed): void {
   const { service, expected, terms } = observed;
   expect(multiset(service.records())).toEqual(multiset(expected));
   for (let i = 0; i < TERMS_PER_STEP; i += 1) {
     const { term } = termOf(expected, terms);
-    expect(multiset(service.search(term)), JSON.stringify(term)).toEqual(
+    expect(multiset(allMatches(service, term)), JSON.stringify(term)).toEqual(
       multiset(expectedMatches(expected, term)),
     );
   }
@@ -870,7 +893,7 @@ describe("Feature: hall-model, Property 36: Search index completeness and curren
             seen.add(label);
           }
           const { term, caseChanged, fromField } = termOf(observed.expected, observed.terms);
-          if (observed.service.search(term).length > 0) {
+          if (observed.service.searchPage({ term }).total > 0) {
             if (caseChanged) {
               seen.add("case-changed-term-matches");
             }

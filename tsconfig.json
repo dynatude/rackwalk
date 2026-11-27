@@ -1,4 +1,8 @@
 {
   "files": [],
-  "references": [{ "path": "./packages/contract" }, { "path": "./packages/backend" }]
+  "references": [
+    { "path": "./packages/contract" },
+    { "path": "./packages/backend" },
+    { "path": "./packages/client" }
+  ]
 }

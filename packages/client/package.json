@@ -1,0 +1,32 @@
+{
+  "name": "@rackwalk/client",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Rackwalk_Client browser app: the 3D Hall_View, its Overlay_Panels, and State_Sync on the client side.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
+    "test": "vitest run",
+    "test:browser": "vitest run --config vitest.browser.config.ts",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@mapbox/tiny-sdf": "2.3.0",
+    "@preact/signals": "2.11.4",
+    "@rackwalk/contract": "*",
+    "preact": "11.2.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "@vitest/browser-playwright": "4.1.12",
+    "axe-core": "4.14.1",
+    "fast-check": "^4.11.0",
+    "happy-dom": "21.0.4",
+    "playwright": "1.65.1",
+    "typescript": "^7.0.2",
+    "vite": "8.4.0",
+    "vitest": "^4.1.12"
+  }
+}

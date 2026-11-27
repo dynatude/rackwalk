@@ -44,10 +44,12 @@
 // Every step runs even where one before it fails; the first failure is thrown at the end. stop()
 // is idempotent: every call returns the same promise. It never exits the process.
 //
-// Paths. A relative `storage.sqlitePath` and a relative `secretStore.directory` resolve against
-// `baseDirectory`, which `main.ts` sets to the directory of the Backend_Configuration file, so the
-// backend reads and writes the same files whatever the working directory. `:memory:` stays as it
-// is. The directory of the SQLite file is created where it does not exist.
+// Paths. A relative `storage.sqlitePath`, a relative `secretStore.directory`, and a relative
+// `server.clientAssetsDir` resolve against `baseDirectory`, which `main.ts` sets to the directory
+// of the Backend_Configuration file, so the backend reads and writes the same files whatever the
+// working directory. `:memory:` stays as it is. The directory of the SQLite file is created where
+// it does not exist. Without `server.clientAssetsDir` the server serves no client
+// (`create-server.ts`).
 //
 // Time. The clock is the third argument; the timers and the Simulated_Adapter's ticker come in the
 // options, by default the production ones (`adapters/runtime.ts`), so tests run in-process on fake
@@ -166,9 +168,9 @@ function describe(error: unknown): string {
 
 export interface CreateBackendOptions {
   /**
-   * The directory against which a relative SQLite file path and a relative secret store directory
-   * resolve; `main.ts` gives the directory of the Backend_Configuration file. `process.cwd()` by
-   * default.
+   * The directory against which a relative SQLite file path, a relative secret store directory,
+   * and a relative client assets directory resolve; `main.ts` gives the directory of the
+   * Backend_Configuration file. `process.cwd()` by default.
    */
   readonly baseDirectory?: string;
   /** The SQLite file in place of the configured one, for example a temporary file in tests. */
@@ -388,6 +390,9 @@ export async function createBackend(
       hub,
       logLevel: options.logLevel ?? "off",
       hallRoutes: { hallData, search },
+      ...(parsed.server.clientAssetsDir !== undefined
+        ? { clientAssetsDir: resolve(baseDirectory, parsed.server.clientAssetsDir) }
+        : {}),
       ...(options.closeGracePeriodMs !== undefined
         ? { closeGracePeriodMs: options.closeGracePeriodMs }
         : {}),

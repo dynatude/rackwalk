@@ -7,11 +7,17 @@ import {
   COMPUTE_KINDS,
   type DataHallId,
   type DataHallListResponse,
+  encodeSearchCursor,
   HALL_DATA_ROUTES,
   type LayoutAndState,
   layoutAndStatePath,
   MAX_DATA_HALL_ID_LENGTH,
   type ProviderOrder,
+  SEARCH_CURSOR_PARAMETER,
+  SEARCH_HALL_PARAMETER,
+  SEARCH_PAGE_SIZE,
+  SEARCH_QUERY_PARAMETER,
+  type SearchCursor,
   type SearchResponse,
 } from "@rackwalk/contract";
 import type { FastifyInstance } from "fastify";
@@ -36,7 +42,12 @@ import { fanOut } from "../sync/fan-out.js";
 import { UpdateHub } from "../sync/hub.js";
 import { StateSync, type StateSyncAdapter } from "../sync/state-sync.js";
 import { createServer } from "./create-server.js";
-import { type HallRoutesOptions, JSON_CONTENT_TYPE, negotiateEncoding } from "./hall-routes.js";
+import {
+  type HallRoutesOptions,
+  JSON_CONTENT_TYPE,
+  negotiateEncoding,
+  SEARCH_QUERY_ERRORS,
+} from "./hall-routes.js";
 
 const HALL_1 = dataHallId(CONNECTION, "region-1");
 const order = (value: number): ProviderOrder => ({ basis: "sequence", value });
@@ -259,7 +270,7 @@ describe("GET the Layout and state of one Data_Hall (Req 7.1, 8.2)", () => {
 describe("GET search (Req 8.15, 8.24)", () => {
   const searchUrl = (query: string) => `${HALL_DATA_ROUTES.search}?${query}`;
 
-  it("returns the records that match the term", async () => {
+  it("returns the records that match the term, with the total and no next cursor", async () => {
     const { app, search } = await harness();
     const response = await app.inject({ method: "GET", url: searchUrl("q=H1&page=2") });
 
@@ -267,8 +278,10 @@ describe("GET search (Req 8.15, 8.24)", () => {
     expect(response.headers["content-type"]).toBe(JSON_CONTENT_TYPE);
     expect(response.headers["cache-control"]).toBe("no-store");
     const body = response.json<SearchResponse>();
-    expect(body).toEqual(JSON.parse(JSON.stringify({ results: search.search("H1") })));
+    expect(body).toEqual(JSON.parse(JSON.stringify(search.searchPage({ term: "H1" }))));
     expect(body.results.map(({ key }) => key)).toEqual([ek("h1")]);
+    expect(body.total).toBe(1);
+    expect(body.nextCursor).toBeUndefined();
     expect(body.results[0]).toMatchObject({
       kind: COMPUTE_KINDS.host,
       name: "h1",
@@ -276,12 +289,166 @@ describe("GET search (Req 8.15, 8.24)", () => {
     });
   });
 
+  it("orders the current Data_Hall's matches first and continues after the cursor (hall-view Req 2.10, 2.11)", async () => {
+    const { app, search } = await harness();
+    const hall2 = dataHallId(CONNECTION, "region-2");
+    const query = (extra: Record<string, string>) =>
+      searchUrl(new URLSearchParams({ [SEARCH_QUERY_PARAMETER]: "v", ...extra }).toString());
+
+    const first = await app.inject({
+      method: "GET",
+      url: query({ [SEARCH_HALL_PARAMETER]: hall2 }),
+    });
+    expect(first.statusCode).toBe(200);
+    const firstBody = first.json<SearchResponse>();
+    expect(firstBody).toEqual(
+      JSON.parse(JSON.stringify(search.searchPage({ term: "v", currentDataHall: hall2 }))),
+    );
+    expect(firstBody.results.map(({ key }) => key)).toEqual([
+      ek("v4"),
+      ek("v1"),
+      ek("v2"),
+      ek("v3"),
+    ]);
+    expect(firstBody.total).toBe(4);
+
+    // The sort key of v4, the last match of the current Data_Hall: the page after it holds the rest.
+    const after: SearchCursor = {
+      equalsTerm: false,
+      inCurrentDataHall: true,
+      name: "v4",
+      providerId: "v4",
+      key: ek("v4"),
+    };
+    const next = await app.inject({
+      method: "GET",
+      url: query({
+        [SEARCH_HALL_PARAMETER]: hall2,
+        [SEARCH_CURSOR_PARAMETER]: encodeSearchCursor(after),
+      }),
+    });
+    expect(next.statusCode).toBe(200);
+    const nextBody = next.json<SearchResponse>();
+    expect(nextBody).toEqual(
+      JSON.parse(JSON.stringify(search.searchPage({ term: "v", currentDataHall: hall2, after }))),
+    );
+    expect(nextBody.results.map(({ key }) => key)).toEqual([ek("v1"), ek("v2"), ek("v3")]);
+    expect(nextBody.total).toBe(4);
+  });
+
+  it("answers 400 for a cursor that is no valid SearchCursor, without repeating it", async () => {
+    const { app } = await harness();
+    for (const cursor of ["secret-not-json", '{"secret":1}', "[]", '{"equalsTerm":"secret"}']) {
+      const response = await app.inject({
+        method: "GET",
+        url: searchUrl(
+          new URLSearchParams({
+            [SEARCH_QUERY_PARAMETER]: "v",
+            [SEARCH_CURSOR_PARAMETER]: cursor,
+          }).toString(),
+        ),
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.json()).toEqual({
+        statusCode: 400,
+        error: "Bad Request",
+        message: SEARCH_QUERY_ERRORS.cursor,
+      });
+      expect(response.body).not.toContain("secret");
+    }
+  });
+
+  it("pages at most 100 results with the total and follows the returned cursor (hall-view Req 2.6, 2.11)", async () => {
+    const webHosts = Array.from({ length: 230 }, (_, index) =>
+      host(`web-${String(index).padStart(3, "0")}`),
+    );
+    const { app, search } = await harness(inventoryOf([...hallEntities(), ...webHosts]));
+    const pages: SearchResponse[] = [];
+    let cursor: SearchCursor | undefined;
+    do {
+      const parameters = new URLSearchParams({ [SEARCH_QUERY_PARAMETER]: "web" });
+      if (cursor !== undefined) {
+        parameters.set(SEARCH_CURSOR_PARAMETER, encodeSearchCursor(cursor));
+      }
+      const response = await app.inject({ method: "GET", url: searchUrl(parameters.toString()) });
+      expect(response.statusCode).toBe(200);
+      const body = response.json<SearchResponse>();
+      expect(body).toEqual(
+        JSON.parse(
+          JSON.stringify(
+            search.searchPage({ term: "web", ...(cursor !== undefined ? { after: cursor } : {}) }),
+          ),
+        ),
+      );
+      pages.push(body);
+      cursor = body.nextCursor;
+    } while (cursor !== undefined && pages.length < 10);
+
+    expect(SEARCH_PAGE_SIZE).toBe(100);
+    expect(pages.map(({ results }) => results.length)).toEqual([100, 100, 30]);
+    expect(pages.map(({ total }) => total)).toEqual([230, 230, 230]);
+    expect(pages.flatMap(({ results }) => results.map(({ key }) => key))).toEqual(
+      webHosts.map(({ key }) => key),
+    );
+  });
+
+  it("answers 400 for an invalid or repeated current Data_Hall, without repeating it", async () => {
+    const { app } = await harness();
+    const queries = [
+      { [SEARCH_HALL_PARAMETER]: "" },
+      { [SEARCH_HALL_PARAMETER]: `secret-${"r".repeat(MAX_DATA_HALL_ID_LENGTH)}` },
+      // An invalid current Data_Hall and an invalid cursor: the Data_Hall's message wins.
+      { [SEARCH_HALL_PARAMETER]: "", [SEARCH_CURSOR_PARAMETER]: "secret-not-json" },
+    ];
+    const urls = [
+      ...queries.map((extra) =>
+        searchUrl(new URLSearchParams({ [SEARCH_QUERY_PARAMETER]: "v", ...extra }).toString()),
+      ),
+      searchUrl(`q=v&${SEARCH_HALL_PARAMETER}=conn-1:secret-a&${SEARCH_HALL_PARAMETER}=conn-1:b`),
+    ];
+    for (const url of urls) {
+      const response = await app.inject({ method: "GET", url });
+      expect(response.statusCode).toBe(400);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.json()).toEqual({
+        statusCode: 400,
+        error: "Bad Request",
+        message: SEARCH_QUERY_ERRORS.dataHall,
+      });
+      expect(response.body).not.toContain("secret");
+    }
+  });
+
+  it("answers 400 for a repeated cursor, even when each copy is valid", async () => {
+    const { app } = await harness();
+    const cursor = (name: string): SearchCursor => ({
+      equalsTerm: false,
+      inCurrentDataHall: false,
+      name,
+      providerId: name,
+      key: ek(name),
+    });
+    const parameters = new URLSearchParams({ [SEARCH_QUERY_PARAMETER]: "v" });
+    parameters.append(SEARCH_CURSOR_PARAMETER, encodeSearchCursor(cursor("secret-v1")));
+    parameters.append(SEARCH_CURSOR_PARAMETER, encodeSearchCursor(cursor("secret-v2")));
+    const response = await app.inject({ method: "GET", url: searchUrl(parameters.toString()) });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({
+      statusCode: 400,
+      error: "Bad Request",
+      message: SEARCH_QUERY_ERRORS.cursor,
+    });
+    expect(response.body).not.toContain("secret");
+  });
+
   it("returns no results for an empty or white-space term", async () => {
     const { app } = await harness();
     for (const query of ["q=", "q=%20%20", "q=+"]) {
       const response = await app.inject({ method: "GET", url: searchUrl(query) });
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({ results: [] });
+      expect(response.json()).toEqual({ results: [], total: 0 });
     }
   });
 

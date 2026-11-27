@@ -1,0 +1,61 @@
+// What the Hall_Renderer rebuilds for one `HallChangeSet` (hall-view tasks.md, task 15.6; design
+// choices 4 and 25; Requirement 6, criteria 1 to 3; Requirement 8, criterion 3). Pure: no
+// `three`, no DOM. `HallSync` (`hall-renderer.ts`) applies the plan to the layers.
+//
+// The plan re-places the changed Rows and Racks through `rePlaceHall` and names, for each layer,
+// the keys of the change set together with what the re-placing moved:
+// - The static hall is built again when a Row, a Rack, or the floor moved, since its boxes, labels,
+//   Row signs, and Cable_Trays follow the geometry; otherwise only the beacons of the named Racks
+//   take their new Health_State.
+// - The Equipment: the change set's Equipment items and every Equipment item that moved.
+// - The Components: the change set's Components, and the Components of its entities and of the
+//   Equipment items above, which the Component layer reads as "the Components of this entity".
+// - The Links: the change set's Links, and the Links that end at a Component of a moved Equipment
+//   item, whose routes moved with it.
+import type { ComponentKey, EntityKey, ItemKey, LinkKey, RackId } from "@rackwalk/contract";
+import type { GeometryOptions, HallGeometry } from "../geometry/place-hall.js";
+import { rePlaceHall } from "../geometry/re-place-hall.js";
+import type { DisplayedState, HallChangeSet } from "../state/displayed-state.js";
+
+export interface HallChangePlan {
+  /** The geometry after the change; the previous geometry itself when nothing moved. */
+  geometry: HallGeometry;
+  /** Whether the static hall is built again from `geometry`. */
+  staticHall: boolean;
+  /** The Racks whose beacons take their Health_State again; empty when `staticHall` is set. */
+  beacons: Set<RackId>;
+  equipment: Set<EntityKey>;
+  /** Component keys, and entity keys that stand for the Components of the entity. */
+  components: Set<ItemKey>;
+  links: Set<LinkKey>;
+}
+
+/**
+ * The rebuild of one change set that `applyHallPart` made of `state`, from the geometry placed
+ * before it. Without a previous geometry of the Data_Hall everything is placed and named.
+ */
+export function planHallChange(
+  previous: HallGeometry | null,
+  state: DisplayedState,
+  changes: HallChangeSet,
+  options?: Partial<GeometryOptions>,
+): HallChangePlan {
+  const placed = rePlaceHall(previous, state.layout, changes, options);
+  const staticHall = placed.frameMoved || placed.movedRows.size > 0 || placed.movedRacks.size > 0;
+  const equipment = new Set<EntityKey>([...changes.equipment, ...placed.movedEquipment]);
+  const components = new Set<ItemKey>([...changes.components, ...changes.entities, ...equipment]);
+  const links = new Set<LinkKey>(changes.links);
+  for (const entityKey of placed.movedEquipment) {
+    for (const component of state.componentsByEntity.get(entityKey) ?? new Set<ComponentKey>()) {
+      for (const link of state.linksByComponent.get(component) ?? []) links.add(link);
+    }
+  }
+  return {
+    geometry: placed.geometry,
+    staticHall,
+    beacons: staticHall ? new Set() : new Set(changes.racks),
+    equipment,
+    components,
+    links,
+  };
+}

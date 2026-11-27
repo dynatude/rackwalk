@@ -1,5 +1,6 @@
 // Unit tests of the Search_Service (tasks.md, task 16.2; design.md, "HallDataService and
-// Search_Service"; Req 8.15, 8.24, 9.22).
+// Search_Service"; Req 8.15, 8.24, 9.22), with the order and the paging that hall-view adds
+// (hall-view tasks.md, task 1.2; hall-view Req 2.6, 2.10, 2.11).
 import {
   COMPUTE_KINDS,
   type Component,
@@ -9,6 +10,8 @@ import {
   type EntityKey,
   type Inventory,
   type ProviderOrder,
+  SEARCH_PAGE_SIZE,
+  type SearchCursor,
   type SearchRecord,
   STATUS_SIGNAL,
 } from "@rackwalk/contract";
@@ -122,6 +125,26 @@ function placementOf(
   return undefined;
 }
 
+/** Every match of the term, in order, gathered page by page through the cursors. */
+function allMatches(
+  service: SearchService,
+  term: string,
+  currentDataHall?: DataHallId,
+): SearchRecord[] {
+  const results: SearchRecord[] = [];
+  let after: SearchCursor | undefined;
+  for (;;) {
+    const page = service.searchPage({ term, currentDataHall, after });
+    expect(page.results.length).toBeLessThanOrEqual(SEARCH_PAGE_SIZE);
+    results.push(...page.results);
+    if (page.nextCursor === undefined) {
+      expect(results).toHaveLength(page.total);
+      return results;
+    }
+    after = page.nextCursor;
+  }
+}
+
 function recordOf(service: SearchService, key: string): SearchRecord | undefined {
   return service.records().find((record) => record.key === key);
 }
@@ -181,11 +204,13 @@ describe("SearchService index", () => {
       providerId: "p1",
       dataHall: HALL_1,
       entityKey: ek("h1"),
+      entityName: "Straße-Host",
       panelFace: "rear",
       searchFields: { mac: "AA:BB:CC:00:11:22" },
     });
     expect(recordOf(service, ck("i1"))).toMatchObject({
       entityKey: ek("v1"),
+      entityName: "v1",
       panelFace: "front",
       searchFields: { address: "192.168.7.9" },
     });
@@ -204,9 +229,9 @@ describe("SearchService index", () => {
   });
 });
 
-describe("SearchService.search", () => {
+describe("SearchService.searchPage matching", () => {
   const service = loaded(first());
-  const found = (term: string): string[] => keysOf(service.search(term));
+  const found = (term: string): string[] => keysOf(allMatches(service, term));
 
   it("matches the name, the identifier, and the search-field values by containment", () => {
     expect(found("Edge Appl")).toEqual([ek("a1")]);
@@ -243,6 +268,106 @@ describe("SearchService.search", () => {
 
   it("finds a term in several Data_Halls", () => {
     expect(found("h")).toEqual([ek("h1"), ek("h2"), ek("h3")].sort());
+  });
+});
+
+describe("SearchService.searchPage order and paging (hall-view Req 2.6, 2.10, 2.11)", () => {
+  function serviceOf(entities: readonly Entity[], components: readonly Component[] = []) {
+    const state = applyRefresh(
+      worldOf(),
+      { inventory: inventoryOf(entities, components), order: ORDER_1 },
+      NOW,
+    );
+    return loaded(state);
+  }
+
+  const named = (item: Entity, name: string): Entity => ({ ...item, name });
+
+  /**
+   * "web" in both Data_Halls, by name and through the appliance's search field `serial`, a Host
+   * and a Component that tie on folded name and identifier, and two names that only contain it.
+   */
+  function orderService(): SearchService {
+    return serviceOf(
+      [
+        named(host("x1"), "web"),
+        named(host("x2"), "web-02"),
+        named(host("x3", "region-2"), "WEB"),
+        named(host("x4", "region-2"), "a-web"),
+        named(host("x5", "region-2"), "web"),
+        { ...entity(FIXTURE_KINDS.appliance, "y1"), name: "zzz", fields: { serial: "Web" } },
+      ],
+      [{ ...component(FIXTURE_KINDS.port, "x1", "x1"), name: "Web" }],
+    );
+  }
+
+  const tiedX1 = [ek("x1") as string, ck("x1") as string].sort();
+
+  it("puts equal texts first, then the current Data_Hall, then name, identifier, and key", () => {
+    const service = orderService();
+
+    expect(allMatches(service, " Web\t", HALL_2).map(({ key }) => key as string)).toEqual([
+      ek("x3"),
+      ek("x5"),
+      ...tiedX1,
+      ek("y1"),
+      ek("x4"),
+      ek("x2"),
+    ]);
+    expect(allMatches(service, "WEB").map(({ key }) => key as string)).toEqual([
+      ...tiedX1,
+      ek("x3"),
+      ek("x5"),
+      ek("y1"),
+      ek("x4"),
+      ek("x2"),
+    ]);
+  });
+
+  it("counts every match and gives no cursor when the page holds them all", () => {
+    const page = orderService().searchPage({ term: "web", currentDataHall: HALL_1 });
+
+    expect(page.total).toBe(7);
+    expect(page.results).toHaveLength(7);
+    expect(page).not.toHaveProperty("nextCursor");
+    expect(orderService().searchPage({ term: "  " })).toEqual({ results: [], total: 0 });
+  });
+
+  const nodes = Array.from({ length: 250 }, (_, i) => host(`node-${String(i).padStart(3, "0")}`));
+
+  it("pages 100 results at a time after the cursor of the previous page", () => {
+    const service = serviceOf(nodes);
+
+    const first = service.searchPage({ term: "NODE" });
+    expect(first.total).toBe(250);
+    expect(first.results.map(({ name }) => name)).toEqual(
+      nodes.slice(0, SEARCH_PAGE_SIZE).map(({ name }) => name),
+    );
+    expect(first.nextCursor).toEqual({
+      equalsTerm: false,
+      inCurrentDataHall: false,
+      name: "node-099",
+      providerId: "node-099",
+      key: ek("node-099"),
+    });
+
+    const second = service.searchPage({ term: "NODE", after: first.nextCursor });
+    expect(second.total).toBe(250);
+    expect(second.results.map(({ name }) => name)).toEqual(
+      nodes.slice(100, 200).map(({ name }) => name),
+    );
+    const third = service.searchPage({ term: "NODE", after: second.nextCursor });
+    expect(third.results.map(({ name }) => name)).toEqual(nodes.slice(200).map(({ name }) => name));
+    expect(third).not.toHaveProperty("nextCursor");
+    expect(third.total).toBe(250);
+  });
+
+  it("gives no cursor when exactly one page of matches remains", () => {
+    const page = serviceOf(nodes).searchPage({ term: "node-0" });
+
+    expect(page.total).toBe(SEARCH_PAGE_SIZE);
+    expect(page.results).toHaveLength(SEARCH_PAGE_SIZE);
+    expect(page).not.toHaveProperty("nextCursor");
   });
 });
 
@@ -301,13 +426,13 @@ describe("SearchService.apply", () => {
 
     expect(sorted(service.records())).toEqual(sorted(loaded(next).records()));
     // Added.
-    expect(keysOf(service.search("h4"))).toEqual([ek("h4")]);
+    expect(keysOf(allMatches(service, "h4"))).toEqual([ek("h4")]);
     expect(recordOf(service, ck("p4"))).toMatchObject({ entityKey: ek("h4"), dataHall: HALL_1 });
     // Changed.
-    expect(keysOf(service.search("sn-new"))).toEqual([ek("a1")]);
-    expect(service.search("SN-ABC")).toEqual([]);
-    expect(keysOf(service.search("renamed"))).toEqual([ek("v1")]);
-    expect(keysOf(service.search("dd:ee"))).toEqual([ck("p1")]);
+    expect(keysOf(allMatches(service, "sn-new"))).toEqual([ek("a1")]);
+    expect(allMatches(service, "SN-ABC")).toEqual([]);
+    expect(keysOf(allMatches(service, "renamed"))).toEqual([ek("v1")]);
+    expect(keysOf(allMatches(service, "dd:ee"))).toEqual([ck("p1")]);
     // Removed.
     expect(recordOf(service, ek("v3"))).toBeUndefined();
     expect(recordOf(service, ck("i1"))).toBeUndefined();
@@ -320,6 +445,39 @@ describe("SearchService.apply", () => {
       ...placementOf(next, ek("v2")),
     });
     expect(service.records().filter(({ key }) => key === (ek("v2") as string))).toHaveLength(1);
+  });
+
+  it("gives the Components of an entity renamed between two pages the new name (hall-view Req 2.6)", () => {
+    const ports = Array.from({ length: 150 }, (_, i) =>
+      component(FIXTURE_KINDS.port, `port-${String(i).padStart(3, "0")}`, "x1"),
+    );
+    const prev = applyRefresh(
+      worldOf(),
+      { inventory: inventoryOf([host("x1")], ports), order: ORDER_1 },
+      NOW,
+    );
+    const service = loaded(prev);
+    const entityNames = (records: readonly SearchRecord[]): string[] => [
+      ...new Set(records.map((r) => (r.category === "component" ? r.entityName : "-"))),
+    ];
+
+    const firstPage = service.searchPage({ term: "port-" });
+    expect(firstPage.results).toHaveLength(SEARCH_PAGE_SIZE);
+    expect(entityNames(firstPage.results)).toEqual(["x1"]);
+
+    const next = applyRefresh(
+      prev,
+      { inventory: inventoryOf([{ ...host("x1"), name: "Renamed Host" }], ports), order: ORDER_2 },
+      NOW + 1_000,
+    );
+    service.apply({ update: diff(prev, next), state: next });
+
+    const second = service.searchPage({ term: "port-", after: firstPage.nextCursor });
+    expect(second.results.map(({ key }) => key)).toEqual(ports.slice(100).map(({ key }) => key));
+    expect(entityNames(second.results)).toEqual(["Renamed Host"]);
+    expect(sorted(service.records())).toEqual(sorted(loaded(next).records()));
+    // The entity's name labels the Component's result and is not matched.
+    expect(keysOf(allMatches(service, "renamed host"))).toEqual([ek("x1")]);
   });
 
   it("drops the records of a Data_Hall that the step removes", () => {
@@ -370,7 +528,7 @@ describe("SearchService.apply", () => {
     });
 
     sync.applyFullRefresh(CONNECTION, { inventory: searchInventory(), order: ORDER_1 });
-    expect(keysOf(service.search("edge"))).toEqual([ek("a1")]);
+    expect(keysOf(allMatches(service, "edge"))).toEqual([ek("a1")]);
 
     const prev = sync.state(CONNECTION) as WorldState;
     const expected = changed(prev);
@@ -379,7 +537,7 @@ describe("SearchService.apply", () => {
     expect(sorted(service.records())).toEqual(
       sorted(loaded(sync.state(CONNECTION) as WorldState).records()),
     );
-    expect(keysOf(service.search("h4"))).toEqual([ek("h4")]);
+    expect(keysOf(allMatches(service, "h4"))).toEqual([ek("h4")]);
   });
 });
 
@@ -421,7 +579,7 @@ describe("SearchService across Cloud_Connections", () => {
     service.load(otherState());
     const otherHall: DataHallId = dataHallId(OTHER, "region-1");
 
-    const results = service.search("h1");
+    const results = allMatches(service, "h1");
     expect(results.map(({ dataHall }) => dataHall).sort()).toEqual([HALL_1, otherHall].sort());
     expect(results.find(({ dataHall }) => dataHall === otherHall)).toMatchObject({
       key: entityKey(OTHER, "h1"),
@@ -430,7 +588,7 @@ describe("SearchService across Cloud_Connections", () => {
     });
 
     service.removeConnection(OTHER);
-    expect(keysOf(service.search("h1"))).toEqual([ek("h1")]);
+    expect(keysOf(allMatches(service, "h1"))).toEqual([ek("h1")]);
     expect(service.records().every(({ dataHall }) => dataHall !== otherHall)).toBe(true);
   });
 
@@ -442,6 +600,6 @@ describe("SearchService across Cloud_Connections", () => {
     service.load(first());
 
     expect(service.records()).toHaveLength(before);
-    expect(keysOf(service.search("other host"))).toEqual([entityKey(OTHER, "h1")]);
+    expect(keysOf(allMatches(service, "other host"))).toEqual([entityKey(OTHER, "h1")]);
   });
 });

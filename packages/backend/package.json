@@ -9,9 +9,11 @@
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
     "test": "vitest run",
-    "bench": "vitest run --config vitest.bench.config.ts"
+    "bench": "vitest run --config vitest.bench.config.ts",
+    "bench:client": "vitest run --config vitest.client-bench.config.ts"
   },
   "dependencies": {
+    "@fastify/static": "^11.0.0",
     "@fastify/websocket": "^11.3.7",
     "@rackwalk/contract": "*",
     "better-sqlite3": "^13.2.0",
@@ -24,6 +26,7 @@
     "@types/node": "^26.6.10",
     "@types/ws": "^8.18.2",
     "fast-check": "^4.11.0",
+    "playwright": "1.65.1",
     "typescript": "^7.0.2",
     "vitest": "^4.1.12",
     "ws": "^8.23.0"

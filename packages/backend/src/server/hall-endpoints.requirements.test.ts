@@ -34,6 +34,8 @@ import {
   type LayoutAndState,
   layoutAndStatePath,
   type RawInventory,
+  SEARCH_CURSOR_PARAMETER,
+  SEARCH_HALL_PARAMETER,
   SEARCH_QUERY_PARAMETER,
   type SearchResponse,
 } from "@rackwalk/contract";
@@ -521,10 +523,17 @@ describe("Secret handling (Req 1.17, 1.18, 1.23): no resolved credential value i
       }
     }
     const search = (query: string) => h.get(`${HALL_DATA_ROUTES.search}?${query}`);
-    const found = await search(`${SEARCH_QUERY_PARAMETER}=-vm-1`);
-    expect(
-      (JSON.parse(found.body.toString("utf8")) as SearchResponse).results.length,
-    ).toBeGreaterThan(0);
+    const currentHall = dataHallId(HEALTHY, REGIONS[0] ?? "");
+    const found = await search(
+      `${SEARCH_QUERY_PARAMETER}=-vm-1&${SEARCH_HALL_PARAMETER}=${encodeURIComponent(currentHall)}`,
+    );
+    const foundBody = JSON.parse(found.body.toString("utf8")) as SearchResponse;
+    expect(foundBody.results.length).toBeGreaterThan(0);
+    expect(foundBody.total).toBeGreaterThanOrEqual(foundBody.results.length);
+    expect(foundBody.results[0]?.dataHall).toBe(currentHall);
+    expect((await search(`${SEARCH_QUERY_PARAMETER}=vm&${SEARCH_CURSOR_PARAMETER}=x`)).status).toBe(
+      400,
+    );
     for (const value of SECRET_VALUES) {
       await search(`${SEARCH_QUERY_PARAMETER}=${encodeURIComponent(value)}`);
     }

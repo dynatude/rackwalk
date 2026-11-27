@@ -1,0 +1,274 @@
+import {
+  COMPUTE_KINDS,
+  type ComponentKey,
+  type EntityKey,
+  type ExtensionDeclarationPublic,
+  type KindName,
+  type LinkKey,
+} from "@rackwalk/contract";
+import { describe, expect, it } from "vitest";
+import { cameraAt } from "../../test/support/arb/geometry.js";
+import { fixedComponent, fixedHallResponse, fixedLink } from "../../test/support/fixed-hall.js";
+import { componentPosition } from "../geometry/component-position.js";
+import { routeLink } from "../geometry/link-route.js";
+import { placeHall } from "../geometry/place-hall.js";
+import { vec3 } from "../geometry/vec.js";
+import { fromLayoutAndState } from "../state/displayed-state.js";
+import {
+  drawnEquipment,
+  drawnItems,
+  effectiveDrawDistance,
+  faceIndicators,
+  type RenderSettings,
+  renderSettings,
+  visibleComponents,
+  visibleLinks,
+} from "./draw-set.js";
+
+const kind = (name: string) => name as KindName;
+const e1 = "c1:host-1" as EntityKey;
+const e2 = "c1:host-2" as EntityKey;
+const vm = "c1:vm-1" as EntityKey;
+const front1 = "c1:port-f1" as ComponentKey;
+const rear1 = "c1:port-r1" as ComponentKey;
+const front2 = "c1:port-f2" as ComponentKey;
+const cable = "c1:cable-1" as LinkKey;
+
+const NET = "net";
+
+/** An Extension that declares the fixed hall's `Port` and `Cable` kinds, with or without a View_Layer. */
+function netDeclaration(viewLayer: string | undefined): ExtensionDeclarationPublic {
+  return {
+    name: NET,
+    entityKinds: [],
+    equipmentKinds: [],
+    rackKinds: [],
+    componentKinds: [
+      {
+        name: kind("Port"),
+        panelFace: "front",
+        countsTowardEquipment: true,
+        appearanceId: "port",
+        fields: [],
+        features: [],
+      },
+    ],
+    linkKinds: [
+      {
+        name: kind("Cable"),
+        route: "overhead-trays",
+        appearanceId: "cable",
+        fields: [],
+        features: [],
+      },
+    ],
+    associationKinds: [],
+    ...(viewLayer === undefined ? {} : { viewLayer }),
+    operations: [],
+  };
+}
+
+const WITH_LAYER = [netDeclaration("Network")];
+
+function settings(overrides: Partial<RenderSettings> = {}): RenderSettings {
+  return {
+    effectiveDrawDistance: 10,
+    layersOn: new Set([NET]),
+    reducedDetail: false,
+    declarations: WITH_LAYER,
+    ...overrides,
+  };
+}
+
+/**
+ * Two Rows of one Rack each: Row 1 in the near column (Rack x 1.2 to 1.8, z 1.2 to 2.4), Row 2 in
+ * the far column (Rack x 4.2 to 4.8). Both face -z, so their front faces lie at z = 1.2 and their
+ * rear faces at z = 2.4. Rack 1 holds a Host in slot 16 and a VM_Server in slot 17, and Rack 2 a
+ * Host in slot 16, so the Equipment lies at y 1.5 to 1.7, in the view of a camera at eye height
+ * 1 m from a face.
+ */
+function hall() {
+  const response = fixedHallResponse(
+    [
+      {
+        id: "row-1",
+        racks: [
+          {
+            id: "rack-1",
+            position: 1,
+            slotCount: 20,
+            placements: [
+              [e1, 16, 1],
+              [vm, 17, 1],
+            ],
+          },
+        ],
+      },
+      {
+        id: "row-2",
+        racks: [{ id: "rack-2", position: 1, slotCount: 20, placements: [[e2, 16, 1]] }],
+      },
+    ],
+    {
+      components: [
+        fixedComponent(front1, e1, "front"),
+        fixedComponent(rear1, e1, "rear"),
+        fixedComponent(front2, e2, "front"),
+      ],
+      links: [fixedLink(cable, front1, front2)],
+    },
+  );
+  const placement = response.dataHall.rows[0]?.racks[0]?.placements[1];
+  if (placement !== undefined) placement.equipmentKind = COMPUTE_KINDS.vmServer;
+  const state = fromLayoutAndState(response);
+  return { state, geometry: placeHall(state.layout) };
+}
+
+/** In Row 1's front aisle, facing its front faces. */
+const FRONT_OF_ROW_1 = cameraAt(vec3(1.5, 1.6, 0.2), 0);
+/** In Row 1's rear aisle, facing its rear faces. */
+const REAR_OF_ROW_1 = cameraAt(vec3(1.5, 1.6, 3.4), Math.PI);
+
+describe("effectiveDrawDistance", () => {
+  it("is the stored distance, or at most 4 m while the Reduced_Detail_Mode is on", () => {
+    expect(effectiveDrawDistance({ componentDrawDistance: 10, reducedDetailMode: false })).toBe(10);
+    expect(effectiveDrawDistance({ componentDrawDistance: 10, reducedDetailMode: true })).toBe(4);
+    expect(effectiveDrawDistance({ componentDrawDistance: 3, reducedDetailMode: true })).toBe(3);
+  });
+
+  it("builds the frame settings without changing the stored ones", () => {
+    const stored = { componentDrawDistance: 25, reducedDetailMode: true };
+    const built = renderSettings(stored, new Set([NET]), WITH_LAYER);
+    expect(built).toEqual({
+      effectiveDrawDistance: 4,
+      layersOn: new Set([NET]),
+      reducedDetail: true,
+      declarations: WITH_LAYER,
+    });
+    expect(stored.componentDrawDistance).toBe(25);
+  });
+});
+
+describe("visibleComponents", () => {
+  it("draws the Components on the faces turned toward the camera only", () => {
+    const { state, geometry } = hall();
+    expect(visibleComponents(state, geometry, FRONT_OF_ROW_1, settings())).toEqual([front1]);
+    expect(visibleComponents(state, geometry, REAR_OF_ROW_1, settings())).toEqual([rear1]);
+  });
+
+  it("draws nothing behind the camera", () => {
+    const { state, geometry } = hall();
+    const away = cameraAt(vec3(1.5, 1.6, 0.2), Math.PI);
+    expect(visibleComponents(state, geometry, away, settings())).toEqual([]);
+  });
+
+  it("applies the effective Component_Draw_Distance exactly", () => {
+    const { state, geometry } = hall();
+    const position = componentPosition(geometry, state, front1);
+    if (position === undefined) throw new Error("no position");
+    const camera = cameraAt(vec3(1.5, 1.6, -5), 0);
+    const distance = Math.hypot(1.5 - position.x, 1.6 - position.y, -5 - position.z);
+    // Both front Components lie within 10 m; Rack 2's lies 3 m farther to the side than front1.
+    expect(visibleComponents(state, geometry, camera, settings())).toEqual([front1, front2]);
+    expect(
+      visibleComponents(state, geometry, camera, settings({ effectiveDrawDistance: distance })),
+    ).toEqual([front1]);
+    expect(
+      visibleComponents(
+        state,
+        geometry,
+        camera,
+        settings({ effectiveDrawDistance: distance - 1e-9 }),
+      ),
+    ).toEqual([]);
+    const reduced = renderSettings(
+      { componentDrawDistance: 10, reducedDetailMode: true },
+      new Set([NET]),
+      WITH_LAYER,
+    );
+    expect(visibleComponents(state, geometry, camera, reduced)).toEqual([]);
+  });
+
+  it("omits the Components of a View_Layer that is off", () => {
+    const { state, geometry } = hall();
+    expect(
+      visibleComponents(state, geometry, FRONT_OF_ROW_1, settings({ layersOn: new Set() })),
+    ).toEqual([]);
+  });
+
+  it("always draws the kinds of an Extension without a View_Layer, and kinds no declaration names", () => {
+    const { state, geometry } = hall();
+    const off = new Set<string>();
+    for (const declarations of [[netDeclaration(undefined)], []]) {
+      expect(
+        visibleComponents(
+          state,
+          geometry,
+          FRONT_OF_ROW_1,
+          settings({ layersOn: off, declarations }),
+        ),
+      ).toEqual([front1]);
+    }
+  });
+});
+
+describe("visibleLinks", () => {
+  it("draws a Link at any distance while its route is in view", () => {
+    const { state, geometry } = hall();
+    const far = cameraAt(vec3(3, 1.6, -100), 0);
+    expect(visibleLinks(state, geometry, far, settings())).toEqual([cable]);
+    expect(visibleComponents(state, geometry, far, settings())).toEqual([]);
+  });
+
+  it("omits a Link whose route is out of view or whose View_Layer is off", () => {
+    const { state, geometry } = hall();
+    const away = cameraAt(vec3(3, 1.6, -100), Math.PI);
+    expect(visibleLinks(state, geometry, away, settings())).toEqual([]);
+    const far = cameraAt(vec3(3, 1.6, -100), 0);
+    expect(visibleLinks(state, geometry, far, settings({ layersOn: new Set() }))).toEqual([]);
+  });
+
+  it("gives picking the drawn Components and the routes of the drawn Links", () => {
+    const { state, geometry } = hall();
+    const drawn = drawnItems(state, geometry, FRONT_OF_ROW_1, settings());
+    const link = state.links.get(cable);
+    if (link === undefined) throw new Error("no link");
+    expect([...drawn.components]).toEqual([front1]);
+    expect(drawn.links.get(cable)).toEqual(
+      routeLink(geometry, state, link, { route: "overhead-trays" }),
+    );
+  });
+});
+
+describe("drawnEquipment and faceIndicators", () => {
+  it("draws Equipment whatever View_Layers are on, and nothing behind the camera", () => {
+    const { state, geometry } = hall();
+    expect(drawnEquipment(state, geometry, FRONT_OF_ROW_1)).toEqual([e1, vm]);
+    const away = cameraAt(vec3(1.5, 1.6, 0.2), Math.PI);
+    expect(drawnEquipment(state, geometry, away)).toEqual([]);
+  });
+
+  it("draws the Status_LED of the faces turned toward the camera, and the VM_Marker with it", () => {
+    const { state, geometry } = hall();
+    expect(faceIndicators(state, geometry, FRONT_OF_ROW_1)).toEqual([
+      { entityKey: e1, face: "front", statusLed: true, vmMarker: false },
+      { entityKey: e1, face: "rear", statusLed: false, vmMarker: false },
+      { entityKey: vm, face: "front", statusLed: true, vmMarker: true },
+      { entityKey: vm, face: "rear", statusLed: false, vmMarker: false },
+    ]);
+    const rearVm = faceIndicators(state, geometry, REAR_OF_ROW_1).filter((f) => f.entityKey === vm);
+    expect(rearVm).toEqual([
+      { entityKey: vm, face: "front", statusLed: false, vmMarker: false },
+      { entityKey: vm, face: "rear", statusLed: true, vmMarker: true },
+    ]);
+  });
+
+  it("draws the Status_LED and the VM_Marker at a distance beyond the Component_Draw_Distance", () => {
+    const { state, geometry } = hall();
+    const far = cameraAt(vec3(1.5, 1.6, -60), 0);
+    const vmFront = faceIndicators(state, geometry, far).find(
+      (f) => f.entityKey === vm && f.face === "front",
+    );
+    expect(vmFront).toEqual({ entityKey: vm, face: "front", statusLed: true, vmMarker: true });
+  });
+});

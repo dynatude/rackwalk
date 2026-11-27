@@ -30,6 +30,22 @@
 // always gives it. `maxParamLength` is the longest Data_Hall identifier, so the router answers a
 // longer one with 414. Fastify's own bodies for a URL that does not decode and for an over-long
 // path parameter quote the path; `frameworkErrorHandler` sends fixed messages instead.
+//
+// Client assets. Given `clientAssetsDir`, the server serves the built Rackwalk_Client from that
+// directory at `/` with `@fastify/static` (hall-view design, "Backend and contract changes this
+// spec requires"), so the backend does not depend on the client package. It is registered last,
+// after the State_Sync, hall data, and `routes` routes. Its one route is the wildcard `/*`, and
+// Fastify's router matches a static path such as `/api/data-halls` before a wildcard whatever the
+// order, so the `/api` routes and the State_Sync socket keep precedence; a path that matches no
+// route and no file is a 404. `/` serves `index.html`. The Vite build puts its content-hashed
+// files under `assets/` (Vite's default `build.assetsDir`): those are sent with
+// `IMMUTABLE_ASSET_CACHE_CONTROL`, and every other file, `index.html` first of all, with
+// `no-cache`, so a browser revalidates the index through its ETag and picks up a new build at
+// once. Dotfiles are not served, and no directory is listed. A directory that does not exist is
+// not a startup fault: `@fastify/static` logs a warning and the route serves nothing until the
+// client is built. Without `clientAssetsDir` no static route is registered.
+import { relative, sep } from "node:path";
+import fastifyStatic from "@fastify/static";
 import fastifyWebsocket, { type WebSocket } from "@fastify/websocket";
 import { MAX_DATA_HALL_ID_LENGTH } from "@rackwalk/contract";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
@@ -57,6 +73,23 @@ export const SERVER_SHUTDOWN_CLOSE_CODE = 1001;
 /** The default for `closeGracePeriodMs`. */
 export const DEFAULT_CLOSE_GRACE_PERIOD_MS = 1_000;
 
+/** The directory, under the client assets directory, of the build's content-hashed files. */
+export const HASHED_ASSETS_DIRECTORY = "assets";
+
+/** The `cache-control` of a content-hashed client asset: one year, never revalidated. */
+export const IMMUTABLE_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable";
+
+/** The `cache-control` of every other client file, `index.html` first of all. */
+export const REVALIDATED_ASSET_CACHE_CONTROL = "no-cache";
+
+/** The `cache-control` of a file that the static route serves from `root` (file header). */
+export function clientAssetCacheControl(root: string, filePath: string): string {
+  const [first] = relative(root, filePath).split(sep);
+  return first === HASHED_ASSETS_DIRECTORY
+    ? IMMUTABLE_ASSET_CACHE_CONTROL
+    : REVALIDATED_ASSET_CACHE_CONTROL;
+}
+
 /** The log levels of the server, or `"off"` for no logging. */
 export type ServerLogLevel = "off" | "fatal" | "error" | "warn" | "info" | "debug" | "trace";
 
@@ -71,6 +104,11 @@ export interface CreateServerOptions {
   readonly routes?: (app: FastifyInstance) => void | Promise<void>;
   /** How long `close()` waits for a socket's close handshake before it terminates the socket. */
   readonly closeGracePeriodMs?: number;
+  /**
+   * The absolute path of the built Rackwalk_Client, served at `/` when given (file header).
+   * Without it, no static route is registered.
+   */
+  readonly clientAssetsDir?: string;
 }
 
 /** The path of a request URL, without its query string. */
@@ -168,5 +206,21 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
     registerHallRoutes(app, options.hallRoutes);
   }
   await options.routes?.(app);
+  if (options.clientAssetsDir !== undefined) {
+    const root = options.clientAssetsDir;
+    await app.register(fastifyStatic, {
+      root,
+      prefix: "/",
+      index: "index.html",
+      list: false,
+      dotfiles: "ignore",
+      decorateReply: false,
+      // `setHeaders` sets the one `cache-control` of each file in place of `send`'s own.
+      cacheControl: false,
+      setHeaders: (reply, filePath) => {
+        reply.header("cache-control", clientAssetCacheControl(root, filePath));
+      },
+    });
+  }
   return app;
 }
