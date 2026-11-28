@@ -13,12 +13,32 @@
 // socket (15 MB for the 50 Users of Assumption 7). The client resets its context after each
 // message, since its messages are rare and small. At most 10 zlib operations run at once.
 //
+// TLS (access-and-audit design choice 14; Req 1.9). The server is Node's `https` server with
+// `minVersion: "TLSv1.2"`, the PEM certificate chain and the private key that the caller passes
+// in `tls` (the composition root reads the chain from `server.tls.certificateFile` and resolves
+// the key through its Secret_Reference). Only the test option `plainHttpForTests`, which no
+// Backend_Configuration can set, serves plain HTTP in its place; `createServer` rejects options
+// that give neither or both. Every response carries `Strict-Transport-Security:
+// max-age=31536000`, set in an `onSend` hook that runs for the gate's answers, the handlers, the
+// static files, the not-found answers, and the error answers alike; the `frameworkErrors`
+// handler, which answers before any hook runs, sets it itself. `trustProxy` is
+// `server.trustProxy`: `false`, so `request.ip` is the TCP peer, or the list of proxy addresses
+// from which Fastify reads `X-Forwarded-For` (design choice 18).
+//
+// The access gate (access-and-audit design choice 3; `auth/gate.ts`). Every server has one: the
+// gate registers `@fastify/cookie` and its hooks after `@fastify/websocket` and before every
+// route, so every route under `/api/` or `/auth/` must declare `config.access` and every request
+// passes the gate before its handler. It comes after `@fastify/websocket` because that plugin's
+// own onRequest hook marks an upgrade request, so that an upgrade that the gate refuses is
+// answered and its socket destroyed; otherwise `close()` would wait for that socket.
+//
 // Logging. The logger is off unless `logLevel` names a level, so tests run silent; the entry
 // point turns it on. Fastify logs one line when a request arrives and one when it completes. The
 // request serializer logs only the method and the path, without the query string, since a later
 // sign-in callback carries an authorization code there; no header, body, cookie, or remote
-// address is logged. As a second guard, pino redacts the authorization and cookie headers wherever
-// a log call passes request headers. Neither route logs the content of a socket message.
+// address is logged. As a second guard, pino redacts the authorization, cookie, and set-cookie
+// headers wherever a log call passes request or response headers, so the Session cookie never
+// reaches the log. Neither route logs the content of a socket message.
 //
 // Closing. `close()` on the instance closes every State_Sync socket with 1001 ("Going Away")
 // before the HTTP server closes, and terminates a socket that has not completed the close
@@ -48,7 +68,16 @@ import { relative, sep } from "node:path";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket, { type WebSocket } from "@fastify/websocket";
 import { MAX_DATA_HALL_ID_LENGTH } from "@rackwalk/contract";
-import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
+import Fastify, {
+  type FastifyError,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+  type FastifyServerOptions,
+} from "fastify";
+import { type AccessGateOptions, registerAccessGate } from "../auth/gate.js";
+import { SessionClients } from "../auth/session-clients.js";
+import type { SecretValue } from "../config/secrets.js";
 import { type HallRoutesOptions, registerHallRoutes } from "./hall-routes.js";
 import { describeError, frameworkErrorHandler } from "./http-errors.js";
 import {
@@ -109,7 +138,41 @@ export interface CreateServerOptions {
    * Without it, no static route is registered.
    */
   readonly clientAssetsDir?: string;
+  /**
+   * The sockets of each Session, with which the State_Sync route registers every socket and which
+   * the SessionStore closes at a Session end (access-and-audit task 7.4). The composition root
+   * passes the one it gives the SessionStore; without it the server makes its own.
+   */
+  readonly sessionClients?: SessionClients;
+  /**
+   * The access gate, registered after `@fastify/websocket` and before every route
+   * (access-and-audit design choice 3; file header).
+   */
+  readonly accessGate: AccessGateOptions;
+  /** The certificate chain and the private key of the TLS server (file header). */
+  readonly tls?: ServerTls;
+  /**
+   * A test option that no Backend_Configuration can set: serve plain HTTP in place of TLS
+   * (access-and-audit design choice 14). Exactly one of `tls` and this option is given.
+   */
+  readonly plainHttpForTests?: boolean;
+  /** `server.trustProxy`: `false` (the default) or the addresses of the trusted proxies. */
+  readonly trustProxy?: false | readonly string[];
 }
+
+/** The TLS material of the server (access-and-audit design choice 14). */
+export interface ServerTls {
+  /** The PEM certificate chain, as read from `server.tls.certificateFile`. */
+  readonly certificateChain: string | Buffer;
+  /** The PEM private key, resolved through the Secret_Reference of `server.tls.privateKey`. */
+  readonly privateKey: SecretValue;
+}
+
+/** The lowest TLS version that the server accepts (Req 1.9). */
+export const MIN_TLS_VERSION = "TLSv1.2";
+
+/** The `Strict-Transport-Security` header of every response (design choice 14). */
+export const STRICT_TRANSPORT_SECURITY = "max-age=31536000";
 
 /** The path of a request URL, without its query string. */
 function pathOf(url: string): string {
@@ -135,6 +198,7 @@ export function loggerOptions(
         "req.headers.cookie",
         "headers.authorization",
         "headers.cookie",
+        'headers["set-cookie"]',
         'res.headers["set-cookie"]',
       ],
       censor: "[redacted]",
@@ -167,19 +231,51 @@ async function closeSockets(sockets: Iterable<WebSocket>, gracePeriodMs: number)
  * Builds the Fastify server with `@fastify/websocket`, permessage-deflate, and the State_Sync
  * socket route, and with the routes that `routes` adds. Does not listen (file header).
  *
- * @throws RangeError when `closeGracePeriodMs` is not a non-negative integer.
+ * @throws RangeError when `closeGracePeriodMs` is not a non-negative integer, or when the options
+ *   give neither or both of `tls` and `plainHttpForTests`.
  */
 export async function createServer(options: CreateServerOptions): Promise<FastifyInstance> {
   const gracePeriodMs = options.closeGracePeriodMs ?? DEFAULT_CLOSE_GRACE_PERIOD_MS;
   if (!Number.isSafeInteger(gracePeriodMs) || gracePeriodMs < 0) {
     throw new RangeError("The server's closeGracePeriodMs must be a non-negative integer");
   }
-  const app = Fastify({
+  const plainHttp = options.plainHttpForTests === true;
+  if (plainHttp === (options.tls !== undefined)) {
+    throw new RangeError(
+      "The server needs exactly one of tls and the test option plainHttpForTests (access-and-audit design choice 14)",
+    );
+  }
+  const common = {
     logger: loggerOptions(options.logLevel ?? "off"),
     routerOptions: { maxParamLength: MAX_DATA_HALL_ID_LENGTH },
-    frameworkErrors: frameworkErrorHandler,
+    // A framework error is answered before any hook runs, so it sets the HSTS header itself.
+    frameworkErrors: (error: FastifyError, request: FastifyRequest, reply: FastifyReply) => {
+      reply.header("strict-transport-security", STRICT_TRANSPORT_SECURITY);
+      frameworkErrorHandler(error, request, reply);
+    },
+    trustProxy:
+      options.trustProxy === undefined || options.trustProxy === false
+        ? false
+        : [...options.trustProxy],
+  };
+  const tls = options.tls;
+  // The routes use only the request and reply API, which is the same over `http` and `https`, so
+  // the https instance is handled as the default FastifyInstance.
+  const app: FastifyInstance =
+    tls === undefined
+      ? Fastify(common)
+      : (Fastify({
+          ...common,
+          https: {
+            cert: tls.certificateChain,
+            key: tls.privateKey.reveal(),
+            minVersion: MIN_TLS_VERSION,
+          },
+        }) as unknown as FastifyInstance);
+  app.addHook("onSend", async (_request, reply, payload) => {
+    reply.header("strict-transport-security", STRICT_TRANSPORT_SECURITY);
+    return payload;
   });
-
   await app.register(fastifyWebsocket, {
     options: {
       maxPayload: MAX_STATE_SYNC_MESSAGE_BYTES,
@@ -201,7 +297,14 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
     },
   });
 
-  registerStateSyncSocket(app, { hub: options.hub });
+  // The gate comes after `@fastify/websocket`, whose own onRequest hook marks an upgrade request so
+  // that its onResponse hook destroys the socket of an upgrade that the gate refuses, and before
+  // every route (file header).
+  await registerAccessGate(app, options.accessGate);
+  registerStateSyncSocket(app, {
+    hub: options.hub,
+    sessionClients: options.sessionClients ?? new SessionClients({ hub: options.hub }),
+  });
   if (options.hallRoutes !== undefined) {
     registerHallRoutes(app, options.hallRoutes);
   }

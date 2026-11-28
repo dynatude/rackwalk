@@ -33,7 +33,8 @@
 // 7.2 ("WHILE 50 Users are connected and every Data_Hall is within the scale target, THE State_Sync
 // SHALL deliver each update that holds the changes of Change_Events ... to every connected
 // Rackwalk_Client within 20 seconds of the Rackwalk_Backend receiving the first of those
-// Change_Events"). 50 `ws` clients connect to the State_Sync socket over
+// Change_Events"). 50 `ws` clients, each a Member signed in through the sign-in routes with its
+// own Session, connect to the State_Sync socket over
 // real WebSockets with permessage-deflate, as browsers do, and each opens the Data_Hall. The probe
 // around the Simulated_Adapter (`probingConstructor`, `ScaleChanges` in `bench/support/
 // scale-hall.ts`) delivers 1,000 Change_Events at once through
@@ -142,13 +143,13 @@ interface TimedResponse {
   readonly body: Buffer;
 }
 
-/** A GET over real HTTP, timed, that keeps the body as sent. */
-function timedGet(url: string, acceptEncoding: string): Promise<TimedResponse> {
+/** A GET over real HTTP with the Session cookie, timed, that keeps the body as sent. */
+function timedGet(url: string, acceptEncoding: string, cookie: string): Promise<TimedResponse> {
   return new Promise((resolve, reject) => {
     const start = performance.now();
     const request = httpGet(
       url,
-      { headers: { "accept-encoding": acceptEncoding }, agent: false },
+      { headers: { "accept-encoding": acceptEncoding, cookie }, agent: false },
       (response) => {
         const chunks: Buffer[] = [];
         response.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -341,6 +342,9 @@ describe("Requirement 7: backend performance at the scale target", () => {
       await waitForFirstRefresh(backend);
       const refreshMs = performance.now() - startedAt;
       progress(`first full refresh applied after ${integer.format(refreshMs)} ms`);
+      // The hall data routes sit behind the access gate: the 7.1 requests carry the Session cookie
+      // of an Administrator, signed in through the sign-in routes after the measured startup.
+      const { cookie } = await hall.signIn("Administrator");
       // The update of the first full refresh, which no client receives yet.
       const refreshPublished = publishes[0];
       const refreshToHubMs =
@@ -386,8 +390,8 @@ describe("Requirement 7: backend performance at the scale target", () => {
         return parsed;
       };
       progress("7.1: requesting the Layout and state");
-      const first = await timedGet(hallUrl, "gzip");
-      const memoized = await timedGet(hallUrl, "gzip");
+      const first = await timedGet(hallUrl, "gzip", cookie);
+      const memoized = await timedGet(hallUrl, "gzip", cookie);
       progress(
         `7.1: first request ${integer.format(first.ms)} ms, memoized ${integer.format(memoized.ms)} ms`,
       );
@@ -439,7 +443,10 @@ describe("Requirement 7: backend performance at the scale target", () => {
         dataHalls: [hallId],
       };
       for (let index = 0; index < CLIENTS; index += 1) {
-        const socket = new WebSocket(socketUrl);
+        // Each client is its own User: a Member signed in through the sign-in routes, whose socket
+        // sends the Session cookie and the Rackwalk origin (access-and-audit design choice 4).
+        const user = await hall.signIn("Member");
+        const socket = new WebSocket(socketUrl, { headers: user.headers });
         const client: Client = { socket, received: [] };
         socket.on("message", (data) => {
           client.received.push({ at: performance.now(), data });
@@ -639,7 +646,7 @@ describe("Requirement 7: backend performance at the scale target", () => {
       }
 
       // --- 7.1 again: the first request after the updates changed the Data_Hall -----------------
-      const afterChange = await timedGet(hallUrl, "gzip");
+      const afterChange = await timedGet(hallUrl, "gzip", cookie);
       checkResponse(afterChange, "first request after the updates");
       expect(afterChange.body.equals(first.body)).toBe(false);
       rows.push({

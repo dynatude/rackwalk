@@ -10,6 +10,12 @@
 // the wire leave out `pairAssociations`. Every type here except the Zod schema is JSON data;
 // compile-time checks at the end of this file keep it so.
 import { z } from "zod";
+import {
+  CLOUD_IDENTITIES_MESSAGE_TYPE,
+  CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
+  type CloudIdentitiesMessage,
+  type CloudSignInResultMessage,
+} from "./access.js";
 import type { CapabilitySet } from "./capability.js";
 import type { CloudConnectionStatus } from "./connection.js";
 import type { ExtensionDeclarationPublic, PanelFace } from "./extension.js";
@@ -526,13 +532,34 @@ export interface OpenDataHallsAck {
 
 /**
  * One message that the server sends on the State_Sync WebSocket. A `StateSyncUpdate` has no
- * `type` property, which tells it from the acknowledgement (`isOpenDataHallsAck`).
+ * `type` property, which tells it from the other messages, each of which has one: the
+ * acknowledgement (`isOpenDataHallsAck`) and the session messages of access-and-audit, which carry
+ * the Cloud_Identity status of the Session (`isCloudIdentitiesMessage`, access-and-audit Req 3.9)
+ * and the result of a Cloud_Sign_In (`isCloudSignInResultMessage`, access-and-audit Req 3.11).
  */
-export type StateSyncServerMessage = StateSyncUpdate | OpenDataHallsAck;
+export type StateSyncServerMessage =
+  | StateSyncUpdate
+  | OpenDataHallsAck
+  | CloudIdentitiesMessage
+  | CloudSignInResultMessage;
 
 /** Whether a server message is the acknowledgement of an `OpenDataHallsMessage`. */
 export function isOpenDataHallsAck(message: StateSyncServerMessage): message is OpenDataHallsAck {
   return "type" in message && message.type === OPEN_DATA_HALLS_ACK_TYPE;
+}
+
+/** Whether a server message carries the Cloud_Identity status of the Session (access-and-audit Req 3.9). */
+export function isCloudIdentitiesMessage(
+  message: StateSyncServerMessage,
+): message is CloudIdentitiesMessage {
+  return "type" in message && message.type === CLOUD_IDENTITIES_MESSAGE_TYPE;
+}
+
+/** Whether a server message carries the result of a Cloud_Sign_In (access-and-audit Req 3.11). */
+export function isCloudSignInResultMessage(
+  message: StateSyncServerMessage,
+): message is CloudSignInResultMessage {
+  return "type" in message && message.type === CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -552,6 +579,29 @@ type SearchResponseIsJson = ExpectTrue<IsJson<SearchResponse>>;
 type OpenMessageIsJson = ExpectTrue<IsJson<OpenDataHallsMessage>>;
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
 type OpenAckIsJson = ExpectTrue<IsJson<OpenDataHallsAck>>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type ServerMessageIsJson = ExpectTrue<IsJson<StateSyncServerMessage>>;
+// Every server message other than a StateSyncUpdate has a `type`, and the types differ, so the
+// guards tell the messages apart.
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type UpdateHasNoType = ExpectTrue<"type" extends keyof StateSyncUpdate ? false : true>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type ServerMessageTypesDiffer = ExpectTrue<
+  [
+    OpenDataHallsAck["type"],
+    CloudIdentitiesMessage["type"],
+    CloudSignInResultMessage["type"],
+  ] extends [
+    Exclude<
+      OpenDataHallsAck["type"],
+      CloudIdentitiesMessage["type"] | CloudSignInResultMessage["type"]
+    >,
+    Exclude<CloudIdentitiesMessage["type"], CloudSignInResultMessage["type"]>,
+    CloudSignInResultMessage["type"],
+  ]
+    ? true
+    : false
+>;
 // Entity and Component records of the wire carry no `pairAssociations`, so each relationship
 // travels once, in `associations`.
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.

@@ -35,12 +35,15 @@
 // do not follow, so the two forms cannot disagree: a test of `fpsTrigger` tests `FpsMonitor` fed in
 // time order.
 //
-// The Session. The offer is made at most once per Session (Requirement 8, criterion 8). Until
-// access-and-audit brings the real Session, a Session is one browser tab lifetime, marked by a
-// flag in `sessionStorage`: a reload within the tab does not offer again, and a new tab does.
-// `ReducedDetailOffer` reads and writes that flag through the storage it is given and never throws
-// on a storage error. When the storage cannot be read or written, an in-memory flag still keeps
-// the offer to at most once while the page is loaded.
+// The Session. The offer is made at most once per Session (Requirement 8, criterion 8).
+// `ReducedDetailOffer` marks the offer with a flag in the storage it is given and never throws on
+// a storage error. When the storage cannot be read or written, an in-memory flag still keeps the
+// offer to at most once while the page is loaded.
+// - With a Session tag (access-and-audit: `SessionInfo.sessionTag`), the flag holds the tag, so
+//   the offer is made once per Session: the bootstrap passes `localStorage`, and a reload or a new
+//   tab in the same Session does not offer again, while the next Session offers anew.
+// - Without a tag, the flag holds a fixed value, and the storage decides what a Session is: with
+//   `sessionStorage`, one browser tab lifetime, as before access-and-audit.
 
 /** The length of one window of visible time, in milliseconds (Req 8.4). */
 export const FPS_WINDOW_MS = 1000;
@@ -192,30 +195,33 @@ export interface OfferFlagStorage {
   setItem(key: string, value: string): void;
 }
 
-/** The `sessionStorage` key of the flag that the offer was made in this Session. */
+/** The storage key of the flag that the offer was made in this Session. */
 export const REDUCED_DETAIL_OFFER_KEY = "rackwalk.reducedDetailOffered";
 const OFFERED = "1";
 
 /**
- * The once-per-Session offer of the Reduced_Detail_Mode (design choice 17; Req 8.8). Before
- * access-and-audit, the Session is the browser tab lifetime, kept by a flag in the given
- * `sessionStorage`. A caller in which reading `window.sessionStorage` itself can throw passes
- * `null`, and the offer is then kept to once while the page is loaded. No method throws.
+ * The once-per-Session offer of the Reduced_Detail_Mode (design choice 17; Req 8.8;
+ * access-and-audit tasks.md, task 11.8). The flag holds `sessionTag` where one is given, so a flag
+ * of an earlier Session does not count; see the file header. A caller in which reading the storage
+ * itself can throw passes `null`, and the offer is then kept to once while the page is loaded. No
+ * method throws.
  */
 export class ReducedDetailOffer {
   readonly #storage: OfferFlagStorage | null;
+  readonly #flag: string;
   /** Set once the offer is made in this page, whether or not the storage took the flag. */
   #offeredHere = false;
 
-  constructor(storage: OfferFlagStorage | null) {
+  constructor(storage: OfferFlagStorage | null, sessionTag?: string) {
     this.#storage = storage;
+    this.#flag = sessionTag === undefined || sessionTag === "" ? OFFERED : sessionTag;
   }
 
   /** Whether the offer was already made in this Session. */
   get offered(): boolean {
     if (this.#offeredHere) return true;
     try {
-      return this.#storage?.getItem(REDUCED_DETAIL_OFFER_KEY) === OFFERED;
+      return this.#storage?.getItem(REDUCED_DETAIL_OFFER_KEY) === this.#flag;
     } catch {
       return false;
     }
@@ -229,7 +235,7 @@ export class ReducedDetailOffer {
     if (this.offered) return false;
     this.#offeredHere = true;
     try {
-      this.#storage?.setItem(REDUCED_DETAIL_OFFER_KEY, OFFERED);
+      this.#storage?.setItem(REDUCED_DETAIL_OFFER_KEY, this.#flag);
     } catch {
       // The in-memory flag still keeps the offer to once while the page is loaded.
     }

@@ -1,15 +1,21 @@
-import type {
-  ConnectionId,
-  DataHall,
-  DataHallId,
-  EntityKey,
-  KindName,
-  RackId,
-  RowId,
+import {
+  type ConnectionId,
+  type DataHall,
+  type DataHallId,
+  DEFAULT_SETTINGS,
+  type EntityKey,
+  type KindName,
+  type RackId,
+  type RowId,
 } from "@rackwalk/contract";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
-import { SqliteStorage, STORED_LAYOUT_SCHEMA_VERSION } from "./sqlite-storage.js";
+import type { UserId } from "../auth/session-store.js";
+import {
+  SqliteStorage,
+  STORED_LAYOUT_SCHEMA_VERSION,
+  STORED_SETTINGS_SCHEMA_VERSION,
+} from "./sqlite-storage.js";
 import { storedLayoutOf } from "./storage.js";
 
 const connA = "conn-a" as ConnectionId;
@@ -162,6 +168,33 @@ describe("SqliteStorage", () => {
       ["conn-a:r3", "invalid-layout"],
     ]);
     for (const p of stored.problems) expect(p.problem).not.toContain("{not json");
+    storage.close();
+  });
+
+  it("reads a settings row of another schema version as not found with a problem, until the next save", () => {
+    const { db, storage } = openMemory();
+    const user = JSON.stringify(["https://idp.test", "ana"]) as UserId;
+    const settings = { ...DEFAULT_SETTINGS, walkingSpeed: 2.5, viewLayersOn: { network: true } };
+    storage.saveSettings(user, settings, 1_000);
+    expect(storage.loadSettings(user)).toEqual({ found: true, settings });
+
+    db.prepare("UPDATE user_settings SET schema_version = ? WHERE user_id = ?").run(
+      STORED_SETTINGS_SCHEMA_VERSION + 1,
+      user,
+    );
+    const stored = storage.loadSettings(user);
+    expect(stored).toEqual({
+      found: false,
+      problem: expect.objectContaining({
+        kind: "stored-settings-unreadable",
+        userId: user,
+        reason: "schema-version-mismatch",
+      }),
+    });
+    if (!stored.found) expect(stored.problem?.problem).not.toContain("network");
+
+    storage.saveSettings(user, DEFAULT_SETTINGS, 2_000);
+    expect(storage.loadSettings(user)).toEqual({ found: true, settings: DEFAULT_SETTINGS });
     storage.close();
   });
 

@@ -3,6 +3,7 @@
 import type { CloudAdapter, CloudConnection, ConnectionId, SimSettings } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { fakeAdapterRuntime } from "../../test/support/fake-runtime.js";
+import { SIMULATED_CLOUD_SIGN_IN_FLOW } from "../auth/cloud-identity/simulated-flow.js";
 import { startupFaultReport } from "../config/validate-config.js";
 import { buildExtensionRegistry, type ExtensionRegistry } from "../extensions/registry.js";
 import {
@@ -10,8 +11,11 @@ import {
   createCloudAdapter,
   createCloudAdapters,
   DEFAULT_ADAPTER_CONSTRUCTORS,
+  DEFAULT_CLOUD_SIGN_IN_FLOWS,
+  simulatedAdapterConstructor,
 } from "./factory.js";
 import { simulatedCapabilitySet } from "./simulated/capabilities.js";
+import { SIMULATED_CLOUD_SIGN_IN } from "./simulated/simulated-adapter.js";
 
 function computeRegistry(): ExtensionRegistry {
   const result = buildExtensionRegistry({});
@@ -118,6 +122,56 @@ describe("createCloudAdapters", () => {
     expect(fault?.message).toContain('"aws"');
     expect(fault?.message).not.toContain("LAB_ACCESS_KEY");
     expect(startupFaultReport(result.faults)).toContain(fault?.message);
+  });
+
+  it("gives a simulated Cloud_Connection the simulated Cloud_Sign_In flow and its descriptor", () => {
+    const { runtime } = fakeAdapterRuntime();
+    const result = createCloudAdapters([simulated("sim-1", "Lab"), simulated("sim-2", "Demo")], {
+      registry: computeRegistry(),
+      runtime,
+    });
+    if (!result.ok) {
+      throw new Error("expected adapters");
+    }
+    expect(DEFAULT_CLOUD_SIGN_IN_FLOWS.simulated).toBe(SIMULATED_CLOUD_SIGN_IN_FLOW);
+    for (const created of result.adapters) {
+      expect(created.cloudSignInFlow).toBe(SIMULATED_CLOUD_SIGN_IN_FLOW);
+      expect(created.adapter.cloudSignIn).toBe(SIMULATED_CLOUD_SIGN_IN_FLOW.descriptor);
+      expect(created.adapter.cloudSignIn).toEqual(SIMULATED_CLOUD_SIGN_IN);
+    }
+  });
+
+  it("reports cloudSignIn null and no flow for an adapter type without a flow", async () => {
+    const { runtime } = fakeAdapterRuntime();
+    const registry = computeRegistry();
+    // An `aws` constructor that builds an adapter which reports a Cloud_Sign_In of its own.
+    const constructors: AdapterConstructors = {
+      aws: (_connection, context) =>
+        simulatedAdapterConstructor(simulated("inner", "Inner"), context),
+    };
+    const result = createCloudAdapter(production("prod-1", "Production", "aws"), {
+      registry,
+      runtime,
+      constructors,
+    });
+    if (!result.ok) {
+      throw new Error("expected an adapter");
+    }
+    expect(result.created.cloudSignInFlow).toBeNull();
+    expect(result.created.adapter.cloudSignIn).toBeNull();
+    // Every other member passes through unchanged.
+    expect((await result.created.adapter.retrieveInventory()).outcome).toBe("ok");
+
+    const withoutFlows = createCloudAdapter(simulated("sim-1", "Lab"), {
+      registry,
+      runtime,
+      cloudSignInFlows: {},
+    });
+    if (!withoutFlows.ok) {
+      throw new Error("expected an adapter");
+    }
+    expect(withoutFlows.created.cloudSignInFlow).toBeNull();
+    expect(withoutFlows.created.adapter.cloudSignIn).toBeNull();
   });
 
   it("reports the fault of one Cloud_Connection through createCloudAdapter", () => {

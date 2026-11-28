@@ -26,6 +26,18 @@
 // Logging. The route never logs the content of a message. A rejected message is logged at warn
 // level with a fixed description, and for a schema failure the paths and codes of the first Zod
 // issues, which name only the fields of the schema.
+//
+// Sessions (access-and-audit design choices 5 and 9; Req 1.10, 1.13, 2.4). The route declares the
+// action `view-data-halls`, which the Permission_Matrix permits for every Role, so the access gate
+// (`../auth/gate.ts`) lets every signed-in User's upgrade through and decorates `request.session`.
+// The gate also lets an upgrade without a valid Session through, with `request.session`
+// undefined, because a browser's WebSocket cannot read the HTTP status of a refused upgrade: the
+// route accepts such a socket and closes it at once with `SESSION_ENDED_CLOSE_CODE` (4401),
+// without registering it anywhere, and the Rackwalk_Client treats 4401 as the end of the Session.
+// A socket with a Session is registered with the hub under the Session's view (`administrator`
+// exactly when the Role may `view-administrator-records`) and with `SessionClients` under the
+// Session's key, and removed from both when it closes. When the Session ends,
+// `SessionClients.closeAll` unregisters it from the hub and closes it with 4401.
 import type { WebSocket } from "@fastify/websocket";
 import {
   MAX_DATA_HALL_ID_LENGTH,
@@ -34,10 +46,15 @@ import {
   type OpenDataHallsAck,
   type OpenDataHallsMessage,
   openDataHallsMessageSchema,
+  SESSION_ENDED_CLOSE_CODE,
   STATE_SYNC_PATH,
 } from "@rackwalk/contract";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
+import type { AccessDeclaration } from "../auth/decide-access.js";
+import { SESSION_ENDED_CLOSE_REASON, type SessionClients } from "../auth/session-clients.js";
+import type { SessionKey } from "../auth/session-store.js";
 import type { UpdateHub } from "../sync/hub.js";
+import { type HallDataView, hallDataViewOf } from "../sync/project.js";
 
 /** The WebSocket close code for a message that is malformed JSON or fails the schema. */
 export const INVALID_MESSAGE_CLOSE_CODE = 1008;
@@ -61,8 +78,22 @@ export type StateSyncHub = Pick<
   "register" | "unregister" | "setOpenDataHalls" | "openDataHalls"
 >;
 
+/** The access declaration of the State_Sync socket route (access-and-audit design choice 8). */
+export const STATE_SYNC_ACCESS: AccessDeclaration = Object.freeze({
+  kind: "action",
+  action: "view-data-halls",
+});
+
 export interface StateSyncSocketOptions {
   readonly hub: StateSyncHub;
+  /** The sockets of each Session, which the SessionStore closes when a Session ends. */
+  readonly sessionClients: Pick<SessionClients, "add" | "remove">;
+}
+
+/** The Session that a socket belongs to: its key and its view of the hall data. */
+export interface SocketSession {
+  readonly key: SessionKey;
+  readonly view: HallDataView;
 }
 
 /** The data of one received message, as `ws` gives it. */
@@ -131,20 +162,34 @@ export function readOpenDataHallsMessage(
   return { ok: true, message: result.data };
 }
 
+/** Closes a socket without a valid Session at once with 4401, registering it nowhere. */
+export function closeWithoutSession(socket: WebSocket): void {
+  if (socket.readyState === socket.OPEN) {
+    socket.close(SESSION_ENDED_CLOSE_CODE, SESSION_ENDED_CLOSE_REASON);
+  }
+}
+
 /**
- * Connects one open socket to the hub: registers it, applies each valid message, closes it on an
- * invalid one, and unregisters it when it closes (file header).
+ * Connects one open socket of a Session to the hub and to `SessionClients`: registers it under the
+ * Session's view and key, applies each valid message, closes it on an invalid one, and removes it
+ * from both when it closes (file header).
  */
 export function attachStateSyncClient(
   socket: WebSocket,
-  hub: StateSyncHub,
+  session: SocketSession,
+  options: StateSyncSocketOptions,
   log: Pick<FastifyBaseLogger, "warn">,
 ): void {
   if (socket.readyState !== socket.OPEN) {
     return;
   }
-  hub.register(socket);
-  socket.on("close", () => hub.unregister(socket));
+  const { hub, sessionClients } = options;
+  hub.register(socket, session.view);
+  sessionClients.add(session.key, socket);
+  socket.on("close", () => {
+    hub.unregister(socket);
+    sessionClients.remove(session.key, socket);
+  });
   socket.on("message", (data, isBinary) => {
     if (socket.readyState !== socket.OPEN) {
       return;
@@ -168,14 +213,30 @@ export function attachStateSyncClient(
 }
 
 /**
- * Adds the State_Sync WebSocket route on `STATE_SYNC_PATH`. The `@fastify/websocket` plugin must
- * be registered on `app` first (`create-server.ts`). A plain GET on the path answers 404.
+ * Adds the State_Sync WebSocket route on `STATE_SYNC_PATH`, declaring `view-data-halls`. The
+ * `@fastify/websocket` plugin and the access gate must be registered on `app` first
+ * (`create-server.ts`). With a Session, a plain GET on the path answers 404; without one, the gate
+ * answers 401.
  */
 export function registerStateSyncSocket(
   app: FastifyInstance,
   options: StateSyncSocketOptions,
 ): void {
-  app.get(STATE_SYNC_PATH, { websocket: true }, (socket, request) => {
-    attachStateSyncClient(socket, options.hub, request.log);
-  });
+  app.get(
+    STATE_SYNC_PATH,
+    { websocket: true, config: { access: STATE_SYNC_ACCESS } },
+    (socket, request) => {
+      const session = request.session;
+      if (session === undefined) {
+        closeWithoutSession(socket);
+        return;
+      }
+      attachStateSyncClient(
+        socket,
+        { key: session.key, view: hallDataViewOf(session.role) },
+        options,
+        request.log,
+      );
+    },
+  );
 }

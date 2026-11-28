@@ -1,15 +1,24 @@
-import type { ExtensionDeclarationPublic } from "@rackwalk/contract";
+import { ACCESS_ROUTES, type ExtensionDeclarationPublic } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
+import { BackendHttpError } from "../transport/backend-client.js";
 import {
   applyStoredViewLayers,
+  BackendSettings,
+  type BackendSettingsDeps,
   browserStorage,
   DEFAULT_SETTINGS,
   LocalStorageSettings,
+  onDocumentHidden,
+  type RackwalkSettings,
+  SETTINGS_SAVE_DELAY_MS,
   SETTINGS_STORAGE_KEY,
+  type SettingsSender,
   type SettingsStorage,
+  type SettingsTimers,
   sanitizeSettings,
   setReducedDetailMode,
   setViewLayer,
+  type VisibilitySource,
 } from "./settings.js";
 
 /** An in-memory stand-in for the DOM `Storage`. */
@@ -241,5 +250,279 @@ describe("View_Layers and the Reduced_Detail_Mode", () => {
     expect(new LocalStorageSettings(storage).get().reducedDetailMode).toBe(true);
     setReducedDetailMode(new LocalStorageSettings(storage), false);
     expect(new LocalStorageSettings(storage).get().reducedDetailMode).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// BackendSettings (access-and-audit design choice 15; Req 1.15, 1.16)
+// ---------------------------------------------------------------------------------------------
+
+/** Timers on a manual clock: `advance` runs every callback that comes due, in time order. */
+class FakeTimers implements SettingsTimers {
+  now = 0;
+  #next = 1;
+  readonly #due = new Map<number, { at: number; callback: () => void }>();
+  setTimeout(callback: () => void, ms: number): unknown {
+    const id = this.#next++;
+    this.#due.set(id, { at: this.now + ms, callback });
+    return id;
+  }
+  clearTimeout(handle: unknown): void {
+    this.#due.delete(handle as number);
+  }
+  get pending(): number {
+    return this.#due.size;
+  }
+  advance(ms: number): void {
+    const end = this.now + ms;
+    for (;;) {
+      let first: [number, { at: number; callback: () => void }] | undefined;
+      for (const entry of this.#due) {
+        if (entry[1].at <= end && (first === undefined || entry[1].at < first[1].at)) first = entry;
+      }
+      if (first === undefined) break;
+      this.#due.delete(first[0]);
+      this.now = first[1].at;
+      first[1].callback();
+    }
+    this.now = end;
+  }
+}
+
+interface SentPut {
+  path: string;
+  body: RackwalkSettings;
+  options: { keepalive?: boolean } | undefined;
+  resolve(): void;
+  reject(error: unknown): void;
+}
+
+/** A `SettingsSender` whose answers the test gives: each `put` stays open until settled. */
+class ManualSender implements SettingsSender {
+  readonly puts: SentPut[] = [];
+  put(path: string, body: unknown, options?: { keepalive?: boolean }): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      this.puts.push({
+        path,
+        body: structuredClone(body) as RackwalkSettings,
+        options,
+        resolve: () => resolve({ status: 204, body: undefined }),
+        reject,
+      });
+    });
+  }
+  last(): SentPut {
+    const put = this.puts.at(-1);
+    if (put === undefined) throw new Error("No PUT was sent.");
+    return put;
+  }
+}
+
+/** A page-hidden source that the test fires by hand. */
+class HiddenSource {
+  readonly listeners = new Set<() => void>();
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  fire(): void {
+    for (const listener of this.listeners) listener();
+  }
+}
+
+/** Lets the promise chains of settled saves run. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+}
+
+function backendSettings(overrides: Partial<BackendSettingsDeps> = {}) {
+  const timers = new FakeTimers();
+  const backend = new ManualSender();
+  const hidden = new HiddenSource();
+  const warnings: { message: string; detail: Record<string, unknown> | undefined }[] = [];
+  const settings = new BackendSettings({
+    initial: { ...DEFAULT_SETTINGS, viewLayersOn: {} },
+    backend,
+    localStorage: null,
+    onPageHidden: hidden.subscribe,
+    timers,
+    logger: { warn: (message, detail) => warnings.push({ message, detail }) },
+    ...overrides,
+  });
+  return { settings, timers, backend, hidden, warnings };
+}
+
+describe("BackendSettings", () => {
+  it("starts from the stored settings, cleaned field by field, and sends nothing", () => {
+    const { settings, backend } = backendSettings({
+      initial: {
+        ...DEFAULT_SETTINGS,
+        walkingSpeed: 9,
+        componentDrawDistance: 25,
+        viewLayersOn: {},
+      },
+    });
+    expect(settings.get()).toEqual({
+      ...DEFAULT_SETTINGS,
+      componentDrawDistance: 25,
+      viewLayersOn: {},
+    });
+    expect(backend.puts).toHaveLength(0);
+  });
+
+  it("sends the whole settings once, 1 second after the last of several changes", async () => {
+    const { settings, timers, backend } = backendSettings();
+    settings.update({ walkingSpeed: 2 });
+    timers.advance(SETTINGS_SAVE_DELAY_MS - 1);
+    settings.update({ reducedMotion: true });
+    timers.advance(SETTINGS_SAVE_DELAY_MS - 1);
+    expect(backend.puts).toHaveLength(0);
+
+    timers.advance(1);
+    expect(backend.puts).toHaveLength(1);
+    expect(backend.last()).toMatchObject({
+      path: ACCESS_ROUTES.settings,
+      body: { ...DEFAULT_SETTINGS, walkingSpeed: 2, reducedMotion: true, viewLayersOn: {} },
+      options: undefined,
+    });
+    backend.last().resolve();
+    await settle();
+    timers.advance(10 * SETTINGS_SAVE_DELAY_MS);
+    expect(backend.puts).toHaveLength(1);
+  });
+
+  it("sends a pending change at once with keepalive when the page is hidden", async () => {
+    const { settings, timers, backend, hidden } = backendSettings();
+    hidden.fire();
+    expect(backend.puts).toHaveLength(0);
+
+    settings.update({ reducedDetailMode: true });
+    hidden.fire();
+    expect(backend.puts).toHaveLength(1);
+    expect(backend.last().options).toEqual({ keepalive: true });
+    expect(backend.last().body.reducedDetailMode).toBe(true);
+    expect(timers.pending).toBe(0);
+
+    backend.last().resolve();
+    await settle();
+    hidden.fire();
+    timers.advance(10 * SETTINGS_SAVE_DELAY_MS);
+    expect(backend.puts).toHaveLength(1);
+  });
+
+  it("keeps saves in order: a save that comes due while one is in flight waits for it", async () => {
+    const { settings, timers, backend } = backendSettings();
+    settings.update({ walkingSpeed: 2 });
+    timers.advance(SETTINGS_SAVE_DELAY_MS);
+    settings.update({ walkingSpeed: 3 });
+    timers.advance(SETTINGS_SAVE_DELAY_MS);
+    expect(backend.puts).toHaveLength(1);
+
+    backend.puts[0]?.resolve();
+    await settle();
+    expect(backend.puts).toHaveLength(2);
+    expect(backend.puts.map((put) => put.body.walkingSpeed)).toEqual([2, 3]);
+  });
+
+  it("keeps a failed save pending, logs only the HTTP status, and retries at the next change", async () => {
+    const { settings, timers, backend, warnings } = backendSettings();
+    settings.update({ focusSwitchKey: "F8" });
+    timers.advance(SETTINGS_SAVE_DELAY_MS);
+    backend.last().reject(new BackendHttpError(503, ACCESS_ROUTES.settings));
+    await settle();
+
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.detail).toEqual({ status: 503 });
+    expect(JSON.stringify(warnings)).not.toContain("F8");
+    expect(backend.puts).toHaveLength(1);
+
+    settings.update({ walkingSpeed: 2 });
+    timers.advance(SETTINGS_SAVE_DELAY_MS);
+    expect(backend.puts).toHaveLength(2);
+    expect(backend.last().body).toMatchObject({ focusSwitchKey: "F8", walkingSpeed: 2 });
+  });
+
+  it("retries a failed save when the page is hidden", async () => {
+    const { settings, timers, backend, hidden } = backendSettings();
+    settings.update({ reducedMotion: true });
+    timers.advance(SETTINGS_SAVE_DELAY_MS);
+    backend.last().reject(new BackendHttpError(500, ACCESS_ROUTES.settings));
+    await settle();
+
+    hidden.fire();
+    expect(backend.puts).toHaveLength(2);
+    expect(backend.last().options).toEqual({ keepalive: true });
+    expect(backend.last().body.reducedMotion).toBe(true);
+  });
+
+  it("on the first Session without stored settings, moves the local settings to the backend", async () => {
+    const storage = new MemoryStorage();
+    storage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ walkingSpeed: 3, reducedMotion: true }));
+    const { settings, backend } = backendSettings({ initial: null, localStorage: storage });
+
+    expect(settings.get()).toMatchObject({ walkingSpeed: 3, reducedMotion: true });
+    expect(backend.puts).toHaveLength(1);
+    expect(backend.last().body).toMatchObject({ walkingSpeed: 3, reducedMotion: true });
+    expect(storage.getItem(SETTINGS_STORAGE_KEY)).not.toBeNull();
+
+    backend.last().resolve();
+    await settle();
+    expect(storage.getItem(SETTINGS_STORAGE_KEY)).toBeNull();
+  });
+
+  it("keeps the local key when moving the local settings fails, and removes it after a later save", async () => {
+    const storage = new MemoryStorage();
+    storage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ walkingSpeed: 4 }));
+    const { settings, timers, backend } = backendSettings({ initial: null, localStorage: storage });
+
+    backend.last().reject(new BackendHttpError(500, ACCESS_ROUTES.settings));
+    await settle();
+    expect(storage.getItem(SETTINGS_STORAGE_KEY)).not.toBeNull();
+
+    settings.update({ reducedDetailMode: true });
+    timers.advance(SETTINGS_SAVE_DELAY_MS);
+    expect(backend.last().body).toMatchObject({ walkingSpeed: 4, reducedDetailMode: true });
+    backend.last().resolve();
+    await settle();
+    expect(storage.getItem(SETTINGS_STORAGE_KEY)).toBeNull();
+  });
+
+  it("with nothing stored anywhere, starts from the defaults and sends nothing", () => {
+    const { settings, backend } = backendSettings({
+      initial: null,
+      localStorage: new MemoryStorage(),
+    });
+    expect(settings.get()).toEqual({ ...DEFAULT_SETTINGS, viewLayersOn: {} });
+    expect(backend.puts).toHaveLength(0);
+  });
+
+  it("stops the timer and the page-hidden listener when disposed", () => {
+    const { settings, timers, backend, hidden } = backendSettings();
+    settings.update({ walkingSpeed: 2 });
+    settings.dispose();
+    expect(hidden.listeners.size).toBe(0);
+    timers.advance(10 * SETTINGS_SAVE_DELAY_MS);
+    expect(backend.puts).toHaveLength(0);
+  });
+});
+
+describe("onDocumentHidden", () => {
+  it("runs the listener only at a visibilitychange that leaves the document hidden", () => {
+    const handlers = new Set<() => void>();
+    const source: VisibilitySource & { hidden: boolean } = {
+      hidden: false,
+      addEventListener: (_type, listener) => handlers.add(listener),
+      removeEventListener: (_type, listener) => handlers.delete(listener),
+    };
+    let calls = 0;
+    const unsubscribe = onDocumentHidden(source)(() => {
+      calls++;
+    });
+    for (const handler of handlers) handler();
+    source.hidden = true;
+    for (const handler of handlers) handler();
+    expect(calls).toBe(1);
+    unsubscribe();
+    expect(handlers.size).toBe(0);
   });
 });

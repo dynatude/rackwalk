@@ -28,11 +28,40 @@
 //
 // When the browser gives no WebGL 2 context (Assumption 5), the renderer factory throws a
 // `WebGL2UnavailableError`, and the page shows a plain message instead of the client.
+//
+// Access (access-and-audit tasks.md, task 11.8; design choices 6, 15, and 17; Req 1.10 to 1.12,
+// 1.15, 2.5, 3.9, 3.10):
+// - `startClient` fetches the `SessionInfo` (`GET /api/session`) before the hall-view startup flow
+//   and hands it to `bootstrap` together with the BackendClient that fetched it. A 401 there
+//   leaves for the Identity_Provider sign-in (`signInUrl`) at once and starts nothing; any other
+//   failure shows a plain message.
+// - The Rackwalk_Settings are a `BackendSettings` started from `SessionInfo.settings`, which moves
+//   the settings that this browser stored before access-and-audit to the backend.
+// - The activity reporter reports keyboard and pointer input at the document (Req 1.12).
+// - The State_Sync session messages (`cloud-identities`, `cloud-sign-in-result`) reach the
+//   AccountPanel's controller through one `SessionMessageSource` (Req 3.9, 3.10).
+// - When the transport reports the end of the Session (an HTTP 401 of any request, or the close
+//   code 4401 on the State_Sync socket), the client leaves for `signInUrl(location)`; the session
+//   controller has already stopped reconnecting and shows no Disconnected_Banner (Req 1.10, 1.11).
+// - The Role and the permitted actions of the `SessionInfo` are the client's view of the
+//   Permission_Matrix (Req 2.5): the AccountPanel shows the Role, and `RackwalkClient.sessionInfo`
+//   carries both for the controls of later specs.
+// - The Reduced_Detail_Mode offer is made once per `sessionTag` (hall-view design choice 17).
 import { effect, signal } from "@preact/signals";
-import type { EntityKey, LinkKey, PanelFace, StateSyncUpdate } from "@rackwalk/contract";
+import type {
+  EntityKey,
+  LinkKey,
+  PanelFace,
+  SessionInfo,
+  StateSyncUpdate,
+} from "@rackwalk/contract";
 import { h, render } from "preact";
 import type { HallFocusTarget } from "../a11y/focus-order.js";
 import { type Announcement, nextAnnouncement } from "../a11y/LiveRegion.js";
+import { startActivityReporter } from "../access/activity.js";
+import type { PopupDeps, SessionMessage, SessionMessageSource } from "../access/cloud-sign-in.js";
+import { fetchSessionInfo } from "../access/session-info.js";
+import { type LocationParts, signInUrl } from "../access/sign-in-redirect.js";
 import { COMPUTE_CLIENT_PART } from "../extensions/compute/appearances.js";
 import type { HallGeometry, Pose } from "../geometry/place-hall.js";
 import {
@@ -43,6 +72,7 @@ import {
 } from "../input/input-controller.js";
 import { isFocusSwitchKey } from "../input/key-map.js";
 import { type NavigationClock, NavigationController } from "../navigation/navigation-controller.js";
+import { type AccountController, createAccountController } from "../overlays/account-controller.js";
 import { OVERLAY_STYLESHEET } from "../overlays/styles.js";
 import type { TooltipTarget } from "../overlays/Tooltip.js";
 import { interactiveFaceAnchor, type Pixel, type ViewportSize } from "../panels/placement.js";
@@ -53,12 +83,14 @@ import { hallCamera } from "../renderer/camera.js";
 import { HallSync, type HallSyncLayers } from "../renderer/hall-renderer.js";
 import { WebGL2UnavailableError } from "../renderer/viewport.js";
 import {
-  LocalStorageSettings,
+  BackendSettings,
+  onDocumentHidden,
   type Settings,
   type SettingsStorage,
   setReducedDetailMode,
 } from "../settings/settings.js";
 import {
+  type BackendClient,
   createBackendClient,
   type FetchLike,
   type TransportLogger,
@@ -139,10 +171,27 @@ export interface BootstrapDeps {
   baseUrl: string;
   fetch: FetchLike;
   WebSocket: WebSocketCtor;
-  /** The storage of the Rackwalk_Settings (`browserStorage()`), or null for none. */
+  /**
+   * The browser storage in which the Rackwalk_Settings lived before access-and-audit
+   * (`browserStorage()`), or null for none. `BackendSettings` reads it only where the backend
+   * stores no settings for the User, moves them to the backend, and removes the local key.
+   */
   storage: SettingsStorage | null;
-  /** The storage of the once-per-Session Reduced_Detail_Mode offer, such as `sessionStorage`. */
+  /**
+   * The storage of the once-per-Session Reduced_Detail_Mode offer, such as `localStorage`: the
+   * flag holds the `sessionTag`, so it lasts across reloads and tabs of one Session.
+   */
   offerStorage: OfferFlagStorage | null;
+  /** The SessionInfo of the signed-in User; `startClient` fetches it. */
+  sessionInfo: SessionInfo;
+  /** The BackendClient that fetched `sessionInfo`; created from `fetch` and `WebSocket` if absent. */
+  backend?: BackendClient;
+  /** The page location, read when the client leaves for the sign-in, such as `window.location`. */
+  location: LocationParts;
+  /** Leaves the page for `url`, such as `location.assign`. */
+  navigate(url: string): void;
+  /** `window.open`, for the Cloud_Sign_In popup; returns null where the browser blocks it. */
+  openWindow: PopupDeps["open"];
   createRenderer: RendererFactory;
   logger: TransportLogger;
   timers: SessionTimers & StoreTimers;
@@ -180,6 +229,9 @@ export interface BenchHooks {
 
 /** The running client. */
 export interface RackwalkClient {
+  /** The Session as `GET /api/session` gave it: the Role and its permitted actions (Req 2.5). */
+  readonly sessionInfo: SessionInfo;
+  readonly account: AccountController;
   readonly store: AppStore;
   readonly settings: Settings;
   readonly session: HallSession;
@@ -195,11 +247,24 @@ export type BootstrapResult =
   /** The browser gave no WebGL 2 context; the page shows `message`. */
   | { kind: "webgl2-unavailable"; message: string };
 
+/** What `startClient` needs: `BootstrapDeps` without the SessionInfo, which it fetches. */
+export type StartDeps = Omit<BootstrapDeps, "sessionInfo" | "backend">;
+
+export type StartResult =
+  | BootstrapResult
+  /** `GET /api/session` answered 401: the page is leaving for the sign-in. */
+  | { kind: "session-ended"; message: string }
+  /** The SessionInfo could not be loaded; the page shows `message`. */
+  | { kind: "session-unavailable"; message: string };
+
 /** The plain message shown in place of the client without WebGL 2 (Assumption 5). */
 export const WEBGL2_UNAVAILABLE_MESSAGE =
   "Rackwalk cannot show the data hall: its 3D view needs WebGL 2, which this browser did not " +
   "provide. Use a current version of Chrome, Edge, Firefox, or Safari with hardware " +
   "acceleration turned on.";
+
+/** The result message of a start whose Session has ended (Req 1.11). */
+export const SESSION_ENDED_MESSAGE = "The Session has ended; Rackwalk is opening the sign-in.";
 
 const STYLESHEET_ID = "rw-overlay-stylesheet";
 const TABBABLE = "button, input, select, textarea, summary, a[href], [tabindex]";
@@ -214,33 +279,89 @@ function addStylesheet(document: Document): void {
   document.head.append(style);
 }
 
-function showWebGL2Message(document: Document, elements: BootstrapElements): void {
+/** Shows a plain message in place of the client. */
+function showPlainMessage(
+  document: Document,
+  elements: BootstrapElements,
+  className: string,
+  text: string,
+): void {
   const message = document.createElement("p");
   message.setAttribute("role", "alert");
-  message.className = "rw-webgl2-unavailable";
-  message.textContent = WEBGL2_UNAVAILABLE_MESSAGE;
+  message.className = className;
+  message.textContent = text;
   elements.overlayHost.replaceChildren();
   elements.hallRegion.replaceChildren(message);
 }
 
-/** Creates and connects every part of the client and runs the startup flow; see the file header. */
-export function bootstrap(deps: BootstrapDeps): BootstrapResult {
-  const { document, elements } = deps;
-  const { canvas, hallRegion, panelHost, overlayHost } = elements;
-  addStylesheet(document);
-
-  const settings = new LocalStorageSettings(deps.storage);
-
-  // ---- The session ----
-  // Its listener hands the store what the session built (see the file header). The session calls
-  // no listener before `session.start()` below, by which time `store` exists.
-  const backend = createBackendClient({
+function createBackend(deps: StartDeps): BackendClient {
+  return createBackendClient({
     baseUrl: deps.baseUrl,
     fetch: deps.fetch,
     WebSocket: deps.WebSocket,
     logger: deps.logger,
     now: deps.now,
   });
+}
+
+/**
+ * Fetches the SessionInfo and then runs `bootstrap` with it (file header, "Access"). A 401 leaves
+ * for the sign-in; another failure shows the reason in place of the client.
+ */
+export async function startClient(deps: StartDeps): Promise<StartResult> {
+  const backend = createBackend(deps);
+  const result = await fetchSessionInfo(backend);
+  switch (result.kind) {
+    case "session-ended":
+      deps.navigate(signInUrl(deps.location));
+      return { kind: "session-ended", message: SESSION_ENDED_MESSAGE };
+    case "failed":
+      addStylesheet(deps.document);
+      showPlainMessage(deps.document, deps.elements, "rw-session-unavailable", result.reason);
+      return { kind: "session-unavailable", message: result.reason };
+    case "ok":
+      return bootstrap({ ...deps, sessionInfo: result.info, backend });
+  }
+}
+
+/** Creates and connects every part of the client and runs the startup flow; see the file header. */
+export function bootstrap(deps: BootstrapDeps): BootstrapResult {
+  const { document, elements, sessionInfo } = deps;
+  const { canvas, hallRegion, panelHost, overlayHost } = elements;
+  addStylesheet(document);
+
+  // ---- The session ----
+  // Its listener hands the store what the session built (see the file header). The session calls
+  // no listener before `session.start()` below, by which time `store` exists.
+  const backend = deps.backend ?? createBackend(deps);
+  const settings = new BackendSettings({
+    initial: sessionInfo.settings,
+    backend,
+    localStorage: deps.storage,
+    onPageHidden: onDocumentHidden(document),
+    timers: deps.timers,
+    logger: deps.logger,
+  });
+
+  /** Leaves for the Identity_Provider sign-in, once (design choice 17; Req 1.11). */
+  let leaving = false;
+  const leaveForSignIn = (): void => {
+    if (leaving) return;
+    leaving = true;
+    deps.navigate(signInUrl(deps.location));
+  };
+
+  /** The session messages of the State_Sync socket, for the AccountPanel (Req 3.9, 3.11). */
+  const sessionListeners = new Set<(message: SessionMessage) => void>();
+  const sessionMessages: SessionMessageSource = {
+    subscribe: (listener) => {
+      sessionListeners.add(listener);
+      return () => {
+        sessionListeners.delete(listener);
+      };
+    },
+  };
+
   const bench = deps.bench;
   const session = createHallSession({
     client: backend,
@@ -249,7 +370,10 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
     random: deps.random,
     now: deps.now,
     listener: {
-      onConnectionStatus: (status) => store.setConnected(status === "connected"),
+      // An ended Session shows no Disconnected_Banner (access-and-audit design choice 17).
+      onConnectionStatus: (status) => {
+        if (status !== "session-ended") store.setConnected(status === "connected");
+      },
       onDataHallList: (list) => store.setDataHallList(list),
       onHallLoaded: (state) => {
         store.setDisplayedState(state);
@@ -258,6 +382,9 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
       onHallRemoved: (removed) => store.reportDataHallRemoved(removed.dataHall),
       onUpdateReceived: (update) => bench?.onUpdateReceived(update),
       onUpdateApplied: (update) => store.takeUpdate(update),
+      onSessionMessage: (message) => {
+        for (const listener of [...sessionListeners]) listener(message);
+      },
     },
   });
 
@@ -282,7 +409,7 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
     clock: deps.navigationClock,
     prefersReducedMotion: deps.prefersReducedMotion,
   });
-  const offer = new ReducedDetailOffer(deps.offerStorage);
+  const offer = new ReducedDetailOffer(deps.offerStorage, sessionInfo.sessionTag);
   let sync: HallSync | undefined;
 
   let renderer: HallRendererHandle;
@@ -304,8 +431,9 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
     session.dispose();
     navigation.dispose();
     store.dispose();
+    settings.dispose();
     if (!(error instanceof WebGL2UnavailableError)) throw error;
-    showWebGL2Message(document, elements);
+    showPlainMessage(document, elements, "rw-webgl2-unavailable", WEBGL2_UNAVAILABLE_MESSAGE);
     return { kind: "webgl2-unavailable", message: WEBGL2_UNAVAILABLE_MESSAGE };
   }
   if (deps.bench?.simpleLines === true) renderer.setReducedDetail(true);
@@ -322,6 +450,29 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
   const details = signal<DetailsTarget | null>(null);
   const overviewOpen = signal(false);
   const reducedDetail = signal(settings.get().reducedDetailMode);
+  const announce = (text: string): void => {
+    announcement.value = nextAnnouncement(announcement.peek(), text);
+  };
+
+  // ---- Access: the AccountPanel and the activity reports ----
+  const account = createAccountController({
+    session: sessionInfo,
+    messages: sessionMessages,
+    baseUrl: deps.baseUrl,
+    open: deps.openWindow,
+    timers: deps.timers,
+    fetch: deps.fetch,
+    backend,
+    navigate: (url) => deps.navigate(url),
+    announce,
+    onSessionEnded: leaveForSignIn,
+  });
+  const activity = startActivityReporter({
+    target: document,
+    client: backend,
+    timers: deps.timers,
+    logger: deps.logger,
+  });
 
   /** The anchor and the drawn Links of the panel in Interactive_Mode, for the current camera. */
   const updatePanelView = (): void => {
@@ -369,9 +520,7 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
       showTooltip: (target) => {
         tooltip.value = target;
       },
-      announce: (text) => {
-        announcement.value = nextAnnouncement(announcement.peek(), text);
-      },
+      announce,
       focusHallTarget: (target) => {
         if (target === null || target.kind === "panel") {
           canvas.focus();
@@ -445,6 +594,7 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
     details,
     overviewOpen,
     reducedDetail,
+    account,
     actions: {
       openDataHall: (id) => {
         details.value = null;
@@ -491,9 +641,14 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
 
   renderer.start();
   session.start();
+  // The end of the Session, from any request or the socket, leaves for the sign-in (Req 1.11).
+  // Called at once where the Session has already ended.
+  const unended = backend.onSessionEnded(leaveForSignIn);
 
   let disposed = false;
   const client: RackwalkClient = {
+    sessionInfo,
+    account,
     store,
     settings,
     session,
@@ -503,6 +658,10 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      unended();
+      activity.stop();
+      account.dispose();
+      settings.dispose();
       session.dispose();
       for (const dispose of disposers) dispose();
       unresize?.();

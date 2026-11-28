@@ -116,7 +116,7 @@ function setup(maxBufferedBytes?: number): Setup {
 
 function connect(hub: UpdateHub, open: DataHallId[]): FakeClient {
   const client = new FakeClient();
-  hub.register(client);
+  hub.register(client, "administrator");
   hub.setOpenDataHalls(client, open);
   return client;
 }
@@ -130,9 +130,9 @@ describe("UpdateHub", () => {
     const openB = connect(hub, [B]);
     const none = connect(hub, []);
     hub.publish(mixed);
-    expect(openA.updates).toEqual([projectUpdate(mixed, new Set([A]))]);
-    expect(openB.updates).toEqual([projectUpdate(mixed, new Set([B]))]);
-    expect(none.updates).toEqual([projectUpdate(mixed, new Set())]);
+    expect(openA.updates).toEqual([projectUpdate(mixed, new Set([A]), "administrator")]);
+    expect(openB.updates).toEqual([projectUpdate(mixed, new Set([B]), "administrator")]);
+    expect(none.updates).toEqual([projectUpdate(mixed, new Set(), "administrator")]);
     // The client without open Data_Halls gets the list, A's Health_State, and B's Critical change.
     expect(none.updates[0]?.parts.map(({ kind }) => kind)).toEqual([
       "data-hall-list",
@@ -197,14 +197,14 @@ describe("UpdateHub", () => {
     const { hub } = setup();
     const openA = connect(hub, [A]);
     hub.sink({ step: "full-refresh", update: mixed, state: {} as WorldState });
-    expect(openA.updates).toEqual([projectUpdate(mixed, new Set([A]))]);
+    expect(openA.updates).toEqual([projectUpdate(mixed, new Set([A]), "administrator")]);
   });
 
   describe("open Data_Halls", () => {
     it("starts a registered client with none and replaces the set with each message", () => {
       const { hub } = setup();
       const client = new FakeClient();
-      hub.register(client);
+      hub.register(client, "administrator");
       expect(hub.openDataHalls(client)).toEqual(new Set());
       expect(hub.setOpenDataHalls(client, [A, B, A])).toBe(true);
       expect(hub.openDataHalls(client)).toEqual(new Set([A, B]));
@@ -288,7 +288,7 @@ describe("UpdateHub", () => {
         throw new Error("already closed");
       };
       hub.publish(mixed);
-      expect(sameGroup.updates).toEqual([projectUpdate(mixed, new Set([A]))]);
+      expect(sameGroup.updates).toEqual([projectUpdate(mixed, new Set([A]), "administrator")]);
       expect(hub.openDataHalls(broken)).toBeUndefined();
       expect(problems).toEqual([{ kind: "send-failed", problem: expect.any(String) }]);
       expect(problems[0]?.problem).not.toContain("socket broke");
@@ -300,6 +300,74 @@ describe("UpdateHub", () => {
       broken.failSend = true;
       hub.publish(mixed);
       expect(broken.closed).toEqual([{ code: SEND_FAILED_CLOSE_CODE, reason: expect.any(String) }]);
+    });
+  });
+
+  describe("views (access-and-audit design choice 9, Req 2.6)", () => {
+    const UNAVAILABLE_ERROR = "Authentication failed for the secret RACKWALK_LAB_KEY.";
+    const statusPart: HallPart = {
+      kind: "hall",
+      dataHall: A,
+      changes: [
+        {
+          change: "connection-status",
+          status: {
+            lastSuccessfulRefresh: null,
+            refreshInterval: 30_000,
+            readRequestsFailing: true,
+            unavailable: true,
+            unavailableError: UNAVAILABLE_ERROR,
+          },
+        },
+      ],
+      associations: { added: [], removed: [] },
+    };
+
+    function connectAs(hub: UpdateHub, view: "member" | "administrator", open: DataHallId[]) {
+      const client = new FakeClient();
+      hub.register(client, view);
+      hub.setOpenDataHalls(client, open);
+      return client;
+    }
+
+    it("puts a Member and an Administrator with the same open Data_Halls in two groups", () => {
+      const { hub, serialized } = setup();
+      const members = [connectAs(hub, "member", [A]), connectAs(hub, "member", [A, C])];
+      const administrators = [
+        connectAs(hub, "administrator", [A]),
+        connectAs(hub, "administrator", [C, A]),
+      ];
+      const withError = update(listPart(), statusPart);
+      hub.publish(withError);
+
+      expect(serialized).toHaveLength(2);
+      const member = projectUpdate(withError, new Set([A]), "member");
+      const administrator = projectUpdate(withError, new Set([A]), "administrator");
+      for (const client of members) {
+        expect(client.updates).toEqual([member]);
+        expect(client.received[0]).not.toContain(UNAVAILABLE_ERROR);
+      }
+      for (const client of administrators) {
+        expect(client.updates).toEqual([administrator]);
+        expect(client.received[0]).toContain(UNAVAILABLE_ERROR);
+      }
+    });
+
+    it("keeps the two views apart while no status carries an error", () => {
+      const { hub, serialized } = setup();
+      const member = connectAs(hub, "member", [A]);
+      const administrator = connectAs(hub, "administrator", [A]);
+      hub.publish(mixed);
+      expect(serialized).toHaveLength(2);
+      expect(member.received).toEqual(administrator.received);
+    });
+
+    it("keeps the view of a client that registers again", () => {
+      const { hub } = setup();
+      const client = connectAs(hub, "member", [A]);
+      hub.register(client, "administrator");
+      hub.publish(update(statusPart));
+      expect(client.received[0]).not.toContain(UNAVAILABLE_ERROR);
     });
   });
 

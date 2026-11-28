@@ -43,6 +43,7 @@ import type {
   Unsubscribe,
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
+import { withAccessAndAudit } from "../../test/support/access-config.js";
 import { type FakeTime, fakeAdapterRuntime } from "../../test/support/fake-runtime.js";
 import { type AdapterConstructors, simulatedAdapterConstructor } from "../adapters/factory.js";
 import { SecretResolver } from "../config/secrets.js";
@@ -216,7 +217,9 @@ async function start(x: XScenario | undefined) {
       Y_CONNECTION,
     ],
   };
-  const validated = validateConfig(input, [computeExtension]);
+  const validated = validateConfig(withAccessAndAudit(input), [computeExtension], {
+    plainHttpForTests: true,
+  });
   if (!validated.ok) {
     throw new Error(`expected the configuration to load:\n${startupFaultReport(validated.faults)}`);
   }
@@ -325,8 +328,8 @@ async function start(x: XScenario | undefined) {
 
   const yWatcher = new RecordingClient(time);
   const xWatcher = new RecordingClient(time);
-  hub.register(yWatcher);
-  hub.register(xWatcher);
+  hub.register(yWatcher, "administrator");
+  hub.register(xWatcher, "administrator");
 
   /**
    * Lets every settled attempt be handled, the fake clock standing still meanwhile, and then

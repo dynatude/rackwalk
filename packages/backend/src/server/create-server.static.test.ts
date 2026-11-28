@@ -2,7 +2,9 @@
 // "Backend and contract changes this spec requires"). A temporary directory stands in for the
 // client build: an `index.html`, one content-hashed file under `assets/`, and a file at the path
 // of the Data_Hall list route, which must not shadow that route. The hall data routes run over a
-// real HallDataService and Search_Service of a StateSync without Cloud_Connections.
+// real HallDataService and Search_Service of a StateSync without Cloud_Connections. Every request
+// carries the Session cookie of a Member (`test/support/test-session.ts`), so it passes the access
+// gate; the gate's own answers are tested in `auth/gate.test.ts`.
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FIXTURE_REGISTRY } from "../../test/support/arb/inventory.js";
 import { fakeAdapterRuntime } from "../../test/support/fake-runtime.js";
 import { NOW } from "../../test/support/sync-hall.js";
+import { createTestSessions } from "../../test/support/test-session.js";
 import { HallDataService } from "../hall-data/hall-data-service.js";
 import { SearchService } from "../search/search-service.js";
 import { UpdateHub } from "../sync/hub.js";
@@ -22,6 +25,9 @@ import {
   IMMUTABLE_ASSET_CACHE_CONTROL,
   REVALIDATED_ASSET_CACHE_CONTROL,
 } from "./create-server.js";
+
+/** The public URL of the test server, whose origin the access gate expects. */
+const PUBLIC_URL = "https://rackwalk.test.invalid";
 
 const INDEX_HTML = '<!doctype html><html><head><script src="/assets/index-B4x9.js"></script>';
 const ASSET_PATH = `${HASHED_ASSETS_DIRECTORY}/index-B4x9.js`;
@@ -58,19 +64,25 @@ async function server(clientAssetsDir?: string) {
     sink: () => {},
   });
   const hallData = new HallDataService({ source: sync, registry: FIXTURE_REGISTRY });
+  const sessions = await createTestSessions();
   const app = await createServer({
     hub: new UpdateHub({ isDataHall: () => false }),
     hallRoutes: { hallData, search: new SearchService(FIXTURE_REGISTRY) },
+    accessGate: { sessions: sessions.store, audit: sessions.audit, publicUrl: PUBLIC_URL },
+    plainHttpForTests: true,
     ...(clientAssetsDir !== undefined ? { clientAssetsDir } : {}),
   });
   apps.push(app);
-  return { app, hallData };
+  // Every request carries a Member's Session cookie, so it passes the access gate.
+  const { cookie } = sessions.start("Member");
+  const get = (url: string) => app.inject({ method: "GET", url, headers: { cookie } });
+  return { get, hallData };
 }
 
 describe("createServer with clientAssetsDir", () => {
   it("serves index.html at / with no-cache", async () => {
-    const { app } = await server(await clientBuild());
-    const response = await app.inject({ method: "GET", url: "/" });
+    const { get } = await server(await clientBuild());
+    const response = await get("/");
 
     expect(response.statusCode).toBe(200);
     expect(response.headers["content-type"]).toMatch(/^text\/html/);
@@ -79,8 +91,8 @@ describe("createServer with clientAssetsDir", () => {
   });
 
   it("serves a hashed asset with the immutable cache-control", async () => {
-    const { app } = await server(await clientBuild());
-    const response = await app.inject({ method: "GET", url: `/${ASSET_PATH}` });
+    const { get } = await server(await clientBuild());
+    const response = await get(`/${ASSET_PATH}`);
 
     expect(response.statusCode).toBe(200);
     expect(response.headers["content-type"]).toMatch(/javascript/);
@@ -89,8 +101,8 @@ describe("createServer with clientAssetsDir", () => {
   });
 
   it("leaves /api/data-halls to the hall data route", async () => {
-    const { app, hallData } = await server(await clientBuild());
-    const response = await app.inject({ method: "GET", url: HALL_DATA_ROUTES.dataHallList });
+    const { get, hallData } = await server(await clientBuild());
+    const response = await get(HALL_DATA_ROUTES.dataHallList);
 
     expect(response.statusCode).toBe(200);
     expect(response.headers["cache-control"]).toBe("no-store");
@@ -101,8 +113,8 @@ describe("createServer with clientAssetsDir", () => {
 
 describe("createServer without clientAssetsDir", () => {
   it("answers / with 404", async () => {
-    const { app } = await server();
-    const response = await app.inject({ method: "GET", url: "/" });
+    const { get } = await server();
+    const response = await get("/");
 
     expect(response.statusCode).toBe(404);
   });

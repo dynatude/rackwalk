@@ -19,7 +19,9 @@
 // states, and can hold Data_Halls that neither state holds, of the same and of another
 // Cloud_Connection.
 //
-// The update is `diff(prev, next)`, and the client receives `projectUpdate(update, open)`. The
+// The update is `diff(prev, next)`, and the client receives `projectUpdate(update, open, view)`
+// for the `administrator` view, whose projection does not redact (Property 10 covers the `member`
+// view). The
 // oracle builds the expected projection from the two states, not from the update, except for the
 // `hall` part of each open Data_Hall, which the client receives whole as `diff` gives it:
 // - the `data-hall-list` part: the Data_Halls that `next` adds or removes and those whose summary
@@ -482,7 +484,7 @@ describe("Feature: hall-model, Property 35: State_Sync scoping projection", () =
           const open = openSetOf(plan, worlds);
           const copy = structuredClone(update);
 
-          const projected = projectUpdate(update, open);
+          const projected = projectUpdate(update, open, "administrator");
           expect(projected).toEqual({
             connectionId: worlds.next.connectionId,
             parts: expectedParts(worlds, update, open),
@@ -504,7 +506,7 @@ describe("Feature: hall-model, Property 35: State_Sync scoping projection", () =
           }
 
           // A client with every Data_Hall open receives every change.
-          expect(projectUpdate(update, new Set(ids))).toEqual(update);
+          expect(projectUpdate(update, new Set(ids), "administrator")).toEqual(update);
           expect(update).toEqual(copy);
         }),
         { numRuns: 150 },
@@ -522,7 +524,7 @@ describe("Feature: hall-model, Property 35: State_Sync scoping projection", () =
         const worlds = worldsOf(plan);
         const update = diff(worlds.prev, worlds.next);
         const open = openSetOf(plan, worlds);
-        const projected = projectUpdate(update, open);
+        const projected = projectUpdate(update, open, "administrator");
         seen.add(`open-${plan.openMode}`);
         if (plan.foreign.length > 0) {
           seen.add("foreign-open");

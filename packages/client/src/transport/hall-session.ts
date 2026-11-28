@@ -22,15 +22,27 @@
 // shown (Requirement 7, criterion 1). Opening and leaving a Data_Hall each report the open set to
 // the backend (Requirement 6, criterion 12).
 //
+// Ended Session (access-and-audit design choice 17; Req 1.10, 1.11): an HTTP 401 from any request
+// of the BackendClient, or a socket close with `SESSION_ENDED_CLOSE_CODE` (4401), puts the session
+// into the `session-ended` status. It cancels every reconnection and retry timer, closes the
+// socket, and makes no further request, and it does not report `disconnected`, so the
+// Disconnected_Banner does not show; this takes precedence over hall-view Requirement 6,
+// criteria 5 to 7. A close with any other code is a lost socket as above. The bootstrap sends the
+// User to the sign-in on this status (access-and-audit task 11.8).
+//
+// The session messages of the socket (`cloud-identities`, `cloud-sign-in-result`) are handed to
+// `HallSessionListener.onSessionMessage` as they arrive.
+//
 // Timers, the random factor of the backoff, and the clock are injected, so tests drive the flows
 // with fakes.
-import type {
-  DataHallId,
-  DataHallListPart,
-  DataHallSummary,
-  HallPart,
-  OpenDataHallsAck,
-  StateSyncUpdate,
+import {
+  type DataHallId,
+  type DataHallListPart,
+  type DataHallSummary,
+  type HallPart,
+  type OpenDataHallsAck,
+  SESSION_ENDED_CLOSE_CODE,
+  type StateSyncUpdate,
 } from "@rackwalk/contract";
 import { applyHallPart } from "../state/apply-hall-part.js";
 import {
@@ -48,6 +60,7 @@ import {
   type BackendClient,
   BackendHttpError,
   type Fetched,
+  type SessionServerMessage,
   type SocketHandle,
   type TransportLogger,
 } from "./backend-client.js";
@@ -66,8 +79,11 @@ export interface SessionTimers {
 /**
  * The connection status for the Disconnected_Banner: `connecting` until the first handshake and
  * reloads complete, `disconnected` from a lost socket until the reconnection reloads complete.
+ * `session-ended` is final: the Session has ended (an HTTP 401 or the close code 4401), the
+ * session no longer reconnects or retries, and the Disconnected_Banner is not shown for it
+ * (access-and-audit design choice 17).
  */
-export type ConnectionStatus = "connecting" | "connected" | "disconnected";
+export type ConnectionStatus = "connecting" | "connected" | "disconnected" | "session-ended";
 
 /** Why a `DisplayedState` was loaded: the User opened the Data_Hall, or a reconnection reloaded it. */
 export type HallLoadCause = "open" | "reload";
@@ -98,6 +114,11 @@ export interface HallSessionListener {
    * whole, because an update with more than ten of them gives one grouped notification.
    */
   onUpdateApplied?(update: StateSyncUpdate): void;
+  /**
+   * A `cloud-identities` or `cloud-sign-in-result` message of the current socket, for the
+   * AccountPanel and the Cloud_Sign_In handling (access-and-audit Req 3.9, 3.11).
+   */
+  onSessionMessage?(message: SessionServerMessage): void;
 }
 
 export interface HallSessionDeps {
@@ -121,6 +142,7 @@ export interface HallSession {
   leaveDataHall(): void;
   /** Closes the socket and cancels every timer. No handler is called after this. */
   dispose(): void;
+  /** The current status; `session-ended` once the Session has ended. */
   connectionStatus(): ConnectionStatus;
   dataHallList(): DataHallListState | undefined;
   currentDataHall(): DataHallId | undefined;
@@ -194,6 +216,9 @@ export function createHallSession(deps: HallSessionDeps): HallSession {
 
   let started = false;
   let disposed = false;
+  /** The Session has ended (design choice 17); final, like `disposed`, but still reported. */
+  let ended = false;
+  let stopSessionEndedListener: (() => void) | undefined;
   let status: ConnectionStatus = "connecting";
   let connection: Connection | undefined;
   let seq = 0;
@@ -211,7 +236,7 @@ export function createHallSession(deps: HallSessionDeps): HallSession {
   function later(ms: number, run: () => void): TimerSlot {
     const slot: TimerSlot = { handle: undefined };
     slot.handle = timers.setTimeout(() => {
-      if (!disposed) {
+      if (!disposed && !ended) {
         run();
       }
     }, ms);
@@ -295,8 +320,18 @@ export function createHallSession(deps: HallSessionDeps): HallSession {
           handleUpdate(update);
         }
       },
-      onClose: () => {
+      onSessionMessage: (message) => {
         if (connection === conn) {
+          listener.onSessionMessage?.(message);
+        }
+      },
+      onClose: (code) => {
+        if (connection !== conn) {
+          return;
+        }
+        if (code === SESSION_ENDED_CLOSE_CODE) {
+          enterSessionEnded();
+        } else {
           handleSocketLoss();
         }
       },
@@ -324,6 +359,28 @@ export function createHallSession(deps: HallSessionDeps): HallSession {
     const delay = nextBackoff(socketAttempt, random);
     socketAttempt += 1;
     reconnectTimer = later(delay, connectSocket);
+  }
+
+  /**
+   * The Session has ended (an HTTP 401 or the close code 4401): cancel every reconnection and
+   * retry timer, close the socket, and report `session-ended` in place of `disconnected`.
+   */
+  function enterSessionEnded(): void {
+    if (disposed || ended) {
+      return;
+    }
+    ended = true;
+    stopSessionEndedListener?.();
+    stopSessionEndedListener = undefined;
+    reconnectTimer = cancel(reconnectTimer);
+    listRetryTimer = cancel(listRetryTimer);
+    hallRetryTimer = cancel(hallRetryTimer);
+    const conn = connection;
+    connection = undefined;
+    listLoad = undefined;
+    hallLoad = undefined;
+    conn?.handle?.close();
+    setStatus("session-ended");
   }
 
   function handleAck(conn: Connection, ack: OpenDataHallsAck): void {
@@ -511,10 +568,14 @@ export function createHallSession(deps: HallSessionDeps): HallSession {
         return;
       }
       started = true;
-      connectSocket();
+      // Called at once where the Session has already ended, which leaves the socket unopened.
+      stopSessionEndedListener = client.onSessionEnded(enterSessionEnded);
+      if (!ended) {
+        connectSocket();
+      }
     },
     openDataHall(id) {
-      if (disposed || current === id) {
+      if (disposed || ended || current === id) {
         return;
       }
       current = id;
@@ -527,7 +588,7 @@ export function createHallSession(deps: HallSessionDeps): HallSession {
       // Without a socket, the next reconnection's handshake carries the open set.
     },
     leaveDataHall() {
-      if (disposed || current === undefined) {
+      if (disposed || ended || current === undefined) {
         return;
       }
       current = undefined;
@@ -541,6 +602,8 @@ export function createHallSession(deps: HallSessionDeps): HallSession {
         return;
       }
       disposed = true;
+      stopSessionEndedListener?.();
+      stopSessionEndedListener = undefined;
       reconnectTimer = cancel(reconnectTimer);
       listRetryTimer = cancel(listRetryTimer);
       hallRetryTimer = cancel(hallRetryTimer);

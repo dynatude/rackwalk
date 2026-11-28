@@ -66,6 +66,38 @@ export class SecretValue {
   }
 }
 
+/**
+ * A secret text that the Rackwalk_Backend holds but that no Secret_Reference names, such as an
+ * ID token or a PKCE code verifier (access-and-audit design, "IdentityProviderClient"). Like
+ * SecretValue, `String()`, template literals, `JSON.stringify`, `util.inspect`, and `console.log`
+ * show `[redacted]`, and only `reveal()` returns the text, which a private field holds. It is a
+ * class of its own, so a SecretText cannot be passed where a resolved credential is expected.
+ */
+export class SecretText {
+  readonly #text: string;
+
+  constructor(text: string) {
+    this.#text = text;
+  }
+
+  /** The text. Call it only where the text is handed to the Identity_Provider or a provider. */
+  reveal(): string {
+    return this.#text;
+  }
+
+  toString(): string {
+    return REDACTED;
+  }
+
+  toJSON(): string {
+    return REDACTED;
+  }
+
+  [inspectCustom](): string {
+    return REDACTED;
+  }
+}
+
 /** Why a Secret_Reference could not be read. */
 export type SecretFailureReason =
   | "env-unset"
@@ -138,9 +170,12 @@ export class SecretResolver {
   /**
    * Reads every credential of one Cloud_Connection by its setting name. Every failure is
    * returned, each with its setting name, so one record can name all unreadable references.
+   * `label` starts each failure message, such as `Credential "key": ...`; the Inventory_Service
+   * passes `Cloud_Sign_In credential` for the secrets among the Cloud_Sign_In settings.
    */
   async resolveAll(
     credentials: Readonly<Record<string, SecretReference>>,
+    label = "Credential",
   ): Promise<CredentialsResolution> {
     const values: Record<string, SecretValue> = {};
     const errors: SecretReferenceError[] = [];
@@ -152,7 +187,7 @@ export class SecretResolver {
         errors.push({
           ...result.error,
           setting,
-          message: `Credential "${setting}": ${result.error.message}`,
+          message: `${label} "${setting}": ${result.error.message}`,
         });
       }
     }

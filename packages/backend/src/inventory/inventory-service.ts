@@ -20,6 +20,15 @@
 // the `CredentialSource` of its own Cloud_Connection (`adapters/factory.ts`). Nothing here logs,
 // and no exposed value, problem, or result holds a credential value.
 //
+// Cloud_Sign_In secrets (access-and-audit Req 3.12). Each secret among the Cloud_Sign_In settings
+// of a Cloud_Connection is a credential of that Cloud_Connection: it is read together with the
+// Cloud_Connection's own credentials, at registration and again before each authentication
+// attempt of an Unavailable Cloud_Connection, and an unreadable one marks the Cloud_Connection
+// Unavailable with an error that names its Secret_Reference only (hall-model Req 1.23, 1.24). The
+// resolved values are held apart from the adapter's credential source, so they never reach the
+// Cloud_Adapter's read requests, and only `cloudSignInSettings` gives them out, for the
+// Cloud_Sign_In flow of the Cloud_Connection.
+//
 // The Unavailable mark. A Cloud_Connection is Unavailable exactly while it has recorded
 // Cloud_Connection errors. It is marked where its Secret_References cannot be read (Req 1.23),
 // where an authentication attempt does not succeed, and where a read request is answered with an
@@ -73,6 +82,7 @@ import {
   type AdapterConstructors,
   type AdapterFactoryFault,
   adapterTypeFaults,
+  type CloudSignInFlows,
   type CredentialSource,
   createCloudAdapter,
   DEFAULT_ADAPTER_CONSTRUCTORS,
@@ -80,7 +90,9 @@ import {
 import type { ReadGate } from "../adapters/read-gate.js";
 import type { AdapterRuntime } from "../adapters/runtime.js";
 import { chooseSimulationSeed, resolveSimulationSeed } from "../adapters/simulated/seed.js";
-import type { SecretResolver, SecretValue } from "../config/secrets.js";
+import type { CloudSignInFlow } from "../auth/cloud-identity/flow.js";
+import type { ResolvedCloudSignInSettings } from "../auth/cloud-identity/sign-in-settings.js";
+import type { SecretReferenceError, SecretResolver, SecretValue } from "../config/secrets.js";
 import type { ExtensionRegistry } from "../extensions/registry.js";
 import type { FullRefresh } from "../sync/apply-refresh.js";
 import { normalize, type StructureProblem } from "./normalize.js";
@@ -98,6 +110,11 @@ export interface InventoryServiceOptions {
   readonly secrets: Pick<SecretResolver, "resolveAll">;
   /** The registered adapter types; `DEFAULT_ADAPTER_CONSTRUCTORS` by default. */
   readonly constructors?: AdapterConstructors;
+  /**
+   * The Cloud_Sign_In flow of each adapter type; the factory's `DEFAULT_CLOUD_SIGN_IN_FLOWS` by
+   * default (access-and-audit Req 3.1, 3.3).
+   */
+  readonly cloudSignInFlows?: CloudSignInFlows;
   /** Chooses a Simulated_Adapter seed where the settings configure none (Req 1.6). */
   readonly chooseSeed?: () => number;
   /** Receives the error of a Change_Event sink that throws; see the Simulated_Adapter. */
@@ -185,8 +202,15 @@ interface Entry {
   readonly connection: CloudConnection;
   readonly adapter: CloudAdapter;
   readonly readGate: ReadGate;
+  /** The Cloud_Sign_In flow that the factory gave the Cloud_Connection, or none. */
+  readonly cloudSignInFlow: CloudSignInFlow | null;
   /** The values last read through every Secret_Reference; the adapter's `CredentialSource`. */
   readonly held: { values: Readonly<Record<string, SecretValue>> | undefined };
+  /**
+   * The Cloud_Sign_In settings with the values last read through their Secret_References, held
+   * apart from `held` so the adapter never sees them; undefined while a reference is unreadable.
+   */
+  signIn: ResolvedCloudSignInSettings | undefined;
   /** Whether an authentication succeeded since registration or the last mark. */
   authenticated: boolean;
   /** The errors of the Unavailable mark; non-empty exactly while marked. */
@@ -262,6 +286,7 @@ export class InventoryService {
   readonly #runtime: AdapterRuntime;
   readonly #secrets: Pick<SecretResolver, "resolveAll">;
   readonly #constructors: AdapterConstructors;
+  readonly #cloudSignInFlows: CloudSignInFlows | undefined;
   readonly #chooseSeed: () => number;
   readonly #onSinkError: ((error: unknown) => void) | undefined;
   readonly #topology: (connectionId: ConnectionId) => readonly TopologyItem[];
@@ -272,6 +297,7 @@ export class InventoryService {
     this.#runtime = options.runtime;
     this.#secrets = options.secrets;
     this.#constructors = options.constructors ?? DEFAULT_ADAPTER_CONSTRUCTORS;
+    this.#cloudSignInFlows = options.cloudSignInFlows;
     this.#chooseSeed = options.chooseSeed ?? chooseSimulationSeed;
     this.#onSinkError = options.onSinkError;
     this.#topology = options.topology ?? (() => []);
@@ -342,6 +368,25 @@ export class InventoryService {
   }
 
   /**
+   * The Cloud_Sign_In settings of the Cloud_Connection with the values last read through their
+   * Secret_References, for its Cloud_Sign_In flow only (access-and-audit Req 3.12). Empty options
+   * and secrets where the Backend_Configuration gives no Cloud_Sign_In settings. Undefined for an
+   * unknown identifier and while a Secret_Reference of the Cloud_Connection cannot be read.
+   */
+  cloudSignInSettings(connectionId: ConnectionId): ResolvedCloudSignInSettings | undefined {
+    return this.#entries.get(connectionId)?.signIn;
+  }
+
+  /**
+   * The Cloud_Sign_In flow of the Cloud_Connection, whose `descriptor` its adapter reports as
+   * `cloudSignIn`, or `null` where it has none (access-and-audit Req 3.1, 3.3). Undefined for an
+   * unknown identifier.
+   */
+  cloudSignInFlow(connectionId: ConnectionId): CloudSignInFlow | null | undefined {
+    return this.#entries.get(connectionId)?.cloudSignInFlow;
+  }
+
+  /**
    * One refresh step of the Cloud_Connection (file comment).
    *
    * @throws RangeError for an identifier that no registered Cloud_Connection has.
@@ -397,6 +442,7 @@ export class InventoryService {
       registry: this.#registry,
       runtime: this.#runtime,
       constructors: this.#constructors,
+      ...(this.#cloudSignInFlows !== undefined ? { cloudSignInFlows: this.#cloudSignInFlows } : {}),
       credentialsOf: () => source,
       ...(this.#onSinkError !== undefined ? { onSinkError: this.#onSinkError } : {}),
     });
@@ -409,7 +455,9 @@ export class InventoryService {
         connection,
         adapter: creation.created.adapter,
         readGate: creation.created.readGate,
+        cloudSignInFlow: creation.created.cloudSignInFlow,
         held,
+        signIn: undefined,
         authenticated: false,
         errors: [],
         structure: [],
@@ -419,20 +467,31 @@ export class InventoryService {
   }
 
   /**
-   * Reads every Secret_Reference of the Cloud_Connection again (Req 1.17, 1.24). On success the
-   * adapter's credential source holds the new values; otherwise it holds none, and the
+   * Reads every Secret_Reference of the Cloud_Connection again (Req 1.17, 1.24), its own
+   * credentials and the secrets among its Cloud_Sign_In settings (access-and-audit Req 3.12). On
+   * success the adapter's credential source holds the new values of the own credentials and the
+   * entry holds the resolved Cloud_Sign_In settings; otherwise neither holds any, and the
    * Cloud_Connection is marked Unavailable with one error per unreadable reference (Req 1.23).
    */
   async #readCredentials(entry: Entry): Promise<boolean> {
     const { connection } = entry;
     let errors: CloudConnectionError[];
     try {
-      const resolution = await this.#secrets.resolveAll(connection.credentials);
-      if (resolution.ok) {
-        entry.held.values = resolution.values;
+      const signInConfig = connection.cloudSignIn;
+      const [own, signIn] = await Promise.all([
+        this.#secrets.resolveAll(connection.credentials),
+        this.#secrets.resolveAll(signInConfig?.credentials ?? {}, "Cloud_Sign_In credential"),
+      ]);
+      if (own.ok && signIn.ok) {
+        entry.held.values = own.values;
+        entry.signIn = { options: { ...signInConfig?.options }, credentials: signIn.values };
         return true;
       }
-      errors = resolution.errors.map((error) => ({
+      const failures: SecretReferenceError[] = [
+        ...(own.ok ? [] : own.errors),
+        ...(signIn.ok ? [] : signIn.errors),
+      ];
+      errors = failures.map((error) => ({
         kind: "connection-error",
         connectionId: connection.id,
         cause: "secret-reference",
@@ -450,6 +509,7 @@ export class InventoryService {
       ];
     }
     entry.held.values = undefined;
+    entry.signIn = undefined;
     entry.authenticated = false;
     entry.errors = errors;
     return false;

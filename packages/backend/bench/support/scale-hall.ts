@@ -13,6 +13,15 @@
 // the longest allowed, so no full refresh or interval recompute falls inside a measurement once the
 // first refresh is applied.
 //
+// Access. Every hall data route and the State_Sync socket sit behind the access gate since
+// access-and-audit, so the backend is created through `createSignedInBackend`
+// (`test/support/signed-in-backend.ts`), with the fake Identity_Provider and an in-memory audit
+// output, and a benchmark signs its Users in through the sign-in routes (`signIn`). The free port
+// is chosen before the backend is created, and `server.publicUrl` names it, so the origin that a
+// browser sends on the socket upgrade is the one that the gate expects. The Session limits are
+// the longest allowed, because no benchmark sends activity reports. `startScaleHall` signs in one
+// Administrator (`user`).
+//
 // The client. With `serveClient`, the Backend_Configuration names the built Rackwalk_Client
 // (`packages/client/dist/app`, `CLIENT_ASSETS_DIR`) as `server.clientAssetsDir`, so the server
 // serves it at `/` as in production. The fixture kinds have no client appearances, so they draw in
@@ -28,6 +37,7 @@
 // Hall_Items. The State_Sync groups a round into one update (hall-model Req 8.11), the 1,000-change
 // update of hall-view Requirement 8, criterion 3.
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { type AddressInfo, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -37,6 +47,7 @@ import {
   type ChangeEventSink,
   type CloudAdapter,
   COMPUTE_KINDS,
+  CORE_SETTING_RANGES,
   type ConnectionId,
   type DataHallId,
   type FieldValue,
@@ -48,21 +59,17 @@ import {
   type RawInventory,
   type RawItem,
   type RawLink,
+  type Role,
   STATUS_SIGNAL,
 } from "@rackwalk/contract";
 import {
   type AdapterConstructor,
   simulatedAdapterConstructor,
 } from "../../src/adapters/factory.js";
-import {
-  type Backend,
-  type BackendAddress,
-  type BackendProblem,
-  createBackend,
-} from "../../src/backend.js";
-import { startupFaultReport } from "../../src/config/validate-config.js";
+import type { Backend, BackendAddress, BackendProblem } from "../../src/backend.js";
 import { computeExtension } from "../../src/extensions/compute.js";
 import { keyOfRawItem } from "../../src/inventory/normalize.js";
+import { TEST_ACCESS_CONFIG, TEST_AUDIT_CONFIG } from "../../test/support/access-config.js";
 import { FakeTicker } from "../../test/support/fake-runtime.js";
 import {
   FIXTURE_EXTENSION_NAME,
@@ -73,12 +80,15 @@ import {
   fixtureExtension,
   SCALE_TARGET,
 } from "../../test/support/fixture-extension.js";
+import { createSignedInBackend, type SignedInUser } from "../../test/support/signed-in-backend.js";
 
 // ---------------------------------------------------------------------------------------------
 // The setup
 // ---------------------------------------------------------------------------------------------
 
 export const CONNECTION = "scale" as ConnectionId;
+/** The loopback address that the scale hall listens on. */
+const HOST = "127.0.0.1";
 const ZONES = 4;
 const REFRESH_INTERVAL_SECONDS = 300;
 
@@ -94,13 +104,32 @@ export const CLIENT_ASSETS_DIR = fileURLToPath(
   new URL("../../../client/dist/app", import.meta.url),
 );
 
-/** The Backend_Configuration of the scale hall; with `clientAssetsDir`, it serves that client. */
-export function scaleHallConfig(options: { readonly clientAssetsDir?: string } = {}) {
+/**
+ * The Backend_Configuration of the scale hall; with `clientAssetsDir`, it serves that client, and
+ * `publicUrl` is the origin that the access gate expects of state-changing requests and socket
+ * upgrades (access-and-audit design choice 4).
+ */
+export function scaleHallConfig(
+  options: { readonly clientAssetsDir?: string; readonly publicUrl?: string } = {},
+) {
   return {
+    // The sections that every startup needs since access-and-audit; plain HTTP, the fake
+    // Identity_Provider, and the in-memory audit output come from `createSignedInBackend`. The
+    // longest Session limits keep the benchmark's Sessions open through a long run, since nothing
+    // in a benchmark sends activity reports.
+    access: {
+      ...TEST_ACCESS_CONFIG,
+      sessionIdleTimeoutMinutes: CORE_SETTING_RANGES.sessionIdleTimeout.max,
+      sessionMaxLifetimeHours: CORE_SETTING_RANGES.sessionMaxLifetime.max,
+    },
+    audit: TEST_AUDIT_CONFIG,
     refreshIntervalSeconds: REFRESH_INTERVAL_SECONDS,
-    ...(options.clientAssetsDir !== undefined
-      ? { server: { clientAssetsDir: options.clientAssetsDir } }
-      : {}),
+    server: {
+      ...(options.publicUrl !== undefined ? { publicUrl: options.publicUrl } : {}),
+      ...(options.clientAssetsDir !== undefined
+        ? { clientAssetsDir: options.clientAssetsDir }
+        : {}),
+    },
     extensions: { [FIXTURE_EXTENSION_NAME]: { enabled: true } },
     cloudConnections: [
       {
@@ -354,6 +383,23 @@ export async function waitFor(
   }
 }
 
+/**
+ * A free TCP port of the loopback address, found by listening on port 0 and closing again. Another
+ * process could take the port in between; the backend's start then fails with a ListenError.
+ */
+async function freePort(): Promise<number> {
+  const server = createNetServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, HOST, () => resolve());
+  });
+  const { port } = server.address() as AddressInfo;
+  await new Promise<void>((resolve, reject) =>
+    server.close((error) => (error === undefined ? resolve() : reject(error))),
+  );
+  return port;
+}
+
 /** Waits until the first full refresh of the scale Cloud_Connection is applied. */
 export function waitForFirstRefresh(backend: Backend): Promise<void> {
   return waitFor(
@@ -371,6 +417,13 @@ export function waitForFirstRefresh(backend: Backend): Promise<void> {
 export interface ScaleHall {
   readonly backend: Backend;
   readonly probe: AdapterProbe;
+  /**
+   * Signs a new User of `role` in through the sign-in routes and the fake Identity_Provider
+   * (`test/support/signed-in-backend.ts`); the backend must have started. Every hall data request
+   * and State_Sync socket of a benchmark sends the returned `cookie`, and every socket the
+   * returned `origin`.
+   */
+  signIn(role: Role): Promise<SignedInUser>;
   /** Every problem that a backend component reported. */
   readonly problems: BackendProblem[];
   /** The temporary directory of the SQLite file. */
@@ -393,28 +446,32 @@ export async function createScaleHall(options: ScaleHallOptions = {}): Promise<S
   const probe = new AdapterProbe();
   const problems: BackendProblem[] = [];
   try {
-    const created = await createBackend(
-      scaleHallConfig(options.serveClient === true ? { clientAssetsDir: CLIENT_ASSETS_DIR } : {}),
+    // The port is chosen before the backend is created, so that `server.publicUrl` names the
+    // origin that a browser sends in its `Origin` header (access-and-audit design choice 4).
+    const port = await freePort();
+    const signedIn = await createSignedInBackend(
+      scaleHallConfig({
+        publicUrl: `http://${HOST}:${port}`,
+        ...(options.serveClient === true ? { clientAssetsDir: CLIENT_ASSETS_DIR } : {}),
+      }),
       [computeExtension, fixtureExtension],
       { now: () => Date.now() },
       {
         baseDirectory: directory,
         sqlitePath: join(directory, "rackwalk.sqlite"),
-        listen: { host: "127.0.0.1", port: 0 },
+        listen: { host: HOST, port },
         ticker: new FakeTicker(),
         env: {},
         adapterConstructors: { simulated: probingConstructor(probe) },
         onProblem: (problem) => problems.push(problem),
       },
     );
-    if (!created.ok) {
-      throw new Error(`expected the backend to start:\n${startupFaultReport(created.faults)}`);
-    }
-    const { backend } = created;
+    const { backend } = signedIn;
     let disposed: Promise<void> | undefined;
     return {
       backend,
       probe,
+      signIn: (role) => signedIn.signIn(role),
       problems,
       directory,
       dispose: () => {
@@ -433,6 +490,8 @@ export async function createScaleHall(options: ScaleHallOptions = {}): Promise<S
 /** The started scale hall with its first full refresh applied. */
 export interface StartedScaleHall extends ScaleHall {
   readonly address: BackendAddress;
+  /** An Administrator signed in after the start, whose Session cookie a browser context carries. */
+  readonly user: SignedInUser;
   /** The one Data_Hall of the scale hall. */
   readonly hallId: DataHallId;
   /** The Change_Events built from the first full read. */
@@ -479,10 +538,12 @@ export async function startScaleHall(
       throw new Error(`expected one Data_Hall, found ${dataHalls.length}`);
     }
     const changes = new ScaleChanges(raw);
+    const user = await hall.signIn("Administrator");
     progress(`the scale hall ${hallId} is served at ${address.url}`);
     return {
       ...hall,
       address,
+      user,
       hallId,
       changes,
       deliverChangedItems: (round) => {

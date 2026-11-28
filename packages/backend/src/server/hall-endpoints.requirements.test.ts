@@ -40,12 +40,19 @@ import {
   type SearchResponse,
 } from "@rackwalk/contract";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  TEST_ACCESS_CONFIG,
+  TEST_ACCESS_ENV,
+  TEST_AUDIT_CONFIG,
+} from "../../test/support/access-config.js";
 import { fakeAdapterRuntime } from "../../test/support/fake-runtime.js";
 import {
   FIXTURE_EXTENSION_NAME,
   fixtureDeclaration,
   fixtureExtension,
 } from "../../test/support/fixture-extension.js";
+import { MemoryAuditOutput } from "../../test/support/memory-audit-output.js";
+import { startTestSession } from "../../test/support/test-session.js";
 import { type CredentialSource, simulatedAdapterConstructor } from "../adapters/factory.js";
 import { simulatedRegionName } from "../adapters/simulated/generate.js";
 import { type Backend, type BackendProblem, createBackend } from "../backend.js";
@@ -103,6 +110,8 @@ const AUTHENTICATION_FAILURE_PERIOD = { startSeconds: 45, lengthSeconds: 3_600 }
 /** The Backend_Configuration: the fixture Extension enabled and the three Cloud_Connections. */
 function backendConfiguration(): Record<string, unknown> {
   return {
+    access: TEST_ACCESS_CONFIG,
+    audit: TEST_AUDIT_CONFIG,
     refreshIntervalSeconds: REFRESH_INTERVAL_SECONDS,
     extensions: { [FIXTURE_EXTENSION_NAME]: { enabled: true } },
     cloudConnections: CONNECTIONS.map(({ id, name, seed, env }) => ({
@@ -125,9 +134,10 @@ function backendConfiguration(): Record<string, unknown> {
 }
 
 /** The environment that the `env` Secret_References read. */
-const ENVIRONMENT: Readonly<Record<string, string>> = Object.fromEntries(
-  CONNECTIONS.map(({ env, secret }) => [env, secret]),
-);
+const ENVIRONMENT: Readonly<Record<string, string>> = {
+  ...TEST_ACCESS_ENV,
+  ...Object.fromEntries(CONNECTIONS.map(({ env, secret }) => [env, secret])),
+};
 
 /**
  * The adapter with every full read after the first answered with a provider error (Req 6.1).
@@ -197,6 +207,9 @@ async function started() {
       sqlitePath: ":memory:",
       listen: { host: "127.0.0.1", port: 0 },
       onProblem: (problem) => problems.push(problem),
+      plainHttpForTests: true,
+      // The Audit_Entries of the test Sessions stay in memory, off the test run's standard output.
+      auditOutput: new MemoryAuditOutput(),
       adapterConstructors: {
         simulated: (connection, context) => {
           credentials.set(connection.id, context.credentials);
@@ -214,6 +227,10 @@ async function started() {
   const address = await backend.start();
   await settle();
   const responses: RawResponse[] = [];
+  // Every request carries an Administrator's Session cookie, so it passes the access gate and
+  // receives the administrator view with the Unavailable error of Req 8.7 (access-and-audit
+  // Req 2.6). The Session runs on the fake clock, whose steps stay within its idle timeout.
+  const { cookie } = startTestSession(backend.sessions, "Administrator", time);
 
   const h = {
     backend,
@@ -233,21 +250,25 @@ async function started() {
     get(path: string, headers: Readonly<Record<string, string>> = {}): Promise<RawResponse> {
       const url = `${address.url}${path}`;
       return new Promise((resolve, reject) => {
-        const request = httpGet(url, { headers, agent: false }, (response) => {
-          const chunks: Buffer[] = [];
-          response.on("data", (chunk: Buffer) => chunks.push(chunk));
-          response.on("error", reject);
-          response.on("end", () => {
-            const raw: RawResponse = {
-              url,
-              status: response.statusCode ?? 0,
-              headers: response.headers,
-              body: Buffer.concat(chunks),
-            };
-            responses.push(raw);
-            resolve(raw);
-          });
-        });
+        const request = httpGet(
+          url,
+          { headers: { ...headers, cookie }, agent: false },
+          (response) => {
+            const chunks: Buffer[] = [];
+            response.on("data", (chunk: Buffer) => chunks.push(chunk));
+            response.on("error", reject);
+            response.on("end", () => {
+              const raw: RawResponse = {
+                url,
+                status: response.statusCode ?? 0,
+                headers: response.headers,
+                body: Buffer.concat(chunks),
+              };
+              responses.push(raw);
+              resolve(raw);
+            });
+          },
+        );
         request.on("error", reject);
       });
     },

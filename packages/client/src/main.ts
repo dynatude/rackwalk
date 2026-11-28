@@ -1,12 +1,13 @@
-// The Rackwalk_Client entry point (hall-view tasks.md, task 17.1). It supplies the browser's
-// globals and the three.js renderer to `bootstrap`, which composes and starts the client. When the
+// The Rackwalk_Client entry point (hall-view tasks.md, task 17.1; access-and-audit tasks.md, task
+// 11.8). It supplies the browser's globals and the three.js renderer to `startClient`, which
+// fetches the SessionInfo and then composes and starts the client through `bootstrap`. When the
 // page URL holds `bench`, the bench mode (`bench/bench-mode.ts`, task 19.1) is loaded through a
-// dynamic `import()`, so the main chunk does not carry it, and runs `bootstrap` with its hooks.
+// dynamic `import()`, so the main chunk does not carry it, and runs `startClient` with its hooks.
 import {
   type BenchHooks,
   type BootstrapElements,
-  type BootstrapResult,
-  bootstrap,
+  type StartResult,
+  startClient,
 } from "./app/bootstrap.js";
 import { createThreeRenderer } from "./app/bootstrap-three.js";
 import {
@@ -21,15 +22,6 @@ function element<E extends HTMLElement>(id: string, type: new () => E): E {
   return found;
 }
 
-/** `sessionStorage`, or null where reading it throws (a security error). */
-function sessionStorageOrNull(): Storage | null {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return null;
-  }
-}
-
 const elements: BootstrapElements = {
   hallRegion: element("hall-view", HTMLElement),
   canvas: element("hall-canvas", HTMLCanvasElement),
@@ -37,16 +29,22 @@ const elements: BootstrapElements = {
   overlayHost: element("overlay-root", HTMLElement),
 };
 
-function start(bench?: BenchHooks): BootstrapResult {
-  return bootstrap({
+function start(bench?: BenchHooks): Promise<StartResult> {
+  // `localStorage` holds the settings of the browser from before access-and-audit, which move to
+  // the backend once, and the once-per-Session flag of the Reduced_Detail_Mode offer.
+  const storage = browserStorage(window);
+  return startClient({
     ...(bench === undefined ? {} : { bench }),
     document,
     elements,
     baseUrl: window.location.origin,
     fetch: (input, init) => window.fetch(input, init),
     WebSocket: window.WebSocket,
-    storage: browserStorage(window),
-    offerStorage: sessionStorageOrNull(),
+    storage,
+    offerStorage: storage,
+    location: window.location,
+    navigate: (url) => window.location.assign(url),
+    openWindow: (url, target, features) => window.open(url, target, features),
     createRenderer: createThreeRenderer,
     logger: { warn: (message, detail) => console.warn(message, detail ?? {}) },
     timers: {
@@ -73,5 +71,5 @@ if (new URLSearchParams(window.location.search).has("bench")) {
     (error: unknown) => console.warn("The bench mode could not be loaded.", error),
   );
 } else {
-  start();
+  start().catch((error: unknown) => console.warn("The Rackwalk_Client did not start.", error));
 }

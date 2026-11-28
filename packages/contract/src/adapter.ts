@@ -333,8 +333,12 @@ export interface CloudAdapter {
    * `sink` until the returned function is called (Req 1.13, 5.2).
    */
   subscribeChangeEvents?(sink: ChangeEventSink): Unsubscribe;
-  /** The Cloud_Sign_In of the provider, used by access-and-audit. */
-  readonly cloudSignIn: CloudSignInDescriptor;
+  /**
+   * The Cloud_Sign_In of the provider, used by access-and-audit, or `null` for a Cloud_Adapter that
+   * offers no Cloud_Sign_In (access-and-audit decisions item 35, Req 3.1). The Simulated_Adapter
+   * offers the simulated one.
+   */
+  readonly cloudSignIn: CloudSignInDescriptor | null;
 }
 
 // ---------------------------------------------------------------------------------------------

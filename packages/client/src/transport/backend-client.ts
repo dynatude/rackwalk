@@ -12,11 +12,29 @@
 // - The socket sends each `OpenDataHallsMessage` with the whole open set, tells the
 //   acknowledgement from an update with `isOpenDataHallsAck`, and drops and logs a malformed
 //   message while keeping the socket open (Error Handling, "Malformed server message").
+// - The session messages of access-and-audit (`cloud-identities` and `cloud-sign-in-result`) reach
+//   `SocketHandlers.onSessionMessage` (access-and-audit Req 3.9, 3.11).
+// - An HTTP 401 from any request and the close code `SESSION_ENDED_CLOSE_CODE` (4401) on the
+//   socket report the end of the Session, once, to every `onSessionEnded` listener
+//   (access-and-audit design choice 17; Req 1.10, 1.11). The 401 still rejects the request with a
+//   `BackendHttpError`. `onClose` passes the close code, so the session controller tells 4401 from
+//   a lost socket.
+// - `get`, `post`, `put`, and `delete` send `credentials: "same-origin"`, so the Session cookie
+//   travels with the User's own Session requests (access-and-audit design.md, "Session routes").
+//   `get` serves `GET /api/session` (`access/session-info.ts`).
 import {
+  CLOUD_IDENTITIES_MESSAGE_TYPE,
+  CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
+  type CloudIdentitiesMessage,
+  type CloudIdentityStatus,
+  type CloudSignInResultMessage,
+  type ConnectionId,
   type DataHallId,
   type DataHallListResponse,
   encodeSearchCursor,
   HALL_DATA_ROUTES,
+  isCloudIdentitiesMessage,
+  isCloudSignInResultMessage,
   isOpenDataHallsAck,
   type LayoutAndState,
   layoutAndStatePath,
@@ -27,6 +45,7 @@ import {
   SEARCH_CURSOR_PARAMETER,
   SEARCH_HALL_PARAMETER,
   SEARCH_QUERY_PARAMETER,
+  SESSION_ENDED_CLOSE_CODE,
   type SearchCursor,
   type SearchResponse,
   STATE_SYNC_PATH,
@@ -46,17 +65,24 @@ export interface ResponseLike {
   json(): Promise<unknown>;
 }
 
+/** The request options that the client sets; a subset of the browser's `RequestInit`. */
+export interface FetchInit {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  credentials?: "same-origin" | "include" | "omit";
+  keepalive?: boolean;
+}
+
 /** The part of `fetch` that the client calls; the browser's `fetch` satisfies it. */
-export type FetchLike = (
-  input: string,
-  init?: { method?: string; headers?: Record<string, string> },
-) => Promise<ResponseLike>;
+export type FetchLike = (input: string, init?: FetchInit) => Promise<ResponseLike>;
 
 /** The part of a WebSocket that the client uses; the browser's `WebSocket` satisfies it. */
 export interface WebSocketLike {
   send(data: string): void;
   close(code?: number, reason?: string): void;
-  addEventListener(type: "open" | "close" | "error", listener: () => void): void;
+  addEventListener(type: "open" | "error", listener: () => void): void;
+  addEventListener(type: "close", listener: (event: { readonly code: number }) => void): void;
   addEventListener(type: "message", listener: (event: { readonly data: unknown }) => void): void;
 }
 
@@ -104,15 +130,36 @@ export interface SocketHandle {
   close(): void;
 }
 
+/** A session message of access-and-audit that the State_Sync socket carries (Req 3.9, 3.11). */
+export type SessionServerMessage = CloudIdentitiesMessage | CloudSignInResultMessage;
+
 export interface SocketHandlers {
   /** Resolves the FIFO-matched pending open (design choice 7). */
   onAck(ack: OpenDataHallsAck): void;
   /** Buffered by the caller until the gating acknowledgement. */
   onUpdate(update: StateSyncUpdate): void;
+  /** A `cloud-identities` or `cloud-sign-in-result` message of the Session. */
+  onSessionMessage?(message: SessionServerMessage): void;
   /** The socket opened. */
   onOpen(): void;
-  /** The socket closed or failed to open; drives the Disconnected_Banner and reconnection. */
-  onClose(): void;
+  /**
+   * The socket closed or failed to open, with the close code. `SESSION_ENDED_CLOSE_CODE` means the
+   * Session has ended; any other code drives the Disconnected_Banner and reconnection.
+   */
+  onClose(code: number): void;
+}
+
+/** The options of a `post`, `put`, or `delete` request. */
+export interface SendOptions {
+  /** Lets the request outlive the page, as when a pending change is sent while the page hides. */
+  keepalive?: boolean;
+}
+
+/** The answer to a `post`, `put`, or `delete` whose status is 2xx. */
+export interface SentResponse {
+  status: number;
+  /** The parsed JSON body where the response declares JSON, else undefined (as for a 204). */
+  body: unknown;
 }
 
 export interface BackendClient {
@@ -120,6 +167,26 @@ export interface BackendClient {
   fetchLayoutAndState(id: DataHallId): Promise<Fetched<LayoutAndState>>;
   search(request: SearchRequest): Promise<SearchResponse>;
   connect(handlers: SocketHandlers): SocketHandle;
+  /**
+   * Sends a GET to `path` on the backend and resolves with the parsed JSON body. Rejects with a
+   * `BackendHttpError` for a status that is not 2xx; a 401 also ends the Session.
+   */
+  get(path: string): Promise<unknown>;
+  /**
+   * Sends a POST to `path` on the backend, with `body` as JSON where given. Rejects with a
+   * `BackendHttpError` for a status that is not 2xx.
+   */
+  post(path: string, body?: unknown, options?: SendOptions): Promise<SentResponse>;
+  /** Sends a PUT to `path` with `body` as JSON; rejects like `post`. */
+  put(path: string, body: unknown, options?: SendOptions): Promise<SentResponse>;
+  /** Sends a DELETE to `path`; rejects like `post`. */
+  delete(path: string, options?: SendOptions): Promise<SentResponse>;
+  /**
+   * Calls `listener` once when the Session ends: at the first HTTP 401 of any request or the first
+   * socket close with `SESSION_ENDED_CLOSE_CODE`, or at once where the Session has already ended.
+   * Returns a function that removes the listener.
+   */
+  onSessionEnded(listener: () => void): () => void;
 }
 
 /** A hall-data response whose status is not 2xx. */
@@ -185,11 +252,95 @@ function isPart(value: unknown): boolean {
   }
 }
 
+/** A `CloudIdentityStatus` copied field by field, or undefined where the value is none. */
+export function parseIdentityStatus(value: unknown): CloudIdentityStatus | undefined {
+  if (!isRecord(value) || !isNonEmptyString(value.connectionId)) {
+    return undefined;
+  }
+  if (typeof value.connectionName !== "string") {
+    return undefined;
+  }
+  const { signIn, state, identityName } = value;
+  let descriptor: CloudIdentityStatus["signIn"];
+  if (signIn === null) {
+    descriptor = null;
+  } else if (
+    isRecord(signIn) &&
+    (signIn.method === "simulated" || signIn.method === "provider") &&
+    typeof signIn.displayName === "string"
+  ) {
+    descriptor = { method: signIn.method, displayName: signIn.displayName };
+  } else {
+    return undefined;
+  }
+  if (state !== "none" && state !== "connected" && state !== "expired") {
+    return undefined;
+  }
+  if (identityName !== undefined && typeof identityName !== "string") {
+    return undefined;
+  }
+  const status: CloudIdentityStatus = {
+    connectionId: value.connectionId as ConnectionId,
+    connectionName: value.connectionName,
+    signIn: descriptor,
+    state,
+  };
+  if (identityName !== undefined) {
+    status.identityName = identityName;
+  }
+  return status;
+}
+
+/** The message of a frame that has a `type`, or undefined where it is none of the typed ones. */
+function parseTypedMessage(value: Record<string, unknown>): StateSyncServerMessage | undefined {
+  switch (value.type) {
+    case OPEN_DATA_HALLS_ACK_TYPE:
+      return isStringArray(value.dataHalls)
+        ? { type: OPEN_DATA_HALLS_ACK_TYPE, dataHalls: value.dataHalls as DataHallId[] }
+        : undefined;
+    case CLOUD_IDENTITIES_MESSAGE_TYPE: {
+      if (!Array.isArray(value.identities)) {
+        return undefined;
+      }
+      const identities: CloudIdentityStatus[] = [];
+      for (const item of value.identities) {
+        const status = parseIdentityStatus(item);
+        if (status === undefined) {
+          return undefined;
+        }
+        identities.push(status);
+      }
+      return { type: CLOUD_IDENTITIES_MESSAGE_TYPE, identities };
+    }
+    case CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE: {
+      const { connectionId, outcome, reason } = value;
+      if (!isNonEmptyString(connectionId) || (outcome !== "connected" && outcome !== "failed")) {
+        return undefined;
+      }
+      if (reason !== undefined && typeof reason !== "string") {
+        return undefined;
+      }
+      const message: CloudSignInResultMessage = {
+        type: CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
+        connectionId: connectionId as ConnectionId,
+        outcome,
+      };
+      if (reason !== undefined) {
+        message.reason = reason;
+      }
+      return message;
+    }
+    default:
+      return undefined;
+  }
+}
+
 /**
  * The server message that one WebSocket text frame holds, or undefined where the frame is no
- * text, no JSON, or neither an `OpenDataHallsAck` nor a `StateSyncUpdate` in shape. The check
- * covers the message envelope and the kind and required fields of each part; the reducer handles
- * what each change holds.
+ * text, no JSON, or no `StateSyncServerMessage` in shape. The check covers the message envelope
+ * and the kind and required fields of each part; the reducer handles what each change holds. The
+ * acknowledgement and the session messages are copied field by field, so a field that the
+ * contract does not declare is not passed on.
  */
 export function parseServerMessage(data: unknown): StateSyncServerMessage | undefined {
   if (typeof data !== "string") {
@@ -205,10 +356,7 @@ export function parseServerMessage(data: unknown): StateSyncServerMessage | unde
     return undefined;
   }
   if ("type" in value) {
-    if (value.type !== OPEN_DATA_HALLS_ACK_TYPE || !isStringArray(value.dataHalls)) {
-      return undefined;
-    }
-    return { type: OPEN_DATA_HALLS_ACK_TYPE, dataHalls: value.dataHalls as DataHallId[] };
+    return parseTypedMessage(value);
   }
   if (!isNonEmptyString(value.connectionId) || !Array.isArray(value.parts)) {
     return undefined;
@@ -250,15 +398,80 @@ export function createBackendClient(deps: BackendClientDeps): BackendClient {
   const now = deps.now ?? Date.now;
   const SocketCtor = deps.WebSocket;
 
+  // --- The end of the Session -----------------------------------------------------------------
+
+  let sessionEnded = false;
+  const sessionEndedListeners = new Set<() => void>();
+
+  /** Reports the end of the Session to every listener, once (design choice 17). */
+  function endSession(): void {
+    if (sessionEnded) {
+      return;
+    }
+    sessionEnded = true;
+    const listeners = [...sessionEndedListeners];
+    sessionEndedListeners.clear();
+    for (const listener of listeners) {
+      listener();
+    }
+  }
+
+  function onSessionEnded(listener: () => void): () => void {
+    if (sessionEnded) {
+      listener();
+      return () => {};
+    }
+    sessionEndedListeners.add(listener);
+    return () => {
+      sessionEndedListeners.delete(listener);
+    };
+  }
+
+  /** Throws a `BackendHttpError` for a status that is not 2xx; a 401 also ends the Session. */
+  function checkStatus(response: ResponseLike, url: string): void {
+    if (response.ok) {
+      return;
+    }
+    const error = new BackendHttpError(response.status, new URL(url).pathname);
+    if (response.status === 401) {
+      endSession();
+    }
+    throw error;
+  }
+
+  // --- HTTP -----------------------------------------------------------------------------------
+
   async function getJson(path: string): Promise<{ response: ResponseLike; body: unknown }> {
     const response = await fetchFn(path, {
       method: "GET",
       headers: { Accept: "application/json" },
+      credentials: "same-origin",
     });
-    if (!response.ok) {
-      throw new BackendHttpError(response.status, new URL(path).pathname);
-    }
+    checkStatus(response, path);
     return { response, body: await response.json() };
+  }
+
+  async function send(
+    method: "POST" | "PUT" | "DELETE",
+    path: string,
+    body: unknown,
+    options: SendOptions | undefined,
+  ): Promise<SentResponse> {
+    const url = new URL(path, baseUrl).toString();
+    const headers: Record<string, string> = { Accept: "application/json" };
+    const init: FetchInit = { method, headers, credentials: "same-origin" };
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
+    if (options?.keepalive === true) {
+      init.keepalive = true;
+    }
+    const response = await fetchFn(url, init);
+    checkStatus(response, url);
+    const contentType = response.headers.get("Content-Type") ?? "";
+    const json = response.status !== 204 && contentType.toLowerCase().includes("application/json");
+    return { status: response.status, body: json ? await response.json() : undefined };
   }
 
   async function getFetched<T>(path: string): Promise<Fetched<T>> {
@@ -286,14 +499,20 @@ export function createBackendClient(deps: BackendClientDeps): BackendClient {
       }
       handlers.onOpen();
     });
-    socket.addEventListener("close", () => {
+    socket.addEventListener("close", (event) => {
       if (state === "closed") {
         return;
       }
       state = "closed";
-      if (!closedByClient) {
-        handlers.onClose();
+      if (closedByClient) {
+        return;
       }
+      // A close event without a code (a fake, or a socket that failed to open) is a lost socket.
+      const code = typeof event?.code === "number" ? event.code : 1006;
+      if (code === SESSION_ENDED_CLOSE_CODE) {
+        endSession();
+      }
+      handlers.onClose(code);
     });
     socket.addEventListener("message", (event) => {
       if (closedByClient) {
@@ -308,6 +527,8 @@ export function createBackendClient(deps: BackendClientDeps): BackendClient {
       }
       if (isOpenDataHallsAck(message)) {
         handlers.onAck(message);
+      } else if (isCloudIdentitiesMessage(message) || isCloudSignInResultMessage(message)) {
+        handlers.onSessionMessage?.(message);
       } else {
         handlers.onUpdate(message);
       }
@@ -347,5 +568,10 @@ export function createBackendClient(deps: BackendClientDeps): BackendClient {
       getFetched<LayoutAndState>(new URL(layoutAndStatePath(id), baseUrl).toString()),
     search: async (request) => (await getJson(searchUrl(baseUrl, request))).body as SearchResponse,
     connect,
+    get: async (path) => (await getJson(new URL(path, baseUrl).toString())).body,
+    post: (path, body, options) => send("POST", path, body, options),
+    put: (path, body, options) => send("PUT", path, body, options),
+    delete: (path, options) => send("DELETE", path, undefined, options),
+    onSessionEnded,
   };
 }

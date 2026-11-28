@@ -1,6 +1,7 @@
 // Unit tests of the Inventory_Service (tasks.md, task 13.6; Req 1.1 to 1.4, 1.15, 1.16, 1.20,
 // 1.23, 1.24, 1.29, 2.1, 2.8) with the Simulated_Adapter, scripted adapters registered under the
 // `aws` adapter type, a SecretResolver over an injected environment, and the fake runtime.
+// access-and-audit task 2.3 adds the Cloud_Sign_In secrets (access-and-audit Req 3.12).
 import {
   type AdapterResult,
   type AuthResult,
@@ -357,6 +358,56 @@ describe("Unreadable Secret_References (Req 1.23, 1.24)", () => {
     expect(result.availability).toEqual({ unavailable: false, connectionErrors: [] });
     expect(adapterOf(h, "prod").tokensSeen).toEqual(["rotated", "rotated"]);
     expect(h.service.recordedProblems(id("prod"))).toEqual([]);
+  });
+});
+
+/** A scripted Cloud_Connection with one Cloud_Sign_In secret from the given variable. */
+function withSignIn(connection: CloudConnection, variable: string): CloudConnection {
+  return {
+    ...connection,
+    cloudSignIn: { options: { tenant: "ops" }, credentials: { clientKey: { env: variable } } },
+  };
+}
+
+describe("Cloud_Sign_In secrets (access-and-audit Req 3.12)", () => {
+  it("marks the Cloud_Connection Unavailable for an unreadable Cloud_Sign_In secret, naming the Secret_Reference only", async () => {
+    const h = harness({ PROD_TOKEN: SECRET });
+    await h.service.load([withSignIn(scripted("prod", "Production"), "MISSING_SIGN_IN_KEY")]);
+    const prod = h.service.connection(id("prod"));
+    expect(prod?.availability.unavailable).toBe(true);
+    expect(prod?.availability.connectionErrors).toEqual([
+      {
+        kind: "connection-error",
+        connectionId: "prod",
+        cause: "secret-reference",
+        secretReference: { env: "MISSING_SIGN_IN_KEY" },
+        problem:
+          'Cloud_Sign_In credential "clientKey": The Secret_Reference to the environment variable "MISSING_SIGN_IN_KEY" is not set.',
+      },
+    ]);
+    expect(prod?.availability.unavailableError).toContain("MISSING_SIGN_IN_KEY");
+    expect(h.service.cloudSignInSettings(id("prod"))).toBeUndefined();
+
+    // The Cloud_Connection tries nothing while the Cloud_Sign_In secret stays unreadable, and
+    // nothing it exposes holds the value of its own readable credential.
+    expectOutcome(await h.service.tick(id("prod")), "unavailable");
+    expect(adapterOf(h, "prod").authCalls).toBe(0);
+    expect(JSON.stringify(prod?.availability)).not.toContain(SECRET);
+    expect(JSON.stringify(h.service.recordedProblems(id("prod")))).not.toContain(SECRET);
+  });
+
+  it("gives the resolved Cloud_Sign_In settings to their reader only, never to the adapter", async () => {
+    const signInSecret = "sign-in-secret-value";
+    const h = harness({ PROD_TOKEN: SECRET, PROD_SIGN_IN_KEY: signInSecret });
+    await h.service.load([withSignIn(scripted("prod", "Production"), "PROD_SIGN_IN_KEY")]);
+    expectOutcome(await h.service.tick(id("prod")), "refreshed");
+
+    const settings = h.service.cloudSignInSettings(id("prod"));
+    expect(settings?.options).toEqual({ tenant: "ops" });
+    expect(settings?.credentials.clientKey?.reveal()).toBe(signInSecret);
+    expect(JSON.stringify(settings)).not.toContain(signInSecret);
+    const adapterCredentials = adapterOf(h, "prod").context.credentials?.current();
+    expect(Object.keys(adapterCredentials ?? {})).toEqual(["token"]);
   });
 });
 

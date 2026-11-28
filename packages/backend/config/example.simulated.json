@@ -5,17 +5,63 @@
 // in packages/backend.
 // The file is JSON with `//` and `/* */` comments allowed; trailing commas are not. Durations are
 // whole seconds and rates are per minute. Relative paths resolve against this file's directory.
+//
+// Since access-and-audit, the backend serves HTTPS only and every User signs in through an
+// OpenID Connect Identity_Provider. This file holds no certificate, key, or secret, so before
+// `npm run start:example` a developer supplies three things:
+//
+//   1. A TLS certificate and its private key for localhost, as the PEM files
+//      packages/backend/var/tls/localhost.crt and packages/backend/var/tls/localhost.key
+//      (packages/backend/var/ is git-ignored, so neither is ever committed). Create the directory
+//      packages/backend/var/tls/ first, since neither tool below creates it. For example, run
+//      from the repository root, each one command wrapped over lines here, with mkcert, which
+//      also makes the browser trust the certificate:
+//        mkcert -cert-file packages/backend/var/tls/localhost.crt
+//               -key-file packages/backend/var/tls/localhost.key localhost 127.0.0.1
+//      or, with OpenSSL, a self-signed certificate that the browser warns about once:
+//        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30
+//          -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+//          -keyout packages/backend/var/tls/localhost.key -out packages/backend/var/tls/localhost.crt
+//   2. An Identity_Provider: replace the issuer, the client identifier, and the groups in the
+//      `access` section with those of a client registered at your Identity_Provider, with the
+//      redirect URI https://localhost:8081/auth/callback and the post-logout redirect URI
+//      https://localhost:8081/auth/signed-out. A local Keycloak or any other OpenID Connect
+//      provider will do. The placeholder issuer below does not exist: with it, the backend starts
+//      and serves the sign-in route, but every sign-in fails at the Identity_Provider.
+//   3. The client secret of that client, in the environment variable RACKWALK_OIDC_CLIENT_SECRET
+//      of the shell that runs `npm run start:example`. Without it, startup stops with a
+//      `client-secret-unreadable` fault that names the variable.
+//
+// Then open https://localhost:8081/ (the publicUrl below, exactly: the backend rejects
+// state-changing requests and State_Sync sockets from any other origin).
 {
-  // Where the HTTP and State_Sync server listens. The loopback address only, because Rackwalk has
-  // no sign-in until the access-and-audit spec adds it: do not expose this server to a network.
+  // Where the HTTPS and State_Sync server listens. The loopback address only, because the
+  // certificate and the Identity_Provider client are for local development: do not expose this
+  // server to a network.
   "server": {
     "host": "127.0.0.1",
     // The TCP port, from 0 to 65,535 (0 picks a free port).
     "port": 8081,
-    // The built Rackwalk_Client (packages/client/dist/app), served at http://127.0.0.1:8081/.
+    // The origin that Users open, which the redirects after sign-in and the same-origin check of
+    // state-changing requests use. Replace it, with the redirect URIs at the Identity_Provider,
+    // where you change the host or the port. It must use https.
+    "publicUrl": "https://localhost:8081",
+    // TLS 1.2 or later. The certificate chain is a PEM file; the private key is a secret, so it is
+    // read through a Secret_Reference, here the entry localhost.key of the secret store directory
+    // below. Replace both with your own files (see step 1 above).
+    "tls": {
+      "certificateFile": "../var/tls/localhost.crt",
+      "privateKey": { "secretRef": { "store": "localhost.key" } }
+    },
+    // The built Rackwalk_Client (packages/client/dist/app), served at https://localhost:8081/.
     // `npm run start:example` builds it first. A directory that does not exist yet only logs a
     // warning, and the server then serves the hall data routes but no client.
     "clientAssetsDir": "../../client/dist/app"
+  },
+
+  // The directory whose files `store` Secret_References name: here only the TLS private key.
+  "secretStore": {
+    "directory": "../var/tls"
   },
 
   // The SQLite file that holds the stored Layout of every Data_Hall, so that Rack_Slots stay put
@@ -40,6 +86,28 @@
   "extensions": {
     "Compute": { "enabled": true }
   },
+
+  // Sign-in through an OpenID Connect Identity_Provider (access-and-audit). Replace the issuer,
+  // the client identifier, and the groups with those of your Identity_Provider (see step 2
+  // above). The client secret is read from the environment variable that the Secret_Reference
+  // names, never from this file (see step 3 above).
+  "access": {
+    "identityProvider": {
+      "issuer": "https://idp.example.invalid/realms/rackwalk",
+      "clientId": "rackwalk-example",
+      "clientSecret": { "secretRef": { "env": "RACKWALK_OIDC_CLIENT_SECRET" } }
+    },
+    // The Identity_Provider groups of each Role; a group under both Roles gives Administrator.
+    "roleGroups": { "Member": ["rackwalk-users"], "Administrator": ["rackwalk-admins"] },
+    // Session_Idle_Timeout, 5 to 480 minutes, and Session_Max_Lifetime, 1 to 168 hours.
+    "sessionIdleTimeoutMinutes": 30,
+    "sessionMaxLifetimeHours": 12
+  },
+
+  // The Audit_Log output: one JSON line per Audit_Entry, here on the standard output, mixed with
+  // the server's log lines and told apart by "record": "rackwalk-audit". Replace it with
+  // { "file": "../var/audit.jsonl" } to append the entries to a file instead.
+  "audit": { "output": { "stdout": true } },
 
   "cloudConnections": [
     {

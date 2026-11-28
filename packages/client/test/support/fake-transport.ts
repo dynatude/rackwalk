@@ -12,6 +12,7 @@ import {
 import type {
   BackendClient,
   Fetched,
+  FetchInit,
   FetchLike,
   ResponseLike,
   SocketHandlers,
@@ -56,7 +57,7 @@ export function fetched<T>(body: T, dateHeader: string | null = null): Fetched<T
 // A fake WebSocket and a fake fetch, for the BackendClient
 // ---------------------------------------------------------------------------------------------
 
-type Listener = (event: { readonly data: unknown }) => void;
+type Listener = (event: { readonly data: unknown; readonly code: number }) => void;
 
 /** A WebSocket whose events the test fires. */
 export class FakeWebSocket implements WebSocketLike {
@@ -89,18 +90,19 @@ export class FakeWebSocket implements WebSocketLike {
   }
 
   fireOpen(): void {
-    this.fire("open", { data: undefined });
+    this.fire("open", { data: undefined, code: 0 });
   }
 
-  fireClose(): void {
-    this.fire("close", { data: undefined });
+  /** Closes the socket from the server side; 1006 is an abnormal close (a lost socket). */
+  fireClose(code = 1006): void {
+    this.fire("close", { data: undefined, code });
   }
 
   fireMessage(data: unknown): void {
-    this.fire("message", { data });
+    this.fire("message", { data, code: 0 });
   }
 
-  private fire(type: string, event: { readonly data: unknown }): void {
+  private fire(type: string, event: { readonly data: unknown; readonly code: number }): void {
     for (const listener of this.listeners.get(type) ?? []) {
       listener(event);
     }
@@ -125,15 +127,27 @@ export interface FakeResponse {
   headers?: Record<string, string>;
 }
 
-/** A `fetch` that answers each URL path with `respond` and records every requested URL. */
-export function fakeFetch(respond: (url: URL) => FakeResponse): {
+/** One request that `fakeFetch` received, with its options. */
+export interface FakeFetchCall {
+  url: string;
+  init: FetchInit | undefined;
+}
+
+/**
+ * A `fetch` that answers each URL path with `respond` and records every requested URL in
+ * `requests`, and every URL with its options in `calls`.
+ */
+export function fakeFetch(respond: (url: URL, init: FetchInit | undefined) => FakeResponse): {
   fetch: FetchLike;
   requests: string[];
+  calls: FakeFetchCall[];
 } {
   const requests: string[] = [];
-  const fetch: FetchLike = (input) => {
+  const calls: FakeFetchCall[] = [];
+  const fetch: FetchLike = (input, init) => {
     requests.push(input);
-    const answer = respond(new URL(input));
+    calls.push({ url: input, init });
+    const answer = respond(new URL(input), init);
     const headers = new Map(
       Object.entries(answer.headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]),
     );
@@ -145,7 +159,7 @@ export function fakeFetch(respond: (url: URL) => FakeResponse): {
     };
     return Promise.resolve(response);
   };
-  return { fetch, requests };
+  return { fetch, requests, calls };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -171,15 +185,29 @@ export interface FakeBackend {
   ack(i: number, ids: DataHallId[]): void;
   /** Delivers an update on socket `i`. */
   update(i: number, update: StateSyncUpdate): void;
-  /** Loses socket `i`. */
-  lose(i: number): void;
+  /** Loses socket `i`, closed with `code` (1006, an abnormal close, unless given). */
+  lose(i: number, code?: number): void;
+  /** Reports the end of the Session, as the BackendClient does at an HTTP 401. */
+  endSession(): void;
 }
 
 export function createFakeBackend(): FakeBackend {
   const sockets: FakeSessionSocket[] = [];
   const lists: Deferred<Fetched<DataHallListResponse>>[] = [];
   const halls: { id: DataHallId; response: Deferred<Fetched<LayoutAndState>> }[] = [];
+  const sessionEndedListeners = new Set<() => void>();
+  const notUsed = () => Promise.reject(new Error("not used by the session tests"));
   const client: BackendClient = {
+    get: notUsed,
+    post: notUsed,
+    put: notUsed,
+    delete: notUsed,
+    onSessionEnded: (listener) => {
+      sessionEndedListeners.add(listener);
+      return () => {
+        sessionEndedListeners.delete(listener);
+      };
+    },
     fetchDataHallList: () => {
       const d = deferred<Fetched<DataHallListResponse>>();
       lists.push(d);
@@ -210,7 +238,12 @@ export function createFakeBackend(): FakeBackend {
     ack: (i, ids) =>
       at(sockets, i, "socket").handlers.onAck({ type: OPEN_DATA_HALLS_ACK_TYPE, dataHalls: ids }),
     update: (i, update) => at(sockets, i, "socket").handlers.onUpdate(update),
-    lose: (i) => at(sockets, i, "socket").handlers.onClose(),
+    lose: (i, code = 1006) => at(sockets, i, "socket").handlers.onClose(code),
+    endSession: () => {
+      for (const listener of [...sessionEndedListeners]) {
+        listener();
+      }
+    },
   };
 }
 

@@ -20,7 +20,7 @@ import {
   type SearchCursor,
   type SearchResponse,
 } from "@rackwalk/contract";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import { FIXTURE_REGISTRY } from "../../test/support/arb/inventory.js";
 import { fakeAdapterRuntime } from "../../test/support/fake-runtime.js";
@@ -34,6 +34,7 @@ import {
   NOW,
   worldOf,
 } from "../../test/support/sync-hall.js";
+import { createTestSessions } from "../../test/support/test-session.js";
 import { dataHallId } from "../core/keys.js";
 import { HallDataService } from "../hall-data/hall-data-service.js";
 import { SearchService } from "../search/search-service.js";
@@ -50,6 +51,8 @@ import {
 } from "./hall-routes.js";
 
 const HALL_1 = dataHallId(CONNECTION, "region-1");
+/** The public URL of the test server, whose origin the access gate expects. */
+const PUBLIC_URL = "https://rackwalk.test.invalid";
 const order = (value: number): ProviderOrder => ({ basis: "sequence", value });
 
 const IDLE_ADAPTER: StateSyncAdapter = {
@@ -83,16 +86,34 @@ async function harness(
   holder.search = search;
   sync.addConnection({ ...worldOf(), connectionName: "Lab" }, IDLE_ADAPTER);
   sync.applyFullRefresh(CONNECTION, { inventory, order: order(1) });
-  const app = await createServer({
-    hub: new UpdateHub({ isDataHall: () => false }),
-    hallRoutes: override({ hallData, search }),
-  });
-  apps.push(app);
+  const app = await server({ hallRoutes: override({ hallData, search }) });
   return { app, hallData, search };
 }
 
+/**
+ * The server behind the access gate, with every request sent with a Member's Session cookie
+ * (`test/support/test-session.ts`), so the routes' own answers are tested.
+ */
+async function server(options: { hallRoutes?: HallRoutesOptions } = {}) {
+  const sessions = await createTestSessions();
+  const fastify = await createServer({
+    hub: new UpdateHub({ isDataHall: () => false }),
+    accessGate: { sessions: sessions.store, audit: sessions.audit, publicUrl: PUBLIC_URL },
+    plainHttpForTests: true,
+    ...options,
+  });
+  apps.push(fastify);
+  const { cookie } = sessions.start("Member");
+  return {
+    inject: (request: InjectOptions): Promise<LightMyRequestResponse> =>
+      fastify.inject({ ...request, headers: { ...request.headers, cookie } }),
+  };
+}
+
 async function serialized(hallData: HallDataService, id: DataHallId) {
-  const lookup = await hallData.layoutAndState(id);
+  // The test Session is a Member's, so the routes answer with the member view; the hall carries
+  // no Unavailable error, so both views share these Buffers.
+  const lookup = await hallData.layoutAndState(id, "member");
   if (!lookup.found) {
     throw new Error("expected the Data_Hall to be found");
   }
@@ -466,8 +487,7 @@ describe("GET search (Req 8.15, 8.24)", () => {
 
 describe("createServer without the hall data services", () => {
   it("registers no hall data route", async () => {
-    const app = await createServer({ hub: new UpdateHub({ isDataHall: () => false }) });
-    apps.push(app);
+    const app = await server();
     const response = await app.inject({ method: "GET", url: HALL_DATA_ROUTES.dataHallList });
     expect(response.statusCode).toBe(404);
   });

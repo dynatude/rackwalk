@@ -44,6 +44,7 @@ import {
 } from "@rackwalk/contract";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { withAccessAndAudit } from "../../test/support/access-config.js";
 import { arbSimSettings } from "../../test/support/arb/sim-settings.js";
 import {
   FIXTURE_COUNT_RANGES,
@@ -61,6 +62,8 @@ import {
 } from "./validate-config.js";
 
 const MODULES: readonly ExtensionModule[] = [computeExtension, fixtureExtension];
+/** Plain HTTP in place of `server.tls`, which these cases do not cover. */
+const OPTIONS = { plainHttpForTests: true } as const;
 const CONFIG_PATH = "rackwalk.config.json";
 const R = CORE_SETTING_RANGES;
 
@@ -217,9 +220,10 @@ const arbValidConfig: fc.Arbitrary<Json> = fc
     ),
   })
   .map(({ core, port, connections }) => {
-    const config: Json = {
+    // The access and audit sections that every startup needs (access-and-audit task 2.1).
+    const config: Json = withAccessAndAudit({
       extensions: { [FIXTURE_EXTENSION_NAME]: { enabled: true } },
-    };
+    });
     for (const [key, value] of Object.entries(core)) {
       if (value !== undefined) {
         config[key] = value;
@@ -662,7 +666,7 @@ function checkFileForm(c: ConfigCase, direct: ConfigResult): void {
   if (!read.ok) {
     return;
   }
-  const fromFile = validateConfig(read.value, MODULES);
+  const fromFile = validateConfig(read.value, MODULES, OPTIONS);
   expect(fromFile.ok, `the ${c.comments} file form loads otherwise`).toBe(direct.ok);
   if (!direct.ok && !fromFile.ok) {
     expect(fromFile.faults).toEqual(direct.faults);
@@ -677,7 +681,7 @@ function checkFileForm(c: ConfigCase, direct: ConfigResult): void {
 function checkCase(c: ConfigCase, seen: Map<string, number>): void {
   const count = (tag: string) => seen.set(tag, (seen.get(tag) ?? 0) + 1);
   count(`comments:${c.comments}`);
-  const result = validateConfig(c.config, MODULES);
+  const result = validateConfig(c.config, MODULES, OPTIONS);
   checkFileForm(c, result);
 
   const fault = c.fault;

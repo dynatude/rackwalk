@@ -51,7 +51,7 @@ describe("backendConfigSchema defaults", () => {
   it("gives an empty configuration the glossary defaults and empty sections", () => {
     const parsed: BackendConfig = backendConfigSchema.parse({});
     expect(parsed).toEqual({
-      server: { host: "127.0.0.1", port: 8080 },
+      server: { host: "127.0.0.1", port: 8080, trustProxy: false },
       storage: { sqlitePath: "rackwalk.sqlite" },
       refreshIntervalSeconds: 30,
       hostSlotsPerRack: 20,
@@ -96,7 +96,7 @@ describe("backendConfigSchema defaults", () => {
         Network: { enabled: false, settings: { portErrorThreshold: 0.5 } },
       },
     });
-    expect(parsed.server).toEqual({ host: "127.0.0.1", port: 0 });
+    expect(parsed.server).toEqual({ host: "127.0.0.1", port: 0, trustProxy: false });
     expect(parsed.refreshIntervalSeconds).toBe(60);
     expect(parsed.rackKindSlots).toEqual({ Network_Rack: 42 });
     expect(parsed.extensions).toEqual({
@@ -116,6 +116,7 @@ describe("backendConfigSchema defaults", () => {
       host: "127.0.0.1",
       port: 8080,
       clientAssetsDir: "../client/dist",
+      trustProxy: false,
     });
     expect("clientAssetsDir" in backendConfigSchema.parse({}).server).toBe(false);
   });
@@ -200,6 +201,18 @@ describe("range checks of the core settings", () => {
         ),
       [...simPath("authenticationFailurePeriod"), "lengthSeconds"],
     ],
+    [
+      "Session_Idle_Timeout",
+      R.sessionIdleTimeout,
+      (v) => ({ access: { sessionIdleTimeoutMinutes: v } }),
+      ["access", "sessionIdleTimeoutMinutes"],
+    ],
+    [
+      "Session_Max_Lifetime",
+      R.sessionMaxLifetime,
+      (v) => ({ access: { sessionMaxLifetimeHours: v } }),
+      ["access", "sessionMaxLifetimeHours"],
+    ],
   ];
 
   it("give the glossary ranges and defaults", () => {
@@ -222,6 +235,8 @@ describe("range checks of the core settings", () => {
       ["Rate_Limit_Rate", 0, 60, undefined],
       ["Authentication_Failure_Period start", 0, 86_400, undefined],
       ["Authentication_Failure_Period length", 1, 86_400, undefined],
+      ["Session_Idle_Timeout", 5, 480, 30],
+      ["Session_Max_Lifetime", 1, 168, 12],
     ]);
   });
 
@@ -234,6 +249,12 @@ describe("range checks of the core settings", () => {
     );
     expect(settingRangeMessage(R.faultDuration)).toBe(
       "Fault_Duration must be a whole number from 1 to 86,400 seconds",
+    );
+    expect(settingRangeMessage(R.sessionIdleTimeout)).toBe(
+      "Session_Idle_Timeout must be a whole number from 5 to 480 minutes",
+    );
+    expect(settingRangeMessage(R.sessionMaxLifetime)).toBe(
+      "Session_Max_Lifetime must be a whole number from 1 to 168 hours",
     );
   });
 
@@ -551,5 +572,150 @@ describe("Extension sections", () => {
   it("reject a server port outside 0 to 65,535", () => {
     const issue = issueAt(issuesOf({ server: { port: 65_536 } }), ["server", "port"]);
     expect(issue?.message).toBe("The server port must be a whole number from 0 to 65,535");
+  });
+});
+
+describe("access, audit, TLS, and Cloud_Sign_In sections", () => {
+  const access = {
+    identityProvider: {
+      issuer: "https://login.example.com/realms/ops",
+      clientId: "rackwalk",
+      clientSecret: { secretRef: { env: "RACKWALK_OIDC_CLIENT_SECRET" } },
+    },
+    roleGroups: { Member: ["rackwalk-users"], Administrator: ["rackwalk-admins"] },
+  };
+
+  it("leave the new sections absent where the file gives none", () => {
+    const parsed = backendConfigSchema.parse({});
+    expect(parsed.access).toBeUndefined();
+    expect(parsed.audit).toBeUndefined();
+    expect(parsed.server.tls).toBeUndefined();
+    expect(parsed.server.publicUrl).toBeUndefined();
+  });
+
+  it("parse the sections of the design and fill in their defaults", () => {
+    const parsed = backendConfigSchema.parse({
+      server: {
+        publicUrl: "https://rackwalk.example.com",
+        trustProxy: ["10.0.0.1"],
+        tls: {
+          certificateFile: "tls/rackwalk.crt",
+          privateKey: { secretRef: { store: "rackwalk.key" } },
+        },
+      },
+      access,
+      audit: { output: { file: "../var/audit.jsonl" } },
+    });
+    expect(parsed.server).toMatchObject({
+      publicUrl: "https://rackwalk.example.com",
+      trustProxy: ["10.0.0.1"],
+      tls: {
+        certificateFile: "tls/rackwalk.crt",
+        privateKey: { secretRef: { store: "rackwalk.key" } },
+      },
+    });
+    expect(parsed.access).toEqual({
+      identityProvider: {
+        ...access.identityProvider,
+        scopes: ["openid", "profile", "email"],
+        groupsClaim: "groups",
+        displayNameClaims: ["name", "preferred_username", "email"],
+      },
+      roleGroups: access.roleGroups,
+      sessionIdleTimeoutMinutes: 30,
+      sessionMaxLifetimeHours: 12,
+    });
+    expect(parsed.audit).toEqual({ output: { file: "../var/audit.jsonl" } });
+    expect(backendConfigSchema.parse({ audit: { output: { stdout: true } } }).audit).toEqual({
+      output: { stdout: true },
+    });
+    expect(backendConfigSchema.parse({ access: {} }).access?.roleGroups).toEqual({
+      Member: [],
+      Administrator: [],
+    });
+  });
+
+  it("drop the value of a plain-text client secret, TLS key, or Cloud_Sign_In secret", () => {
+    const secret = "plain-secret-value";
+    const parsed = backendConfigSchema.parse({
+      server: { tls: { certificateFile: "c.pem", privateKey: secret } },
+      access: { ...access, identityProvider: { ...access.identityProvider, clientSecret: secret } },
+      cloudConnections: [
+        simulatedConnection(
+          {},
+          { cloudSignIn: { options: { region: "eu-west-1" }, credentials: { key: secret } } },
+        ),
+      ],
+    });
+    expect(parsed.server.tls?.privateKey).toEqual({ plainText: true });
+    expect(parsed.access?.identityProvider?.clientSecret).toEqual({ plainText: true });
+    expect(parsed.cloudConnections[0]?.cloudSignIn).toEqual({
+      options: { region: "eu-west-1" },
+      credentials: { key: { plainText: true } },
+    });
+    expect(JSON.stringify(parsed)).not.toContain(secret);
+  });
+
+  it("reject malformed values of the new sections", () => {
+    const issues = issuesOf({
+      server: { publicUrl: "rackwalk.example.com", trustProxy: true },
+      access: { ...access, roleGroups: { Operator: ["ops"] } },
+      audit: { output: { stdout: false } },
+    });
+    expect(issueAt(issues, ["server", "publicUrl"])).toBeDefined();
+    expect(issueAt(issues, ["server", "trustProxy"])).toBeDefined();
+    expect(issueAt(issues, ["access", "roleGroups"])?.code).toBe("unrecognized_keys");
+    expect(issueAt(issues, ["audit", "output"])).toBeDefined();
+  });
+
+  it("parse the example sections of the design's Backend_Configuration additions", () => {
+    const example = {
+      server: {
+        host: "0.0.0.0",
+        port: 8443,
+        publicUrl: "https://rackwalk.example.com",
+        trustProxy: false,
+        tls: {
+          certificateFile: "tls/rackwalk.crt",
+          privateKey: { secretRef: { store: "rackwalk.key" } },
+        },
+      },
+      access: {
+        identityProvider: {
+          ...access.identityProvider,
+          scopes: ["openid", "profile", "email"],
+          groupsClaim: "groups",
+          displayNameClaims: ["name", "preferred_username", "email"],
+        },
+        roleGroups: access.roleGroups,
+        sessionIdleTimeoutMinutes: 30,
+        sessionMaxLifetimeHours: 12,
+      },
+      audit: { output: { file: "../var/audit.jsonl" } },
+    };
+    const parsed = backendConfigSchema.parse(example);
+    expect(parsed.server).toEqual(example.server);
+    expect(parsed.access).toEqual(example.access);
+    expect(parsed.audit).toEqual(example.audit);
+  });
+
+  it.each([
+    ["Session_Idle_Timeout", { sessionIdleTimeoutMinutes: 4 }, "sessionIdleTimeoutMinutes"],
+    ["Session_Idle_Timeout", { sessionIdleTimeoutMinutes: 481 }, "sessionIdleTimeoutMinutes"],
+    ["Session_Max_Lifetime", { sessionMaxLifetimeHours: 0 }, "sessionMaxLifetimeHours"],
+    ["Session_Max_Lifetime", { sessionMaxLifetimeHours: 169 }, "sessionMaxLifetimeHours"],
+  ])("reject %s of %o with the range and unit in the message", (setting, values, key) => {
+    const issue = issueAt(issuesOf({ access: { ...access, ...values } }), ["access", key]);
+    const expected =
+      setting === "Session_Idle_Timeout"
+        ? "Session_Idle_Timeout must be a whole number from 5 to 480 minutes"
+        : "Session_Max_Lifetime must be a whole number from 1 to 168 hours";
+    expect(issue?.message).toBe(expected);
+  });
+
+  it("still generate a JSON Schema of the file", () => {
+    const schema = z.toJSONSchema(backendConfigSchema, { io: "input" });
+    expect(schema).toHaveProperty("properties.access");
+    expect(schema).toHaveProperty("properties.audit");
   });
 });

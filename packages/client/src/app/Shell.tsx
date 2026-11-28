@@ -6,8 +6,9 @@
 //   to the Hall_View focus region, not to the Overlay_Panels (design choice 10).
 // - `OverlayShell`, the Overlay_Panels: banners and messages, the Hall_Selector, search, entity
 //   details, the View_Layer_Control, the Health_Summary, the Next_Issue_Control and the
-//   Clear_Selection_Control, the Association_Panel, the Overview_Map, the Notification_Center, and
-//   the Keyboard_Help.
+//   Clear_Selection_Control, the Association_Panel, the Overview_Map, the Notification_Center, the
+//   AccountPanel (access-and-audit task 11.8), and the Keyboard_Help. The AccountPanel comes after
+//   the hall's panels, so the Focus_Switch_Key does not land on its sign-out control first.
 //
 // Everything that changes lives in the store's signals or in the shell's own signals of
 // `ShellModel`; the callbacks of `ShellActions` reach the Navigation_Controller, the input
@@ -24,7 +25,9 @@ import { type Announcement, LiveRegion } from "../a11y/LiveRegion.js";
 import type { HallGeometry, Pose } from "../geometry/place-hall.js";
 import type { Vec2 } from "../geometry/vec.js";
 import type { NextIssueTarget } from "../navigation/next-issue.js";
+import { AccountPanel } from "../overlays/AccountPanel.js";
 import { AssociationPanel } from "../overlays/AssociationPanel.js";
+import type { AccountController } from "../overlays/account-controller.js";
 import { Banners } from "../overlays/Banners.js";
 import { EntityDetailsPanel } from "../overlays/EntityDetailsPanel.js";
 import { HallSelector } from "../overlays/HallSelector.js";
@@ -94,6 +97,8 @@ export interface ShellModel {
   details: Signal<DetailsTarget | null>;
   overviewOpen: Signal<boolean>;
   reducedDetail: ReadonlySignal<boolean>;
+  /** The AccountPanel's state and actions (access-and-audit Req 1.8, 3.1, 3.10, 3.11). */
+  account: AccountController;
   actions: ShellActions;
 }
 
@@ -195,6 +200,7 @@ export function OverlayShell({ model }: ShellProps): JSX.Element {
       <AssociationPanel store={store} onGoTo={actions.goTo} />
       <OverviewSection model={model} />
       <NotificationCenter store={store} />
+      <AccountPanel account={model.account} />
       <KeyboardHelp focusSwitchKey={model.focusSwitchKey()} />
     </>
   );

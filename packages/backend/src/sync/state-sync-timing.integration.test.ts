@@ -43,6 +43,7 @@ import {
   type Unsubscribe,
 } from "@rackwalk/contract";
 import { afterEach, describe, expect, it } from "vitest";
+import { withAccessAndAudit } from "../../test/support/access-config.js";
 import { type FakeTime, fakeAdapterRuntime } from "../../test/support/fake-runtime.js";
 import type { AdapterConstructors } from "../adapters/factory.js";
 import { DEFAULT_RATE_LIMIT_PAUSE_MS, type ReadGate } from "../adapters/read-gate.js";
@@ -239,11 +240,12 @@ afterEach(async () => {
 
 function loadedConfig(refreshIntervalSeconds: number): LoadedConfig {
   const result = validateConfig(
-    {
+    withAccessAndAudit({
       refreshIntervalSeconds,
       cloudConnections: [{ id: CONNECTION, name: "Scripted cloud", adapterType: "aws" }],
-    },
+    }),
     [computeExtension],
+    { plainHttpForTests: true },
   );
   if (!result.ok) {
     throw new Error(`expected the configuration to load:\n${startupFaultReport(result.faults)}`);

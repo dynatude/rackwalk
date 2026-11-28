@@ -161,6 +161,17 @@ describe("ReducedDetailOffer", () => {
     expect(new ReducedDetailOffer(memoryStorage()).tryOffer()).toBe(true);
   });
 
+  it("with a Session tag, offers once per Session across reloads and offers in the next Session", () => {
+    const browser = memoryStorage();
+    expect(new ReducedDetailOffer(browser, "session-1").tryOffer()).toBe(true);
+    expect(browser.items.get(REDUCED_DETAIL_OFFER_KEY)).toBe("session-1");
+    // A reload or another tab of the same Session reads the same storage and tag.
+    expect(new ReducedDetailOffer(browser, "session-1").tryOffer()).toBe(false);
+    // The next Session has another tag, so the flag of the earlier one does not count.
+    expect(new ReducedDetailOffer(browser, "session-2").offered).toBe(false);
+    expect(new ReducedDetailOffer(browser, "session-2").tryOffer()).toBe(true);
+  });
+
   it("never throws on storage errors and still offers at most once in the page", () => {
     const offer = new ReducedDetailOffer(failing);
     expect(offer.offered).toBe(false);

@@ -7,7 +7,19 @@
 // The interface hides the driver: `SqliteStorage` implements it over `better-sqlite3`, and a later
 // implementation over `node:sqlite` can replace it without changes to the callers. Later specs add
 // their tables through this interface. Nothing stored here is a credential.
-import type { ConnectionId, DataHall, DataHallId, Layout } from "@rackwalk/contract";
+//
+// access-and-audit adds the Rackwalk_Settings of each User (access-and-audit design choice 15;
+// Req 1.15, 1.16): `loadSettings` returns what `saveSettings` stored last for the User, and a
+// stored value that this build cannot use reads as not found, with a problem for the caller to
+// record, so the User starts from the defaults and the next save replaces it.
+import type {
+  ConnectionId,
+  DataHall,
+  DataHallId,
+  Layout,
+  RackwalkSettings,
+} from "@rackwalk/contract";
+import type { UserId } from "../auth/session-store.js";
 
 /**
  * Why a stored row was not used as a Previous_Layout.
@@ -41,11 +53,49 @@ export interface StoredLayouts {
   readonly problems: readonly StoredLayoutProblem[];
 }
 
+/**
+ * Why the stored Rackwalk_Settings of a User were not used.
+ * - `schema-version-mismatch`: the row was written with another schema version than this build reads.
+ * - `unparsable-json`: the row's serialized settings are not JSON.
+ * - `invalid-settings`: the JSON fails `rackwalkSettingsSchema`.
+ */
+export type StoredSettingsProblemReason =
+  | "schema-version-mismatch"
+  | "unparsable-json"
+  | "invalid-settings";
+
+/**
+ * A stored settings row that `loadSettings` did not use. The User gets no stored settings, and the
+ * next save of the User's settings replaces the row. The problem text gives the reason only, never
+ * stored content or the User's identity; `userId` lets the caller say whose row it was.
+ */
+export interface StoredSettingsProblem {
+  kind: "stored-settings-unreadable";
+  userId: UserId;
+  reason: StoredSettingsProblemReason;
+  problem: string;
+}
+
+/** What `loadSettings` returns: the User's stored settings, or none with the problem, if any. */
+export type StoredSettings =
+  | { found: true; settings: RackwalkSettings }
+  | { found: false; problem?: StoredSettingsProblem };
+
 export interface Storage {
   /** Loads the stored Layout of every Data_Hall. Never throws for the content of a row. */
   loadLayouts(): StoredLayouts;
   /** Stores the Layout of one Data_Hall, replacing the Layout stored for it before (Req 3.18). */
   saveLayout(dataHall: DataHall): void;
+  /**
+   * Loads the Rackwalk_Settings stored for one User (Req 1.15). Never throws for the content of a
+   * row: an unusable row reads as not found with a problem.
+   */
+  loadSettings(userId: UserId): StoredSettings;
+  /**
+   * Stores the Rackwalk_Settings of one User at the time `now` (epoch ms), replacing what was
+   * stored for the User before (Req 1.16).
+   */
+  saveSettings(userId: UserId, settings: RackwalkSettings, now: number): void;
   /** Closes the storage. Further loads and saves throw; a second close does nothing. */
   close(): void;
 }

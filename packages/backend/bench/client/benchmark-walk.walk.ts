@@ -50,6 +50,7 @@ import { arch, cpus, platform, release, totalmem } from "node:os";
 import { performance } from "node:perf_hooks";
 import { type Browser, chromium, firefox, type Page, webkit } from "playwright";
 import { describe, expect, it } from "vitest";
+import { SESSION_COOKIE_NAME } from "../../src/auth/gate.js";
 import { CHANGED_ITEMS, type StartedScaleHall, startScaleHall } from "../support/scale-hall.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -265,6 +266,23 @@ async function runWalk(
 ): Promise<WalkRun> {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
   try {
+    // Every page and route sits behind the access gate since access-and-audit, and the fake
+    // Identity_Provider has no sign-in page a browser could reach, so the context starts with the
+    // Session cookie of the Administrator that `startScaleHall` signed in. The cookie carries the
+    // attributes that the backend sets (`__Host-` needs `Secure` and `Path=/`); browsers send a
+    // `Secure` cookie to the loopback address over plain HTTP. The browser's own `Origin` header
+    // on the socket is the scale hall's `server.publicUrl`.
+    await context.addCookies([
+      {
+        name: SESSION_COOKIE_NAME,
+        value: hall.user.cookieValue,
+        domain: new URL(hall.address.url).hostname,
+        path: "/",
+        secure: true,
+        httpOnly: true,
+        sameSite: "Lax",
+      },
+    ]);
     const page = await context.newPage();
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));

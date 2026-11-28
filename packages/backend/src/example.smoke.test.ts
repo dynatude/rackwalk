@@ -1,40 +1,56 @@
-// Smoke test of the example Backend_Configuration (tasks.md, task 17.2; Req 1.1, 2.1, 8.1, 8.2,
-// 8.12). It reads `config/example.simulated.json` the way `main.ts` does and starts the backend
-// in-process through `createBackend` with the compiled Extension modules (`EXTENSION_MODULES`).
-// Two things differ from `npm run start:example`: the server listens on an ephemeral port, and
-// the SQLite file lies in a fresh temporary directory, so the test never writes into
-// `packages/backend/var/`. The adapters, the State_Sync, and the scheduler run on a fake clock
-// with fake timers and a fake simulation ticker, so the run is fast and the example's seeds give
-// the same Inventory every time; only HTTP and the socket run on real time, and the test waits on
-// real events only (a served list, a registered socket, a received update), never a fixed sleep.
+// Smoke test of the example Backend_Configuration (hall-model task 17.2; Req 1.1, 2.1, 8.1, 8.2,
+// 8.12; access-and-audit task 9.3). It reads `config/example.simulated.json` the way `main.ts`
+// does and starts the backend in-process through `createBackend` with the compiled Extension
+// modules (`EXTENSION_MODULES`). These things differ from `npm run start:example`: the server
+// listens on an ephemeral port; the SQLite file lies in a fresh temporary directory, so the test
+// never writes into `packages/backend/var/`; and the material that a developer supplies for the
+// example (the TLS certificate and key, the Identity_Provider, and its client secret; see the
+// file's header) is replaced by test doubles. The first test runs with the test options
+// `plainHttpForTests`, a FakeIdentityProvider, and a MemoryAuditOutput, and signs in a Member
+// through the example's own `/auth/sign-in` and `/auth/callback` routes. The second starts the
+// example over HTTPS, with a self-signed certificate and key made at test time in a temporary
+// copy of the `var/tls/` directory that the example names and a placeholder client secret in its
+// environment variable, so it checks that the developer steps of the header are enough to start.
+// The adapters, the State_Sync, and the scheduler run on a fake clock with fake timers and a fake
+// simulation ticker, so the run is fast and the example's seeds give the same Inventory every
+// time; only HTTP and the socket run on real time, and the test waits on real events only (a
+// served list, a registered socket, a received update), never a fixed sleep.
 //
-// The script: start the backend, which runs the first refresh of every Cloud_Connection at once;
-// request the Data_Hall list, `/` (the client build where it exists, else 404, task 17.3), and
-// the Layout and state of every Data_Hall over HTTP; open the
-// State_Sync socket and report one open Data_Hall; move the fake clock until an update of that
-// Data_Hall arrives; stop the backend and check that nothing is left running.
+// The script of the first test: start the backend, which runs the first refresh of every
+// Cloud_Connection at once; sign in; request the Data_Hall list, `/` (the client build where it
+// exists, else 404, task 17.3), and the Layout and state of every Data_Hall over HTTP with the
+// Session cookie; open the State_Sync socket from the example's publicUrl origin and report one
+// open Data_Hall; move the fake clock until an update of that Data_Hall arrives; stop the backend,
+// which ends the Session, and check the Audit_Entries and that nothing is left running.
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  AUTH_PATHS,
   COMPUTE_KINDS,
   type DataHallListResponse,
   HALL_DATA_ROUTES,
   type HallPart,
-  isOpenDataHallsAck,
   type LayoutAndState,
   layoutAndStatePath,
   OPEN_DATA_HALLS_MESSAGE_TYPE,
   type OpenDataHallsMessage,
+  SESSION_ENDED_CLOSE_CODE,
   STATE_SYNC_PATH,
   type StateSyncServerMessage,
   type StateSyncUpdate,
 } from "@rackwalk/contract";
 import { afterAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
+import { callbackQuery, FakeIdentityProvider } from "../test/support/fake-identity-provider.js";
 import { fakeAdapterRuntime } from "../test/support/fake-runtime.js";
+import { MemoryAuditOutput } from "../test/support/memory-audit-output.js";
+import { selfSignedCertificate } from "../test/support/self-signed-certificate.js";
+import { SESSION_COOKIE_NAME } from "./auth/gate.js";
+import { SIGN_IN_COOKIE_NAME } from "./auth/sign-in-routes.js";
 import { type Backend, type BackendProblem, createBackend } from "./backend.js";
 import { readConfigFile } from "./config/load-config.js";
 import { startupFaultReport } from "./config/validate-config.js";
@@ -84,9 +100,57 @@ async function flush(): Promise<void> {
   }
 }
 
-async function getJson<T>(url: string): Promise<{ status: number; body: T }> {
-  const response = await fetch(url);
+async function getJson<T>(url: string, cookie: string): Promise<{ status: number; body: T }> {
+  const response = await fetch(url, { headers: { cookie } });
   return { status: response.status, body: (await response.json()) as T };
+}
+
+/** The `name=value` pair of the cookie `name` that a response sets. */
+function setCookie(response: Response, name: string): string {
+  const pair = response.headers
+    .getSetCookie()
+    .map((header) => header.split(";")[0] ?? "")
+    .find((candidate) => candidate.startsWith(`${name}=`));
+  if (pair === undefined || pair === `${name}=`) {
+    throw new Error(`The response sets no cookie ${name}.`);
+  }
+  return pair;
+}
+
+/**
+ * Signs in through the example's sign-in routes as a browser would, against the
+ * FakeIdentityProvider, and returns the Session cookie as a `cookie` header value.
+ */
+async function signIn(url: string): Promise<string> {
+  const start = await fetch(`${url}${AUTH_PATHS.signIn}?returnTo=%2F`, { redirect: "manual" });
+  await start.arrayBuffer();
+  expect(start.status).toBe(302);
+  const authorizationUrl = start.headers.get("location") ?? "";
+  const callback = await fetch(`${url}${AUTH_PATHS.callback}?${callbackQuery(authorizationUrl)}`, {
+    headers: { cookie: setCookie(start, SIGN_IN_COOKIE_NAME) },
+    redirect: "manual",
+  });
+  await callback.arrayBuffer();
+  expect(callback.status).toBe(303);
+  expect(callback.headers.get("location")).toBe("/");
+  return setCookie(callback, SESSION_COOKIE_NAME);
+}
+
+/** One GET over HTTPS that trusts `ca` only; the status and the headers of the answer. */
+function httpsGet(
+  url: string,
+  ca: string,
+): Promise<{ status: number; headers: Record<string, string | string[] | undefined> }> {
+  return new Promise((done, fail) => {
+    const request = httpsRequest(url, { method: "GET", ca }, (response) => {
+      response.resume();
+      response.on("end", () =>
+        done({ status: response.statusCode ?? 0, headers: response.headers }),
+      );
+    });
+    request.on("error", fail);
+    request.end();
+  });
 }
 
 function textOf(data: WebSocket.RawData): string {
@@ -121,6 +185,7 @@ describe("smoke test of the example Backend_Configuration", () => {
     const sqlitePath = join(directory, "rackwalk.sqlite");
     const { time, ticker } = fakeAdapterRuntime(START);
     const problems: BackendProblem[] = [];
+    const audit = new MemoryAuditOutput();
     const created = await createBackend(file.value, EXTENSION_MODULES, time, {
       baseDirectory: dirname(file.path),
       sqlitePath,
@@ -129,6 +194,13 @@ describe("smoke test of the example Backend_Configuration", () => {
       ticker,
       env: {},
       onProblem: (problem) => problems.push(problem),
+      // In place of the certificate, the Identity_Provider, and the client secret that a
+      // developer supplies (the example's header); the second test starts with TLS.
+      plainHttpForTests: true,
+      // Signs in the Member "member-1" of the group rackwalk-users, which the example maps to
+      // the Role Member.
+      identityProvider: new FakeIdentityProvider(),
+      auditOutput: audit,
     });
     if (!created.ok) {
       expect.fail(startupFaultReport(created.faults));
@@ -152,11 +224,18 @@ describe("smoke test of the example Backend_Configuration", () => {
       expect(port).toBeGreaterThan(0);
       expect([...backend.sync.connectionIds].sort()).toEqual([PRIVATE, PUBLIC]);
 
-      // Req 2.1: the first retrieval ran at start, before the fake clock moved.
+      // access-and-audit: the hall data is behind the sign-in, and the example's role groups
+      // give the fake Identity_Provider's User a Session.
       const listUrl = `${url}${HALL_DATA_ROUTES.dataHallList}`;
+      const anonymous = await fetch(listUrl);
+      await anonymous.arrayBuffer();
+      expect(anonymous.status).toBe(401);
+      const cookie = await signIn(url);
+
+      // Req 2.1: the first retrieval ran at start, before the fake clock moved.
       let list: DataHallListResponse | undefined;
       await until(async () => {
-        const { status, body } = await getJson<DataHallListResponse>(listUrl);
+        const { status, body } = await getJson<DataHallListResponse>(listUrl, cookie);
         expect(status).toBe(200);
         list = body;
         return body.dataHalls.length >= 3;
@@ -194,7 +273,7 @@ describe("smoke test of the example Backend_Configuration", () => {
       const clientAssetsDir = backend.config.parsed.server.clientAssetsDir;
       expect(clientAssetsDir).toBeDefined();
       const clientIndex = join(resolve(dirname(file.path), clientAssetsDir ?? ""), "index.html");
-      const root = await fetch(`${url}/`);
+      const root = await fetch(`${url}/`, { headers: { cookie }, redirect: "manual" });
       await root.arrayBuffer();
       if (existsSync(clientIndex)) {
         expect(root.status).toBe(200);
@@ -207,6 +286,7 @@ describe("smoke test of the example Backend_Configuration", () => {
       for (const summary of summaries) {
         const { status, body } = await getJson<LayoutAndState>(
           `${url}${layoutAndStatePath(summary.id)}`,
+          cookie,
         );
         expect(status, summary.id).toBe(200);
         expect(body.dataHall.id).toBe(summary.id);
@@ -247,13 +327,20 @@ describe("smoke test of the example Backend_Configuration", () => {
       if (opened === undefined) {
         throw new Error(`expected a Data_Hall of ${PRIVATE}`);
       }
-      const ws = new WebSocket(`${url.replace(/^http/, "ws")}${STATE_SYNC_PATH}`);
+      // The socket carries the Session cookie and the origin of the example's publicUrl, which
+      // the access gate's same-origin check expects (access-and-audit design choice 4).
+      const publicUrl = backend.config.parsed.server.publicUrl;
+      expect(publicUrl).toBeDefined();
+      const ws = new WebSocket(`${url.replace(/^http/, "ws")}${STATE_SYNC_PATH}`, {
+        headers: { cookie, origin: new URL(publicUrl ?? "").origin },
+      });
       socket = ws;
       const received: StateSyncUpdate[] = [];
       ws.on("message", (data) => {
-        // The acknowledgement of the open message is not an update.
+        // The acknowledgement of the open message and the session messages are not updates: only
+        // a StateSyncUpdate has no `type`.
         const message = JSON.parse(textOf(data)) as StateSyncServerMessage;
-        if (!isOpenDataHallsAck(message)) {
+        if (!("type" in message)) {
           received.push(message);
         }
       });
@@ -282,17 +369,29 @@ describe("smoke test of the example Backend_Configuration", () => {
       expect(closedParts.every((part) => !beyondHallHealth(part))).toBe(true);
       expect(problems).toEqual([]);
 
-      // Stop: the socket is closed with 1001, the hub has no client, no fake timer or simulation
-      // ticker is left, the server no longer listens, and the SQLite file is closed.
+      // Stop: the Session ends first, so its socket is closed with 4401 (access-and-audit design
+      // choice 20); the hub has no client, no fake timer or simulation ticker is left, the server
+      // no longer listens, and the SQLite file is closed.
       const closed = once(ws, "close");
       await backend.stop();
       const [code] = (await closed) as [number, Buffer];
-      expect(code).toBe(1001);
+      expect(code).toBe(SESSION_ENDED_CLOSE_CODE);
       expect(backend.hub.clientCount).toBe(0);
       expect(time.pendingTimers()).toBe(0);
       expect(ticker.running()).toBe(0);
       expect(backend.server.server.listening).toBe(false);
       expect(problems).toEqual([]);
+      // The Audit_Log: the sign-in and the end of the Session at the stop, in that order.
+      expect(
+        audit.entries.map((entry) => {
+          const { eventType, role, outcome } = entry as Record<string, unknown>;
+          return [eventType, role, outcome];
+        }),
+      ).toEqual([
+        ["sign-in", "Member", "Succeeded"],
+        ["session-end", "Member", "Succeeded"],
+      ]);
+      expect(audit.state).toBe("closed");
 
       // The temporary SQLite file holds the stored Layout of every Data_Hall.
       const storage = SqliteStorage.open(sqlitePath);
@@ -309,5 +408,62 @@ describe("smoke test of the example Backend_Configuration", () => {
       socket?.terminate();
       await backend.stop();
     }
+  }, 60_000);
+
+  it("starts over HTTPS once the certificate, the key, and the client secret of the header's developer steps are supplied", async () => {
+    const file = await readConfigFile({
+      argv: ["--config", EXAMPLE_ARGUMENT],
+      cwd: PACKAGE_DIRECTORY,
+    });
+    if (!file.ok) {
+      expect.fail(startupFaultReport(file.faults));
+    }
+    // A temporary copy of the package layout: the example's relative paths resolve against
+    // `<directory>/config`, so its `../var/tls/` is `<directory>/var/tls/`, where the developer
+    // step 1 puts the PEM files. The certificate and the key are made here, never committed.
+    const directory = mkdtempSync(join(tmpdir(), "rackwalk-smoke-tls-"));
+    directories.push(directory);
+    const tlsDirectory = join(directory, "var", "tls");
+    mkdirSync(tlsDirectory, { recursive: true });
+    const { certificatePem, privateKeyPem } = selfSignedCertificate();
+    writeFileSync(join(tlsDirectory, "localhost.crt"), certificatePem);
+    writeFileSync(join(tlsDirectory, "localhost.key"), privateKeyPem);
+
+    const { time, ticker } = fakeAdapterRuntime(START);
+    const problems: BackendProblem[] = [];
+    const created = await createBackend(file.value, EXTENSION_MODULES, time, {
+      baseDirectory: join(directory, "config"),
+      sqlitePath: join(directory, "rackwalk.sqlite"),
+      listen: { port: 0 },
+      timers: time,
+      ticker,
+      // Developer step 3: a placeholder that nothing contacts, since the OpenIdClient discovers
+      // the Identity_Provider at the first sign-in only (design choice 1).
+      env: { RACKWALK_OIDC_CLIENT_SECRET: "example-smoke-client-secret-placeholder" },
+      onProblem: (problem) => problems.push(problem),
+      // The example writes the Audit_Log to the standard output; the test keeps it in memory.
+      auditOutput: new MemoryAuditOutput(),
+    });
+    if (!created.ok) {
+      expect.fail(startupFaultReport(created.faults));
+    }
+    const backend = created.backend;
+    try {
+      const { url, port } = await backend.start();
+      expect(url).toBe(`https://127.0.0.1:${port}`);
+      // A page without a Session goes to the sign-in, and the hall data answers 401; both over
+      // TLS with the generated certificate and with HSTS (Req 1.1, 1.2, 1.9).
+      const page = await httpsGet(`${url}/`, certificatePem);
+      expect(page.status).toBe(302);
+      expect(page.headers.location).toBe(`${AUTH_PATHS.signIn}?returnTo=%2F`);
+      expect(page.headers["strict-transport-security"]).toBe("max-age=31536000");
+      const list = await httpsGet(`${url}${HALL_DATA_ROUTES.dataHallList}`, certificatePem);
+      expect(list.status).toBe(401);
+      expect(list.headers["strict-transport-security"]).toBe("max-age=31536000");
+    } finally {
+      await backend.stop();
+    }
+    expect(time.pendingTimers()).toBe(0);
+    expect(problems).toEqual([]);
   }, 60_000);
 });

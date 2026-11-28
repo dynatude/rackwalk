@@ -2,7 +2,10 @@
 // `createBackend` in-process with a seeded simulated Cloud_Connection, a SQLite file in a temporary
 // directory, and the server on an ephemeral port. The adapters, the State_Sync, and the scheduler
 // run on fake time, which the tests never move: the first refresh must happen at `start` without
-// any timer firing (Req 2.1). Only the HTTP requests and the waits for them use real time.
+// any timer firing (Req 2.1). Only the HTTP requests and the waits for them use real time. Every
+// hall data route sits behind the access gate since access-and-audit, so a test that requests one
+// signs a User in through the sign-in routes and the fake Identity_Provider first
+// (`test/support/signed-in-backend.ts`).
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,13 +19,15 @@ import {
   layoutAndStatePath,
 } from "@rackwalk/contract";
 import { afterEach, describe, expect, it } from "vitest";
+import { TEST_ACCESS_ENV, withAccessAndAudit } from "../test/support/access-config.js";
 import { fakeAdapterRuntime } from "../test/support/fake-runtime.js";
 import {
-  type Backend,
-  type BackendProblem,
-  type CreateBackendOptions,
-  createBackend,
-} from "./backend.js";
+  createSignedInBackend,
+  type SignedInBackend,
+  type SignedInBackendOptions,
+  type SignedInUser,
+} from "../test/support/signed-in-backend.js";
+import { type Backend, type BackendProblem, createBackend } from "./backend.js";
 import { startupFaultReport } from "./config/validate-config.js";
 import { EXTENSION_MODULES } from "./extensions/modules.js";
 import { SqliteStorage } from "./storage/sqlite-storage.js";
@@ -35,7 +40,7 @@ const SQLITE_PATH = "var/rackwalk.sqlite";
 
 /** One seeded simulated Cloud_Connection of two Regions, without faults or migrations. */
 function simulatedConfig(connection: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
+  return withAccessAndAudit({
     storage: { sqlitePath: SQLITE_PATH },
     cloudConnections: [
       {
@@ -52,7 +57,7 @@ function simulatedConfig(connection: Record<string, unknown> = {}): Record<strin
         ...connection,
       },
     ],
-  };
+  });
 }
 
 const directories: string[] = [];
@@ -75,20 +80,25 @@ function temporaryDirectory(): string {
 
 interface Run {
   readonly backend: Backend;
+  /** Signs a User in through the sign-in routes of the started backend (task 9.2). */
+  readonly signIn: SignedInBackend["signIn"];
   readonly time: ReturnType<typeof fakeAdapterRuntime>["time"];
   readonly ticker: ReturnType<typeof fakeAdapterRuntime>["ticker"];
   readonly problems: BackendProblem[];
 }
 
-/** Creates the backend on fake time; fails the test on a startup fault. */
+/**
+ * Creates the backend on fake time with the fake Identity_Provider and an in-memory audit output;
+ * fails the test on a startup fault.
+ */
 async function created(
   config: unknown,
   directory: string,
-  options: CreateBackendOptions = {},
+  options: SignedInBackendOptions = {},
 ): Promise<Run> {
   const { time, ticker } = fakeAdapterRuntime(START);
   const problems: BackendProblem[] = [];
-  const result = await createBackend(config, EXTENSION_MODULES, time, {
+  const signedIn = await createSignedInBackend(config, EXTENSION_MODULES, time, {
     baseDirectory: directory,
     timers: time,
     ticker,
@@ -97,11 +107,8 @@ async function created(
     onProblem: (problem) => problems.push(problem),
     ...options,
   });
-  if (!result.ok) {
-    throw new Error(`expected the backend to start:\n${startupFaultReport(result.faults)}`);
-  }
-  backends.push(result.backend);
-  return { backend: result.backend, time, ticker, problems };
+  backends.push(signedIn.backend);
+  return { backend: signedIn.backend, signIn: signedIn.signIn, time, ticker, problems };
 }
 
 /** Polls on real time until `probe` gives a value; fails after `timeoutMs`. */
@@ -119,16 +126,20 @@ async function until<T>(probe: () => Promise<T | undefined>, what: string, timeo
   }
 }
 
-async function getJson<T>(url: string): Promise<T> {
-  const response = await fetch(url);
+/** A GET with the signed-in User's Session cookie, which the access gate requires. */
+async function getJson<T>(url: string, user: SignedInUser): Promise<T> {
+  const response = await fetch(url, { headers: { cookie: user.cookie } });
   expect(response.status).toBe(200);
   return (await response.json()) as T;
 }
 
 /** The Data_Hall list, once the first refresh has put `count` Data_Halls in it. */
-function dataHallsAfterFirstRefresh(baseUrl: string, count: number) {
+function dataHallsAfterFirstRefresh(baseUrl: string, count: number, user: SignedInUser) {
   return until(async () => {
-    const list = await getJson<DataHallListResponse>(`${baseUrl}${HALL_DATA_ROUTES.dataHallList}`);
+    const list = await getJson<DataHallListResponse>(
+      `${baseUrl}${HALL_DATA_ROUTES.dataHallList}`,
+      user,
+    );
     return list.dataHalls.length === count ? list : undefined;
   }, `the Data_Hall list holds ${count} Data_Halls`);
 }
@@ -148,7 +159,7 @@ function placementsOf(hall: DataHall) {
 describe("createBackend", () => {
   it("serves the Data_Halls after the first refresh, which runs at start, and stops cleanly", async () => {
     const directory = temporaryDirectory();
-    const { backend, time, ticker, problems } = await created(simulatedConfig(), directory);
+    const { backend, signIn, time, ticker, problems } = await created(simulatedConfig(), directory);
     // Nothing listens and nothing is subscribed before `start` (Req 1.19).
     expect(backend.server.server.listening).toBe(false);
     expect(ticker.running()).toBe(0);
@@ -161,8 +172,10 @@ describe("createBackend", () => {
     expect(backend.sync.connectionIds).toEqual([LAB]);
     expect(ticker.running()).toBe(1);
 
-    // The fake time never moves, so the first refresh ran at start (Req 2.1).
-    const list = await dataHallsAfterFirstRefresh(address.url, 2);
+    // The fake time never moves, so the first refresh ran at start (Req 2.1). The hall data
+    // routes sit behind the access gate, so a Member signs in first.
+    const member = await signIn("Member");
+    const list = await dataHallsAfterFirstRefresh(address.url, 2, member);
     expect(list.dataHalls.map(({ connectionId }) => connectionId)).toEqual([LAB, LAB]);
     expect(list.dataHalls.every(({ connectionName }) => connectionName === "Lab")).toBe(true);
     // The Extension_Declaration of every enabled Extension is loaded (Req 9.1).
@@ -188,7 +201,8 @@ describe("createBackend", () => {
     const directory = temporaryDirectory();
     const first = await created(simulatedConfig(), directory);
     const firstAddress = await first.backend.start();
-    const [summary] = (await dataHallsAfterFirstRefresh(firstAddress.url, 2)).dataHalls;
+    const firstUser = await first.signIn("Member");
+    const [summary] = (await dataHallsAfterFirstRefresh(firstAddress.url, 2, firstUser)).dataHalls;
     if (summary === undefined) {
       throw new Error("expected a Data_Hall");
     }
@@ -240,9 +254,12 @@ describe("createBackend", () => {
     const second = await created(simulatedConfig(), directory);
     expect(second.backend.storedLayoutProblems).toEqual([]);
     const secondAddress = await second.backend.start();
-    await dataHallsAfterFirstRefresh(secondAddress.url, 2);
+    // The Sessions ended with the first backend, so the User signs in again.
+    const secondUser = await second.signIn("Member");
+    await dataHallsAfterFirstRefresh(secondAddress.url, 2, secondUser);
     const served = await getJson<LayoutAndState>(
       `${secondAddress.url}${layoutAndStatePath(hallId)}`,
+      secondUser,
     );
     expect(placementsOf(served.dataHall)).toEqual(placementsOf(swapped));
     await second.backend.stop();
@@ -266,13 +283,13 @@ describe("createBackend", () => {
     it("reports an adapter type that the build does not provide, and opens nothing", async () => {
       const directory = temporaryDirectory();
       const result = await createBackend(
-        {
+        withAccessAndAudit({
           storage: { sqlitePath: SQLITE_PATH },
           cloudConnections: [{ id: "prod", name: "Production", adapterType: "aws" }],
-        },
+        }),
         EXTENSION_MODULES,
         fakeAdapterRuntime(START).time,
-        { baseDirectory: directory, env: {} },
+        { baseDirectory: directory, env: {}, plainHttpForTests: true },
       );
       expect(result.ok).toBe(false);
       if (result.ok) return;
@@ -287,7 +304,7 @@ describe("createBackend", () => {
         simulatedConfig({ credentials: { token: "plain-secret-4711" } }),
         EXTENSION_MODULES,
         fakeAdapterRuntime(START).time,
-        { baseDirectory: directory, env: {} },
+        { baseDirectory: directory, env: {}, plainHttpForTests: true },
       );
       expect(result.ok).toBe(false);
       if (result.ok) return;
@@ -306,7 +323,7 @@ describe("createBackend", () => {
         simulatedConfig(),
         EXTENSION_MODULES,
         fakeAdapterRuntime(START).time,
-        { baseDirectory: directory, env: {} },
+        { baseDirectory: directory, env: TEST_ACCESS_ENV, plainHttpForTests: true },
       );
       expect(result.ok).toBe(false);
       if (result.ok) return;

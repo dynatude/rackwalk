@@ -59,6 +59,16 @@
 // to itself and hands the State_Sync secret-free records only, and the Unavailable error of the
 // Cloud_Connection_Status names a Secret_Reference, never its value (Req 1.18, 1.23). The service
 // serves nothing but the WorldState and the registry's public parts.
+//
+// Views (access-and-audit design choice 9, Req 2.6). The error recorded with a Cloud_Connection's
+// Unavailable mark reaches Administrators only. `layoutAndState(id, view)` serves the
+// `administrator` view as the response that `layoutAndStateOf` assembles, and the `member` view as
+// that response with `redactStatus` applied to its `connectionStatus`. Each memo records whether
+// the status of its build carries an `unavailableError`. Where it does not, both views are the
+// same bytes and share the one build of the `administrator` view, so the common case costs
+// nothing extra. Where it does, each view is built lazily at its first request, as above, and
+// kept until the Data_Hall's next change; the two builds read the same WorldState, because every
+// change of the state drops the memo. A failed compression drops only the build of its view.
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import type {
@@ -84,6 +94,7 @@ import {
   toWireComponent,
   toWireEntity,
 } from "../sync/diff.js";
+import { type HallDataView, redactStatus } from "../sync/project.js";
 import type { StateSync, StateSyncEmission, UpdateSink } from "../sync/state-sync.js";
 import type { WorldState } from "../sync/world-state.js";
 
@@ -183,6 +194,16 @@ export function layoutAndStateOf(state: WorldState, id: DataHallId): LayoutAndSt
   };
 }
 
+/**
+ * The Layout and state as the view receives it (access-and-audit Req 2.6): the given object for
+ * the `administrator` view and wherever the status carries no `unavailableError`, else a copy whose
+ * `connectionStatus` is without it. Pure; never changes the given object.
+ */
+export function layoutAndStateForView(data: LayoutAndState, view: HallDataView): LayoutAndState {
+  const connectionStatus = redactStatus(data.connectionStatus, view);
+  return connectionStatus === data.connectionStatus ? data : { ...data, connectionStatus };
+}
+
 // ---------------------------------------------------------------------------------------------
 // The service
 // ---------------------------------------------------------------------------------------------
@@ -208,11 +229,22 @@ export interface HallDataServiceOptions {
   readonly registry: Pick<ExtensionRegistry, "publicParts">;
 }
 
-/** One memoized build of a Data_Hall's response. */
+/** The memoized builds of a Data_Hall's response since its last change (file header, "Views"). */
 interface Memo {
-  /** The Cloud_Connection whose WorldState the build read. */
+  /** The Cloud_Connection whose WorldState the builds read. */
   readonly connectionId: ConnectionId;
-  readonly response: Promise<SerializedLayoutAndState>;
+  /**
+   * Whether the Cloud_Connection_Status of the builds carries an `unavailableError`: then each
+   * view has a build of its own, else every view shares the `administrator` build.
+   */
+  readonly split: boolean;
+  /** The build of each view requested so far, keyed by `buildKey`. */
+  readonly builds: Map<HallDataView, Promise<SerializedLayoutAndState>>;
+}
+
+/** The key of the build that serves the view in the memo. */
+function buildKey(memo: Memo, view: HallDataView): HallDataView {
+  return memo.split ? view : "administrator";
 }
 
 const NOT_FOUND: LayoutAndStateLookup = Object.freeze({ found: false });
@@ -255,26 +287,39 @@ export class HallDataService {
   }
 
   /**
-   * The Layout and state of one Data_Hall, serialized with its gzip copy (Req 7.1, 8.2 to 8.7,
-   * 8.19 to 8.22), or a not-found result for an identifier of no current Data_Hall. Every request
-   * until the Data_Hall's next change receives the same Buffers (file header).
+   * The Layout and state of one Data_Hall as the view receives it, serialized with its gzip copy
+   * (Req 7.1, 8.2 to 8.7, 8.19 to 8.22; access-and-audit Req 2.6), or a not-found result for an
+   * identifier of no current Data_Hall. Every request of a view until the Data_Hall's next change
+   * receives the same Buffers, and both views receive the same Buffers while the
+   * Cloud_Connection_Status carries no `unavailableError` (file header, "Views").
    */
-  async layoutAndState(id: DataHallId): Promise<LayoutAndStateLookup> {
+  async layoutAndState(id: DataHallId, view: HallDataView): Promise<LayoutAndStateLookup> {
     const connectionId = this.#connectionOf(id);
     if (connectionId === undefined) {
       this.#memos.delete(id);
       return NOT_FOUND;
     }
-    let memo = this.#memos.get(id);
-    if (memo === undefined || memo.connectionId !== connectionId) {
-      memo = this.#build(connectionId, id);
-      if (memo === undefined) {
+    const current = this.#memos.get(id);
+    let memo = current !== undefined && current.connectionId === connectionId ? current : undefined;
+    let response = memo === undefined ? undefined : memo.builds.get(buildKey(memo, view));
+    if (memo === undefined || response === undefined) {
+      const data = this.#assemble(connectionId, id);
+      if (data === undefined) {
         this.#memos.delete(id);
         return NOT_FOUND;
       }
-      this.#memos.set(id, memo);
+      if (memo === undefined) {
+        memo = {
+          connectionId,
+          split: data.connectionStatus.unavailableError !== undefined,
+          builds: new Map(),
+        };
+        this.#memos.set(id, memo);
+      }
+      const key = buildKey(memo, view);
+      response = this.#build(id, memo, key, layoutAndStateForView(data, key));
     }
-    return { found: true, response: await memo.response };
+    return { found: true, response: await response };
   }
 
   /**
@@ -299,24 +344,33 @@ export class HallDataService {
     );
   }
 
-  /** Serializes the Data_Hall's response now and starts its compression, or undefined. */
-  #build(connectionId: ConnectionId, id: DataHallId): Memo | undefined {
+  /** The Data_Hall's response assembled from the current WorldState, or undefined. */
+  #assemble(connectionId: ConnectionId, id: DataHallId): LayoutAndState | undefined {
     const state = this.#source.state(connectionId);
-    const data = state === undefined ? undefined : layoutAndStateOf(state, id);
-    if (data === undefined) {
-      return undefined;
-    }
+    return state === undefined ? undefined : layoutAndStateOf(state, id);
+  }
+
+  /**
+   * Serializes the view's response now, starts its compression, and keeps the build in the memo
+   * under the key.
+   */
+  #build(
+    id: DataHallId,
+    memo: Memo,
+    key: HallDataView,
+    data: LayoutAndState,
+  ): Promise<SerializedLayoutAndState> {
     const json = Buffer.from(JSON.stringify(data), "utf8");
     const response = gzipAsync(json).then((compressed) => ({ json, gzip: compressed }));
-    const memo: Memo = { connectionId, response };
+    memo.builds.set(key, response);
     // A failed compression is not kept, so the next request tries again; the requests that wait
     // for this build receive the error.
     response.catch(() => {
-      if (this.#memos.get(id) === memo) {
-        this.#memos.delete(id);
+      if (this.#memos.get(id) === memo && memo.builds.get(key) === response) {
+        memo.builds.delete(key);
       }
     });
-    return memo;
+    return response;
   }
 
   /** Drops the memoized response of every Data_Hall that the parts change. */

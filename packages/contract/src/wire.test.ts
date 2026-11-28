@@ -1,18 +1,29 @@
 import { describe, expect, it } from "vitest";
+import {
+  CLOUD_IDENTITIES_MESSAGE_TYPE,
+  CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
+  type CloudIdentitiesMessage,
+  type CloudSignInResultMessage,
+} from "./access.js";
 import { COMPUTE_KINDS, hostKeyOf, isVm } from "./inventory.js";
-import type { DataHallId, EntityKey, ItemKey, KindName, ProviderId } from "./keys.js";
+import type { ConnectionId, DataHallId, EntityKey, ItemKey, KindName, ProviderId } from "./keys.js";
 import {
   type AssociationRel,
   decodeSearchCursor,
   encodeSearchCursor,
   HALL_DATA_ROUTES,
   hostKeyIn,
+  isCloudIdentitiesMessage,
+  isCloudSignInResultMessage,
+  isOpenDataHallsAck,
   layoutAndStatePath,
   MAX_DATA_HALL_ID_LENGTH,
   MAX_OPEN_DATA_HALLS,
+  OPEN_DATA_HALLS_ACK_TYPE,
   OPEN_DATA_HALLS_MESSAGE_TYPE,
   openDataHallsMessageSchema,
   type SearchCursor,
+  type StateSyncServerMessage,
   type WireEntity,
 } from "./wire.js";
 
@@ -180,5 +191,69 @@ describe("search cursor encoding", () => {
     ["an undeclared property", JSON.stringify({ ...cursor, offset: 100 })],
   ])("rejects %s without throwing", (_label, text) => {
     expect(decodeSearchCursor(text)).toBeUndefined();
+  });
+});
+
+describe("server message type guards", () => {
+  const connectionId = "sim-1" as ConnectionId;
+  const update: StateSyncServerMessage = { connectionId, parts: [] };
+  const ack: StateSyncServerMessage = {
+    type: OPEN_DATA_HALLS_ACK_TYPE,
+    dataHalls: [dataHallId("sim-1:region-1")],
+  };
+  const identities: CloudIdentitiesMessage = {
+    type: CLOUD_IDENTITIES_MESSAGE_TYPE,
+    identities: [
+      {
+        connectionId,
+        connectionName: "Demo",
+        signIn: { method: "simulated", displayName: "Simulated sign-in" },
+        state: "connected",
+        identityName: "Simulated identity of Ana Ruiz",
+      },
+      { connectionId: "aws-1" as ConnectionId, connectionName: "AWS", signIn: null, state: "none" },
+    ],
+  };
+  const connected: CloudSignInResultMessage = {
+    type: CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
+    connectionId,
+    outcome: "connected",
+  };
+  const failed: CloudSignInResultMessage = {
+    type: CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
+    connectionId,
+    outcome: "failed",
+    reason: "The User cancelled the sign-in.",
+  };
+
+  it("isCloudIdentitiesMessage accepts its message and rejects the other server messages", () => {
+    expect(isCloudIdentitiesMessage(identities)).toBe(true);
+    expect(isCloudIdentitiesMessage({ ...identities, identities: [] })).toBe(true);
+    for (const other of [update, ack, connected, failed]) {
+      expect(isCloudIdentitiesMessage(other)).toBe(false);
+    }
+  });
+
+  it("isCloudSignInResultMessage accepts its messages and rejects the other server messages", () => {
+    expect(isCloudSignInResultMessage(connected)).toBe(true);
+    expect(isCloudSignInResultMessage(failed)).toBe(true);
+    for (const other of [update, ack, identities]) {
+      expect(isCloudSignInResultMessage(other)).toBe(false);
+    }
+  });
+
+  it("isOpenDataHallsAck rejects the session messages", () => {
+    expect(isOpenDataHallsAck(ack)).toBe(true);
+    for (const other of [update, identities, connected, failed]) {
+      expect(isOpenDataHallsAck(other)).toBe(false);
+    }
+  });
+
+  it("tell the messages apart after a JSON round trip", () => {
+    const received = [update, ack, identities, connected].map(
+      (message) => JSON.parse(JSON.stringify(message)) as StateSyncServerMessage,
+    );
+    expect(received.map(isCloudIdentitiesMessage)).toEqual([false, false, true, false]);
+    expect(received.map(isCloudSignInResultMessage)).toEqual([false, false, false, true]);
   });
 });

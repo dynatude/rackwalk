@@ -26,7 +26,7 @@
 // window averages, the slowest window, the frame-time percentiles, and the longest time below 20
 // frames per second. Everything is on `window.__rackwalkBench`.
 import type { DataHallId, StateSyncUpdate } from "@rackwalk/contract";
-import type { BenchHooks, BootstrapResult } from "../app/bootstrap.js";
+import type { BenchHooks, StartResult } from "../app/bootstrap.js";
 import type { HallGeometry, Pose } from "../geometry/place-hall.js";
 import type { HiddenInterval } from "../perf/fps-trigger.js";
 import type { DataHallListState } from "../state/data-hall-list.js";
@@ -302,18 +302,25 @@ export function browserBenchEnvironment(win: Window): BenchEnvironment {
 }
 
 /**
- * Runs the client in bench mode: `start` runs `bootstrap` with the given hooks. The results are on
+ * Runs the client in bench mode: `start` runs the client's startup (`startClient`, which fetches
+ * the SessionInfo before `bootstrap`) with the given hooks. The results are on
  * `window.__rackwalkBench` from the start, and the status is "failed" when the client did not start.
  */
 export function startBenchMode(
   win: Window,
-  start: (hooks: BenchHooks) => BootstrapResult,
+  start: (hooks: BenchHooks) => StartResult | Promise<StartResult>,
 ): BenchMode {
   const options = parseBenchOptions(win.location.search) ?? { variants: [], dataHall: null };
   const mode = new BenchMode(browserBenchEnvironment(win), options);
   win.__rackwalkBench = mode.results;
-  const result = start(mode.hooks);
-  if (result.kind === "started") mode.attach(result.client);
-  else mode.fail(result.message);
+  Promise.resolve()
+    .then(() => start(mode.hooks))
+    .then(
+      (result) => {
+        if (result.kind === "started") mode.attach(result.client);
+        else mode.fail(result.message);
+      },
+      (error: unknown) => mode.fail(error instanceof Error ? error.message : String(error)),
+    );
   return mode;
 }

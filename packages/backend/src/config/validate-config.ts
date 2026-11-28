@@ -11,11 +11,21 @@
 //    Cloud_Connection, naming every Cloud_Connection concerned (Req 1.29, 1.30);
 // 4. each schema issue: a core setting out of its range, naming the setting and the range
 //    (Req 1.22), and every other malformed value, unknown key, or unknown adapter type;
-// 5. where the schema accepts the file, the Extension_Registry's checks: Extension settings
+// 5. where the schema accepts the file, the sections that access-and-audit requires
+//    (access-and-audit Req 1.9, 5.1, 5.6; design, "Backend_Configuration additions"): the
+//    `access` section with its `identityProvider`, a `roleGroups` that maps at least one group,
+//    the `audit.output`, and `server.tls` with a `server.publicUrl` that uses `https`; the last
+//    two unless the caller passes the test option `plainHttpForTests`, which no
+//    Backend_Configuration can set;
+// 6. where the schema accepts the file, the Extension_Registry's checks: Extension settings
 //    (Req 9.25, 9.26), the configured numbers of Rack_Slots (Req 9.2, 9.7), the simulation counts
 //    (Req 1.28), the declarations themselves, and an enabled Extension that the build lacks.
 // Checks 1 to 3 read the JSON as given, so they report together with the schema issues of the same
 // file; a value of the wrong type there is left to the schema, so no fault is reported twice.
+// Check 1 covers every credential of the file: those of each Cloud_Connection, the secrets of each
+// Cloud_Connection's Cloud_Sign_In settings (access-and-audit Req 3.12), the Identity_Provider
+// client secret (access-and-audit Req 5.4), and the TLS private key (access-and-audit design
+// choice 14).
 //
 // No message holds a credential value. Every message is built here from fixed text, the path of
 // the value at fault, the keys of the file, and the name or identifier of a Cloud_Connection. A
@@ -74,6 +84,21 @@ export const CONFIG_FAULT_TYPES = [
   "config-setting-out-of-range",
   /** Any other value that the schema rejects: a wrong type, an unknown key, an unknown adapter type. */
   "config-invalid",
+  /** No `access` section, or no `access.identityProvider` (access-and-audit Req 5.1). */
+  "access-not-configured",
+  /** `access.roleGroups` maps no group to any Role, so nobody could sign in (Req 1.3). */
+  "role-groups-empty",
+  /** No `audit.output` (access-and-audit Req 5.6). */
+  "audit-output-not-configured",
+  /** No `server.tls`, outside the test option `plainHttpForTests` (access-and-audit Req 1.9). */
+  "tls-not-configured",
+  /** A `server.publicUrl` that does not use `https`, outside `plainHttpForTests` (Req 1.9). */
+  "public-url-not-https",
+  /**
+   * No `server.publicUrl`, outside `plainHttpForTests`: the access gate needs its origin for the
+   * Origin check and the redirects (access-and-audit design choices 3 and 4).
+   */
+  "public-url-not-configured",
 ] as const;
 
 export type ConfigFaultType = (typeof CONFIG_FAULT_TYPES)[number];
@@ -216,6 +241,14 @@ export function cloudConnectionOf(config: CloudConnectionConfig): CloudConnectio
   if (config.adapterType === "simulated") {
     connection.simSettings = simSettingsOf(config.simulated);
   }
+  if (config.cloudSignIn !== undefined) {
+    // A plain-text Cloud_Sign_In secret is a `plain-text-credential` fault, so only
+    // Secret_References remain here (access-and-audit Req 3.12).
+    connection.cloudSignIn = {
+      options: { ...config.cloudSignIn.options },
+      credentials: secretReferencesOf(config.cloudSignIn.credentials),
+    };
+  }
   return connection;
 }
 
@@ -285,31 +318,88 @@ function joinList(items: readonly string[]): string {
 const SECRET_REFERENCE_FORMS =
   '{ "secretRef": { "env": "NAME" } } or { "secretRef": { "store": "entry" } }';
 
-/** Check 1: each credential given as a bare string (Req 1.18). The value is never read. */
-function plainTextCredentialFaults(entries: readonly unknown[]): ConfigFault[] {
-  return entries.flatMap((entry, index) => {
+/** The plain-text credentials of one Cloud_Connection's record of credentials, by setting name. */
+function plainTextSettings(record: unknown): string[] {
+  return isObject(record)
+    ? Object.keys(record).filter((setting) => typeof record[setting] === "string")
+    : [];
+}
+
+/** The value at the path of nested JSON objects, where every step is an own key of an object. */
+function valueAt(input: unknown, path: readonly string[]): unknown {
+  let value: unknown = input;
+  for (const key of path) {
+    if (!isObject(value)) {
+      return undefined;
+    }
+    value = own(value, key);
+  }
+  return value;
+}
+
+/**
+ * The credentials outside the Cloud_Connections: each by its path and the name that a message
+ * gives it (access-and-audit Req 5.4; design choice 14).
+ */
+const ROOT_CREDENTIALS: readonly { readonly path: readonly string[]; readonly name: string }[] = [
+  {
+    path: ["access", "identityProvider", "clientSecret"],
+    name: "the Identity_Provider client secret",
+  },
+  { path: ["server", "tls", "privateKey"], name: "the TLS private key" },
+];
+
+/**
+ * Check 1: each credential given as a bare string (Req 1.18; access-and-audit Req 3.12, 5.4). The
+ * value is never read: only whether it is a string.
+ */
+function plainTextCredentialFaults(input: unknown, entries: readonly unknown[]): ConfigFault[] {
+  const ofConnections = entries.flatMap((entry, index) => {
     if (!isObject(entry)) {
       return [];
     }
-    const credentials = own(entry, "credentials");
-    if (!isObject(credentials)) {
-      return [];
-    }
     const ref = connectionRef(entry, index);
-    return Object.keys(credentials)
-      .filter((setting) => typeof credentials[setting] === "string")
-      .map(
-        (setting): ConfigFault => ({
+    const ofCredentials = plainTextSettings(own(entry, "credentials")).map(
+      (setting): ConfigFault => ({
+        type: "plain-text-credential",
+        connections: [ref],
+        setting,
+        path: ["cloudConnections", index, "credentials", setting],
+        message:
+          `${capitalized(connectionText(ref))} gives the credential ${JSON.stringify(setting)} ` +
+          `as plain text; give it as a Secret_Reference, ${SECRET_REFERENCE_FORMS}`,
+      }),
+    );
+    const signIn = plainTextSettings(valueAt(entry, ["cloudSignIn", "credentials"])).map(
+      (name): ConfigFault => {
+        const path = ["cloudSignIn", "credentials", name];
+        return {
           type: "plain-text-credential",
           connections: [ref],
-          setting,
-          path: ["cloudConnections", index, "credentials", setting],
+          setting: pathText(path),
+          path: ["cloudConnections", index, ...path],
           message:
-            `${capitalized(connectionText(ref))} gives the credential ${JSON.stringify(setting)} ` +
-            `as plain text; give it as a Secret_Reference, ${SECRET_REFERENCE_FORMS}`,
-        }),
-      );
+            `${capitalized(connectionText(ref))} gives the Cloud_Sign_In credential ` +
+            `${JSON.stringify(name)} (${pathText(path)}) as plain text; give it as a ` +
+            `Secret_Reference, ${SECRET_REFERENCE_FORMS}`,
+        };
+      },
+    );
+    return [...ofCredentials, ...signIn];
   });
+  const ofRoot = ROOT_CREDENTIALS.filter(
+    ({ path }) => typeof valueAt(input, path) === "string",
+  ).map(
+    ({ path, name }): ConfigFault => ({
+      type: "plain-text-credential",
+      setting: pathText(path),
+      path,
+      message:
+        `The setting ${pathText(path)} gives ${name} as plain text; give it as a ` +
+        `Secret_Reference, ${SECRET_REFERENCE_FORMS}`,
+    }),
+  );
+  return [...ofRoot, ...ofConnections];
 }
 
 /** Check 2: each Cloud_Connection without a name, by position (Req 1.21). */
@@ -419,6 +509,12 @@ const PERIOD_RANGES: Readonly<Record<string, SettingRange>> = {
   lengthSeconds: R.authenticationFailurePeriodLength,
 };
 
+/** The ranged Session settings, by key under `access` (access-and-audit Req 5.2). */
+const ACCESS_RANGES: Readonly<Record<string, SettingRange>> = {
+  sessionIdleTimeoutMinutes: R.sessionIdleTimeout,
+  sessionMaxLifetimeHours: R.sessionMaxLifetime,
+};
+
 function ownRange(
   ranges: Readonly<Record<string, SettingRange>>,
   key: string | number | undefined,
@@ -433,6 +529,9 @@ function rangeAt(path: Path): SettingRange | undefined {
   }
   if (path.length === 2 && path[0] === "server" && path[1] === "port") {
     return SERVER_PORT_RANGE;
+  }
+  if (path.length === 2 && path[0] === "access") {
+    return ownRange(ACCESS_RANGES, path[1]);
   }
   if (path[0] !== "cloudConnections" || path[2] !== "simulated") {
     return undefined;
@@ -478,9 +577,32 @@ function subjectOf(path: Path, entries: readonly unknown[]): string {
   return `The setting ${pathText(path)}`;
 }
 
-/** Whether the path lies inside the credentials of a Cloud_Connection. */
-function isCredentialPath(path: Path): boolean {
-  return path[0] === "cloudConnections" && path[2] === "credentials";
+function startsWith(path: Path, prefix: Path): boolean {
+  return prefix.every((part, index) => path[index] === part);
+}
+
+/**
+ * Where the path lies among the credentials: `record` for a record of credentials by setting name
+ * itself, `credential` inside one credential, and undefined outside every credential. The records
+ * are the credentials of a Cloud_Connection and of its Cloud_Sign_In settings; the single
+ * credentials outside them are the Identity_Provider client secret and the TLS private key.
+ */
+function credentialPlace(path: Path): "record" | "credential" | undefined {
+  if (path[0] === "cloudConnections" && typeof path[1] === "number") {
+    const depth =
+      path[2] === "credentials"
+        ? 3
+        : path[2] === "cloudSignIn" && path[3] === "credentials"
+          ? 4
+          : 0;
+    if (depth === 0) {
+      return undefined;
+    }
+    return path.length === depth ? "record" : "credential";
+  }
+  return ROOT_CREDENTIALS.some(({ path: prefix }) => startsWith(path, prefix))
+    ? "credential"
+    : undefined;
 }
 
 function pathOf(issue: z.core.$ZodIssue): Path {
@@ -502,10 +624,10 @@ function issueFault(issue: z.core.$ZodIssue, entries: readonly unknown[]): Confi
   const connections = connectionsAt(path, entries);
   const base = { path, ...(connections.length > 0 ? { connections } : {}) };
 
-  if (isCredentialPath(path)) {
-    const setting = path[3];
+  const place = credentialPlace(path);
+  if (place !== undefined) {
     const message =
-      typeof setting === "string"
+      place === "credential"
         ? `${subject} is not a Secret_Reference. ${CREDENTIAL_FORM_MESSAGE}`
         : `${subject} must be an object that gives each credential by its setting name as a Secret_Reference`;
     return { type: "config-invalid", ...base, message };
@@ -542,6 +664,97 @@ function issueFault(issue: z.core.$ZodIssue, entries: readonly unknown[]): Confi
 }
 
 // ---------------------------------------------------------------------------------------------
+// The sections that access-and-audit requires
+// ---------------------------------------------------------------------------------------------
+
+/** The options of `validateConfig` that no Backend_Configuration can set. */
+export interface ValidateConfigOptions {
+  /**
+   * A test option: accept a configuration without `server.tls` and a `server.publicUrl` that does
+   * not use `https`, so in-process tests and the benchmark can serve plain HTTP
+   * (access-and-audit design choice 14, Open point 1). Off by default.
+   */
+  readonly plainHttpForTests?: boolean;
+}
+
+/**
+ * Check 5: the sections without which the Rackwalk_Backend cannot authenticate, audit, or serve
+ * TLS (access-and-audit Req 1.9, 5.1, 5.6). Each message names the setting and holds no value.
+ */
+function accessSectionFaults(parsed: BackendConfig, options: ValidateConfigOptions): ConfigFault[] {
+  const faults: ConfigFault[] = [];
+  const access = parsed.access;
+  if (access === undefined || access.identityProvider === undefined) {
+    const path = access === undefined ? ["access"] : ["access", "identityProvider"];
+    faults.push({
+      type: "access-not-configured",
+      setting: pathText(path),
+      path,
+      message:
+        `The Backend_Configuration has no ${pathText(path)} section; the Rackwalk_Backend needs ` +
+        "the Identity_Provider settings in access.identityProvider to sign Users in",
+    });
+  }
+  if (
+    access !== undefined &&
+    access.roleGroups.Member.length === 0 &&
+    access.roleGroups.Administrator.length === 0
+  ) {
+    faults.push({
+      type: "role-groups-empty",
+      setting: "access.roleGroups",
+      path: ["access", "roleGroups"],
+      message:
+        "The setting access.roleGroups maps no Identity_Provider group to the Role Member or " +
+        "Administrator, so nobody could sign in; list at least one group",
+    });
+  }
+  if (parsed.audit?.output === undefined) {
+    faults.push({
+      type: "audit-output-not-configured",
+      setting: "audit.output",
+      path: ["audit", "output"],
+      message:
+        'The Backend_Configuration names no audit output in audit.output; give { "file": "<path>" } ' +
+        'or { "stdout": true }',
+    });
+  }
+  if (options.plainHttpForTests === true) {
+    return faults;
+  }
+  if (parsed.server.tls === undefined) {
+    faults.push({
+      type: "tls-not-configured",
+      setting: "server.tls",
+      path: ["server", "tls"],
+      message:
+        "The Backend_Configuration has no server.tls section; the Rackwalk_Backend serves every " +
+        "page and API endpoint over TLS and needs server.tls.certificateFile and server.tls.privateKey",
+    });
+  }
+  const publicUrl = parsed.server.publicUrl;
+  if (publicUrl === undefined) {
+    faults.push({
+      type: "public-url-not-configured",
+      setting: "server.publicUrl",
+      path: ["server", "publicUrl"],
+      message:
+        "The Backend_Configuration has no server.publicUrl; the Rackwalk_Backend needs the https " +
+        "URL under which Users reach Rackwalk, for its redirects and its same-origin checks",
+    });
+  } else if (!publicUrl.toLowerCase().startsWith("https:")) {
+    faults.push({
+      type: "public-url-not-https",
+      setting: "server.publicUrl",
+      path: ["server", "publicUrl"],
+      message:
+        "The setting server.publicUrl must be an https URL, because Rackwalk is served over TLS",
+    });
+  }
+  return faults;
+}
+
+// ---------------------------------------------------------------------------------------------
 // The checks
 // ---------------------------------------------------------------------------------------------
 
@@ -551,11 +764,16 @@ function issueFault(issue: z.core.$ZodIssue, entries: readonly unknown[]): Confi
  *
  * @param input The parsed JSON of the file.
  * @param modules The compiled Extension modules; `modules.ts` by default. Tests pass their own.
+ * @param options The test options, which no Backend_Configuration can set.
  */
-export function validateConfig(input: unknown, modules?: readonly ExtensionModule[]): ConfigResult {
+export function validateConfig(
+  input: unknown,
+  modules?: readonly ExtensionModule[],
+  options: ValidateConfigOptions = {},
+): ConfigResult {
   const entries = connectionEntries(input);
   const faults: StartupFault[] = [
-    ...plainTextCredentialFaults(entries),
+    ...plainTextCredentialFaults(input, entries),
     ...missingNameFaults(entries),
     ...identifierFaults(entries),
   ];
@@ -565,6 +783,8 @@ export function validateConfig(input: unknown, modules?: readonly ExtensionModul
     faults.push(...parsed.error.issues.map((issue) => issueFault(issue, entries)));
     return { ok: false, faults };
   }
+
+  faults.push(...accessSectionFaults(parsed.data, options));
 
   // An undefined `modules` takes the registry's default, the list of `modules.ts`.
   const registry = buildExtensionRegistry(parsed.data, modules);

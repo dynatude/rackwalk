@@ -48,6 +48,7 @@ import {
 } from "./support/arb/hall-state.js";
 import { removeItems } from "./support/arb/state-sequence.js";
 import { at, fakeFetch, fakeWebSocketCtor, flush } from "./support/fake-transport.js";
+import { accessDeps, sessionInfo, sessionRouteResponse } from "./support/session-info.js";
 import { comparable } from "./support/state-compare.js";
 import { diffLayoutAndState } from "./support/state-diff.js";
 
@@ -182,8 +183,11 @@ function section(root: ParentNode, headingId: string): Element | null {
 
 async function runScenario(s: Scenario): Promise<void> {
   const hallId = s.before.dataHall.id;
+  const info = sessionInfo();
   const sockets = fakeWebSocketCtor();
   const transport = fakeFetch((url) => {
+    const session = sessionRouteResponse(url, info);
+    if (session !== undefined) return session;
     if (url.pathname === HALL_DATA_ROUTES.dataHallList) {
       return { status: 200, body: listResponse(s) };
     }
@@ -211,6 +215,7 @@ async function runScenario(s: Scenario): Promise<void> {
     random: () => 0,
     navigationClock: { now: () => 0, requestFrame: () => 0, cancelFrame: () => {} },
     prefersReducedMotion: () => false,
+    ...accessDeps(info),
   };
 
   let client: RackwalkClient | undefined;

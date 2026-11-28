@@ -51,6 +51,14 @@
 //
 // Failures. Should the HallDataService fail to build a response (its gzip compression failed), the
 // route answers 500 with a fixed message and logs only the error's code or name.
+//
+// Access (access-and-audit design choices 3, 8, and 9; Req 2.4, 2.6). Every route here declares
+// `{ kind: "action", action: "view-data-halls" }`, which the Permission_Matrix permits for every
+// Role, so the access gate lets every signed-in User through. The Layout and state route serves
+// the view of `request.session` (`viewOf`): `administrator` exactly when the Role's permitted
+// actions include `view-administrator-records`, else `member`, which receives the
+// Cloud_Connection_Status without the Unavailable error. A request without a Session gets the
+// `member` view; behind the gate no such request reaches the handler.
 import {
   type DataHallId,
   decodeSearchCursor,
@@ -63,8 +71,10 @@ import {
 } from "@rackwalk/contract";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
+import type { AccessDeclaration } from "../auth/decide-access.js";
 import type { HallDataService, LayoutAndStateLookup } from "../hall-data/hall-data-service.js";
 import type { SearchService } from "../search/search-service.js";
+import { viewOf } from "../sync/project.js";
 import { describeError, httpErrorBody } from "./http-errors.js";
 
 /** The `content-type` of every JSON response of the hall data routes. */
@@ -72,6 +82,15 @@ export const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
 
 /** The `cache-control` of every response of the hall data routes (file header, "Caching"). */
 export const HALL_DATA_CACHE_CONTROL = "no-store";
+
+/** The access declaration of every hall data route and the search route (file header, "Access"). */
+export const HALL_DATA_ACCESS: AccessDeclaration = Object.freeze({
+  kind: "action",
+  action: "view-data-halls",
+});
+
+/** The route options that carry `HALL_DATA_ACCESS`. */
+const ROUTE_OPTIONS = { config: { access: HALL_DATA_ACCESS } } as const;
 
 /** The services that the hall data routes read. */
 export interface HallRoutesOptions {
@@ -222,18 +241,18 @@ function sendError(
 export function registerHallRoutes(app: FastifyInstance, options: HallRoutesOptions): void {
   const { hallData, search } = options;
 
-  app.get(HALL_DATA_ROUTES.dataHallList, async (_request, reply) =>
+  app.get(HALL_DATA_ROUTES.dataHallList, ROUTE_OPTIONS, async (_request, reply) =>
     reply.header("cache-control", HALL_DATA_CACHE_CONTROL).send(hallData.dataHallList()),
   );
 
-  app.get(HALL_DATA_ROUTES.layoutAndState, async (request, reply) => {
+  app.get(HALL_DATA_ROUTES.layoutAndState, ROUTE_OPTIONS, async (request, reply) => {
     const params = layoutAndStateParamsSchema.safeParse(request.params);
     if (!params.success) {
       return sendError(reply, 400, "The Data_Hall identifier is not valid.");
     }
     let lookup: LayoutAndStateLookup;
     try {
-      lookup = await hallData.layoutAndState(params.data.dataHallId);
+      lookup = await hallData.layoutAndState(params.data.dataHallId, viewOf(request.session));
     } catch (error) {
       request.log.error(
         { error: describeError(error) },
@@ -255,7 +274,7 @@ export function registerHallRoutes(app: FastifyInstance, options: HallRoutesOpti
     return reply.send(lookup.response.json);
   });
 
-  app.get(HALL_DATA_ROUTES.search, async (request, reply) => {
+  app.get(HALL_DATA_ROUTES.search, ROUTE_OPTIONS, async (request, reply) => {
     const query = searchQuerySchema.safeParse(request.query);
     if (!query.success) {
       return sendError(reply, 400, searchQueryError(query.error.issues));

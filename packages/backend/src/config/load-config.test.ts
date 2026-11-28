@@ -4,6 +4,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  TEST_ACCESS_CONFIG,
+  TEST_AUDIT_CONFIG,
+  withAccessAndAudit,
+} from "../../test/support/access-config.js";
 import { computeExtension } from "../extensions/compute.js";
 import {
   configPathOf,
@@ -112,6 +117,8 @@ describe("loadConfig", () => {
       [
         "// The Backend_Configuration of a test",
         "{",
+        `  "access": ${JSON.stringify(TEST_ACCESS_CONFIG)},`,
+        `  "audit": ${JSON.stringify(TEST_AUDIT_CONFIG)},`,
         '  "refreshIntervalSeconds": 10, /* ten seconds */',
         '  "cloudConnections": [',
         '    { "id": "lab", "name": "Lab", "adapterType": "simulated",',
@@ -121,7 +128,12 @@ describe("loadConfig", () => {
         "}",
       ].join("\n"),
     );
-    const result = await loadConfig({ argv: [], cwd: directory, modules: [computeExtension] });
+    const result = await loadConfig({
+      argv: [],
+      cwd: directory,
+      modules: [computeExtension],
+      plainHttpForTests: true,
+    });
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.config.refreshInterval).toBe(10_000);
@@ -143,13 +155,19 @@ describe("loadConfig", () => {
     const path = join(directory, "plain.json");
     await writeFile(
       path,
-      JSON.stringify({
-        cloudConnections: [
-          { id: "p", name: "Prod", adapterType: "aws", credentials: { key: SECRET } },
-        ],
-      }),
+      JSON.stringify(
+        withAccessAndAudit({
+          cloudConnections: [
+            { id: "p", name: "Prod", adapterType: "aws", credentials: { key: SECRET } },
+          ],
+        }),
+      ),
     );
-    const result = await loadConfig({ argv: [`--config=${path}`], modules: [computeExtension] });
+    const result = await loadConfig({
+      argv: [`--config=${path}`],
+      modules: [computeExtension],
+      plainHttpForTests: true,
+    });
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.faults.map(({ type }) => type)).toEqual(["plain-text-credential"]);

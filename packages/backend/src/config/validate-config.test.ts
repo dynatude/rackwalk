@@ -1,7 +1,10 @@
 // Unit tests of the Backend_Configuration checks (task 13.1; Req 1.18, 1.19, 1.21, 1.22, 1.28,
 // 1.29, 1.30, 9.2, 9.7, 9.25, 9.26). Property 6 is task 13.3, the broader unit tests task 13.4.
+// access-and-audit task 2.3 adds the access, audit, TLS, Session, and plain-text secret checks
+// (access-and-audit Req 1.9, 3.12, 5.1, 5.2, 5.4, 5.6).
 import type { ExtensionModule } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
+import { TEST_ACCESS_CONFIG, withAccessAndAudit } from "../../test/support/access-config.js";
 import { FIXTURE_EXTENSION_NAME, fixtureExtension } from "../../test/support/fixture-extension.js";
 import { computeExtension } from "../extensions/compute.js";
 import {
@@ -30,13 +33,16 @@ function simulated(overrides: Record<string, unknown> = {}): Record<string, unkn
   };
 }
 
+/** The access and audit sections that every startup needs, and plain HTTP in place of TLS. */
 function config(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
+  return withAccessAndAudit({
     extensions: { [FIXTURE_EXTENSION_NAME]: { enabled: true } },
     cloudConnections: [simulated()],
     ...overrides,
-  };
+  });
 }
+
+const OPTIONS = { plainHttpForTests: true } as const;
 
 function faultsOf(result: ConfigResult): readonly StartupFault[] {
   if (result.ok) {
@@ -68,6 +74,7 @@ describe("validateConfig on a valid configuration", () => {
         ],
       }),
       MODULES,
+      OPTIONS,
     );
     expect(result.ok).toBe(true);
     if (!result.ok) {
@@ -110,8 +117,8 @@ describe("validateConfig on a valid configuration", () => {
     );
   });
 
-  it("takes the glossary defaults for an empty configuration", () => {
-    const result = validateConfig({}, MODULES);
+  it("takes the glossary defaults for a configuration with only the required sections", () => {
+    const result = validateConfig(withAccessAndAudit({}), MODULES, OPTIONS);
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.config.refreshInterval).toBe(30_000);
@@ -126,6 +133,7 @@ describe("validateConfig startup faults", () => {
       validateConfig(
         config({ cloudConnections: [simulated({ credentials: { apiKey: SECRET } })] }),
         MODULES,
+        OPTIONS,
       ),
     );
     expect(faults).toHaveLength(1);
@@ -140,6 +148,7 @@ describe("validateConfig startup faults", () => {
       validateConfig(
         config({ cloudConnections: [simulated(), simulated({ id: "two", name: " " })] }),
         MODULES,
+        OPTIONS,
       ),
     );
     expect(faults.map(({ type }) => type)).toEqual(["connection-without-name"]);
@@ -157,6 +166,7 @@ describe("validateConfig startup faults", () => {
           ],
         }),
         MODULES,
+        OPTIONS,
       ),
     );
     expect(faults.map(({ type }) => type)).toEqual([
@@ -186,6 +196,7 @@ describe("validateConfig startup faults", () => {
           ],
         }),
         MODULES,
+        OPTIONS,
       ),
     );
     expect(faults).toHaveLength(2);
@@ -223,6 +234,7 @@ describe("validateConfig startup faults", () => {
           ],
         }),
         MODULES,
+        OPTIONS,
       ),
     );
     const types = faults.map(({ type }) => type);
@@ -233,7 +245,7 @@ describe("validateConfig startup faults", () => {
 
   it("reports an Extension that the build lacks", () => {
     const faults = faultsOf(
-      validateConfig(config({ extensions: { Missing: { enabled: true } } }), MODULES),
+      validateConfig(config({ extensions: { Missing: { enabled: true } } }), MODULES, OPTIONS),
     );
     expect(faults.map(({ type }) => type)).toEqual(["unknown-extension"]);
   });
@@ -256,6 +268,7 @@ describe("validateConfig startup faults", () => {
           ],
         },
         MODULES,
+        OPTIONS,
       ),
     );
     expect(faults.length).toBeGreaterThan(5);
@@ -265,17 +278,283 @@ describe("validateConfig startup faults", () => {
   });
 
   it("reports input that is no JSON object", () => {
-    const faults = faultsOf(validateConfig([1, 2], MODULES));
+    const faults = faultsOf(validateConfig([1, 2], MODULES, OPTIONS));
     expect(faults.map(({ message }) => message)).toEqual([
       "The Backend_Configuration must be a JSON object",
     ]);
   });
 });
 
+/** A configuration without the named top-level sections, built without `withAccessAndAudit`. */
+function without(...sections: readonly string[]): Record<string, unknown> {
+  const full = config();
+  return Object.fromEntries(Object.entries(full).filter(([key]) => !sections.includes(key)));
+}
+
+/** The `access` section of the test configuration with the given changes. */
+function access(overrides: Record<string, unknown>): Record<string, unknown> {
+  return { ...TEST_ACCESS_CONFIG, ...overrides };
+}
+
+/** A `server` section that passes every check without `plainHttpForTests`. */
+const TLS_SERVER = {
+  publicUrl: "https://rackwalk.example.com",
+  tls: {
+    certificateFile: "tls/rackwalk.crt",
+    privateKey: { secretRef: { store: "rackwalk.key" } },
+  },
+} as const;
+
+describe("validateConfig access and audit sections (access-and-audit Req 1.9, 5.1, 5.6)", () => {
+  it("loads a configuration with TLS, access, and audit without the test option", () => {
+    const result = validateConfig(config({ server: TLS_SERVER }), MODULES);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.config.parsed.access?.sessionIdleTimeoutMinutes).toBe(30);
+      expect(result.config.parsed.access?.sessionMaxLifetimeHours).toBe(12);
+    }
+  });
+
+  it("reports a missing access section by its setting name", () => {
+    const faults = faultsOf(validateConfig(without("access"), MODULES, OPTIONS));
+    expect(faults).toHaveLength(1);
+    expect(faults[0]).toMatchObject({ type: "access-not-configured", setting: "access" });
+    expect(faults[0]?.message).toContain("access.identityProvider");
+  });
+
+  it("reports an access section without an identityProvider", () => {
+    const faults = faultsOf(
+      validateConfig(
+        config({ access: { roleGroups: TEST_ACCESS_CONFIG.roleGroups } }),
+        MODULES,
+        OPTIONS,
+      ),
+    );
+    expect(faults).toHaveLength(1);
+    expect(faults[0]).toMatchObject({
+      type: "access-not-configured",
+      setting: "access.identityProvider",
+      path: ["access", "identityProvider"],
+    });
+  });
+
+  it("reports a roleGroups that maps no group to any Role", () => {
+    for (const roleGroups of [undefined, { Member: [], Administrator: [] }]) {
+      const section = access({});
+      delete section.roleGroups;
+      const faults = faultsOf(
+        validateConfig(
+          config({ access: roleGroups === undefined ? section : { ...section, roleGroups } }),
+          MODULES,
+          OPTIONS,
+        ),
+      );
+      expect(faults.map(({ type }) => type)).toEqual(["role-groups-empty"]);
+      expect(faults[0]?.message).toContain("access.roleGroups");
+    }
+  });
+
+  it("accepts a group listed under both Roles (Req 1.4)", () => {
+    const result = validateConfig(
+      config({
+        access: access({ roleGroups: { Member: ["ops"], Administrator: ["ops"] } }),
+      }),
+      MODULES,
+      OPTIONS,
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it("reports a missing audit section and an audit section without an output", () => {
+    for (const input of [without("audit"), config({ audit: {} })]) {
+      const faults = faultsOf(validateConfig(input, MODULES, OPTIONS));
+      expect(faults).toHaveLength(1);
+      expect(faults[0]).toMatchObject({
+        type: "audit-output-not-configured",
+        setting: "audit.output",
+      });
+    }
+  });
+
+  it("reports a missing server.tls without the test option and skips it with the option", () => {
+    const input = config({ server: { publicUrl: TLS_SERVER.publicUrl } });
+    const faults = faultsOf(validateConfig(input, MODULES));
+    expect(faults.map(({ type }) => type)).toEqual(["tls-not-configured"]);
+    expect(faults[0]).toMatchObject({ setting: "server.tls", path: ["server", "tls"] });
+    expect(validateConfig(input, MODULES, OPTIONS).ok).toBe(true);
+  });
+
+  it("reports a publicUrl that does not use https without the test option and skips it with the option", () => {
+    const input = config({ server: { ...TLS_SERVER, publicUrl: "http://rackwalk.example.com" } });
+    const faults = faultsOf(validateConfig(input, MODULES));
+    expect(faults.map(({ type }) => type)).toEqual(["public-url-not-https"]);
+    expect(faults[0]).toMatchObject({ setting: "server.publicUrl" });
+    expect(validateConfig(input, MODULES, OPTIONS).ok).toBe(true);
+  });
+
+  it("reports every missing section together", () => {
+    const faults = faultsOf(validateConfig({}, MODULES));
+    expect(faults.map(({ type }) => type)).toEqual([
+      "access-not-configured",
+      "audit-output-not-configured",
+      "tls-not-configured",
+      "public-url-not-configured",
+    ]);
+  });
+
+  it("reports a missing publicUrl without the test option and skips it with the option", () => {
+    const input = config({ server: { tls: TLS_SERVER.tls } });
+    const faults = faultsOf(validateConfig(input, MODULES));
+    expect(faults.map(({ type }) => type)).toEqual(["public-url-not-configured"]);
+    expect(faults[0]).toMatchObject({ setting: "server.publicUrl", path: ["server", "publicUrl"] });
+    expect(validateConfig(input, MODULES, OPTIONS).ok).toBe(true);
+  });
+});
+
+describe("validateConfig Session settings (access-and-audit Req 5.2)", () => {
+  it.each([
+    ["sessionIdleTimeoutMinutes", 4, "Session_Idle_Timeout", 5, 480, "minutes"],
+    ["sessionIdleTimeoutMinutes", 481, "Session_Idle_Timeout", 5, 480, "minutes"],
+    ["sessionMaxLifetimeHours", 0, "Session_Max_Lifetime", 1, 168, "hours"],
+    ["sessionMaxLifetimeHours", 169, "Session_Max_Lifetime", 1, 168, "hours"],
+  ] as const)(
+    "reports %s = %d with its name, range, and unit",
+    (key, value, setting, min, max, unit) => {
+      const faults = faultsOf(
+        validateConfig(config({ access: access({ [key]: value }) }), MODULES, OPTIONS),
+      );
+      expect(faults).toHaveLength(1);
+      expect(faults[0]).toMatchObject({
+        type: "config-setting-out-of-range",
+        setting,
+        range: { min, max },
+        path: ["access", key],
+      });
+      expect(faults[0]?.message).toBe(
+        `The setting access.${key}: ${setting} must be a whole number from ${min} to ${max} ${unit}`,
+      );
+    },
+  );
+
+  it("accepts the ends of each range", () => {
+    for (const [idle, lifetime] of [
+      [5, 1],
+      [480, 168],
+    ] as const) {
+      const result = validateConfig(
+        config({
+          access: access({ sessionIdleTimeoutMinutes: idle, sessionMaxLifetimeHours: lifetime }),
+        }),
+        MODULES,
+        OPTIONS,
+      );
+      expect(result.ok).toBe(true);
+    }
+  });
+});
+
+describe("validateConfig plain-text secrets of access-and-audit (Req 3.12, 5.4)", () => {
+  it("reports a plain-text Identity_Provider client secret by its setting name, never the value", () => {
+    const faults = faultsOf(
+      validateConfig(
+        config({
+          access: access({
+            identityProvider: { ...TEST_ACCESS_CONFIG.identityProvider, clientSecret: SECRET },
+          }),
+        }),
+        MODULES,
+        OPTIONS,
+      ),
+    );
+    expect(faults).toHaveLength(1);
+    expect(faults[0]).toMatchObject({
+      type: "plain-text-credential",
+      setting: "access.identityProvider.clientSecret",
+    });
+    expect(faults[0]?.message).toContain("access.identityProvider.clientSecret");
+    expect(JSON.stringify(faults)).not.toContain(SECRET);
+    expect(startupFaultReport(faults)).not.toContain(SECRET);
+  });
+
+  it("reports a plain-text TLS private key by its setting name, never the value", () => {
+    const faults = faultsOf(
+      validateConfig(
+        config({ server: { ...TLS_SERVER, tls: { ...TLS_SERVER.tls, privateKey: SECRET } } }),
+        MODULES,
+      ),
+    );
+    expect(faults).toHaveLength(1);
+    expect(faults[0]).toMatchObject({
+      type: "plain-text-credential",
+      setting: "server.tls.privateKey",
+    });
+    expect(faults[0]?.message).toContain("server.tls.privateKey");
+    expect(JSON.stringify(faults)).not.toContain(SECRET);
+    expect(startupFaultReport(faults)).not.toContain(SECRET);
+  });
+
+  it("reports a plain-text Cloud_Sign_In secret by Cloud_Connection and setting, never the value", () => {
+    const faults = faultsOf(
+      validateConfig(
+        config({
+          cloudConnections: [
+            simulated({
+              cloudSignIn: {
+                options: { region: "eu-west-1" },
+                credentials: {
+                  clientKey: SECRET,
+                  ok: { secretRef: { env: "LAB_SIGN_IN_OK" } },
+                },
+              },
+            }),
+          ],
+        }),
+        MODULES,
+        OPTIONS,
+      ),
+    );
+    expect(faults).toHaveLength(1);
+    expect(faults[0]).toMatchObject({
+      type: "plain-text-credential",
+      setting: "cloudSignIn.credentials.clientKey",
+      path: ["cloudConnections", 0, "cloudSignIn", "credentials", "clientKey"],
+      connections: [{ position: 1, name: "Lab", id: "lab" }],
+    });
+    expect(faults[0]?.message).toContain('"Lab"');
+    expect(faults[0]?.message).toContain('"clientKey"');
+    expect(JSON.stringify(faults)).not.toContain(SECRET);
+    expect(startupFaultReport(faults)).not.toContain(SECRET);
+  });
+
+  it("loads the Cloud_Sign_In settings of a Cloud_Connection as Secret_References", () => {
+    const result = validateConfig(
+      config({
+        cloudConnections: [
+          simulated({
+            cloudSignIn: {
+              options: { region: "eu-west-1" },
+              credentials: { clientKey: { secretRef: { env: "LAB_SIGN_IN_KEY" } } },
+            },
+          }),
+        ],
+      }),
+      MODULES,
+      OPTIONS,
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.config.cloudConnections[0]?.cloudSignIn).toEqual({
+        options: { region: "eu-west-1" },
+        credentials: { clientKey: { env: "LAB_SIGN_IN_KEY" } },
+      });
+    }
+  });
+});
+
 describe("startupFaultReport", () => {
   it("writes every fault's message on a line of its own", () => {
     const report = startupFaultReport(
-      faultsOf(validateConfig({ refreshIntervalSeconds: 1, racksPerRow: 51 }, MODULES)),
+      faultsOf(validateConfig({ refreshIntervalSeconds: 1, racksPerRow: 51 }, MODULES, OPTIONS)),
     );
     const lines = report.split("\n");
     expect(lines[0]).toContain("2 problems");

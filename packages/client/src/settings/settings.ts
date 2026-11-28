@@ -2,10 +2,12 @@
 // design choices 8, 27, and 28; Requirement 2, criterion 1; Requirement 8, criteria 5 and 6;
 // Requirement 9, criterion 5; Requirement 10, criteria 13 to 15 and 22).
 //
-// Until access-and-audit, the settings live in the browser under one versioned key, behind the
-// `Settings` interface, which access-and-audit replaces with a backend-backed store (design
-// choice 8). `LocalStorageSettings` reads the stored settings once, when it is created, so a new
-// Session is a new `LocalStorageSettings` over the same storage.
+// Until access-and-audit, the settings lived in the browser under one versioned key, behind the
+// `Settings` interface (design choice 8). `LocalStorageSettings` reads the stored settings once,
+// when it is created, so a new Session is a new `LocalStorageSettings` over the same storage.
+// access-and-audit stores the settings on the Rackwalk_Backend through `BackendSettings`
+// (access-and-audit design choice 15), which moves the settings of `LocalStorageSettings` to the
+// backend on the User's first Session without stored settings.
 //
 // Stored values are checked field by field: a field that is missing, malformed, or out of the
 // range of design choice 27 drops to its default, and the other fields keep their stored values.
@@ -15,25 +17,33 @@
 // `viewLayersOn` is keyed by Extension name (`ExtensionDeclarationPublic.name`, design choice 28).
 // A View_Layer absent from it is on (design choice 27).
 //
-// The module is pure apart from the injected storage: it imports neither `three` nor the DOM
-// globals (design choice 3).
-import type { ExtensionDeclarationPublic } from "@rackwalk/contract";
+// `RackwalkSettings`, its ranges, and its defaults live in `@rackwalk/contract`, so the backend
+// checks stored and submitted settings with the same ranges (access-and-audit design choice 15).
+// This module re-exports them under their earlier names, `Range` included.
+//
+// The module is pure apart from the injected storage, the injected backend sender, the page-hidden
+// subscription, and the timers: it imports neither `three` nor the DOM globals (design choice 3).
+import {
+  ACCESS_ROUTES,
+  COMPONENT_DRAW_DISTANCE_RANGE,
+  DEFAULT_SETTINGS,
+  type ExtensionDeclarationPublic,
+  FOCUS_SWITCH_KEY_MAX_LENGTH,
+  type RackwalkSettings,
+  type RackwalkSettingsRange,
+  WALKING_SPEED_RANGE,
+} from "@rackwalk/contract";
 
-/** The per-User settings of the Rackwalk_Client (design.md, "Settings"). */
-export interface RackwalkSettings {
-  /** Meters per second, 0.5 to 5, default 1.5 (design choice 27; Req 2.1). */
-  walkingSpeed: number;
-  /** Whether the User asks for reduced motion in the Rackwalk_Settings (Req 9.5). */
-  reducedMotion: boolean;
-  /** The `KeyboardEvent.key` of the Focus_Switch_Key, default "F6" (design choice 10). */
-  focusSwitchKey: string;
-  /** Meters, 2 to 40, default 10 (design choice 27). */
-  componentDrawDistance: number;
-  /** Whether each View_Layer is on, keyed by Extension name (design choice 28). */
-  viewLayersOn: Record<string, boolean>;
-  /** Whether the Reduced_Detail_Mode is on; only the User changes it (Req 8.5, 8.6). */
-  reducedDetailMode: boolean;
-}
+export {
+  COMPONENT_DRAW_DISTANCE_RANGE,
+  DEFAULT_SETTINGS,
+  FOCUS_SWITCH_KEY_MAX_LENGTH,
+  type RackwalkSettings,
+  WALKING_SPEED_RANGE,
+};
+
+/** A closed numeric range, inclusive at both ends. */
+export type Range = RackwalkSettingsRange;
 
 /** The store of the Rackwalk_Settings (design.md, "Settings"; design choice 8). */
 export interface Settings {
@@ -48,31 +58,8 @@ export interface SettingsStorage {
   removeItem(key: string): void;
 }
 
-/** A closed numeric range, inclusive at both ends. */
-export interface Range {
-  min: number;
-  max: number;
-}
-
-/** The walking speed range in meters per second (design choice 27). */
-export const WALKING_SPEED_RANGE: Readonly<Range> = Object.freeze({ min: 0.5, max: 5 });
-/** The Component_Draw_Distance range in meters (design choice 27). */
-export const COMPONENT_DRAW_DISTANCE_RANGE: Readonly<Range> = Object.freeze({ min: 2, max: 40 });
-/** The longest Focus_Switch_Key value accepted; `KeyboardEvent.key` values are short. */
-export const FOCUS_SWITCH_KEY_MAX_LENGTH = 32;
-
 /** The storage key; the version suffix changes when the stored shape changes (design choice 8). */
 export const SETTINGS_STORAGE_KEY = "rackwalk.settings.v1";
-
-/** The defaults of design choice 27 and the glossary. */
-export const DEFAULT_SETTINGS: Readonly<RackwalkSettings> = Object.freeze({
-  walkingSpeed: 1.5,
-  reducedMotion: false,
-  focusSwitchKey: "F6",
-  componentDrawDistance: 10,
-  viewLayersOn: Object.freeze({}) as Record<string, boolean>,
-  reducedDetailMode: false,
-});
 
 /** A fresh copy of the defaults, safe for the caller to change. */
 export function defaultSettings(): RackwalkSettings {
@@ -166,6 +153,27 @@ function copySettings(settings: Readonly<RackwalkSettings>): RackwalkSettings {
 }
 
 /**
+ * The settings stored under `SETTINGS_STORAGE_KEY`, sanitized field by field, or `null` where the
+ * storage is absent, holds nothing under the key, throws on access, or holds text that is not
+ * JSON.
+ */
+export function readStoredSettings(storage: SettingsStorage | null): RackwalkSettings | null {
+  if (storage === null) return null;
+  let text: string | null;
+  try {
+    text = storage.getItem(SETTINGS_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+  if (text === null) return null;
+  try {
+    return sanitizeSettings(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The Rackwalk_Settings in browser storage under `SETTINGS_STORAGE_KEY` (design choice 8). A
  * `null` storage, for a browser that offers none, keeps the settings in memory for the Session.
  */
@@ -188,19 +196,7 @@ export class LocalStorageSettings implements Settings {
   }
 
   #read(): RackwalkSettings {
-    if (this.#storage === null) return defaultSettings();
-    let text: string | null;
-    try {
-      text = this.#storage.getItem(SETTINGS_STORAGE_KEY);
-    } catch {
-      return defaultSettings();
-    }
-    if (text === null) return defaultSettings();
-    try {
-      return sanitizeSettings(JSON.parse(text));
-    } catch {
-      return defaultSettings();
-    }
+    return readStoredSettings(this.#storage) ?? defaultSettings();
   }
 
   #write(): void {
@@ -232,6 +228,228 @@ export function browserStorage(host: object = globalThis): SettingsStorage | nul
   } catch {
     return null;
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Rackwalk_Settings stored on the Rackwalk_Backend (access-and-audit design choice 15)
+// ---------------------------------------------------------------------------------------------
+
+/** The time without a further change after which `BackendSettings` sends a change (design choice 15). */
+export const SETTINGS_SAVE_DELAY_MS = 1_000;
+
+/** The part of the `BackendClient` that `BackendSettings` uses; the `BackendClient` satisfies it. */
+export interface SettingsSender {
+  /** Rejects for a status that is not 2xx; the transport itself reports a 401 as the Session's end. */
+  put(path: string, body: unknown, options?: { keepalive?: boolean }): Promise<unknown>;
+}
+
+/** The timer functions that `BackendSettings` uses; the browser's globals satisfy them. */
+export interface SettingsTimers {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+/** Where `BackendSettings` reports a failed save. Never handed the settings themselves. */
+export interface SettingsLogger {
+  warn(message: string, detail?: Record<string, unknown>): void;
+}
+
+export interface BackendSettingsDeps {
+  /** `SessionInfo.settings`: the settings that the backend stores for the User, or `null`. */
+  initial: RackwalkSettings | null;
+  /** Sends `PUT /api/settings`. */
+  backend: SettingsSender;
+  /**
+   * The browser storage of `LocalStorageSettings`, read only where `initial` is `null`: settings
+   * found there are stored on the backend and the local key is removed once the backend took them.
+   */
+  localStorage: SettingsStorage | null;
+  /**
+   * Subscribes to the page being hidden and returns the unsubscribe function, such as
+   * `onDocumentHidden(document)`. Without it, a pending change waits for its timer.
+   */
+  onPageHidden?: (listener: () => void) => () => void;
+  /** The browser's timers unless a test injects its own. */
+  timers?: SettingsTimers;
+  logger?: SettingsLogger;
+}
+
+const defaultSettingsTimers: SettingsTimers = {
+  setTimeout: (callback, ms) => globalThis.setTimeout(callback, ms),
+  clearTimeout: (handle) =>
+    globalThis.clearTimeout(handle as Parameters<typeof globalThis.clearTimeout>[0]),
+};
+
+/**
+ * The Rackwalk_Settings of the signed-in User, stored on the Rackwalk_Backend (access-and-audit
+ * design choice 15; Req 1.15, 1.16). It replaces `LocalStorageSettings` behind the `Settings`
+ * interface.
+ *
+ * - The settings are kept in memory and start from `SessionInfo.settings`, checked field by field
+ *   with `sanitizeSettings`.
+ * - Each `update` restarts a timer of `SETTINGS_SAVE_DELAY_MS`; when it fires, the whole settings
+ *   object is sent with `PUT /api/settings`. A save that is due while another is in flight waits
+ *   for it, so the saves reach the backend in order.
+ * - When the page is hidden, a pending change is sent at once with `keepalive`, so it outlives the
+ *   page.
+ * - Where the backend stores nothing for the User and this browser holds settings that
+ *   `LocalStorageSettings` stored, those settings are used and sent at once, and the local key is
+ *   removed after the backend took them.
+ * - A failed save keeps the change pending: it is sent again with the next change or when the
+ *   page is hidden.
+ */
+export class BackendSettings implements Settings {
+  readonly #backend: SettingsSender;
+  readonly #timers: SettingsTimers;
+  readonly #logger: SettingsLogger | undefined;
+  readonly #unsubscribe: () => void;
+  #current: RackwalkSettings;
+  /** Whether the in-memory settings hold a change that the backend has not taken. */
+  #pending = false;
+  #timer: { handle: unknown } | undefined;
+  #inFlight: Promise<void> | undefined;
+  /** A save came due while another was in flight. */
+  #saveAfterInFlight = false;
+  /** The browser storage whose settings were moved to the backend, until a save succeeds. */
+  #migratedFrom: SettingsStorage | null = null;
+  #disposed = false;
+
+  constructor(deps: BackendSettingsDeps) {
+    this.#backend = deps.backend;
+    this.#timers = deps.timers ?? defaultSettingsTimers;
+    this.#logger = deps.logger;
+    if (deps.initial !== null) {
+      this.#current = sanitizeSettings(deps.initial);
+    } else {
+      const local = readStoredSettings(deps.localStorage);
+      this.#current = local ?? defaultSettings();
+      if (local !== null) {
+        this.#migratedFrom = deps.localStorage;
+        this.#pending = true;
+      }
+    }
+    this.#unsubscribe = deps.onPageHidden?.(() => this.#pageHidden()) ?? (() => {});
+    if (this.#pending) void this.#save(false);
+  }
+
+  get(): RackwalkSettings {
+    return copySettings(this.#current);
+  }
+
+  update(patch: Partial<RackwalkSettings>): void {
+    this.#current = applyPatch(this.#current, patch);
+    if (this.#disposed) return;
+    this.#pending = true;
+    this.#cancelTimer();
+    const timer = {
+      handle: this.#timers.setTimeout(() => {
+        if (this.#timer !== timer) return;
+        this.#timer = undefined;
+        this.#saveDue();
+      }, SETTINGS_SAVE_DELAY_MS),
+    };
+    this.#timer = timer;
+  }
+
+  /**
+   * Sends a pending change now instead of at its timer, with `keepalive` where asked. Resolves
+   * when the save settles; a failure is logged, never thrown.
+   */
+  flush(options: { keepalive?: boolean } = {}): Promise<void> {
+    this.#cancelTimer();
+    if (!this.#pending || this.#disposed) return this.#inFlight ?? Promise.resolve();
+    return this.#save(options.keepalive === true);
+  }
+
+  /** Stops the timer and the page-hidden listener; a pending change is not sent. */
+  dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    this.#cancelTimer();
+    this.#unsubscribe();
+  }
+
+  #cancelTimer(): void {
+    if (this.#timer === undefined) return;
+    this.#timers.clearTimeout(this.#timer.handle);
+    this.#timer = undefined;
+  }
+
+  #pageHidden(): void {
+    if (!this.#pending || this.#disposed) return;
+    this.#cancelTimer();
+    // Sent at once even while another save is in flight: the page may not come back.
+    void this.#save(true);
+  }
+
+  #saveDue(): void {
+    if (!this.#pending || this.#disposed) return;
+    if (this.#inFlight !== undefined) {
+      this.#saveAfterInFlight = true;
+      return;
+    }
+    void this.#save(false);
+  }
+
+  async #save(keepalive: boolean): Promise<void> {
+    this.#pending = false;
+    const body = copySettings(this.#current);
+    const attempt = this.#send(body, keepalive);
+    this.#inFlight = attempt;
+    await attempt;
+    if (this.#inFlight !== attempt) return;
+    this.#inFlight = undefined;
+    if (this.#saveAfterInFlight) {
+      this.#saveAfterInFlight = false;
+      if (this.#timer === undefined) this.#saveDue();
+    }
+  }
+
+  async #send(body: RackwalkSettings, keepalive: boolean): Promise<void> {
+    try {
+      await this.#backend.put(ACCESS_ROUTES.settings, body, keepalive ? { keepalive } : undefined);
+    } catch (error) {
+      this.#pending = true;
+      const status = (error as { status?: unknown } | null)?.status;
+      this.#logger?.warn("The Rackwalk_Settings could not be stored on the backend.", {
+        status: typeof status === "number" ? status : null,
+      });
+      return;
+    }
+    this.#removeMigratedKey();
+  }
+
+  #removeMigratedKey(): void {
+    const storage = this.#migratedFrom;
+    if (storage === null) return;
+    this.#migratedFrom = null;
+    try {
+      storage.removeItem(SETTINGS_STORAGE_KEY);
+    } catch {
+      // A blocked storage keeps the key; the backend now holds the settings, which take precedence.
+    }
+  }
+}
+
+/** The part of the DOM `Document` that `onDocumentHidden` uses. */
+export interface VisibilitySource {
+  readonly hidden: boolean;
+  addEventListener(type: "visibilitychange", listener: () => void): void;
+  removeEventListener(type: "visibilitychange", listener: () => void): void;
+}
+
+/**
+ * The `onPageHidden` subscription of `BackendSettings` over a document: the listener runs at each
+ * `visibilitychange` that leaves the document hidden.
+ */
+export function onDocumentHidden(source: VisibilitySource): (listener: () => void) => () => void {
+  return (listener) => {
+    const handler = (): void => {
+      if (source.hidden) listener();
+    };
+    source.addEventListener("visibilitychange", handler);
+    return () => source.removeEventListener("visibilitychange", handler);
+  };
 }
 
 /** Whether the stored settings turn the View_Layer of the Extension `name` off. */

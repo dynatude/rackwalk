@@ -38,15 +38,17 @@ export interface SettingRange {
   /** Whether only whole numbers are allowed. */
   readonly whole: boolean;
   /** The unit of the value in the Backend_Configuration file, where it has one. */
-  readonly unit?: "seconds" | "per minute";
+  readonly unit?: "seconds" | "minutes" | "hours" | "per minute";
   /** The value where the Backend_Configuration sets none; absent where the setting is optional. */
   readonly default?: number;
 }
 
 /**
- * The core settings of this spec whose range the shared glossary gives (Req 1.22; decisions.md
- * items 8 and 16), with the glossary defaults where the glossary gives one. Durations are whole
- * seconds; rates and percentages may be fractional.
+ * The core settings whose range the shared glossary gives (Req 1.22; decisions.md items 8 and 16;
+ * access-and-audit Req 5.2), with the glossary defaults where the glossary gives one. Durations
+ * are whole numbers in the unit of the glossary: seconds, except the Session_Idle_Timeout in
+ * minutes and the Session_Max_Lifetime in hours (access-and-audit design choice 16). Rates and
+ * percentages may be fractional.
  */
 export const CORE_SETTING_RANGES = {
   refreshInterval: {
@@ -90,6 +92,24 @@ export const CORE_SETTING_RANGES = {
     max: 86_400,
     whole: true,
     unit: "seconds",
+  },
+  /** access-and-audit Req 5.2; whole minutes, as the glossary gives the range. */
+  sessionIdleTimeout: {
+    setting: "Session_Idle_Timeout",
+    min: 5,
+    max: 480,
+    whole: true,
+    unit: "minutes",
+    default: 30,
+  },
+  /** access-and-audit Req 5.2; whole hours, as the glossary gives the range. */
+  sessionMaxLifetime: {
+    setting: "Session_Max_Lifetime",
+    min: 1,
+    max: 168,
+    whole: true,
+    unit: "hours",
+    default: 12,
   },
 } as const satisfies Record<string, SettingRange>;
 
@@ -270,6 +290,27 @@ export const CLOUD_ADAPTER_TYPES = [
 
 const ADAPTER_TYPE_MESSAGE = `adapterType must be one of ${CLOUD_ADAPTER_TYPES.join(", ")}`;
 
+/**
+ * The Cloud_Sign_In settings of one Cloud_Connection (access-and-audit Req 3.12; design choice 16):
+ * scalar `options` that the Cloud_Sign_In flow of the adapter type reads, and the secrets among the
+ * settings, each by its name as a credential. The Inventory_Service resolves the secrets with the
+ * Cloud_Connection's own credentials, and the ConfigLoader treats a plain-text one like a
+ * plain-text credential of the Cloud_Connection.
+ */
+export const cloudSignInConfigSchema = z.strictObject({
+  options: z
+    .record(
+      text("A Cloud_Sign_In option name"),
+      z.union([z.string(), z.number(), z.boolean()], {
+        error: "A Cloud_Sign_In option must be a string, a number, or a boolean",
+      }),
+    )
+    .default({}),
+  credentials: z
+    .record(text("A Cloud_Sign_In credential name"), credentialConfigSchema)
+    .default({}),
+});
+
 const connectionShape = {
   /**
    * The identifier (Req 1.29). Optional here, so the ConfigLoader reports a missing one by name
@@ -292,6 +333,8 @@ const connectionShape = {
     .default([]),
   /** The types of resources, as the provider names them, to leave out (Req 9.31). */
   excludedResourceTypes: z.array(text("An excluded resource type")).default([]),
+  /** The Cloud_Sign_In settings, where the Cloud_Sign_In of the adapter type needs any. */
+  cloudSignIn: cloudSignInConfigSchema.optional(),
 };
 
 /**
@@ -463,6 +506,39 @@ const rackKindSlotsSchema = z
     }
   });
 
+/** An absolute `http` or `https` URL, with a message that names what the URL is. */
+function webUrl(subject: string) {
+  return z.url({
+    protocol: /^https?$/,
+    error: `${subject} must be an absolute http or https URL`,
+  });
+}
+
+/**
+ * The TLS settings of the server (access-and-audit Req 1.9; design choice 14): the file of the
+ * PEM certificate chain, which is a path and no secret, and the private key as a credential, so a
+ * plain-text key is a startup fault like every plain-text credential.
+ */
+export const tlsConfigSchema = z.strictObject({
+  certificateFile: text("The TLS certificate file"),
+  privateKey: credentialConfigSchema,
+});
+
+/**
+ * The proxies whose `X-Forwarded-For` the server trusts for the client IP address
+ * (access-and-audit design choice 18): `false`, the default, trusts none, so the client IP address
+ * is the TCP peer; a list names the addresses of the trusted proxies.
+ */
+export const trustProxyConfigSchema = z.union(
+  [
+    z.literal(false),
+    z
+      .array(text("A trusted proxy address"))
+      .min(1, { error: "The list of trusted proxies must name at least one address" }),
+  ],
+  { error: "trustProxy must be false or a list of proxy addresses" },
+);
+
 /**
  * Where the HTTP and WebSocket server listens, and what else it serves. The default binds to the
  * loopback interface only.
@@ -478,6 +554,93 @@ export const serverConfigSchema = z.strictObject({
    * on the client package; absent means the server serves no client.
    */
   clientAssetsDir: text("The client assets directory").optional(),
+  /**
+   * The URL at which Users reach Rackwalk, whose origin the redirects and the Origin check use
+   * (access-and-audit design choices 3 and 4). The ConfigLoader requires `https` outside tests.
+   */
+  publicUrl: webUrl("The server publicUrl").optional(),
+  /** The trusted proxies (access-and-audit design choice 18). */
+  trustProxy: trustProxyConfigSchema.default(false),
+  /** The TLS settings; the ConfigLoader requires them outside tests (access-and-audit Req 1.9). */
+  tls: tlsConfigSchema.optional(),
+});
+
+// ---------------------------------------------------------------------------------------------
+// Access and audit (access-and-audit spec)
+// ---------------------------------------------------------------------------------------------
+
+/** The scopes that the Auth_Service asks the Identity_Provider for where none are configured. */
+export const DEFAULT_IDENTITY_PROVIDER_SCOPES = ["openid", "profile", "email"] as const;
+
+/** The claims of the ID token that may hold the displayed name, tried in order (design choice 1). */
+export const DEFAULT_DISPLAY_NAME_CLAIMS = ["name", "preferred_username", "email"] as const;
+
+/**
+ * The Identity_Provider settings (access-and-audit Req 5.1, 5.3, 5.4; design choice 1): the issuer
+ * of the OpenID Connect discovery, the client identifier, the client secret as a credential, the
+ * scopes, the claim that holds the User's groups, and the claims that may hold the displayed name.
+ */
+export const identityProviderConfigSchema = z.strictObject({
+  issuer: webUrl("The Identity_Provider issuer"),
+  clientId: text("The Identity_Provider client identifier"),
+  clientSecret: credentialConfigSchema,
+  scopes: z
+    .array(text("An Identity_Provider scope"))
+    .refine((scopes) => scopes.includes("openid"), {
+      error: 'The Identity_Provider scopes must include "openid"',
+    })
+    .default([...DEFAULT_IDENTITY_PROVIDER_SCOPES]),
+  groupsClaim: text("The Identity_Provider groups claim").default("groups"),
+  displayNameClaims: z
+    .array(text("An Identity_Provider displayed name claim"))
+    .min(1, { error: "displayNameClaims must name at least one claim" })
+    .default([...DEFAULT_DISPLAY_NAME_CLAIMS]),
+});
+
+const roleGroupList = (role: string) =>
+  z.array(text(`An Identity_Provider group of the Role ${role}`)).default([]);
+
+/**
+ * The Identity_Provider groups of each Role (access-and-audit Req 1.3, 1.4, 5.1). A group may be
+ * listed under both Roles, which gives Administrator. The ConfigLoader reports a mapping that
+ * names no group, since nobody could sign in.
+ */
+export const roleGroupsConfigSchema = z.strictObject({
+  Member: roleGroupList("Member"),
+  Administrator: roleGroupList("Administrator"),
+});
+
+/**
+ * The access section (access-and-audit Req 5.1, 5.2). Optional in the schema, like
+ * `identityProvider` inside it, so the ConfigLoader reports an absent one by its setting name.
+ */
+export const accessConfigSchema = z.strictObject({
+  identityProvider: identityProviderConfigSchema.optional(),
+  roleGroups: roleGroupsConfigSchema.prefault({}),
+  sessionIdleTimeoutMinutes: rangedNumber(R.sessionIdleTimeout).default(
+    R.sessionIdleTimeout.default,
+  ),
+  sessionMaxLifetimeHours: rangedNumber(R.sessionMaxLifetime).default(R.sessionMaxLifetime.default),
+});
+
+/**
+ * The audit output (access-and-audit Req 4.6, 5.6; design choice 12): a JSON Lines file that the
+ * Rackwalk_Backend appends to, or the standard output.
+ */
+export const auditOutputConfigSchema = z.union(
+  [
+    z.strictObject({ file: text("The audit output file") }),
+    z.strictObject({ stdout: z.literal(true) }),
+  ],
+  { error: 'The audit output must be { "file": "<path>" } or { "stdout": true }' },
+);
+
+/**
+ * The audit section. `output` is optional in the schema, so the ConfigLoader reports an absent one
+ * by its setting name (access-and-audit Req 5.6).
+ */
+export const auditConfigSchema = z.strictObject({
+  output: auditOutputConfigSchema.optional(),
 });
 
 /** The SQLite file of the durable storage (design choice 3). */
@@ -512,6 +675,10 @@ export const backendConfigSchema = z.strictObject({
   cloudConnections: z
     .array(cloudConnectionConfigSchema, { error: "cloudConnections must be a list" })
     .default([]),
+  /** Sign-in, Roles, and Sessions (access-and-audit Req 5.1, 5.2). */
+  access: accessConfigSchema.optional(),
+  /** The Audit_Log output (access-and-audit Req 5.6). */
+  audit: auditConfigSchema.optional(),
 });
 
 /** The Backend_Configuration as the file gives it, before defaults. */
@@ -543,6 +710,27 @@ export type ExtensionConfig = z.output<typeof extensionConfigSchema>;
 
 /** Where the server listens. */
 export type ServerConfig = z.output<typeof serverConfigSchema>;
+
+/** The TLS settings of the server. */
+export type TlsConfig = z.output<typeof tlsConfigSchema>;
+
+/** The Cloud_Sign_In settings of one Cloud_Connection. */
+export type CloudSignInConfig = z.output<typeof cloudSignInConfigSchema>;
+
+/** The access section: the Identity_Provider, the groups of each Role, and the Session limits. */
+export type AccessConfig = z.output<typeof accessConfigSchema>;
+
+/** The Identity_Provider settings. */
+export type IdentityProviderConfig = z.output<typeof identityProviderConfigSchema>;
+
+/** The Identity_Provider groups of each Role. */
+export type RoleGroupsConfig = z.output<typeof roleGroupsConfigSchema>;
+
+/** The audit section. */
+export type AuditConfig = z.output<typeof auditConfigSchema>;
+
+/** The audit output: a file or the standard output. */
+export type AuditOutputConfig = z.output<typeof auditOutputConfigSchema>;
 
 // ---------------------------------------------------------------------------------------------
 // Compile-time checks

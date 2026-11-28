@@ -13,16 +13,51 @@ export interface HttpErrorBody {
   readonly message: string;
 }
 
-const REASON_PHRASES: Readonly<Record<number, string>> = {
+/** The status codes whose error bodies the routes, the access gate, and the framework send. */
+export type HttpErrorStatus = 400 | 401 | 403 | 404 | 414 | 500;
+
+const REASON_PHRASES: Readonly<Record<HttpErrorStatus, string>> = {
   400: "Bad Request",
+  401: "Unauthorized",
+  403: "Forbidden",
   404: "Not Found",
   414: "URI Too Long",
   500: "Internal Server Error",
 };
 
 /** The error body for a status code and a fixed message. */
-export function httpErrorBody(statusCode: 400 | 404 | 414 | 500, message: string): HttpErrorBody {
+export function httpErrorBody(statusCode: HttpErrorStatus, message: string): HttpErrorBody {
   return { statusCode, error: REASON_PHRASES[statusCode] ?? "Error", message };
+}
+
+/**
+ * The message of a 401: the request has no Session, or its Session has ended (access-and-audit
+ * Req 1.2). The Rackwalk_Client treats every 401 as the end of the Session (design choice 17).
+ */
+export const UNAUTHENTICATED_MESSAGE = "Sign in to Rackwalk to make this request.";
+
+/** The message of a 403 for an action that the Permission_Matrix denies for the Role (Req 2.2). */
+export const FORBIDDEN_MESSAGE = "Your Role is not permitted to perform this action.";
+
+/**
+ * The message of a 403 for a state-changing request or a State_Sync upgrade whose `Origin` is
+ * absent or another origin (access-and-audit design choice 4).
+ */
+export const CROSS_ORIGIN_MESSAGE = "The request did not come from a Rackwalk page.";
+
+/** The 401 body of a request without a Session (access-and-audit Req 1.2). */
+export function unauthenticatedBody(): HttpErrorBody {
+  return httpErrorBody(401, UNAUTHENTICATED_MESSAGE);
+}
+
+/** The 403 body of a request that the Permission_Matrix denies (access-and-audit Req 2.2). */
+export function forbiddenBody(): HttpErrorBody {
+  return httpErrorBody(403, FORBIDDEN_MESSAGE);
+}
+
+/** The 403 body of a request that fails the Origin check (access-and-audit design choice 4). */
+export function crossOriginBody(): HttpErrorBody {
+  return httpErrorBody(403, CROSS_ORIGIN_MESSAGE);
 }
 
 /** A short, secret-free description of an error: its code or its name, never its message. */

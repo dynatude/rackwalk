@@ -362,6 +362,11 @@ export interface LoadConfigOptions {
   readonly cwd?: string;
   /** The compiled Extension modules; `modules.ts` by default. Tests pass their own. */
   readonly modules?: readonly ExtensionModule[];
+  /**
+   * A test option that no Backend_Configuration can set: the checks accept a configuration without
+   * `server.tls` and a `server.publicUrl` that does not use `https` (`validateConfig`).
+   */
+  readonly plainHttpForTests?: boolean;
 }
 
 /** The parsed JSON of the Backend_Configuration file, or the fault that keeps it from being read. */
@@ -409,5 +414,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Confi
   if (!read.ok) {
     return read;
   }
-  return validateConfig(read.value, options.modules);
+  return validateConfig(read.value, options.modules, {
+    plainHttpForTests: options.plainHttpForTests === true,
+  });
 }

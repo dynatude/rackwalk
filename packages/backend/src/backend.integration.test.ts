@@ -11,7 +11,9 @@
 // ticking the Simulated_Adapters after each step, so Change_Events arrive and their one-second
 // grouping windows close between the full refreshes. At fixed sample times, with the fake clock
 // standing still, it fetches over real HTTP the Data_Hall list and, for every Data_Hall, the
-// Layout and state as JSON and as the gzip copy.
+// Layout and state as JSON and as the gzip copy, with the Session cookie of an Administrator who
+// signed in after start through the sign-in routes and the fake Identity_Provider
+// (`test/support/signed-in-backend.ts`).
 //
 // At each sample, in each run, every served Layout-and-state response:
 // - is the response that `layoutAndStateOf` assembles from the Cloud_Connection's current
@@ -41,6 +43,7 @@ import {
   layoutAndStatePath,
 } from "@rackwalk/contract";
 import { afterAll, describe, expect, it } from "vitest";
+import { TEST_ACCESS_CONFIG, TEST_AUDIT_CONFIG } from "../test/support/access-config.js";
 import { fakeAdapterRuntime } from "../test/support/fake-runtime.js";
 import {
   FIXTURE_EXTENSION_NAME,
@@ -48,8 +51,8 @@ import {
   fixtureExtension,
 } from "../test/support/fixture-extension.js";
 import { checkHallResponse, checkState, indexState } from "../test/support/hall-data-checks.js";
-import { type BackendProblem, createBackend } from "./backend.js";
-import { startupFaultReport } from "./config/validate-config.js";
+import { createSignedInBackend } from "../test/support/signed-in-backend.js";
+import type { BackendProblem } from "./backend.js";
 import { dataHallId } from "./core/keys.js";
 import { computeExtension } from "./extensions/compute.js";
 import { layoutAndStateOf } from "./hall-data/hall-data-service.js";
@@ -75,7 +78,10 @@ const SAMPLE_TIMES = [0, 4_000, INTERVAL, INTERVAL + 7_000, 3 * INTERVAL, 3 * IN
 /** Lab: 2 Regions × 2 Availability_Zones; Edge: 1 Region without Hosts. 3 Data_Halls in all. */
 const EXPECTED_DATA_HALLS = 3;
 
+/** The configured audit output is replaced by the helper's MemoryAuditOutput. */
 const CONFIG = {
+  access: TEST_ACCESS_CONFIG,
+  audit: TEST_AUDIT_CONFIG,
   refreshIntervalSeconds: REFRESH_INTERVAL_SECONDS,
   storage: { sqlitePath: SQLITE_PATH },
   extensions: { [FIXTURE_EXTENSION_NAME]: { enabled: true } },
@@ -124,12 +130,15 @@ interface RawResponse {
   readonly body: Buffer;
 }
 
-/** A GET over real HTTP that keeps the body as sent, without decoding a content coding. */
-function getRaw(url: string, acceptEncoding: string): Promise<RawResponse> {
+/**
+ * A GET over real HTTP that keeps the body as sent, without decoding a content coding. It sends
+ * the Session cookie, which the access gate requires.
+ */
+function getRaw(url: string, acceptEncoding: string, cookie: string): Promise<RawResponse> {
   return new Promise((resolve, reject) => {
     const request = httpGet(
       url,
-      { headers: { "accept-encoding": acceptEncoding }, agent: false },
+      { headers: { "accept-encoding": acceptEncoding, cookie }, agent: false },
       (response) => {
         const chunks: Buffer[] = [];
         response.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -215,7 +224,7 @@ async function runOnce(): Promise<RunResult> {
   directories.push(directory);
   const { time, ticker } = fakeAdapterRuntime(START);
   const problems: BackendProblem[] = [];
-  const created = await createBackend(CONFIG, MODULES, time, {
+  const signedIn = await createSignedInBackend(CONFIG, MODULES, time, {
     baseDirectory: directory,
     timers: time,
     ticker,
@@ -223,16 +232,17 @@ async function runOnce(): Promise<RunResult> {
     listen: { host: "127.0.0.1", port: 0 },
     onProblem: (problem) => problems.push(problem),
   });
-  if (!created.ok) {
-    throw new Error(`expected the backend to start:\n${startupFaultReport(created.faults)}`);
-  }
-  const { backend } = created;
+  const { backend } = signedIn;
   const samples: Sample[] = [];
   let checked = 0;
   try {
     expect(backend.storedLayoutProblems).toEqual([]);
     const { url } = await backend.start();
     await flush();
+    // The hall data routes sit behind the access gate. An Administrator sees the
+    // Cloud_Connection_Status unredacted (design choice 9), so every served body is the one that
+    // `layoutAndStateOf` assembles. Signing in moves no fake time and touches no simulation.
+    const { cookie } = await signedIn.signIn("Administrator");
     // Req 2.1: the first retrieval ran at start, before the fake clock moved or any timer fired.
     const startup = {
       lastSuccessfulRefresh: Object.fromEntries(
@@ -246,7 +256,11 @@ async function runOnce(): Promise<RunResult> {
 
     const sample = async (at: number): Promise<void> => {
       expect(time.now()).toBe(START + at);
-      const listResponse = await getRaw(`${url}${HALL_DATA_ROUTES.dataHallList}`, "identity");
+      const listResponse = await getRaw(
+        `${url}${HALL_DATA_ROUTES.dataHallList}`,
+        "identity",
+        cookie,
+      );
       expect(listResponse.status).toBe(200);
       const list = JSON.parse(listResponse.body.toString("utf8")) as DataHallListResponse;
       expect(list).toEqual(JSON.parse(JSON.stringify(backend.hallData.dataHallList())));
@@ -264,8 +278,8 @@ async function runOnce(): Promise<RunResult> {
         for (const hall of state.layout.dataHalls) {
           listed.push(hall.id);
           const path = `${url}${layoutAndStatePath(hall.id)}`;
-          const plain = await getRaw(path, "identity");
-          const zipped = await getRaw(path, "gzip");
+          const plain = await getRaw(path, "identity", cookie);
+          const zipped = await getRaw(path, "gzip", cookie);
           expect(plain.status, hall.id).toBe(200);
           expect(plain.contentEncoding, hall.id).toBeUndefined();
           expect(zipped.status, hall.id).toBe(200);

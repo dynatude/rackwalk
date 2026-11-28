@@ -29,6 +29,7 @@ import {
   type ReadResult,
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
+import { withAccessAndAudit } from "../../test/support/access-config.js";
 import {
   type FakeTicker,
   type FakeTime,
@@ -214,7 +215,9 @@ interface Harness {
 }
 
 function loadedConfig(input: unknown): LoadedConfig {
-  const result = validateConfig(input, [computeExtension]);
+  const result = validateConfig(withAccessAndAudit(input), [computeExtension], {
+    plainHttpForTests: true,
+  });
   if (!result.ok) {
     throw new Error(`expected the configuration to load:\n${startupFaultReport(result.faults)}`);
   }

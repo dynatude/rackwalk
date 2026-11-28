@@ -38,6 +38,7 @@ import {
   overlayListResponse,
   PORT_B,
 } from "./support/overlay-dom.js";
+import { accessDeps, sessionInfo, sessionRouteResponse } from "./support/session-info.js";
 
 const BASE_URL = "http://rackwalk.test";
 const VIEWPORT = { width: 1600, height: 900 };
@@ -101,8 +102,11 @@ function hallResponse(): LayoutAndState {
 
 /** The client with `LAB_HALL` open and loaded; every camera move is instant (reduced motion). */
 async function openLabHall() {
+  const info = sessionInfo();
   const sockets = fakeWebSocketCtor();
   const transport = fakeFetch((url) => {
+    const session = sessionRouteResponse(url, info);
+    if (session !== undefined) return session;
     if (url.pathname === HALL_DATA_ROUTES.dataHallList) {
       return { status: 200, body: overlayListResponse() };
     }
@@ -135,6 +139,7 @@ async function openLabHall() {
       random: () => 0,
       navigationClock: frames,
       prefersReducedMotion: () => true,
+      ...accessDeps(info),
     });
   });
   if (result?.kind !== "started") throw new Error("The client did not start.");

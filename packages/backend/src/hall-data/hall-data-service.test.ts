@@ -96,7 +96,7 @@ function found(lookup: LayoutAndStateLookup): SerializedLayoutAndState {
 }
 
 async function responseOf(service: HallDataService, id: DataHallId): Promise<LayoutAndState> {
-  return JSON.parse(found(await service.layoutAndState(id)).json.toString("utf8"));
+  return JSON.parse(found(await service.layoutAndState(id, "administrator")).json.toString("utf8"));
 }
 
 const rel = (associationKind: string, holder: string, otherEnd: string): AssociationRel => ({
@@ -423,21 +423,28 @@ describe("HallDataService.layoutAndState", () => {
 
   it("returns a not-found result for an identifier of no Data_Hall", async () => {
     const h = harness();
-    expect(await h.service.layoutAndState(HALL_1)).toEqual({ found: false });
+    expect(await h.service.layoutAndState(HALL_1, "administrator")).toEqual({ found: false });
     h.refresh(hallInventory(), 1);
-    expect(await h.service.layoutAndState(dataHallId(CONNECTION, "region-9"))).toEqual({
+    expect(
+      await h.service.layoutAndState(dataHallId(CONNECTION, "region-9"), "administrator"),
+    ).toEqual({
       found: false,
     });
     expect(
-      await h.service.layoutAndState(dataHallId("conn-2" as ConnectionId, "region-1")),
+      await h.service.layoutAndState(
+        dataHallId("conn-2" as ConnectionId, "region-1"),
+        "administrator",
+      ),
     ).toEqual({ found: false });
-    expect(await h.service.layoutAndState("nowhere" as DataHallId)).toEqual({ found: false });
+    expect(await h.service.layoutAndState("nowhere" as DataHallId, "administrator")).toEqual({
+      found: false,
+    });
   });
 
   it("serves a gzip copy that decompresses to the same JSON (Req 7.1)", async () => {
     const h = harness();
     h.refresh(hallInventory(), 1);
-    const { json, gzip } = found(await h.service.layoutAndState(HALL_1));
+    const { json, gzip } = found(await h.service.layoutAndState(HALL_1, "administrator"));
     expect(gzip.subarray(0, 2)).toEqual(Buffer.from([0x1f, 0x8b]));
     expect(gunzipSync(gzip).equals(json)).toBe(true);
     const state = h.sync.state(CONNECTION);
@@ -452,12 +459,12 @@ describe("HallDataService memoization (Req 7.1)", () => {
   it("serves the same Buffers until the Data_Hall changes, and rebuilds only that Data_Hall", async () => {
     const h = harness();
     h.refresh(hallInventory(), 1);
-    const first1 = found(await h.service.layoutAndState(HALL_1));
-    const first2 = found(await h.service.layoutAndState(HALL_2));
+    const first1 = found(await h.service.layoutAndState(HALL_1, "administrator"));
+    const first2 = found(await h.service.layoutAndState(HALL_2, "administrator"));
     // Concurrent and later requests share the one build.
     const [again1, concurrent1] = await Promise.all([
-      h.service.layoutAndState(HALL_1),
-      h.service.layoutAndState(HALL_1),
+      h.service.layoutAndState(HALL_1, "administrator"),
+      h.service.layoutAndState(HALL_1, "administrator"),
     ]);
     expect(found(again1).json).toBe(first1.json);
     expect(found(again1).gzip).toBe(first1.gzip);
@@ -467,7 +474,7 @@ describe("HallDataService memoization (Req 7.1)", () => {
     const updateCount = h.updates.length;
     h.refresh(hallInventory(), 2);
     expect(h.updates.length).toBe(updateCount);
-    expect(found(await h.service.layoutAndState(HALL_1)).json).toBe(first1.json);
+    expect(found(await h.service.layoutAndState(HALL_1, "administrator")).json).toBe(first1.json);
 
     // h3 in region-2 turns faulty: only HALL_2 is rebuilt.
     const entities = hallEntities().map((item) =>
@@ -478,10 +485,10 @@ describe("HallDataService memoization (Req 7.1)", () => {
     expect(parts.filter((part) => part.kind === "hall").map((part) => part.dataHall)).toEqual([
       HALL_2,
     ]);
-    expect(found(await h.service.layoutAndState(HALL_1)).json).toBe(first1.json);
-    const second2 = found(await h.service.layoutAndState(HALL_2));
+    expect(found(await h.service.layoutAndState(HALL_1, "administrator")).json).toBe(first1.json);
+    const second2 = found(await h.service.layoutAndState(HALL_2, "administrator"));
     expect(second2.json).not.toBe(first2.json);
-    expect(found(await h.service.layoutAndState(HALL_2)).json).toBe(second2.json);
+    expect(found(await h.service.layoutAndState(HALL_2, "administrator")).json).toBe(second2.json);
     const state = h.sync.state(CONNECTION);
     if (state === undefined) {
       throw new Error("expected the state");
@@ -492,18 +499,87 @@ describe("HallDataService memoization (Req 7.1)", () => {
   it("drops the memo of a Cloud_Connection that the State_Sync no longer holds or that is invalidated", async () => {
     const h = harness();
     h.refresh(hallInventory(), 1);
-    const first = found(await h.service.layoutAndState(HALL_1));
+    const first = found(await h.service.layoutAndState(HALL_1, "administrator"));
 
     h.service.invalidateConnection("conn-2" as ConnectionId);
-    expect(found(await h.service.layoutAndState(HALL_1)).json).toBe(first.json);
+    expect(found(await h.service.layoutAndState(HALL_1, "administrator")).json).toBe(first.json);
     h.service.invalidateConnection(CONNECTION);
-    const rebuilt = found(await h.service.layoutAndState(HALL_1));
+    const rebuilt = found(await h.service.layoutAndState(HALL_1, "administrator"));
     expect(rebuilt.json).not.toBe(first.json);
     expect(rebuilt.json.equals(first.json)).toBe(true);
 
     h.sync.removeConnection(CONNECTION);
-    expect(await h.service.layoutAndState(HALL_1)).toEqual({ found: false });
+    expect(await h.service.layoutAndState(HALL_1, "administrator")).toEqual({ found: false });
     expect(h.service.dataHallList().dataHalls).toEqual([]);
+  });
+});
+
+describe("HallDataService views (access-and-audit design choice 9, Req 2.6)", () => {
+  const UNAVAILABLE_ERROR = "The secret RACKWALK_LAB_KEY could not be read.";
+  const status = (unavailableError?: string) => ({
+    lastSuccessfulRefresh: NOW,
+    refreshInterval: 30_000,
+    readRequestsFailing: unavailableError !== undefined,
+    unavailable: unavailableError !== undefined,
+    ...(unavailableError === undefined ? {} : { unavailableError }),
+  });
+
+  async function parsed(service: HallDataService, view: "member" | "administrator") {
+    const response = found(await service.layoutAndState(HALL_1, view));
+    return {
+      response,
+      json: JSON.parse(response.json.toString("utf8")) as LayoutAndState,
+      gunzipped: gunzipSync(response.gzip).toString("utf8"),
+    };
+  }
+
+  it("omits unavailableError for a Member and carries it for an Administrator", async () => {
+    const h = harness();
+    h.refresh(hallInventory(), 1);
+    h.sync.updateStatus(CONNECTION, { status: status(UNAVAILABLE_ERROR) });
+
+    const member = await parsed(h.service, "member");
+    const administrator = await parsed(h.service, "administrator");
+    expect(administrator.json.connectionStatus).toEqual(status(UNAVAILABLE_ERROR));
+    // The Member keeps the Unavailable mark without the error (Req 2.6).
+    const { unavailableError: _error, ...withoutError } = status(UNAVAILABLE_ERROR);
+    expect(member.json.connectionStatus).toEqual(withoutError);
+    expect(member.json.connectionStatus.unavailable).toBe(true);
+    expect(member.json.connectionStatus).not.toHaveProperty("unavailableError");
+    expect(member.response.json.toString("utf8")).not.toContain(UNAVAILABLE_ERROR);
+    expect(member.gunzipped).not.toContain(UNAVAILABLE_ERROR);
+    expect(administrator.gunzipped).toContain(UNAVAILABLE_ERROR);
+    // Apart from the status, the two views carry the same hall data.
+    expect({ ...member.json, connectionStatus: null }).toEqual({
+      ...administrator.json,
+      connectionStatus: null,
+    });
+    // Each view keeps its own build until the next change.
+    expect(found(await h.service.layoutAndState(HALL_1, "member")).json).toBe(member.response.json);
+    expect(found(await h.service.layoutAndState(HALL_1, "administrator")).json).toBe(
+      administrator.response.json,
+    );
+  });
+
+  it("shares the Buffers of both views while no error is recorded, also after one clears", async () => {
+    const h = harness();
+    h.refresh(hallInventory(), 1);
+    const member = found(await h.service.layoutAndState(HALL_1, "member"));
+    const administrator = found(await h.service.layoutAndState(HALL_1, "administrator"));
+    expect(member.json).toBe(administrator.json);
+    expect(member.gzip).toBe(administrator.gzip);
+
+    h.sync.updateStatus(CONNECTION, { status: status(UNAVAILABLE_ERROR) });
+    const splitMember = found(await h.service.layoutAndState(HALL_1, "member"));
+    const splitAdministrator = found(await h.service.layoutAndState(HALL_1, "administrator"));
+    expect(splitMember.json).not.toBe(splitAdministrator.json);
+
+    h.sync.updateStatus(CONNECTION, { status: status() });
+    const clearedAdministrator = found(await h.service.layoutAndState(HALL_1, "administrator"));
+    const clearedMember = found(await h.service.layoutAndState(HALL_1, "member"));
+    expect(clearedMember.json).toBe(clearedAdministrator.json);
+    expect(clearedMember.gzip).toBe(clearedAdministrator.gzip);
+    expect(clearedMember.json.toString("utf8")).not.toContain(UNAVAILABLE_ERROR);
   });
 });
 
@@ -667,7 +743,7 @@ describe("HallDataService and secrets", () => {
     expect(list.dataHalls).toHaveLength(2);
     const texts = [JSON.stringify(list)];
     for (const { id } of list.dataHalls) {
-      const { json, gzip } = found(await service.layoutAndState(id));
+      const { json, gzip } = found(await service.layoutAndState(id, "administrator"));
       texts.push(json.toString("utf8"), gunzipSync(gzip).toString("utf8"));
     }
     for (const text of texts) {

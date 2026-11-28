@@ -27,12 +27,26 @@
 // its own Cloud_Connection through `credentialsOf`, which the adapter reads at each request, so
 // values that the Inventory_Service reads again reach the adapter without a new adapter. The
 // Simulated_Adapter needs none and ignores it.
+//
+// Cloud_Sign_In flows (access-and-audit design.md, design choice 10; access-and-audit Req 3.1,
+// 3.3). Beside its Cloud_Adapter, each Cloud_Connection gets at most one `CloudSignInFlow`: the
+// flow registered for its adapter type in `cloudSignInFlows`, or none. This spec registers the
+// simulated flow for `simulated` (`DEFAULT_CLOUD_SIGN_IN_FLOWS`); administration adds the flows of
+// `aws` and `azure` with their Production_Adapters. The flow is the only way to obtain the
+// credentials of a Cloud_Identity, and the adapter's `cloudSignIn` descriptor names it for
+// Rackwalk_Clients, so the two always agree: the adapter that the factory returns reports the
+// flow's `descriptor`, or `null` where the Cloud_Connection has no flow, whatever the constructed
+// adapter reports itself. A Rackwalk_Client therefore never offers a Cloud_Sign_In that the
+// Rackwalk_Backend cannot run.
 import type {
   CloudAdapter,
   CloudAdapterType,
   CloudConnection,
+  CloudSignInDescriptor,
   ConnectionId,
 } from "@rackwalk/contract";
+import type { CloudSignInFlow } from "../auth/cloud-identity/flow.js";
+import { SIMULATED_CLOUD_SIGN_IN_FLOW } from "../auth/cloud-identity/simulated-flow.js";
 import type { SecretValue } from "../config/secrets.js";
 import type { ExtensionRegistry } from "../extensions/registry.js";
 import { gateReads, type ReadGate } from "./read-gate.js";
@@ -86,6 +100,40 @@ export const simulatedAdapterConstructor: AdapterConstructor = (connection, cont
 export const DEFAULT_ADAPTER_CONSTRUCTORS: AdapterConstructors = Object.freeze({
   simulated: simulatedAdapterConstructor,
 });
+
+/** The Cloud_Sign_In flow of each adapter type that offers one. */
+export type CloudSignInFlows = Readonly<Partial<Record<CloudAdapterType, CloudSignInFlow>>>;
+
+/** The Cloud_Sign_In flows that this spec registers: the simulated one only. */
+export const DEFAULT_CLOUD_SIGN_IN_FLOWS: CloudSignInFlows = Object.freeze({
+  simulated: SIMULATED_CLOUD_SIGN_IN_FLOW,
+});
+
+/** The flow registered for the adapter type, or none. */
+function flowOf(flows: CloudSignInFlows, adapterType: string): CloudSignInFlow | null {
+  return Object.hasOwn(flows, adapterType)
+    ? (flows[adapterType as CloudAdapterType] ?? null)
+    : null;
+}
+
+/**
+ * The adapter with `cloudSignIn` reporting `descriptor`. Where the adapter already reports it,
+ * the adapter itself; otherwise a proxy that changes that one member and passes every other
+ * member, including `in` checks, through unchanged.
+ */
+function withCloudSignIn<A extends CloudAdapter>(
+  adapter: A,
+  descriptor: CloudSignInDescriptor | null,
+): A {
+  if (adapter.cloudSignIn === descriptor) {
+    return adapter;
+  }
+  return new Proxy(adapter, {
+    get(target, property) {
+      return property === "cloudSignIn" ? descriptor : Reflect.get(target, property, target);
+    },
+  });
+}
 
 // ---------------------------------------------------------------------------------------------
 // Faults
@@ -162,11 +210,18 @@ export interface CreatedAdapter {
   /** The adapter, whose read requests the gate holds while a rate-limit pause lasts (Req 6.2). */
   readonly adapter: CloudAdapter;
   readonly readGate: ReadGate;
+  /**
+   * The Cloud_Sign_In flow of the Cloud_Connection, or `null` where its adapter type has none.
+   * `adapter.cloudSignIn` is this flow's `descriptor`, or `null` with it.
+   */
+  readonly cloudSignInFlow: CloudSignInFlow | null;
 }
 
 export interface AdapterFactoryOptions extends Omit<AdapterContext, "credentials"> {
   /** The registered adapter types; `DEFAULT_ADAPTER_CONSTRUCTORS` by default. */
   readonly constructors?: AdapterConstructors;
+  /** The Cloud_Sign_In flow of each adapter type; `DEFAULT_CLOUD_SIGN_IN_FLOWS` by default. */
+  readonly cloudSignInFlows?: CloudSignInFlows;
   /**
    * The credential source of each Cloud_Connection, which its adapter receives as
    * `context.credentials`; none by default.
@@ -184,14 +239,25 @@ function create(
   construct: AdapterConstructor,
   options: AdapterFactoryOptions,
 ): CreatedAdapter {
-  const { constructors: _constructors, credentialsOf, ...shared } = options;
+  const {
+    constructors: _constructors,
+    cloudSignInFlows = DEFAULT_CLOUD_SIGN_IN_FLOWS,
+    credentialsOf,
+    ...shared
+  } = options;
   const credentials = credentialsOf?.(connection);
   const context: AdapterContext = credentials === undefined ? shared : { ...shared, credentials };
   const { adapter, gate } = gateReads(construct(connection, context), {
     clock: options.runtime.clock,
     timers: options.runtime.timers,
   });
-  return { connectionId: connection.id, adapter, readGate: gate };
+  const cloudSignInFlow = flowOf(cloudSignInFlows, connection.adapterType);
+  return {
+    connectionId: connection.id,
+    adapter: withCloudSignIn(adapter, cloudSignInFlow?.descriptor ?? null),
+    readGate: gate,
+    cloudSignInFlow,
+  };
 }
 
 /**

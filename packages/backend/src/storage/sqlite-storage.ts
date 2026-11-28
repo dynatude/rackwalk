@@ -8,18 +8,35 @@
 // as if no Layout were stored (Req 3.20), and reports a StoredLayoutProblem for the caller to record
 // for Administrators. The next `saveLayout` of that Data_Hall replaces the row. Errors of the
 // database itself, such as a file that is not a SQLite database, are thrown at open and stop startup.
-import type {
-  ConnectionId,
-  DataHall,
-  DataHallId,
-  EntityKey,
-  KindName,
-  RackId,
-  RowId,
+//
+// access-and-audit adds the `user_settings` table (access-and-audit design choice 15; Data Models,
+// "Backend: SQLite"): one row per User with the User's Rackwalk_Settings as JSON. Both tables are
+// created with `CREATE TABLE IF NOT EXISTS`, so a database written before this table existed opens
+// unchanged and gains the empty table. A settings row is read as `readStoredLayoutRow` reads a
+// layout row: one whose schema version differs from STORED_SETTINGS_SCHEMA_VERSION, whose JSON does
+// not parse, or whose JSON fails `rackwalkSettingsSchema` reads as not found with a problem, and the
+// next `saveSettings` of that User replaces it. Every statement takes its values as parameters.
+import {
+  type ConnectionId,
+  type DataHall,
+  type DataHallId,
+  type EntityKey,
+  type KindName,
+  type RackId,
+  type RackwalkSettings,
+  type RowId,
+  rackwalkSettingsSchema,
 } from "@rackwalk/contract";
 import Database from "better-sqlite3";
 import { z } from "zod";
-import type { Storage, StoredLayoutProblem, StoredLayouts } from "./storage.js";
+import type { UserId } from "../auth/session-store.js";
+import type {
+  Storage,
+  StoredLayoutProblem,
+  StoredLayouts,
+  StoredSettings,
+  StoredSettingsProblem,
+} from "./storage.js";
 
 /**
  * The schema version of the serialized Layout that this build writes and reads. Raise it whenever
@@ -47,6 +64,46 @@ ON CONFLICT (data_hall_id) DO UPDATE SET
   connection_id = excluded.connection_id,
   layout_json = excluded.layout_json,
   schema_version = excluded.schema_version`;
+
+/**
+ * The schema version of the serialized Rackwalk_Settings that this build writes and reads. Raise it
+ * whenever the stored shape of the settings changes; rows of another version are then not used.
+ */
+export const STORED_SETTINGS_SCHEMA_VERSION = 1;
+
+const CREATE_USER_SETTINGS = `
+CREATE TABLE IF NOT EXISTS user_settings (
+  user_id TEXT PRIMARY KEY,
+  settings_json TEXT NOT NULL,
+  schema_version INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+)`;
+
+const SELECT_USER_SETTINGS = `
+SELECT settings_json, schema_version
+FROM user_settings
+WHERE user_id = ?`;
+
+const UPSERT_USER_SETTINGS = `
+INSERT INTO user_settings (user_id, settings_json, schema_version, updated_at)
+VALUES (@userId, @settingsJson, @schemaVersion, @updatedAt)
+ON CONFLICT (user_id) DO UPDATE SET
+  settings_json = excluded.settings_json,
+  schema_version = excluded.schema_version,
+  updated_at = excluded.updated_at`;
+
+/** One stored settings row, as `loadSettings` selects it. */
+export interface StoredSettingsRow {
+  settings_json: string;
+  schema_version: number;
+}
+
+interface StoredSettingsParams {
+  userId: string;
+  settingsJson: string;
+  schemaVersion: number;
+  updatedAt: number;
+}
 
 interface StoredLayoutRow {
   data_hall_id: string;
@@ -144,20 +201,62 @@ export function readStoredLayoutRow(row: StoredLayoutRow): RowRead {
   return { ok: true, dataHall: parsed.data };
 }
 
+/**
+ * Reads one stored settings row of `userId`: the settings, or not found with the problem that keeps
+ * the row from use. Pure; exported for the tests.
+ */
+export function readStoredSettingsRow(userId: UserId, row: StoredSettingsRow): StoredSettings {
+  const unusable = (reason: StoredSettingsProblem["reason"], detail: string): StoredSettings => ({
+    found: false,
+    problem: {
+      kind: "stored-settings-unreadable",
+      userId,
+      reason,
+      problem: `The stored Rackwalk_Settings of a User are not used: ${detail}. The User starts from the default Rackwalk_Settings, and the next stored Rackwalk_Settings of the User replace them.`,
+    },
+  });
+
+  if (row.schema_version !== STORED_SETTINGS_SCHEMA_VERSION) {
+    return unusable(
+      "schema-version-mismatch",
+      `they have schema version ${row.schema_version}, and this Rackwalk_Backend reads schema version ${STORED_SETTINGS_SCHEMA_VERSION}`,
+    );
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(row.settings_json);
+  } catch {
+    return unusable("unparsable-json", "their serialized form is not valid JSON");
+  }
+  const parsed = rackwalkSettingsSchema.safeParse(json);
+  if (!parsed.success) {
+    return unusable("invalid-settings", "they are not Rackwalk_Settings within the allowed ranges");
+  }
+  return { found: true, settings: parsed.data };
+}
+
 export class SqliteStorage implements Storage {
   readonly #db: Database.Database;
   readonly #select: Database.Statement<[], StoredLayoutRow>;
   readonly #upsert: Database.Statement<[StoredLayoutParams], Database.RunResult>;
+  readonly #selectSettings: Database.Statement<[string], StoredSettingsRow>;
+  readonly #upsertSettings: Database.Statement<[StoredSettingsParams], Database.RunResult>;
 
   /**
-   * Opens the storage over an open database and creates the `stored_layout` table if the database
-   * does not hold it. The storage owns the database from then on and closes it on `close`.
+   * Opens the storage over an open database and creates the `stored_layout` and `user_settings`
+   * tables where the database does not hold them; existing rows stay as they are. The storage owns
+   * the database from then on and closes it on `close`.
    */
   constructor(db: Database.Database) {
     this.#db = db;
     db.exec(CREATE_STORED_LAYOUT);
+    db.exec(CREATE_USER_SETTINGS);
     this.#select = db.prepare<[], StoredLayoutRow>(SELECT_STORED_LAYOUTS);
     this.#upsert = db.prepare<[StoredLayoutParams], Database.RunResult>(UPSERT_STORED_LAYOUT);
+    this.#selectSettings = db.prepare<[string], StoredSettingsRow>(SELECT_USER_SETTINGS);
+    this.#upsertSettings = db.prepare<[StoredSettingsParams], Database.RunResult>(
+      UPSERT_USER_SETTINGS,
+    );
   }
 
   /**
@@ -192,6 +291,20 @@ export class SqliteStorage implements Storage {
       connectionId: dataHall.connectionId,
       layoutJson: JSON.stringify(dataHall),
       schemaVersion: STORED_LAYOUT_SCHEMA_VERSION,
+    });
+  }
+
+  loadSettings(userId: UserId): StoredSettings {
+    const row = this.#selectSettings.get(userId);
+    return row === undefined ? { found: false } : readStoredSettingsRow(userId, row);
+  }
+
+  saveSettings(userId: UserId, settings: RackwalkSettings, now: number): void {
+    this.#upsertSettings.run({
+      userId,
+      settingsJson: JSON.stringify(settings),
+      schemaVersion: STORED_SETTINGS_SCHEMA_VERSION,
+      updatedAt: now,
     });
   }
 

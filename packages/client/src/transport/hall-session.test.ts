@@ -14,6 +14,7 @@ import {
   type KindName,
   type LayoutAndState,
   layoutAndStatePath,
+  SESSION_ENDED_CLOSE_CODE,
   type StateSyncUpdate,
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
@@ -24,7 +25,11 @@ import {
   fetched,
   flush,
 } from "../../test/support/fake-transport.js";
-import { BackendHttpError } from "./backend-client.js";
+import {
+  type BackendClient,
+  BackendHttpError,
+  type SessionServerMessage,
+} from "./backend-client.js";
 import {
   type ConnectionStatus,
   createHallSession,
@@ -108,21 +113,26 @@ interface Loaded {
   vm: HealthState | undefined;
 }
 
-function harness(random: () => number = () => 0.5) {
+function harness(
+  random: () => number = () => 0.5,
+  wrapClient: (client: BackendClient) => BackendClient = (client) => client,
+) {
   const backend = createFakeBackend();
   const { timers, scheduled, pending } = createFakeTimers();
   const statuses: ConnectionStatus[] = [];
   const loaded: Loaded[] = [];
   const changed: (HealthState | undefined)[] = [];
   const removed: RemovedDataHall[] = [];
+  const sessionMessages: SessionServerMessage[] = [];
   /** The order of the update hooks and of the reports that an update causes. */
   const order: string[] = [];
   const session = createHallSession({
-    client: backend.client,
+    client: wrapClient(backend.client),
     logger: { warn: () => {} },
     timers,
     random,
     listener: {
+      onSessionMessage: (message) => sessionMessages.push(message),
       onConnectionStatus: (s) => statuses.push(s),
       onDataHallList: (list) => order.push(`list ${list.dataHalls.size}`),
       onHallLoaded: (state, cause) =>
@@ -146,6 +156,7 @@ function harness(random: () => number = () => 0.5) {
     loaded,
     changed,
     removed,
+    sessionMessages,
     order,
   };
 }
@@ -367,5 +378,158 @@ describe("reconnection", () => {
     expect(h.session.displayedState()).toBeUndefined();
     expect(at(h.sockets, 1).sent).toEqual([[hallA], []]);
     expect(h.statuses.at(-1)).toBe("connected");
+  });
+});
+
+// access-and-audit task 11.9: the `session-ended` status (design choice 17; Req 1.10, 1.11). It
+// takes precedence over the reconnection of hall-view Requirement 6, criteria 5 to 7.
+describe("an ended Session", () => {
+  it("at the close code 4401 closes the socket, schedules no reconnection, and never reports disconnected", async () => {
+    const h = harness();
+    await startConnected(h);
+    await openLoaded(h, hallA);
+    const sentBefore = at(h.sockets, 0).sent.length;
+
+    h.lose(0, SESSION_ENDED_CLOSE_CODE);
+    expect(h.statuses).toEqual(["connected", "session-ended"]);
+    expect(h.session.connectionStatus()).toBe("session-ended");
+    expect(at(h.sockets, 0).closed).toBe(true);
+    expect(h.pendingTimers()).toEqual([]);
+
+    // Nothing follows: no new socket, no open-set message, no request, no applied update.
+    h.update(0, vmHealth(hallA, "Critical"));
+    h.session.openDataHall(hallB);
+    h.session.leaveDataHall();
+    h.endSession();
+    expect(h.sockets).toHaveLength(1);
+    expect(at(h.sockets, 0).sent).toHaveLength(sentBefore);
+    expect(h.lists).toHaveLength(1);
+    expect(h.halls).toHaveLength(1);
+    expect(h.changed).toEqual([]);
+    expect(h.statuses).toEqual(["connected", "session-ended"]);
+    expect(h.scheduled).toHaveLength(0);
+  });
+
+  it("at a 4401 on a reconnection cancels the backoff and stops reconnecting", async () => {
+    const h = harness();
+    await startConnected(h);
+    h.lose(0);
+    at(h.pendingTimers(), 0, "reconnect timer").run();
+    expect(h.sockets).toHaveLength(2);
+
+    h.lose(1, SESSION_ENDED_CLOSE_CODE);
+    expect(h.statuses).toEqual(["connected", "disconnected", "session-ended"]);
+    expect(h.pendingTimers()).toEqual([]);
+    expect(h.sockets).toHaveLength(2);
+  });
+
+  it("at an HTTP 401 cancels a pending reconnection, and its timer does nothing if it fires", async () => {
+    const h = harness();
+    await startConnected(h);
+    h.lose(0);
+    const reconnect = at(h.pendingTimers(), 0, "reconnect timer");
+
+    h.endSession();
+    expect(reconnect.cancelled).toBe(true);
+    reconnect.run();
+    expect(h.sockets).toHaveLength(1);
+    expect(h.statuses).toEqual(["connected", "disconnected", "session-ended"]);
+  });
+
+  it("at an HTTP 401 cancels the list and Layout and state retries and closes the socket", async () => {
+    const list = harness();
+    list.session.start();
+    list.ack(0, []);
+    at(list.lists, 0).reject(new BackendHttpError(503, "/api/data-halls"));
+    await flush();
+    const listRetry = at(list.pendingTimers(), 0, "list retry timer");
+    list.endSession();
+    expect(listRetry.cancelled).toBe(true);
+    expect(at(list.sockets, 0).closed).toBe(true);
+    expect(list.statuses).toEqual(["session-ended"]);
+
+    const hall = harness();
+    await startConnected(hall);
+    hall.session.openDataHall(hallA);
+    hall.ack(0, [hallA]);
+    at(hall.halls, 0).response.reject(new BackendHttpError(503, layoutAndStatePath(hallA)));
+    await flush();
+    const hallRetry = at(hall.pendingTimers(), 0, "hall retry timer");
+    hall.endSession();
+    expect(hallRetry.cancelled).toBe(true);
+    hallRetry.run();
+    expect(hall.halls).toHaveLength(1);
+    expect(hall.statuses).toEqual(["connected", "session-ended"]);
+  });
+
+  it("drops a Layout and state request that the 401 rejected, without a retry", async () => {
+    const h = harness();
+    await startConnected(h);
+    h.session.openDataHall(hallA);
+    h.ack(0, [hallA]);
+    // The BackendClient reports the end of the Session before it rejects the request.
+    h.endSession();
+    at(h.halls, 0).response.reject(new BackendHttpError(401, layoutAndStatePath(hallA)));
+    await flush();
+    expect(h.loaded).toEqual([]);
+    expect(h.removed).toEqual([]);
+    expect(h.pendingTimers()).toEqual([]);
+    expect(h.statuses).toEqual(["connected", "session-ended"]);
+  });
+
+  it("opens no socket where the Session has already ended at start", () => {
+    const h = harness(undefined, (client) => ({
+      ...client,
+      onSessionEnded: (listener) => {
+        listener();
+        return () => {};
+      },
+    }));
+    h.session.start();
+    expect(h.sockets).toEqual([]);
+    expect(h.statuses).toEqual(["session-ended"]);
+    expect(h.pendingTimers()).toEqual([]);
+  });
+
+  it.each([1006, 1001])("a close with the code %i still reconnects with backoff", async (code) => {
+    const h = harness();
+    await startConnected(h);
+    h.lose(0, code);
+    expect(h.statuses).toEqual(["connected", "disconnected"]);
+    const reconnect = at(h.pendingTimers(), 0, "reconnect timer");
+    expect(reconnect.ms).toBe(250);
+    reconnect.run();
+    expect(h.sockets).toHaveLength(2);
+    expect(at(h.sockets, 1).sent).toEqual([[]]);
+  });
+});
+
+describe("the session messages", () => {
+  it("reach the listener from the current socket only", async () => {
+    const h = harness();
+    await startConnected(h);
+    const identities: SessionServerMessage = {
+      type: "cloud-identities",
+      identities: [{ connectionId: conn, connectionName: "Conn 1", signIn: null, state: "none" }],
+    };
+    const result: SessionServerMessage = {
+      type: "cloud-sign-in-result",
+      connectionId: conn,
+      outcome: "failed",
+      reason: "cancelled",
+    };
+    at(h.sockets, 0).handlers.onSessionMessage?.(identities);
+    at(h.sockets, 0).handlers.onSessionMessage?.(result);
+    expect(h.sessionMessages).toEqual([identities, result]);
+
+    // A message from a lost socket, or after the Session ended, is dropped.
+    h.lose(0);
+    at(h.sockets, 0).handlers.onSessionMessage?.(result);
+    at(h.pendingTimers(), 0, "reconnect timer").run();
+    at(h.sockets, 1).handlers.onSessionMessage?.(identities);
+    expect(h.sessionMessages).toEqual([identities, result, identities]);
+    h.lose(1, SESSION_ENDED_CLOSE_CODE);
+    at(h.sockets, 1).handlers.onSessionMessage?.(result);
+    expect(h.sessionMessages).toHaveLength(3);
   });
 });

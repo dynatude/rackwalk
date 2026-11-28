@@ -12,6 +12,23 @@
 // 3. The Inventory_Service loads every Cloud_Connection (Req 1.1): its Cloud_Adapter behind a read
 //    gate, its Capability_Set, and its credentials through the Secret_References. It makes no
 //    provider request; an unreadable Secret_Reference marks only its Cloud_Connection Unavailable.
+// 3a. The Auth_Service's startup step (access-and-audit design choice 19): the Identity_Provider
+//    client secret is resolved through its Secret_Reference (`client-secret-unreadable`, Req 5.3,
+//    5.5) and the `OpenIdClient` is built over it, unless the test option `identityProvider`
+//    gives the client; outside the test option `plainHttpForTests`, the TLS certificate chain is
+//    read from `server.tls.certificateFile` and the private key through its Secret_Reference
+//    (`tls-unreadable`). The faults of both are returned together. Then the audit output that
+//    `audit.output` names is opened for append (`audit-output-unwritable`, Req 5.6). Each fault
+//    names the setting, the file, or the Secret_Reference, never a credential value.
+//    Over them (in step 5) come the AuditLog, the SessionClients, the pending Cloud_Sign_Ins, the
+//    CloudIdentityVault, and the SessionStore with the Session limits of `access`. The server's
+//    access gate looks every request's Session up in that store (Req 1.1, 1.2), and the sign-in
+//    routes (with `access.roleGroups`), the Session routes, and the Cloud_Identity routes are
+//    registered after the gate. The vault's listener turns an expiry into the
+//    `cloud-identity-expired` Audit_Entry and the `cloud-identities` push (Req 3.8, 4.2); the
+//    routes and the SessionStore write every other Cloud_Identity and Session entry. The
+//    problems of the AuditLog, the SessionStore, and the vault reach `onProblem`. The vault's
+//    `credentialsFor` is reachable through `Backend.vault` for later specs (vm-operations).
 // 4. The storage opens the SQLite file and loads the stored Layout of every Data_Hall, which each
 //    Cloud_Connection's initial WorldState carries as its Previous_Layout (Req 3.19). A stored row
 //    that cannot be used is a `stored-layout-unreadable` problem: it is reported through
@@ -26,8 +43,9 @@
 //
 // start() adds every Cloud_Connection to the State_Sync with its initial WorldState, which also
 // subscribes to its Change_Events, indexes the initial states in the Search_Service, listens on
-// the configured host and port, and then starts the scheduler, whose `start` runs the first
-// refresh of every Cloud_Connection at once (Req 2.1). It resolves with the bound address. A
+// the configured host and port, and then starts the 1-second Session sweeper (design choice 5)
+// and the scheduler, whose `start` runs the first refresh of every Cloud_Connection at once
+// (Req 2.1). It resolves with the bound address. A
 // second call returns the same promise; a call after `stop` rejects. Where listening fails, the
 // backend stops itself and the promise rejects with a `ListenError` that names the address and
 // the error code only.
@@ -39,8 +57,12 @@
 //    records an `apply-failed` problem and nothing is applied or stored.
 // 2. the State_Sync (`close`): every Change_Event subscription ends, which stops the
 //    Simulated_Adapter's ticker, and every grouping window is dropped.
-// 3. the server: every State_Sync socket is closed with 1001, then the HTTP server.
-// 4. the storage.
+// 3. the Sessions (access-and-audit design choice 20): the sweeper stops, and `endAll` ends every
+//    open Session, which writes its `session-end` Audit_Entry, deletes and revokes its
+//    Cloud_Identities, and closes its sockets with 4401; bounded by `stopTimeoutMs`.
+// 4. the server: every remaining State_Sync socket is closed with 1001, then the HTTP server.
+// 5. the audit output, after the server, so every Audit_Entry of a request is written.
+// 6. the storage.
 // Every step runs even where one before it fails; the first failure is thrown at the end. stop()
 // is idempotent: every call returns the same promise. It never exits the process.
 //
@@ -59,13 +81,22 @@
 // theirs; the storage fault names the file and the error code only), and the server logs no
 // request content (`create-server.ts`).
 import { mkdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { dirname, resolve } from "node:path";
-import type { ExtensionModule } from "@rackwalk/contract";
+import {
+  type AuditOutputConfig,
+  CLOUD_IDENTITIES_MESSAGE_TYPE,
+  CORE_SETTING_RANGES,
+  type ExtensionModule,
+  type IdentityProviderConfig,
+  type TlsConfig,
+} from "@rackwalk/contract";
 import type { FastifyInstance } from "fastify";
 import {
   type AdapterConstructors,
   adapterTypeFaults,
+  type CloudSignInFlows,
   DEFAULT_ADAPTER_CONSTRUCTORS,
 } from "./adapters/factory.js";
 import {
@@ -76,14 +107,32 @@ import {
   type Timers,
 } from "./adapters/runtime.js";
 import type { SimulationTicker } from "./adapters/simulated/simulated-adapter.js";
-import { SecretResolver } from "./config/secrets.js";
+import { type AuditLog, type AuditLogProblem, createAuditLog } from "./audit/audit-log.js";
+import { type AuditOutput, FileAuditOutput, StdoutAuditOutput } from "./audit/audit-output.js";
+import { PendingCloudSignInStore } from "./auth/cloud-identity/flow.js";
+import { registerCloudIdentityRoutes } from "./auth/cloud-identity/routes.js";
+import {
+  CloudIdentityVault,
+  type VaultNotice,
+  type VaultProblem,
+} from "./auth/cloud-identity/vault.js";
+import { type IdentityProviderClient, OpenIdClient } from "./auth/identity-provider.js";
+import { SessionClients } from "./auth/session-clients.js";
+import { registerSessionRoutes } from "./auth/session-routes.js";
+import {
+  type SessionLimits,
+  SessionStore,
+  type SessionStoreProblem,
+} from "./auth/session-store.js";
+import { registerSignInRoutes } from "./auth/sign-in-routes.js";
+import { SecretResolver, type SecretValue } from "./config/secrets.js";
 import { type LoadedConfig, type StartupFault, validateConfig } from "./config/validate-config.js";
 import type { ExtensionRegistry } from "./extensions/registry.js";
 import { HallDataService } from "./hall-data/hall-data-service.js";
 import { type ConnectionRuntime, InventoryService } from "./inventory/inventory-service.js";
 import { resolveLayoutOptions } from "./layout/options.js";
 import { SearchService } from "./search/search-service.js";
-import { createServer, type ServerLogLevel } from "./server/create-server.js";
+import { createServer, type ServerLogLevel, type ServerTls } from "./server/create-server.js";
 import { SqliteStorage } from "./storage/sqlite-storage.js";
 import { type StoredLayoutProblem, type StoredLayouts, storedLayoutOf } from "./storage/storage.js";
 import { fanOut } from "./sync/fan-out.js";
@@ -110,8 +159,29 @@ export interface StorageFault {
   readonly message: string;
 }
 
+/**
+ * The Identity_Provider client secret, the TLS material, or the audit output cannot be used at
+ * startup (access-and-audit design choice 19; Req 1.9, 5.5, 5.6). Names the setting and the file
+ * or the Secret_Reference, never a value.
+ */
+export interface AccessStartupFault {
+  readonly type: "client-secret-unreadable" | "tls-unreadable" | "audit-output-unwritable";
+  /**
+   * The setting at fault, such as `access.identityProvider.clientSecret`,
+   * `server.tls.privateKey`, or `audit.output`.
+   */
+  readonly setting: string;
+  readonly message: string;
+}
+
 /** A fault that keeps the Rackwalk_Backend from starting; `startupFaultReport` writes them. */
-export type BackendStartupFault = StartupFault | StorageFault;
+export type BackendStartupFault = StartupFault | StorageFault | AccessStartupFault;
+
+/**
+ * The public URL of a backend under `plainHttpForTests` whose configuration names none: the
+ * origin that the access gate expects of state-changing requests and socket upgrades.
+ */
+export const PLAIN_HTTP_TEST_PUBLIC_URL = "http://localhost";
 
 /** A problem of the running backend itself; none holds a credential value. */
 export type BackendOwnProblem =
@@ -121,8 +191,32 @@ export type BackendOwnProblem =
       readonly problem: string;
     }
   | {
-      /** A refresh attempt was still running when the bound on `stop` ran out. */
+      /**
+       * A refresh attempt, or the end of the Sessions with the provider's revocations, was still
+       * running when the bound on `stop` ran out.
+       */
       readonly kind: "stop-timed-out";
+      readonly problem: string;
+    }
+  | {
+      /**
+       * The CloudIdentityVault recorded a problem (`VaultProblem`): a failed or slow revocation,
+       * a renewal that threw, a listener that threw, or a connect for another User's Session.
+       * Names the Cloud_Connection and an error code only.
+       */
+      readonly kind: "cloud-identity-problem";
+      readonly vaultProblem: VaultProblem["kind"];
+      readonly connectionId: VaultProblem["connectionId"];
+      readonly errorCode: string;
+      readonly problem: string;
+    }
+  | {
+      /**
+       * The `cloud-identity-expired` Audit_Entry of an expired Cloud_Identity was not written:
+       * the output did not accept it, or the Session or the Cloud_Connection was no longer known.
+       */
+      readonly kind: "cloud-identity-expiry-unrecorded";
+      readonly connectionId: VaultProblem["connectionId"];
       readonly problem: string;
     };
 
@@ -132,6 +226,8 @@ export type BackendProblem =
   | SchedulerProblem
   | HubProblem
   | StoredLayoutProblem
+  | AuditLogProblem
+  | SessionStoreProblem
   | BackendOwnProblem;
 
 /** Listening on the configured address failed. The message names the address and the code only. */
@@ -185,6 +281,12 @@ export interface CreateBackendOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** The registered adapter types; the Simulated_Adapter only by default. */
   readonly adapterConstructors?: AdapterConstructors;
+  /**
+   * The Cloud_Sign_In flow of each adapter type; the simulated flow only by default
+   * (`DEFAULT_CLOUD_SIGN_IN_FLOWS`). Administration registers the flows of its Production_Adapters
+   * here; tests pass flows with expiring credentials.
+   */
+  readonly cloudSignInFlows?: CloudSignInFlows;
   /** Chooses a Simulated_Adapter seed where the settings configure none; random by default. */
   readonly chooseSeed?: () => number;
   /** The server's log level; `"off"` by default, and `main.ts` turns it on. */
@@ -195,13 +297,34 @@ export interface CreateBackendOptions {
   readonly stopTimeoutMs?: number;
   /** How long the server waits for a socket's close handshake at `stop`. */
   readonly closeGracePeriodMs?: number;
+  /**
+   * A test option that no Backend_Configuration can set: accept a configuration without
+   * `server.tls` and a `server.publicUrl` that does not use `https` (access-and-audit design
+   * choice 14). Off by default.
+   */
+  readonly plainHttpForTests?: boolean;
+  /**
+   * A test option that no Backend_Configuration can set: the audit output in place of the one
+   * that `audit.output` names, such as a MemoryAuditOutput. `createBackend` opens it.
+   */
+  readonly auditOutput?: AuditOutput;
+  /**
+   * A test option that no Backend_Configuration can set: the Identity_Provider client in place of
+   * the `OpenIdClient` over `access.identityProvider`, such as a FakeIdentityProvider, or an
+   * `OpenIdClient` against an in-process test issuer. Only the `OpenIdClient` that `createBackend`
+   * builds uses the client secret, so with this option the client secret is not resolved.
+   */
+  readonly identityProvider?: IdentityProviderClient;
 }
 
 /** Where the backend listens once started. */
 export interface BackendAddress {
   readonly host: string;
   readonly port: number;
-  /** The base URL of the HTTP routes, such as `http://127.0.0.1:8080`. */
+  /**
+   * The base URL of the routes, such as `https://127.0.0.1:8443`, or `http://` under
+   * `plainHttpForTests`.
+   */
   readonly url: string;
 }
 
@@ -215,6 +338,12 @@ export interface Backend {
   readonly search: SearchService;
   readonly hub: UpdateHub;
   readonly server: FastifyInstance;
+  /** The Sessions, which the access gate looks every request up in (access-and-audit). */
+  readonly sessions: SessionStore;
+  /** The Audit_Log over the opened audit output. */
+  readonly audit: AuditLog;
+  /** The Cloud_Identity credentials of each Session. */
+  readonly vault: CloudIdentityVault;
   /** The SQLite file in use, resolved, or `:memory:`. */
   readonly sqlitePath: string;
   /** The stored rows that were not used as a Previous_Layout at startup, for administration. */
@@ -266,9 +395,216 @@ function openStorage(
   }
 }
 
+/**
+ * Reads the TLS certificate chain from its file and resolves the private key through its
+ * Secret_Reference (design choice 19), or gives the `tls-unreadable` faults.
+ */
+async function readServerTls(
+  tls: TlsConfig,
+  baseDirectory: string,
+  secrets: SecretResolver,
+): Promise<
+  | { readonly ok: true; readonly tls: ServerTls }
+  | { readonly ok: false; readonly faults: readonly AccessStartupFault[] }
+> {
+  const faults: AccessStartupFault[] = [];
+  const certificatePath = resolve(baseDirectory, tls.certificateFile);
+  let certificateChain: Buffer | undefined;
+  try {
+    certificateChain = await readFile(certificatePath);
+  } catch (error) {
+    const code = errorCodeOf(error);
+    faults.push({
+      type: "tls-unreadable",
+      setting: "server.tls.certificateFile",
+      message:
+        `The TLS certificate file ${JSON.stringify(certificatePath)} that server.tls.certificateFile ` +
+        `names cannot be read${code === undefined ? "" : ` (${code})`}`,
+    });
+  }
+  let privateKey: ServerTls["privateKey"] | undefined;
+  // A plain-text key is a `plain-text-credential` fault of `validateConfig`, so a reference is here.
+  const reference = tls.privateKey.secretRef;
+  if (reference === undefined) {
+    faults.push({
+      type: "tls-unreadable",
+      setting: "server.tls.privateKey",
+      message: "The setting server.tls.privateKey names no Secret_Reference",
+    });
+  } else {
+    const resolved = await secrets.resolve(reference);
+    if (resolved.ok) {
+      privateKey = resolved.value;
+    } else {
+      faults.push({
+        type: "tls-unreadable",
+        setting: "server.tls.privateKey",
+        message: `The TLS private key of server.tls.privateKey cannot be read: ${resolved.error.message}`,
+      });
+    }
+  }
+  if (certificateChain === undefined || privateKey === undefined) {
+    return { ok: false, faults };
+  }
+  return { ok: true, tls: { certificateChain, privateKey } };
+}
+
+/**
+ * Resolves the Identity_Provider client secret through its Secret_Reference (Req 5.3), or gives
+ * the `client-secret-unreadable` fault, which names the Secret_Reference only (Req 5.5).
+ */
+async function readClientSecret(
+  identityProvider: IdentityProviderConfig,
+  secrets: SecretResolver,
+): Promise<
+  | { readonly ok: true; readonly value: SecretValue }
+  | { readonly ok: false; readonly fault: AccessStartupFault }
+> {
+  const setting = "access.identityProvider.clientSecret";
+  // A plain-text secret is a `plain-text-credential` fault of `validateConfig` (Req 5.4).
+  const reference = identityProvider.clientSecret.secretRef;
+  if (reference === undefined) {
+    return {
+      ok: false,
+      fault: {
+        type: "client-secret-unreadable",
+        setting,
+        message: `The setting ${setting} names no Secret_Reference`,
+      },
+    };
+  }
+  const resolved = await secrets.resolve(reference);
+  if (resolved.ok) {
+    return { ok: true, value: resolved.value };
+  }
+  return {
+    ok: false,
+    fault: {
+      type: "client-secret-unreadable",
+      setting,
+      // The SecretReferenceError message names the Secret_Reference, never a value.
+      message: `The Identity_Provider client secret of ${setting} cannot be read: ${resolved.error.message}`,
+    },
+  };
+}
+
+/** The output that `audit.output` names; a relative file resolves against the base directory. */
+function configuredAuditOutput(config: AuditOutputConfig, baseDirectory: string): AuditOutput {
+  return "file" in config
+    ? new FileAuditOutput({ path: resolve(baseDirectory, config.file) })
+    : new StdoutAuditOutput();
+}
+
+/** Opens the audit output, or gives the `audit-output-unwritable` fault (Req 5.6). */
+async function openAuditOutput(
+  output: AuditOutput,
+  config: AuditOutputConfig | undefined,
+): Promise<AccessStartupFault | undefined> {
+  try {
+    await output.open();
+    return undefined;
+  } catch (error) {
+    const code = errorCodeOf(error);
+    const where =
+      config === undefined
+        ? "The audit output"
+        : "file" in config
+          ? `The audit file ${JSON.stringify(config.file)} that audit.output names`
+          : "The standard output that audit.output names";
+    return {
+      type: "audit-output-unwritable",
+      setting: "audit.output",
+      message: `${where} cannot be opened for writing${code === undefined ? "" : ` (${code})`}`,
+    };
+  }
+}
+
+/** The Session limits in milliseconds from the `access` section (Req 1.7, 1.14). */
+function sessionLimitsOf(access: LoadedConfig["parsed"]["access"]): SessionLimits {
+  const R = CORE_SETTING_RANGES;
+  const minutes = access?.sessionIdleTimeoutMinutes ?? R.sessionIdleTimeout.default;
+  const hours = access?.sessionMaxLifetimeHours ?? R.sessionMaxLifetime.default;
+  return { idleTimeout: minutes * 60_000, maxLifetime: hours * 3_600_000 };
+}
+
+/** A problem of the vault as a backend problem, with a secret-free text (file header). */
+function vaultProblemOf(problem: VaultProblem): BackendProblem {
+  return {
+    kind: "cloud-identity-problem",
+    vaultProblem: problem.kind,
+    connectionId: problem.connectionId,
+    errorCode: problem.errorCode,
+    problem: `The Cloud_Identity vault recorded ${problem.kind} (${problem.errorCode}).`,
+  };
+}
+
+/** What the listener of the vault's notices uses. */
+interface CloudIdentityNoticeParts {
+  readonly vault: Pick<CloudIdentityVault, "status">;
+  readonly sessions: Pick<SessionStore, "peek">;
+  readonly sessionClients: Pick<SessionClients, "send">;
+  readonly audit: Pick<AuditLog, "write">;
+  readonly inventory: Pick<InventoryService, "connection">;
+  readonly onProblem: (problem: BackendProblem) => void;
+}
+
+/**
+ * The listener of the vault's notices (access-and-audit design choice 11; Req 3.8, 3.9, 4.2).
+ * Only an expiry is an event that no request causes: the listener pushes the Session's new
+ * Cloud_Identity status to its sockets and writes the `cloud-identity-expired` Audit_Entry with
+ * the Session's User, Role, and most recent client IP address (design choice 13). The Cloud_Identity
+ * routes write the entries of a connect and a disconnect and push their status, and the
+ * SessionStore writes the entry of a Session end, so the `connected` and `removed` notices write
+ * nothing here. A renewal failure leaves the Cloud_Identity connected until its expiry, so its
+ * status does not change and nothing is pushed.
+ */
+function cloudIdentityNoticeHandler(
+  parts: CloudIdentityNoticeParts,
+): (notice: VaultNotice) => void {
+  const { vault, sessions, sessionClients, audit, inventory, onProblem } = parts;
+  const unrecorded = (notice: VaultNotice, why: string): void =>
+    onProblem({
+      kind: "cloud-identity-expiry-unrecorded",
+      connectionId: notice.connectionId,
+      problem: `The Audit_Entry of an expired Cloud_Identity was not written: ${why}.`,
+    });
+  return (notice) => {
+    if (notice.kind !== "expired") return;
+    sessionClients.send(notice.key, {
+      type: CLOUD_IDENTITIES_MESSAGE_TYPE,
+      identities: vault.status(notice.key),
+    });
+    const session = sessions.peek(notice.key);
+    const connection = inventory.connection(notice.connectionId)?.connection;
+    if (session === undefined || session.userId !== notice.userId) {
+      unrecorded(notice, "its Session is no longer known");
+      return;
+    }
+    if (connection === undefined) {
+      unrecorded(notice, "its Cloud_Connection is no longer known");
+      return;
+    }
+    void audit
+      .write({
+        type: "cloud-identity-expired",
+        user: session.identity,
+        role: session.role,
+        clientIp: session.lastRequestIp,
+        connection: { id: connection.id, name: connection.name },
+        cloudIdentity: notice.identityName,
+      })
+      .then(
+        (result) => {
+          if (!result.ok) unrecorded(notice, "the audit output did not accept it");
+        },
+        () => unrecorded(notice, "the audit output did not accept it"),
+      );
+  };
+}
+
 /** The base URL of an address; an IPv6 host goes in brackets. */
-function urlOf(host: string, port: number): string {
-  return `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
+function urlOf(scheme: "http" | "https", host: string, port: number): string {
+  return `${scheme}://${host.includes(":") ? `[${host}]` : host}:${port}`;
 }
 
 /** Waits for the promise for at most `ms` of real time; resolves false where the time ran out. */
@@ -303,7 +639,9 @@ export async function createBackend(
   options: CreateBackendOptions = {},
 ): Promise<CreateBackendResult> {
   // 1. The Backend_Configuration and the Extension_Registry (Req 1.19, 9.1).
-  const validated = validateConfig(config, modules);
+  const validated = validateConfig(config, modules, {
+    plainHttpForTests: options.plainHttpForTests === true,
+  });
   if (!validated.ok) {
     return validated;
   }
@@ -328,17 +666,21 @@ export async function createBackend(
   let report: (problem: BackendProblem) => void = options.onProblem ?? (() => {});
   const onProblem = (problem: BackendProblem): void => report(problem);
 
+  const secrets = new SecretResolver({
+    ...(options.env !== undefined ? { env: options.env } : {}),
+    storeDirectory:
+      parsed.secretStore === undefined
+        ? undefined
+        : resolve(baseDirectory, parsed.secretStore.directory),
+  });
   const inventory = new InventoryService({
     registry,
     runtime,
-    secrets: new SecretResolver({
-      ...(options.env !== undefined ? { env: options.env } : {}),
-      storeDirectory:
-        parsed.secretStore === undefined
-          ? undefined
-          : resolve(baseDirectory, parsed.secretStore.directory),
-    }),
+    secrets,
     constructors,
+    ...(options.cloudSignInFlows !== undefined
+      ? { cloudSignInFlows: options.cloudSignInFlows }
+      : {}),
     ...(options.chooseSeed !== undefined ? { chooseSeed: options.chooseSeed } : {}),
     onSinkError: (error) =>
       onProblem({
@@ -352,10 +694,66 @@ export async function createBackend(
   }
   const connections = registration.connections;
 
+  // 3a. The Identity_Provider client secret, the TLS material, and the audit output
+  //     (access-and-audit design choice 19).
+  // `validateConfig` reports a missing `access` or `access.identityProvider` (Req 5.1).
+  const access = parsed.access;
+  if (access?.identityProvider === undefined) {
+    throw new Error("validateConfig accepted a configuration without access.identityProvider");
+  }
+  const accessFaults: AccessStartupFault[] = [];
+  let identityProvider = options.identityProvider;
+  if (identityProvider === undefined) {
+    const secret = await readClientSecret(access.identityProvider, secrets);
+    if (secret.ok) {
+      identityProvider = new OpenIdClient({
+        settings: access.identityProvider,
+        clientSecret: secret.value,
+      });
+    } else {
+      accessFaults.push(secret.fault);
+    }
+  }
+  const plainHttp = options.plainHttpForTests === true;
+  let tls: ServerTls | undefined;
+  if (!plainHttp) {
+    // `validateConfig` reports a missing `server.tls` outside `plainHttpForTests`.
+    const configured = parsed.server.tls;
+    if (configured === undefined) {
+      throw new Error("validateConfig accepted a configuration without server.tls");
+    }
+    const read = await readServerTls(configured, baseDirectory, secrets);
+    if (read.ok) {
+      tls = read.tls;
+    } else {
+      accessFaults.push(...read.faults);
+    }
+  }
+  if (accessFaults.length > 0 || identityProvider === undefined) {
+    return { ok: false, faults: accessFaults };
+  }
+  const signInClient: IdentityProviderClient = identityProvider;
+  const auditConfig = parsed.audit?.output;
+  const auditOutput =
+    options.auditOutput ??
+    (auditConfig === undefined ? undefined : configuredAuditOutput(auditConfig, baseDirectory));
+  if (auditOutput === undefined) {
+    // `validateConfig` reports a missing `audit.output`.
+    throw new Error("validateConfig accepted a configuration without audit.output");
+  }
+  const auditFault = await openAuditOutput(
+    auditOutput,
+    options.auditOutput === undefined ? auditConfig : undefined,
+  );
+  if (auditFault !== undefined) {
+    return { ok: false, faults: [auditFault] };
+  }
+
   // 4. The storage and the stored Layouts (Req 3.18, 3.19).
   const sqlitePath = sqlitePathOf(parsed.storage.sqlitePath, options.sqlitePath, baseDirectory);
   const opened = openStorage(sqlitePath);
   if (!opened.ok) {
+    await auditOutput.close().catch(() => undefined);
     return { ok: false, faults: [opened.fault] };
   }
   const storage = opened.storage;
@@ -386,9 +784,77 @@ export async function createBackend(
       })),
       onProblem,
     });
+    // The Auth_Service and the Audit_Log (step 3a). Every problem of the AuditLog, the vault, and
+    // the SessionStore names an event type, a step, a Cloud_Connection, or an error code only,
+    // and reaches `onProblem`.
+    const publicUrl = parsed.server.publicUrl ?? PLAIN_HTTP_TEST_PUBLIC_URL;
+    const audit = createAuditLog({ output: auditOutput, clock, onProblem });
+    const sessionClients = new SessionClients({ hub });
+    const pendingCloudSignIns = new PendingCloudSignInStore({ clock });
+    // Bound below, once the SessionStore exists; the vault reports no notice before a Session
+    // has connected a Cloud_Identity.
+    let onVaultNotice: (notice: VaultNotice) => void = () => {};
+    const vault = new CloudIdentityVault({
+      clock,
+      timers: runtime.timers,
+      connections: () =>
+        connections.map(({ connection, adapter }) => ({
+          connectionId: connection.id,
+          connectionName: connection.name,
+          signIn: adapter.cloudSignIn,
+        })),
+      flowFor: (connectionId) => inventory.cloudSignInFlow(connectionId) ?? undefined,
+      onNotice: (notice) => onVaultNotice(notice),
+      onProblem: (problem) => onProblem(vaultProblemOf(problem)),
+    });
+    const sessions = new SessionStore({
+      limits: sessionLimitsOf(access),
+      clock,
+      timers: runtime.timers,
+      audit,
+      cloudIdentities: vault,
+      sockets: sessionClients,
+      pendingCloudSignIns,
+      onProblem,
+    });
+    onVaultNotice = cloudIdentityNoticeHandler({
+      vault,
+      sessions,
+      sessionClients,
+      audit,
+      inventory,
+      onProblem,
+    });
     const server = await createServer({
       hub,
       logLevel: options.logLevel ?? "off",
+      sessionClients,
+      accessGate: { sessions, audit, publicUrl, clock },
+      // The sign-in, Session, and Cloud_Identity routes, registered after the gate and the hall
+      // data routes, so the gate applies to each (design choice 3).
+      routes: async (app) => {
+        await registerSignInRoutes(app, {
+          identityProvider: signInClient,
+          sessions,
+          audit,
+          roleGroups: access.roleGroups,
+          publicUrl,
+          clock,
+        });
+        registerSessionRoutes(app, { sessions, cloudIdentities: vault, storage, clock });
+        await registerCloudIdentityRoutes(app, {
+          connections: inventory,
+          secrets,
+          vault,
+          sessionClients,
+          audit,
+          publicUrl,
+          clock,
+          pendingSignIns: pendingCloudSignIns,
+        });
+      },
+      ...(tls !== undefined ? { tls } : { plainHttpForTests: true }),
+      trustProxy: parsed.server.trustProxy,
       hallRoutes: { hallData, search },
       ...(parsed.server.clientAssetsDir !== undefined
         ? { clientAssetsDir: resolve(baseDirectory, parsed.server.clientAssetsDir) }
@@ -424,6 +890,11 @@ export async function createBackend(
         hub,
         scheduler,
         server,
+        sessions,
+        audit,
+        vault,
+        clock,
+        scheme: tls === undefined ? "http" : "https",
         sqlitePath,
         host: options.listen?.host ?? parsed.server.host,
         port: options.listen?.port ?? parsed.server.port,
@@ -433,6 +904,7 @@ export async function createBackend(
     };
   } catch (error) {
     storage.close();
+    await auditOutput.close().catch(() => undefined);
     throw error;
   }
 }
@@ -449,6 +921,11 @@ interface Parts {
   readonly hub: UpdateHub;
   readonly scheduler: RefreshScheduler;
   readonly server: FastifyInstance;
+  readonly sessions: SessionStore;
+  readonly audit: AuditLog;
+  readonly vault: CloudIdentityVault;
+  readonly clock: Clock;
+  readonly scheme: "http" | "https";
   readonly sqlitePath: string;
   readonly host: string;
   readonly port: number;
@@ -498,11 +975,17 @@ function wire(parts: Parts): Backend {
     }
     const address = server.server.address() as AddressInfo;
     // Req 2.1: the scheduler's start runs the first refresh of every Cloud_Connection at once.
-    // Where `stop` came while the server began to listen, no refresh starts.
+    // Where `stop` came while the server began to listen, no refresh starts. The Session sweeper
+    // ends every Session past its deadline once a second (design choice 5).
     if (stopping === undefined) {
+      parts.sessions.startSweeper();
       scheduler.start();
     }
-    return { host: parts.host, port: address.port, url: urlOf(parts.host, address.port) };
+    return {
+      host: parts.host,
+      port: address.port,
+      url: urlOf(parts.scheme, parts.host, address.port),
+    };
   };
 
   const shutdown = async (afterStart: boolean): Promise<void> => {
@@ -527,7 +1010,21 @@ function wire(parts: Parts): Backend {
       }
     });
     await step(() => sync.close());
+    // Every open Session ends before the server closes (design choice 20): its `session-end`
+    // Audit_Entry is written, its Cloud_Identities are deleted and revoked, and its sockets close
+    // with 4401. The provider's revocations are bounded like the refresh attempts above.
+    await step(async () => {
+      parts.sessions.stopSweeper();
+      const ended = parts.sessions.endAll("backend-stopped", parts.clock.now());
+      if (!(await within(ended, parts.stopTimeoutMs))) {
+        parts.onProblem({
+          kind: "stop-timed-out",
+          problem: `The Sessions were still ending ${parts.stopTimeoutMs} ms after their end began; the server closes regardless.`,
+        });
+      }
+    });
     await step(() => server.close());
+    await step(() => parts.audit.close());
     await step(() => storage.close());
     if (failure !== undefined) {
       throw failure;
@@ -548,6 +1045,9 @@ function wire(parts: Parts): Backend {
     search,
     hub: parts.hub,
     server,
+    sessions: parts.sessions,
+    audit: parts.audit,
+    vault: parts.vault,
     sqlitePath: parts.sqlitePath,
     storedLayoutProblems: parts.stored.problems,
     start(): Promise<BackendAddress> {

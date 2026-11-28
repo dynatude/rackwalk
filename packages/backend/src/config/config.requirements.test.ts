@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type CloudConnection, COMPUTE_KINDS } from "@rackwalk/contract";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { TEST_ACCESS_CONFIG, TEST_AUDIT_CONFIG } from "../../test/support/access-config.js";
 import { computeExtension } from "../extensions/compute.js";
 import { loadConfig } from "./load-config.js";
 import { SecretResolver } from "./secrets.js";
@@ -55,7 +56,12 @@ async function load(text: string): Promise<ConfigResult> {
   fileCount += 1;
   const name = `rackwalk-${fileCount}.config.json`;
   await writeFile(join(directory, name), text);
-  return loadConfig({ argv: ["--config", name], cwd: directory, modules: [computeExtension] });
+  return loadConfig({
+    argv: ["--config", name],
+    cwd: directory,
+    modules: [computeExtension],
+    plainHttpForTests: true,
+  });
 }
 
 function loaded(result: ConfigResult): LoadedConfig {
@@ -80,9 +86,17 @@ function connectionNamed(config: LoadedConfig, name: string): CloudConnection {
   return connection;
 }
 
-/** A JSON file text from lines; the lines may hold comments. */
+/**
+ * A JSON file text from lines; the lines may hold comments. The access and audit sections that
+ * every startup needs (access-and-audit task 2.1) follow the line that opens the object.
+ */
 function file(...lines: string[]): string {
-  return lines.join("\n");
+  const opening = lines.indexOf("{");
+  const required = [
+    `  "access": ${JSON.stringify(TEST_ACCESS_CONFIG)},`,
+    `  "audit": ${JSON.stringify(TEST_AUDIT_CONFIG)},`,
+  ];
+  return [...lines.slice(0, opening + 1), ...required, ...lines.slice(opening + 1)].join("\n");
 }
 
 /** A Simulated_Adapter section with the four required counts. */

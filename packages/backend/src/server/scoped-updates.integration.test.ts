@@ -27,7 +27,6 @@ import {
   type DataHallId,
   type DataHallListPart,
   type HallPart,
-  isOpenDataHallsAck,
   OPEN_DATA_HALLS_MESSAGE_TYPE,
   STATE_SYNC_PATH,
   type StateSyncPart,
@@ -37,11 +36,13 @@ import {
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
+import { withAccessAndAudit } from "../../test/support/access-config.js";
 import {
   type FakeTicker,
   type FakeTime,
   fakeAdapterRuntime,
 } from "../../test/support/fake-runtime.js";
+import { createTestSessions } from "../../test/support/test-session.js";
 import { SecretResolver } from "../config/secrets.js";
 import { startupFaultReport, validateConfig } from "../config/validate-config.js";
 import { computeExtension } from "../extensions/compute.js";
@@ -50,7 +51,7 @@ import { resolveLayoutOptions } from "../layout/options.js";
 import { SqliteStorage } from "../storage/sqlite-storage.js";
 import { storedLayoutOf } from "../storage/storage.js";
 import { currentDataHallsOf, type HubClient, UpdateHub } from "../sync/hub.js";
-import { projectUpdate } from "../sync/project.js";
+import { type HallDataView, projectUpdate } from "../sync/project.js";
 import { RefreshScheduler } from "../sync/scheduler.js";
 import { StateSync, type StateSyncEmission } from "../sync/state-sync.js";
 import { createWorldState, type WorldState } from "../sync/world-state.js";
@@ -63,6 +64,9 @@ const ALPHA = "alpha" as ConnectionId;
 const BETA = "beta" as ConnectionId;
 /** The Refresh_Interval: the shortest allowed, 5 seconds, so the run holds several refreshes. */
 const REFRESH_INTERVAL_SECONDS = 5;
+/** The public URL of the test server, whose origin every socket upgrade sends. */
+const PUBLIC_URL = "https://rackwalk.test.invalid";
+const ORIGIN = new URL(PUBLIC_URL).origin;
 /** How long the simulation runs after the clients opened their Data_Halls. */
 const RUN_MS = 30_000;
 /** The step by which the test moves fake time; the simulation ticker ticks once per step. */
@@ -80,13 +84,13 @@ function backendConfig(): unknown {
     faultRate: 120,
     faultDurationSeconds: 4,
   });
-  return {
+  return withAccessAndAudit({
     refreshIntervalSeconds: REFRESH_INTERVAL_SECONDS,
     cloudConnections: [
       { id: ALPHA, name: "Alpha lab", adapterType: "simulated", simulated: simulated(1101) },
       { id: BETA, name: "Beta lab", adapterType: "simulated", simulated: simulated(2202) },
     ],
-  };
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -110,6 +114,8 @@ interface Backend {
   readonly scheduler: RefreshScheduler;
   /** The URL of the State_Sync socket. */
   readonly url: string;
+  /** Starts an Administrator's Session and returns its `cookie` header. */
+  readonly startSession: () => string;
   /** The hub's clients in the order the socket route registered them. */
   readonly registered: HubClient[];
   readonly published: Published[];
@@ -125,9 +131,9 @@ class RegisteringHub implements StateSyncHub {
     this.#hub = hub;
     this.registered = registered;
   }
-  register(client: HubClient): void {
+  register(client: HubClient, view: HallDataView): void {
     this.registered.push(client);
-    this.#hub.register(client);
+    this.#hub.register(client, view);
   }
   unregister(client: HubClient): void {
     this.#hub.unregister(client);
@@ -150,7 +156,7 @@ afterEach(async () => {
 
 /** Wires the backend as the entry point will, and starts the server; the scheduler is not started. */
 async function startBackend(): Promise<Backend> {
-  const loaded = validateConfig(backendConfig(), [computeExtension]);
+  const loaded = validateConfig(backendConfig(), [computeExtension], { plainHttpForTests: true });
   if (!loaded.ok) {
     throw new Error(`expected the configuration to load:\n${startupFaultReport(loaded.faults)}`);
   }
@@ -237,10 +243,14 @@ async function startBackend(): Promise<Backend> {
   });
   cleanups.push(() => scheduler.stop());
 
-  // The route's registrations are the clients whose open Data_Halls the sink records.
+  // The route's registrations are the clients whose open Data_Halls the sink records. The
+  // Sessions run on the real clock, since the sockets do.
+  const sessions = await createTestSessions();
   const app: FastifyInstance = await createServer({
     hub: new RegisteringHub(hub, registered),
     logLevel: "off",
+    accessGate: { sessions: sessions.store, audit: sessions.audit, publicUrl: PUBLIC_URL },
+    plainHttpForTests: true,
   });
   cleanups.push(() => app.close());
   const address = await app.listen({ port: 0, host: "127.0.0.1" });
@@ -251,6 +261,7 @@ async function startBackend(): Promise<Backend> {
     sync,
     scheduler,
     url: `${address.replace(/^http/, "ws")}${STATE_SYNC_PATH}`,
+    startSession: () => sessions.start("Administrator").cookie,
     registered,
     published,
     problems,
@@ -295,13 +306,17 @@ function turn(): Promise<void> {
 /** Connects one client and waits until the hub has registered its socket. */
 async function connect(backend: Backend): Promise<Client> {
   const before = backend.registered.length;
-  const socket = new WebSocket(backend.url);
+  // Each client signs in as an Administrator and sends the Rackwalk origin (design choice 4).
+  const socket = new WebSocket(backend.url, {
+    headers: { cookie: backend.startSession(), origin: ORIGIN },
+  });
   cleanups.push(() => socket.terminate());
   const received: StateSyncUpdate[] = [];
   socket.on("message", (data) => {
-    // The acknowledgements of the open messages are not updates.
+    // The acknowledgements of the open messages and the session messages are not updates: only a
+    // StateSyncUpdate has no `type`.
     const message = JSON.parse(textOf(data)) as StateSyncServerMessage;
-    if (!isOpenDataHallsAck(message)) {
+    if (!("type" in message)) {
       received.push(message);
     }
   });
@@ -366,7 +381,8 @@ async function drain(backend: Backend, clients: readonly Client[]): Promise<Stat
 /** What a client is expected to receive: its projection of each published update with parts. */
 function expectedFor(published: readonly Published[], client: Client): StateSyncUpdate[] {
   return published.flatMap(({ update, open }) => {
-    const projected = projectUpdate(update, open.get(client.server) ?? new Set());
+    // Every client's Session is an Administrator's, so the hub projects the administrator view.
+    const projected = projectUpdate(update, open.get(client.server) ?? new Set(), "administrator");
     // The hub sends JSON text; the round trip drops what JSON does not carry.
     return projected.parts.length === 0
       ? []

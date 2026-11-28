@@ -23,12 +23,14 @@
 // again, after it has fetched the Layout and state anew, so no client receives the changes of a
 // Data_Hall whose Layout and state it does not hold.
 //
-// Grouping and serialization (Req 7.2). `projectUpdate` depends on the open Data_Halls of a client
-// only through which `hall` parts of the update name an open Data_Hall. The grouping key of a
-// client is therefore the sorted list of the Data_Halls that the client has open and that a `hall`
-// part of the update names, written as JSON so that no identifier can run into another. Clients
-// with the same key receive the same projection, so the hub projects and serializes once per key
-// and sends the same string to every client of the group. A projection without parts (nothing of
+// Grouping and serialization (Req 7.2; access-and-audit design choice 9). `projectUpdate` depends
+// on a client only through its view (`HallDataView`, given at `register`) and through which `hall`
+// parts of the update name a Data_Hall that the client has open. The grouping key of a client is
+// therefore its view and the sorted list of the Data_Halls that the client has open and that a
+// `hall` part of the update names, written as the JSON of `[view, halls]` so that no identifier
+// can run into another. Clients with the same key receive the same projection, so the hub projects
+// and serializes once per key, at most twice per set of open Data_Halls, and sends the same string
+// to every client of the group. A projection without parts (nothing of
 // the update concerns the group) is neither serialized nor sent. Every client receives every
 // `data-hall-list` part (Req 8.9, 8.12) and every `critical-equipment` part (Req 8.13, 8.14),
 // because the projection keeps them whatever the client has open. The message is the projected
@@ -50,7 +52,7 @@
 // goes on with the next client. A `close` that throws is ignored, since the client is removed
 // already. No problem text holds the content of an update.
 import type { DataHallId, StateSyncPart, StateSyncUpdate } from "@rackwalk/contract";
-import { projectUpdate } from "./project.js";
+import { type HallDataView, projectUpdate } from "./project.js";
 import type { StateSync, StateSyncEmission, UpdateSink } from "./state-sync.js";
 
 /**
@@ -103,10 +105,17 @@ export interface UpdateHubOptions {
   readonly onProblem?: (problem: HubProblem) => void;
 }
 
-/** The clients of one grouping key, with the open Data_Halls that the key lists. */
+/** The clients of one grouping key, with the view and the open Data_Halls that the key lists. */
 interface Group {
+  readonly view: HallDataView;
   readonly openHalls: ReadonlySet<DataHallId>;
   readonly clients: HubClient[];
+}
+
+/** What the hub keeps of one registered client. */
+interface ClientEntry {
+  readonly view: HallDataView;
+  readonly open: Set<DataHallId>;
 }
 
 /**
@@ -141,8 +150,8 @@ export class UpdateHub {
   readonly #maxBufferedBytes: number;
   readonly #serialize: (update: StateSyncUpdate) => string;
   readonly #onProblem: ((problem: HubProblem) => void) | undefined;
-  /** The open Data_Halls of every registered client, in the order registered. */
-  readonly #clients = new Map<HubClient, Set<DataHallId>>();
+  /** The view and open Data_Halls of every registered client, in the order registered. */
+  readonly #clients = new Map<HubClient, ClientEntry>();
 
   /** The update sink to give the `StateSync` (`StateSyncOptions.sink`). */
   readonly sink: UpdateSink = (emission: StateSyncEmission) => this.publish(emission.update);
@@ -164,10 +173,13 @@ export class UpdateHub {
     return this.#clients.size;
   }
 
-  /** Registers a connected client with no Data_Hall open. Registering it again changes nothing. */
-  register(client: HubClient): void {
+  /**
+   * Registers a connected client of the given view with no Data_Hall open. Registering it again
+   * changes nothing, its view included.
+   */
+  register(client: HubClient, view: HallDataView): void {
     if (!this.#clients.has(client)) {
-      this.#clients.set(client, new Set());
+      this.#clients.set(client, { view, open: new Set() });
     }
   }
 
@@ -182,17 +194,21 @@ export class UpdateHub {
    * for a client that is not registered, for example one whose socket closed meanwhile.
    */
   setOpenDataHalls(client: HubClient, dataHalls: readonly DataHallId[]): boolean {
-    if (!this.#clients.has(client)) {
+    const entry = this.#clients.get(client);
+    if (entry === undefined) {
       return false;
     }
-    this.#clients.set(client, new Set(dataHalls.filter((dataHall) => this.#isDataHall(dataHall))));
+    this.#clients.set(client, {
+      view: entry.view,
+      open: new Set(dataHalls.filter((dataHall) => this.#isDataHall(dataHall))),
+    });
     return true;
   }
 
   /** The open Data_Halls of a client, or undefined for a client that is not registered. */
   openDataHalls(client: HubClient): ReadonlySet<DataHallId> | undefined {
-    const open = this.#clients.get(client);
-    return open === undefined ? undefined : new Set(open);
+    const entry = this.#clients.get(client);
+    return entry === undefined ? undefined : new Set(entry.open);
   }
 
   /**
@@ -207,8 +223,8 @@ export class UpdateHub {
         hallsOfUpdate.add(part.dataHall);
       }
     }
-    for (const { openHalls, clients } of this.#groups(hallsOfUpdate).values()) {
-      const projected = projectUpdate(update, openHalls);
+    for (const { view, openHalls, clients } of this.#groups(hallsOfUpdate).values()) {
+      const projected = projectUpdate(update, openHalls, view);
       if (projected.parts.length === 0) {
         continue;
       }
@@ -222,17 +238,17 @@ export class UpdateHub {
 
   // -------------------------------------------------------------------------------------------
 
-  /** The registered clients by grouping key, each group with the open Data_Halls of its key. */
+  /** The registered clients by grouping key, each group with the view and open Data_Halls of its key. */
   #groups(hallsOfUpdate: ReadonlySet<DataHallId>): Map<string, Group> {
     const groups = new Map<string, Group>();
-    for (const [client, open] of this.#clients) {
+    for (const [client, { view, open }] of this.#clients) {
       const relevant = [...open]
         .filter((dataHall) => hallsOfUpdate.has(dataHall))
         .sort(compareCodeUnits);
-      const key = JSON.stringify(relevant);
+      const key = JSON.stringify([view, relevant]);
       const group = groups.get(key);
       if (group === undefined) {
-        groups.set(key, { openHalls: new Set(relevant), clients: [client] });
+        groups.set(key, { view, openHalls: new Set(relevant), clients: [client] });
       } else {
         group.clients.push(client);
       }
@@ -282,7 +298,7 @@ export class UpdateHub {
     if (removed.length === 0) {
       return;
     }
-    for (const open of this.#clients.values()) {
+    for (const { open } of this.#clients.values()) {
       for (const dataHall of removed) {
         open.delete(dataHall);
       }

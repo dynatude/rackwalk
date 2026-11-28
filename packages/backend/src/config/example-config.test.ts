@@ -13,6 +13,8 @@ const EXAMPLE_ARGUMENT = "config/example.simulated.json";
 describe("the example Backend_Configuration", () => {
   it("loads with the compiled Extension modules, the way `npm run start:example` loads it", async () => {
     // npm runs a workspace script in the package directory, so `--config` resolves from there.
+    // The checks run as in production, without the test option `plainHttpForTests`: the example
+    // has a `server.tls` section and an `https` publicUrl (access-and-audit task 9.3).
     const loaded = await loadConfig({
       argv: ["--config", EXAMPLE_ARGUMENT],
       cwd: PACKAGE_DIRECTORY,
@@ -23,6 +25,27 @@ describe("the example Backend_Configuration", () => {
     const { parsed, cloudConnections, registry } = loaded.config;
 
     expect(parsed.server.host).toBe("127.0.0.1");
+    // The access-and-audit sections (Req 5.1, 5.3, 5.6). Every secret is a Secret_Reference that
+    // a developer supplies: the TLS private key in the git-ignored var/ directory, the client
+    // secret in the environment. The file holds no secret value.
+    expect(parsed.server.publicUrl).toBe(`https://localhost:${parsed.server.port}`);
+    const tls = parsed.server.tls;
+    expect(tls).toBeDefined();
+    expect(resolve(PACKAGE_DIRECTORY, "config", tls?.certificateFile ?? "")).toBe(
+      join(PACKAGE_DIRECTORY, "var", "tls", "localhost.crt"),
+    );
+    expect(tls?.privateKey).toEqual({ secretRef: { store: "localhost.key" } });
+    expect(resolve(PACKAGE_DIRECTORY, "config", parsed.secretStore?.directory ?? "")).toBe(
+      join(PACKAGE_DIRECTORY, "var", "tls"),
+    );
+    expect(parsed.access?.identityProvider?.clientSecret).toEqual({
+      secretRef: { env: "RACKWALK_OIDC_CLIENT_SECRET" },
+    });
+    expect(parsed.access?.roleGroups).toEqual({
+      Member: ["rackwalk-users"],
+      Administrator: ["rackwalk-admins"],
+    });
+    expect(parsed.audit?.output).toEqual({ stdout: true });
     expect(resolve(PACKAGE_DIRECTORY, "config", parsed.storage.sqlitePath)).toBe(
       join(PACKAGE_DIRECTORY, "var", "rackwalk.sqlite"),
     );

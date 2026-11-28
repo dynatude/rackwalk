@@ -64,6 +64,18 @@ export interface SimSettings {
   extensionCounts: Record<string, Record<string, number>>;
 }
 
+/**
+ * The Cloud_Sign_In settings of one Cloud_Connection, in loaded form (access-and-audit Req 3.12;
+ * access-and-audit design choice 16): the scalar options that the Cloud_Sign_In flow of the adapter
+ * type reads, and each secret among the settings by its name, as a Secret_Reference. The
+ * Inventory_Service resolves these secrets together with the Cloud_Connection's own credentials and
+ * hands the values to the Cloud_Sign_In flow only, never to the Cloud_Adapter's read requests.
+ */
+export interface CloudSignInSettings {
+  options: Record<string, string | number | boolean>;
+  credentials: Record<string, SecretReference>;
+}
+
 /** The loaded form of one Cloud_Connection. */
 export interface CloudConnection {
   /** Given once, never changed, never given to another Cloud_Connection (Req 1.29, 1.30). */
@@ -89,6 +101,11 @@ export interface CloudConnection {
    * entity of the fallback kind (Req 9.31). Empty by default.
    */
   excludedResourceTypes: string[];
+  /**
+   * The Cloud_Sign_In settings, present where the Backend_Configuration gives any. Each secret
+   * among them counts as a credential of the Cloud_Connection (access-and-audit Req 3.12).
+   */
+  cloudSignIn?: CloudSignInSettings;
 }
 
 /** The refresh and availability status of one Cloud_Connection, sent to Rackwalk_Clients (Req 8.7). */
