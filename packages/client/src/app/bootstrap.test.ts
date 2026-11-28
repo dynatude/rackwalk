@@ -12,8 +12,12 @@
 // Disconnected_Banner (Req 1.10, 1.11); input is reported as User activity (Req 1.12); the
 // session messages reach the AccountPanel (Req 3.9, 3.10); and the Reduced_Detail_Mode offer is
 // made once per `sessionTag`.
+//
+// Administration (task 14.5; Req 1.16): an Administrator gets the admin Overlay_Panels, whose
+// results reach the Screen_Reader_Live_Region, and a Member gets none and sends no admin request.
 import {
   ACCESS_ROUTES,
+  ADMIN_ROUTES,
   CLOUD_IDENTITIES_MESSAGE_TYPE,
   HALL_DATA_ROUTES,
   layoutAndStatePath,
@@ -43,6 +47,7 @@ import {
   sessionInfo,
   sessionRouteResponse,
 } from "../../test/support/session-info.js";
+import { loadedAnnouncement } from "../admin/records-model.js";
 import { ACCOUNT_PANEL_TEXTS, roleText, signedInText } from "../overlays/account-panel-model.js";
 import { REDUCED_DETAIL_OFFER_KEY } from "../perf/fps-trigger.js";
 import { WebGL2UnavailableError } from "../renderer/viewport.js";
@@ -194,6 +199,19 @@ async function connect(h: ReturnType<typeof harness>) {
 }
 
 const SETTINGS_PUT = `${BASE_URL}${ACCESS_ROUTES.settings}`;
+
+/** The heading ids of the admin Overlay_Panels (administration task 14.5). */
+const ADMIN_PANEL_HEADINGS = [
+  "rw-connections-heading",
+  "rw-layout-definitions-heading",
+  "rw-topology-definitions-heading",
+  "rw-admin-records-heading",
+];
+
+/** The Overlay_Panel section labelled by the heading with the id. */
+function overlaySection(h: ReturnType<typeof harness>, headingId: string): Element | null {
+  return h.elements.overlayHost.querySelector(`section[aria-labelledby="${headingId}"]`);
+}
 
 describe("bootstrap", () => {
   it("runs the startup flow and applies the stored View_Layers to the list (Req 10.15)", async () => {
@@ -348,6 +366,43 @@ describe("startClient and access (access-and-audit task 11.8)", () => {
     expect(text).toContain(signedInText("Ana Ruiz"));
     expect(text).toContain(roleText("Administrator"));
     expect(text).toContain(ACCOUNT_PANEL_TEXTS.notConnected);
+  });
+
+  it("shows the admin panels to an Administrator and announces their results (administration Req 1.16)", async () => {
+    const info = sessionInfo({ role: "Administrator" });
+    const h = harness({
+      info,
+      respond: (url) => {
+        if (url.pathname === ADMIN_ROUTES.connections) return { status: 200, body: [] };
+        if (url.pathname === ADMIN_ROUTES.records) {
+          return { status: 200, body: { byConnection: [] } };
+        }
+        return undefined;
+      },
+    });
+    start(h);
+    await connect(h);
+    await act(async () => {
+      await flush();
+    });
+    for (const heading of ADMIN_PANEL_HEADINGS) {
+      expect(overlaySection(h, heading), heading).not.toBeNull();
+    }
+    // The RecordsPanel's load result reaches the Screen_Reader_Live_Region of the Hall_View.
+    expect(h.elements.panelHost.querySelector('[role="status"]')?.textContent?.trim()).toBe(
+      loadedAnnouncement([]),
+    );
+    expect(h.requests).toContain(`${BASE_URL}${ADMIN_ROUTES.records}`);
+  });
+
+  it("shows no admin panel to a Member and sends no admin request (administration Req 1.16)", async () => {
+    const h = harness();
+    start(h);
+    await connect(h);
+    for (const heading of ADMIN_PANEL_HEADINGS) {
+      expect(overlaySection(h, heading), heading).toBeNull();
+    }
+    expect(h.requests.some((url) => url.includes("/api/admin/"))).toBe(false);
   });
 
   it("leaves for the sign-in at once when the SessionInfo request answers 401 (Req 1.11)", async () => {

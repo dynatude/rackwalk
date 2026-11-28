@@ -282,7 +282,7 @@ async function start(x: XScenario | undefined) {
       config: config.parsed,
       layoutDefinition: null,
     }),
-    layoutDefinition: null,
+    layoutDefinitions: [],
     configuredRules: config.parsed.healthRules,
   };
   for (const { connection, capabilitySet, adapter } of loaded.connections) {

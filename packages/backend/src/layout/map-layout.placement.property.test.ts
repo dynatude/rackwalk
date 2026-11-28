@@ -54,6 +54,7 @@ import {
   arbLayoutInput,
   type LayoutInputCase,
   optionsWithDefinition,
+  soleLayoutDefinition,
 } from "../../test/support/arb/layout.js";
 import type { ExtensionRegistry, ResolvedEquipmentKind } from "../extensions/registry.js";
 import { mapLayout } from "./map-layout.js";
@@ -70,7 +71,7 @@ function optionsInEffect(
   c: LayoutInputCase,
   hall: Pick<DataHall, "connectionId" | "regionName">,
 ): LayoutOptions {
-  const definition = c.input.layoutDefinition;
+  const definition = soleLayoutDefinition(c.input);
   return definition !== null &&
     definition.connectionId === hall.connectionId &&
     definition.regionName === hall.regionName

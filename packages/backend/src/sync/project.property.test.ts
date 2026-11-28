@@ -258,7 +258,7 @@ function worldsOf(plan: ScopingPlan): Worlds {
     settings: {
       registry,
       layoutOptions: resolveLayoutOptions({ registry, config: {}, layoutDefinition: null }),
-      layoutDefinition: null,
+      layoutDefinitions: [],
       configuredRules: [],
     },
     capabilitySet: sequence.capabilitySet,

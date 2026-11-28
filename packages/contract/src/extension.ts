@@ -802,6 +802,12 @@ export interface ProviderOperationContext<Client> {
 export interface ProviderOperationResult {
   /** The provider's request identifier, where it returns one (administration Req 2.12). */
   requestId?: string;
+  /**
+   * What the provider reported for the Operation's requests: `completed` where it reported that
+   * they completed, `accepted` where it reported only that it accepted them (administration
+   * Req 2.18; vm-operations Req 5.19). Absent where the Provider_Support states neither.
+   */
+  completion?: "accepted" | "completed";
 }
 
 /**
@@ -825,14 +831,22 @@ export interface ProviderOperationSupport<Client> {
 
 /**
  * The part of an Extension's module written for one Production_Adapter (Req 9.28). It covers a
- * feature when its readers report every kind and its Operations include every Operation that the
- * declaration assigns to the feature. `Client` is the provider client type of the
- * Production_Adapter; the methods take it bivariantly, so a `ProviderSupport<AwsClient>` is a
- * `ProviderSupport`.
+ * feature to which the declaration assigns kinds or Operations when its readers report every kind
+ * and its Operations include every Operation that the declaration assigns to the feature. It
+ * covers a feature to which the declaration assigns no kind and no Operation only where it lists
+ * the feature in `features` (administration design choice 13). `Client` is the provider client
+ * type of the Production_Adapter; the methods take it bivariantly, so a
+ * `ProviderSupport<AwsClient>` is a `ProviderSupport`.
  */
 export interface ProviderSupport<Client = unknown> {
   readers: ProviderKindReader<Client>[];
   operations: ProviderOperationSupport<Client>[];
+  /**
+   * The features with no kind and no Operation that the Provider_Support claims, such as
+   * `host-maintenance` for a provider that exposes Hosts. Listing a feature that has kinds or
+   * Operations changes nothing: such a feature is covered by the readers and Operations alone.
+   */
+  features?: FeatureId[];
 }
 
 /** An Extension's code module as compiled into the build. */

@@ -127,7 +127,7 @@ function displayedOf({ sequence, prefix }: StaleCase, now: number): WorldState {
     settings: {
       registry,
       layoutOptions: resolveLayoutOptions({ registry, config: {}, layoutDefinition: null }),
-      layoutDefinition: null,
+      layoutDefinitions: [],
       configuredRules: [],
     },
     capabilitySet: registry.features.map(({ id }) => id),

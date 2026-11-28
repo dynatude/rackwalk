@@ -98,12 +98,27 @@ import { arbInventory, FIXTURE_REGISTRY, type InventorySize, TAPE_MAX, Tape } fr
  */
 export interface LayoutMapperInput {
   readonly inventory: Inventory;
-  readonly layoutDefinition: LayoutDefinition | null;
+  /** At most one per Data_Hall; the arbitraries give at most one in all. */
+  readonly layoutDefinitions: readonly LayoutDefinition[];
   readonly previousLayout: Layout;
   /** The options of the mapping without the Layout_Definition's values. */
   readonly options: LayoutOptions;
   readonly declarations: ResolvedDeclaration[];
   readonly hostsAbsent: boolean;
+}
+
+/** The one Layout_Definition of an input that the arbitraries give, or null where it has none. */
+export function soleLayoutDefinition(
+  input: Pick<LayoutMapperInput, "layoutDefinitions">,
+): LayoutDefinition | null {
+  return input.layoutDefinitions[0] ?? null;
+}
+
+/** The `layoutDefinitions` of a mapping input with the given Layout_Definition or none. */
+export function layoutDefinitionsOf(
+  definition: LayoutDefinition | null | undefined,
+): readonly LayoutDefinition[] {
+  return definition === null || definition === undefined ? [] : [definition];
 }
 
 /** What a mapper returns: a Layout, or the design's `{ layout, skipped }`. */
@@ -486,7 +501,7 @@ function inputOf(
 ): LayoutMapperInput {
   return {
     inventory: state.inventory,
-    layoutDefinition,
+    layoutDefinitions: layoutDefinitionsOf(layoutDefinition),
     previousLayout,
     options: state.options,
     declarations: [...registry.declarations],
@@ -1516,7 +1531,10 @@ export function arbLayoutInput(options: LayoutInputOptions = {}): fc.Arbitrary<L
     return definitionArb.map(
       (definition): LayoutInputCase => ({
         registry: previous.registry,
-        input: { ...previous.input, layoutDefinition: definition?.layoutDefinition ?? null },
+        input: {
+          ...previous.input,
+          layoutDefinitions: layoutDefinitionsOf(definition?.layoutDefinition),
+        },
         previous,
         definition,
       }),

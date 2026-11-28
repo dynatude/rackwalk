@@ -196,7 +196,7 @@ export function worldOf(registry: ExtensionRegistry = FIXTURE_REGISTRY): WorldSt
     settings: {
       registry,
       layoutOptions: resolveLayoutOptions({ registry, config: {}, layoutDefinition: null }),
-      layoutDefinition: null,
+      layoutDefinitions: [],
       configuredRules: [],
     },
     capabilitySet: [],

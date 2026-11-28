@@ -19,6 +19,7 @@ import {
 } from "../../test/support/fixture-extension.js";
 import { COMPUTE_EXTENSION_NAME, computeExtension } from "./compute.js";
 import {
+  checkSimulationCounts,
   type DeclarationFault,
   type DeclarationValidationInput,
   inEffectSlotCount,
@@ -511,5 +512,49 @@ describe("startup faults", () => {
       "rack-position",
       "setting-out-of-range",
     ]);
+  });
+});
+
+describe("checkSimulationCounts (administration design choice 4, Req 1.12)", () => {
+  const declarations = [compute, fixtureDeclaration];
+
+  it("reports an out-of-range count with the Extension's name, the count's name, and the range", () => {
+    const { min, max } = FIXTURE_COUNT_RANGES.appliancesPerRegion;
+    const faults = checkSimulationCounts(declarations, [
+      {
+        connection: "Lab",
+        extensionCounts: { [FIXTURE_EXTENSION_NAME]: { appliancesPerRegion: max + 1 } },
+      },
+    ]);
+    expect(faults).toEqual([
+      expect.objectContaining({
+        type: "simulation-count-out-of-range",
+        extensions: [FIXTURE_EXTENSION_NAME],
+        setting: "appliancesPerRegion",
+        connection: "Lab",
+        value: max + 1,
+        range: { min, max },
+      }),
+    ]);
+    expectMessageNames(
+      faults[0],
+      FIXTURE_EXTENSION_NAME,
+      "appliancesPerRegion",
+      `${min} to ${max}`,
+      '"Lab"',
+    );
+  });
+
+  it("reports nothing where every count lies in its range", () => {
+    const { max } = FIXTURE_COUNT_RANGES.appliancesPerRegion;
+    expect(
+      checkSimulationCounts(declarations, [
+        {
+          connection: "Lab",
+          extensionCounts: { [FIXTURE_EXTENSION_NAME]: { appliancesPerRegion: max } },
+        },
+      ]),
+    ).toEqual([]);
+    expect(checkSimulationCounts(declarations, [])).toEqual([]);
   });
 });

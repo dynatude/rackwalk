@@ -147,6 +147,7 @@ function fakeFetch(status: () => number) {
       status: code,
       headers: { get: () => null },
       json: async () => undefined,
+      text: async () => "",
     };
   };
   return { fetch, requests };

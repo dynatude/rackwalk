@@ -11,7 +11,8 @@
 // chosen here, once, when the Cloud_Connection is loaded or saved (Req 1.6), and the registered
 // Cloud_Connection carries it. A Cloud_Connection whose adapter type the build does not provide is
 // a startup fault: `load` then registers nothing and returns the fault of each such
-// Cloud_Connection, which aborts startup; `register` returns the fault of the one.
+// Cloud_Connection, which aborts startup; `register` returns the fault of the one. `remove` drops a
+// registered Cloud_Connection, for administration's deletion (administration design choice 17).
 //
 // Credentials. Registration reads each credential through its Secret_Reference (Req 1.17). Where
 // one cannot be read, the Cloud_Connection is marked Unavailable with one error per unreadable
@@ -73,9 +74,12 @@ import type {
   ConnectionId,
   IncompleteData,
   ProviderFailure,
+  ProviderId,
   RateLimitFailure,
   RawInventory,
+  RawItem,
   RecordedProblem,
+  TopologyEntrySuperseded,
   TopologyItem,
 } from "@rackwalk/contract";
 import {
@@ -93,6 +97,7 @@ import { chooseSimulationSeed, resolveSimulationSeed } from "../adapters/simulat
 import type { CloudSignInFlow } from "../auth/cloud-identity/flow.js";
 import type { ResolvedCloudSignInSettings } from "../auth/cloud-identity/sign-in-settings.js";
 import type { SecretReferenceError, SecretResolver, SecretValue } from "../config/secrets.js";
+import { componentKey, dataHallId, entityKey, linkKey } from "../core/keys.js";
 import type { ExtensionRegistry } from "../extensions/registry.js";
 import type { FullRefresh } from "../sync/apply-refresh.js";
 import { normalize, type StructureProblem } from "./normalize.js";
@@ -218,6 +223,11 @@ interface Entry {
   /** The problems of the last successful full read (design choice 17). */
   structure: StructureProblem[];
   incompleteData: IncompleteData[];
+  /**
+   * The Topology_Definition entries that the last successful full read superseded (administration
+   * Req 5.13; administration design choice 15).
+   */
+  superseded: TopologyEntrySuperseded[];
 }
 
 function availabilityOf(entry: Entry): ConnectionAvailability {
@@ -264,6 +274,112 @@ async function settled<T extends AuthResult | AdapterResult<unknown>>(
   } catch {
     return { outcome: "provider-error", problem: `The ${what} failed unexpectedly.` };
   }
+}
+
+/**
+ * The `topology-entry-superseded` records of the superseded Topology_Definition items of one full
+ * read (administration Req 5.13; administration design choice 15). The Data_Hall of an entry is
+ * the Data_Hall of its Region: an entity's own Region, which the Topology_Parser requires to be its
+ * file's Region; a Component's through its entity; a Link's through its first endpoint; a
+ * membership's through its member. Each is looked up among the Topology_Definition items first and
+ * the reported items next. A superseded item always resolves, because the reported item that
+ * supersedes it has its key and so a Region; one that did not would have no Data_Hall to name and
+ * is left out.
+ */
+function supersededRecords(
+  connectionId: ConnectionId,
+  superseded: readonly TopologyItem[],
+  topology: readonly TopologyItem[],
+  raw: RawInventory,
+): TopologyEntrySuperseded[] {
+  if (superseded.length === 0) {
+    return [];
+  }
+  const regions = new Map<ProviderId, string>();
+  const owners = new Map<ProviderId, ProviderId>();
+  const firstEndpoints = new Map<ProviderId, ProviderId>();
+  const learn = (item: TopologyItem | RawItem): void => {
+    switch (item.category) {
+      case "entity":
+      case "fallback-resource":
+        if (!regions.has(item.providerId)) regions.set(item.providerId, item.region);
+        break;
+      case "component":
+        if (!owners.has(item.providerId)) owners.set(item.providerId, item.entityProviderId);
+        break;
+      case "link":
+        if (!firstEndpoints.has(item.providerId)) {
+          firstEndpoints.set(item.providerId, item.endpoints[0]);
+        }
+        break;
+      case "membership":
+        break;
+    }
+  };
+  for (const item of topology) learn(item);
+  for (const entity of raw.entities) learn({ ...entity, category: "entity" });
+  for (const resource of raw.fallbackResources)
+    learn({ ...resource, category: "fallback-resource" });
+  for (const component of raw.components) learn({ ...component, category: "component" });
+  for (const link of raw.links) learn({ ...link, category: "link" });
+
+  // Entities, Components, and Links share one key space, so a provider identifier names one item.
+  const regionOf = (providerId: ProviderId): string | undefined => {
+    const component = firstEndpoints.get(providerId) ?? providerId;
+    const entity = owners.get(component) ?? component;
+    return regions.get(entity);
+  };
+
+  const records: TopologyEntrySuperseded[] = [];
+  for (const item of superseded) {
+    const providerId = item.category === "membership" ? item.memberProviderId : item.providerId;
+    const region = regionOf(providerId);
+    if (region === undefined) {
+      continue;
+    }
+    const base = { connectionId, dataHall: dataHallId(connectionId, region) };
+    switch (item.category) {
+      case "entity":
+        records.push({
+          ...base,
+          kind: "topology-entry-superseded",
+          entryCategory: "entity",
+          key: entityKey(connectionId, item.providerId),
+          problem: `The Topology_Definition entity entry ${JSON.stringify(item.providerId)} is superseded by the entity that the Cloud_Adapter reports with its key.`,
+        });
+        break;
+      case "component":
+        records.push({
+          ...base,
+          kind: "topology-entry-superseded",
+          entryCategory: "component",
+          key: componentKey(connectionId, item.providerId),
+          problem: `The Topology_Definition Component entry ${JSON.stringify(item.providerId)} is superseded by the Component that the Cloud_Adapter reports with its key.`,
+        });
+        break;
+      case "link":
+        records.push({
+          ...base,
+          kind: "topology-entry-superseded",
+          entryCategory: "link",
+          key: linkKey(connectionId, item.providerId),
+          problem: `The Topology_Definition Link entry ${JSON.stringify(item.providerId)} is superseded by the Link that the Cloud_Adapter reports with its key.`,
+        });
+        break;
+      case "membership":
+        records.push({
+          ...base,
+          kind: "topology-entry-superseded",
+          entryCategory: "membership",
+          key: entityKey(connectionId, item.memberProviderId),
+          associationKind: item.associationKind,
+          groupEntityKey: entityKey(connectionId, item.groupEntityProviderId),
+          problem: `The Topology_Definition membership entry of ${JSON.stringify(item.memberProviderId)} in ${JSON.stringify(item.groupEntityProviderId)} through ${item.associationKind} is superseded by the memberships of ${item.associationKind} that the Cloud_Adapter reports for the member.`,
+        });
+        break;
+    }
+  }
+  return records;
 }
 
 function authenticationProblem(failure: Exclude<AuthResult, { outcome: "ok" }>): string {
@@ -355,16 +471,27 @@ export class InventoryService {
   }
 
   /**
+   * Drops the registered Cloud_Connection, so `tick` and `recordedProblems` no longer serve it;
+   * administration's deletion calls it (administration Req 1.6; administration design choice 17).
+   * Returns whether a Cloud_Connection with the identifier was registered. Makes no provider
+   * request.
+   */
+  remove(connectionId: ConnectionId): boolean {
+    return this.#entries.delete(connectionId);
+  }
+
+  /**
    * The problems that this service records for Administrators about the Cloud_Connection: the
-   * errors of the Unavailable mark, then the `incomplete-data` and structure problems of the last
-   * successful full read. Empty for an unknown identifier. No problem holds a credential value.
+   * errors of the Unavailable mark, then the `incomplete-data` and structure problems and the
+   * `topology-entry-superseded` records of the last successful full read (administration
+   * Req 5.13). Empty for an unknown identifier. No problem holds a credential value.
    */
   recordedProblems(connectionId: ConnectionId): RecordedProblem[] {
     const entry = this.#entries.get(connectionId);
     if (entry === undefined) {
       return [];
     }
-    return [...entry.errors, ...entry.incompleteData, ...entry.structure];
+    return [...entry.errors, ...entry.incompleteData, ...entry.structure, ...entry.superseded];
   }
 
   /**
@@ -462,6 +589,7 @@ export class InventoryService {
         errors: [],
         structure: [],
         incompleteData: [],
+        superseded: [],
       },
     };
   }
@@ -538,9 +666,10 @@ export class InventoryService {
 
   #refreshed(entry: Entry, raw: RawInventory): TickResult {
     const connectionId = entry.connection.id;
+    const topology = this.#topology(connectionId);
     const normalized = normalize({
       raw,
-      topology: this.#topology(connectionId),
+      topology,
       registry: this.#registry,
       capabilitySet: entry.adapter.capabilitySet,
       connectionId,
@@ -548,6 +677,7 @@ export class InventoryService {
     });
     entry.structure = normalized.problems;
     entry.incompleteData = normalized.incompleteData;
+    entry.superseded = supersededRecords(connectionId, normalized.superseded, topology, raw);
     return {
       outcome: "refreshed",
       connectionId,

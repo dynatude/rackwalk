@@ -34,12 +34,14 @@ function typedTexts(event: AuditEvent): string[] {
   if (event.type === "sign-in-failed" && event.failure.kind === "error") {
     texts.push(event.failure.message);
   }
-  if (event.type === "authorization-error" && event.target !== undefined) {
+  if ("target" in event && event.target !== undefined) {
     const target = event.target;
     texts.push(
       ...(target.type === "route"
         ? [target.path, ...Object.values(target.params)]
-        : [target.id, target.name]),
+        : target.type === "data-hall"
+          ? [target.id, target.connectionId, target.regionName]
+          : [target.id, target.name]),
     );
   }
   return texts;

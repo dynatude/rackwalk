@@ -72,6 +72,7 @@ import {
   type PlacedEquipment,
   type PreviousLayoutCase,
   placementsIn,
+  soleLayoutDefinition,
 } from "../../test/support/arb/layout.js";
 import { dataHallId } from "../core/keys.js";
 import type { ExtensionRegistry } from "../extensions/registry.js";
@@ -140,7 +141,7 @@ function swappedPreviousLayout(
   entries: readonly LabeledLayoutEntry[],
 ): Layout {
   const { layout } = mapLayout(input);
-  const definition = input.layoutDefinition;
+  const definition = soleLayoutDefinition(input);
   if (definition === null) {
     return layout;
   }
@@ -211,7 +212,10 @@ const arbCase: fc.Arbitrary<DefinitionCase> = fc
         registry,
         options: previous.input.options,
       }).map((definition): DefinitionCase => {
-        const input = { ...previous.input, layoutDefinition: definition.layoutDefinition };
+        const input: LayoutMapperInput = {
+          ...previous.input,
+          layoutDefinitions: [definition.layoutDefinition],
+        };
         return {
           registry,
           source,
@@ -595,10 +599,12 @@ function violationsOf(c: DefinitionCase, seen: Seen): string[] {
     const removed = new Set(group.map(({ entry }) => entry));
     const without = mapLayout({
       ...input,
-      layoutDefinition: {
-        ...layoutDefinition,
-        entries: layoutDefinition.entries.filter((entry) => !removed.has(entry)),
-      },
+      layoutDefinitions: [
+        {
+          ...layoutDefinition,
+          entries: layoutDefinition.entries.filter((entry) => !removed.has(entry)),
+        },
+      ],
     });
     const placedWithout = placementsByEntity(without.layout);
     const absent = group.length > 1 ? "the entries of its pair" : "the entry";

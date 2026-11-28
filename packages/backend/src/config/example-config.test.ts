@@ -49,6 +49,11 @@ describe("the example Backend_Configuration", () => {
     expect(resolve(PACKAGE_DIRECTORY, "config", parsed.storage.sqlitePath)).toBe(
       join(PACKAGE_DIRECTORY, "var", "rackwalk.sqlite"),
     );
+    // administration Req 1.9: the credential key of saved Cloud_Connections is a Secret_Reference
+    // to the environment, so the file holds no key.
+    expect(parsed.storage.credentialKey).toEqual({
+      secretRef: { env: "RACKWALK_CREDENTIAL_KEY" },
+    });
     // The client's build output; it need not exist, since a missing directory is no fault.
     const { clientAssetsDir } = parsed.server;
     expect(clientAssetsDir).toBeDefined();

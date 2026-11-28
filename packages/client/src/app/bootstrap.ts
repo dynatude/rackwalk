@@ -45,7 +45,9 @@
 //   controller has already stopped reconnecting and shows no Disconnected_Banner (Req 1.10, 1.11).
 // - The Role and the permitted actions of the `SessionInfo` are the client's view of the
 //   Permission_Matrix (Req 2.5): the AccountPanel shows the Role, and `RackwalkClient.sessionInfo`
-//   carries both for the controls of later specs.
+//   carries both for the controls of later specs. The shell shows the admin panels by the permitted
+//   actions, over `createAdminApi(backend)`, and they announce through the same `announce` as the
+//   Hall_View (administration task 14.5; Req 1.16).
 // - The Reduced_Detail_Mode offer is made once per `sessionTag` (hall-view design choice 17).
 import { effect, signal } from "@preact/signals";
 import type {
@@ -62,6 +64,7 @@ import { startActivityReporter } from "../access/activity.js";
 import type { PopupDeps, SessionMessage, SessionMessageSource } from "../access/cloud-sign-in.js";
 import { fetchSessionInfo } from "../access/session-info.js";
 import { type LocationParts, signInUrl } from "../access/sign-in-redirect.js";
+import { createAdminApi } from "../admin/admin-api.js";
 import { COMPUTE_CLIENT_PART } from "../extensions/compute/appearances.js";
 import type { HallGeometry, Pose } from "../geometry/place-hall.js";
 import {
@@ -595,6 +598,11 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
     overviewOpen,
     reducedDetail,
     account,
+    admin: {
+      api: createAdminApi(backend),
+      permitted: new Set(sessionInfo.permittedActions),
+    },
+    announce,
     actions: {
       openDataHall: (id) => {
         details.value = null;

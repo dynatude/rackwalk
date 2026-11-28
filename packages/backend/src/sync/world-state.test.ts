@@ -107,7 +107,7 @@ function worldOf(registry: ExtensionRegistry = COMPUTE_REGISTRY): WorldState {
     settings: {
       registry,
       layoutOptions: resolveLayoutOptions({ registry, config: {}, layoutDefinition: null }),
-      layoutDefinition: null,
+      layoutDefinitions: [],
       configuredRules: [],
     },
     capabilitySet: [],

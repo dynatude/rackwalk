@@ -7,14 +7,29 @@
 // - `OverlayShell`, the Overlay_Panels: banners and messages, the Hall_Selector, search, entity
 //   details, the View_Layer_Control, the Health_Summary, the Next_Issue_Control and the
 //   Clear_Selection_Control, the Association_Panel, the Overview_Map, the Notification_Center, the
-//   AccountPanel (access-and-audit task 11.8), and the Keyboard_Help. The AccountPanel comes after
-//   the hall's panels, so the Focus_Switch_Key does not land on its sign-out control first.
+//   AccountPanel (access-and-audit task 11.8), the admin panels (administration task 14.5), and the
+//   Keyboard_Help. The AccountPanel comes after the hall's panels, so the Focus_Switch_Key does not
+//   land on its sign-out control first.
+// - The admin panels show only where `SessionInfo.permittedActions` holds their action (Req 1.16;
+//   access-and-audit Req 2.5): the ConnectionsPanel for `manage-cloud-connections`, one
+//   DefinitionFilesPanel for `manage-layout-definitions` and one for
+//   `manage-topology-definitions`, and the RecordsPanel for `view-administrator-records`. They are
+//   Overlay_Panels in `overlayHost`, so their native controls join the Overlay_Panels' tab order
+//   and the Focus_Switch_Key (hall-view design choice 10), and they speak their results through
+//   `ShellModel.announce` in the Screen_Reader_Live_Region. The backend still decides every admin
+//   request; hiding a panel only spares a Member controls that the backend would refuse.
 //
 // Everything that changes lives in the store's signals or in the shell's own signals of
 // `ShellModel`; the callbacks of `ShellActions` reach the Navigation_Controller, the input
 // controller, and the renderer, which `bootstrap.ts` owns.
 import type { ReadonlySignal, Signal } from "@preact/signals";
-import type { DataHallId, EntityKey, LinkKey, SearchRecord } from "@rackwalk/contract";
+import type {
+  DataHallId,
+  EntityKey,
+  LinkKey,
+  RackwalkAction,
+  SearchRecord,
+} from "@rackwalk/contract";
 import type { JSX } from "preact";
 import type {
   InteractivePanel as FocusPanel,
@@ -22,6 +37,10 @@ import type {
   PanelEntryFocus,
 } from "../a11y/focus-order.js";
 import { type Announcement, LiveRegion } from "../a11y/LiveRegion.js";
+import type { AdminApi } from "../admin/admin-api.js";
+import { ConnectionsPanel } from "../admin/ConnectionsPanel.js";
+import { DefinitionFilesPanel } from "../admin/DefinitionFilesPanel.js";
+import { RecordsPanel } from "../admin/RecordsPanel.js";
 import type { HallGeometry, Pose } from "../geometry/place-hall.js";
 import type { Vec2 } from "../geometry/vec.js";
 import type { NextIssueTarget } from "../navigation/next-issue.js";
@@ -99,7 +118,18 @@ export interface ShellModel {
   reducedDetail: ReadonlySignal<boolean>;
   /** The AccountPanel's state and actions (access-and-audit Req 1.8, 3.1, 3.10, 3.11). */
   account: AccountController;
+  /** The admin panels' API and the Session's permitted actions (administration task 14.5). */
+  admin: AdminShellModel;
+  /** Speaks a text in the Screen_Reader_Live_Region. */
+  announce(text: string): void;
   actions: ShellActions;
+}
+
+/** What the admin panels need from the shell (file header). */
+export interface AdminShellModel {
+  api: AdminApi;
+  /** The actions of `SessionInfo.permittedActions`. */
+  permitted: ReadonlySet<RackwalkAction>;
 }
 
 export interface ShellProps {
@@ -163,6 +193,32 @@ function OverviewSection({ model }: ShellProps): JSX.Element {
   );
 }
 
+/** The admin panels that the Session's permitted actions allow; see the file header. */
+function AdminPanels({ model }: ShellProps): JSX.Element {
+  const { api, permitted } = model.admin;
+  const announce = model.announce;
+  // Read only where a DefinitionFilesPanel shows, so a Member's shell does not follow the list.
+  const definitions =
+    permitted.has("manage-layout-definitions") || permitted.has("manage-topology-definitions");
+  const dataHalls = definitions ? model.store.dataHallList.value : null;
+  return (
+    <>
+      {permitted.has("manage-cloud-connections") ? (
+        <ConnectionsPanel api={api} announce={announce} />
+      ) : null}
+      {permitted.has("manage-layout-definitions") ? (
+        <DefinitionFilesPanel kind="layout" api={api} dataHalls={dataHalls} announce={announce} />
+      ) : null}
+      {permitted.has("manage-topology-definitions") ? (
+        <DefinitionFilesPanel kind="topology" api={api} dataHalls={dataHalls} announce={announce} />
+      ) : null}
+      {permitted.has("view-administrator-records") ? (
+        <RecordsPanel api={api} announce={announce} />
+      ) : null}
+    </>
+  );
+}
+
 /** The Overlay_Panels; see the file header. */
 export function OverlayShell({ model }: ShellProps): JSX.Element {
   const { store, actions } = model;
@@ -201,6 +257,7 @@ export function OverlayShell({ model }: ShellProps): JSX.Element {
       <OverviewSection model={model} />
       <NotificationCenter store={store} />
       <AccountPanel account={model.account} />
+      <AdminPanels model={model} />
       <KeyboardHelp focusSwitchKey={model.focusSwitchKey()} />
     </>
   );

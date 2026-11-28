@@ -1,6 +1,8 @@
 import {
+  type AdminErrorBody,
   CLOUD_IDENTITIES_MESSAGE_TYPE,
   CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
+  type ConnectionId,
   type DataHallId,
   decodeSearchCursor,
   HALL_DATA_ROUTES,
@@ -17,9 +19,17 @@ import {
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { at, fakeFetch, fakeWebSocketCtor } from "../../test/support/fake-transport.js";
 import {
+  ADMIN_OTHER_STATUS_MESSAGE,
+  ADMIN_STATUS_MESSAGES,
+  ADMIN_UNREACHABLE_MESSAGE,
+  createAdminApi,
+} from "../admin/admin-api.js";
+import {
   type BackendClient,
   BackendHttpError,
+  createAdminRequests,
   createBackendClient,
+  dispositionFileName,
   type FetchInit,
   type FetchLike,
   parseServerMessage,
@@ -279,6 +289,7 @@ function recordingFetch(status: number, body?: unknown, headers: Record<string, 
       status,
       headers: { get: (name) => lower.get(name.toLowerCase()) ?? null },
       json: () => Promise.resolve(body),
+      text: () => Promise.resolve(typeof body === "string" ? body : JSON.stringify(body ?? null)),
     };
     return Promise.resolve(response);
   };
@@ -585,5 +596,212 @@ describe("the options of the User's own Session requests", () => {
       "same-origin",
       "same-origin",
     ]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// administration task 14.7: the admin requests and their error bodies (Req 1.2, 1.3, 1.12)
+// ---------------------------------------------------------------------------------------------
+
+describe("the admin requests", () => {
+  const id = "conn/1" as ConnectionId;
+  const request = { adapterType: "simulated", name: "Lab" } as const;
+  const fileText = '{ "rows": [ not json';
+
+  it("each use the right method and path, with the body where the route takes one", async () => {
+    const { fetch, requests } = recordingFetch(
+      200,
+      {},
+      {
+        "Content-Type": "application/json",
+        "Content-Disposition": 'attachment; filename="rackwalk-layout-conn_1-eu_west_1.json"',
+      },
+    );
+    const admin = createAdminRequests(clientWith(fetch).client);
+
+    await admin.listConnections();
+    await admin.createConnection(request);
+    await admin.changeConnection(id, request);
+    await admin.deleteConnection(id);
+    await admin.testConnection(request);
+    await admin.testConnection(request, id);
+    await admin.uploadDefinition("layout", fileText);
+    await admin.applyDefinition("layout", "tok-1");
+    await admin.exportDefinition("layout", id, "eu west 1");
+    await admin.uploadDefinition("topology", fileText);
+    await admin.applyDefinition("topology", "tok-2");
+    await admin.exportDefinition("topology", id, "eu-west-1");
+    await admin.records();
+
+    const json = JSON.stringify(request);
+    expect(
+      requests.map(({ url, init }) => [init?.method, url.slice(BASE.length), init?.body]),
+    ).toEqual([
+      ["GET", "/api/admin/cloud-connections", undefined],
+      ["POST", "/api/admin/cloud-connections", json],
+      ["PUT", "/api/admin/cloud-connections/conn%2F1", json],
+      ["DELETE", "/api/admin/cloud-connections/conn%2F1", undefined],
+      ["POST", "/api/admin/cloud-connections/test", json],
+      ["POST", "/api/admin/cloud-connections/conn%2F1/test", json],
+      ["POST", "/api/admin/layout-definitions", fileText],
+      ["POST", "/api/admin/layout-definitions/tok-1/apply", undefined],
+      ["GET", "/api/admin/layout-definitions/conn%2F1/eu%20west%201", undefined],
+      ["POST", "/api/admin/topology-definitions", fileText],
+      ["POST", "/api/admin/topology-definitions/tok-2/apply", undefined],
+      ["GET", "/api/admin/topology-definitions/conn%2F1/eu-west-1", undefined],
+      ["GET", "/api/admin/records", undefined],
+    ]);
+    expect(requests.every(({ init }) => init?.credentials === "same-origin")).toBe(true);
+  });
+
+  it("read an export as text with the download name of the response", async () => {
+    const named = recordingFetch(200, '{"version":1}', {
+      "Content-Disposition": 'attachment; filename="rackwalk-topology-c1-eu-west-1.json"',
+    });
+    await expect(
+      createAdminRequests(clientWith(named.fetch).client).exportDefinition(
+        "topology",
+        "c1" as ConnectionId,
+        "eu-west-1",
+      ),
+    ).resolves.toEqual({ text: '{"version":1}', fileName: "rackwalk-topology-c1-eu-west-1.json" });
+
+    // Without a name in the response, the admin API names the download itself.
+    const unnamed = recordingFetch(200, '{"version":1}');
+    await expect(
+      createAdminApi(clientWith(unnamed.fetch).client).exportDefinition("layout", id, "eu west 1"),
+    ).resolves.toEqual({
+      ok: true,
+      value: { fileName: "rackwalk-layout-conn_1-eu_west_1.json", text: '{"version":1}' },
+    });
+  });
+
+  it("dispositionFileName reads a quoted or a bare filename", () => {
+    expect(dispositionFileName('attachment; filename="a-b_c.json"')).toBe("a-b_c.json");
+    expect(dispositionFileName("attachment; filename=a.json; size=3")).toBe("a.json");
+    expect(dispositionFileName("attachment")).toBeUndefined();
+    expect(dispositionFileName(null)).toBeUndefined();
+  });
+});
+
+describe("the error bodies of the admin requests", () => {
+  const json = { "Content-Type": "application/json; charset=utf-8" };
+
+  it("put a declared JSON body on the BackendHttpError, and nothing else", async () => {
+    const body = { statusCode: 409, error: "Conflict", message: "Defined in the file" };
+    const declared = clientWith(recordingFetch(409, body, json).fetch).client;
+    await expect(declared.post("/api/admin/cloud-connections", {})).rejects.toMatchObject({
+      status: 409,
+      body,
+    });
+
+    const text = clientWith(recordingFetch(409, body).fetch).client;
+    const error = await text.delete("/api/admin/cloud-connections/c1").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BackendHttpError);
+    expect((error as BackendHttpError).body).toBeUndefined();
+
+    const malformed: FetchLike = () =>
+      Promise.resolve({
+        ok: false,
+        status: 400,
+        headers: {
+          get: (name) => (name.toLowerCase() === "content-type" ? json["Content-Type"] : null),
+        },
+        json: () => Promise.reject(new SyntaxError("Unexpected token")),
+        text: () => Promise.resolve("{"),
+      });
+    await expect(clientWith(malformed).client.get("/api/admin/records")).rejects.toMatchObject({
+      status: 400,
+      body: undefined,
+    });
+  });
+
+  it("become the backend's message, with each issue and the Data_Hall as details", async () => {
+    const invalid: AdminErrorBody = {
+      statusCode: 400,
+      error: "Bad Request",
+      message: "The Cloud_Connection settings are not valid.",
+      kind: "invalid-request",
+      issues: [
+        {
+          path: ["simulated", "faultRate"],
+          message: "Fault_Rate must be a number from 0 to 1,000 per minute",
+        },
+        { message: "Enter either an access key or a roleArn, not both" },
+      ],
+    };
+    const api400 = createAdminApi(clientWith(recordingFetch(400, invalid, json).fetch).client);
+    await expect(api400.createConnection({ adapterType: "simulated" })).resolves.toEqual({
+      ok: false,
+      failure: {
+        status: 400,
+        kind: "invalid-request",
+        message: "The Cloud_Connection settings are not valid.",
+        details: [
+          "simulated.faultRate: Fault_Rate must be a number from 0 to 1,000 per minute",
+          "Enter either an access key or a roleArn, not both",
+        ],
+      },
+    });
+
+    const missingHall: AdminErrorBody = {
+      statusCode: 404,
+      error: "Not Found",
+      message: "No such Data_Hall.",
+      kind: "data-hall-not-found",
+      connectionId: "c1" as ConnectionId,
+      regionName: "eu-west-1",
+    };
+    const api404 = createAdminApi(clientWith(recordingFetch(404, missingHall, json).fetch).client);
+    await expect(
+      api404.exportDefinition("layout", "c1" as ConnectionId, "eu-west-1"),
+    ).resolves.toEqual({
+      ok: false,
+      failure: {
+        status: 404,
+        kind: "data-hall-not-found",
+        message: "No such Data_Hall.",
+        details: ["Cloud_Connection c1, Region eu-west-1"],
+      },
+    });
+  });
+
+  it("fall back to a fixed message per status, and where the backend is unreachable", async () => {
+    const auditDown = {
+      statusCode: 503,
+      error: "Service Unavailable",
+      message: "",
+      kind: "audit-unavailable",
+    };
+    const api503 = createAdminApi(clientWith(recordingFetch(503, auditDown, json).fetch).client);
+    await expect(api503.deleteConnection("c1" as ConnectionId)).resolves.toEqual({
+      ok: false,
+      failure: {
+        status: 503,
+        kind: "audit-unavailable",
+        message: ADMIN_STATUS_MESSAGES[503],
+        details: [],
+      },
+    });
+
+    const api409 = createAdminApi(clientWith(recordingFetch(409, "conflict").fetch).client);
+    await expect(api409.applyDefinition("topology", "tok")).resolves.toEqual({
+      ok: false,
+      failure: { status: 409, message: ADMIN_STATUS_MESSAGES[409], details: [] },
+    });
+
+    const api418 = createAdminApi(clientWith(recordingFetch(418).fetch).client);
+    await expect(api418.records()).resolves.toEqual({
+      ok: false,
+      failure: { status: 418, message: ADMIN_OTHER_STATUS_MESSAGE, details: [] },
+    });
+
+    const offline = createAdminApi(
+      clientWith(() => Promise.reject(new TypeError("Failed to fetch"))).client,
+    );
+    await expect(offline.listConnections()).resolves.toEqual({
+      ok: false,
+      failure: { message: ADMIN_UNREACHABLE_MESSAGE, details: [] },
+    });
   });
 });

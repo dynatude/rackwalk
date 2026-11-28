@@ -104,7 +104,7 @@ function emptyWorld(connectionName = "Lab"): WorldState {
     settings: {
       registry,
       layoutOptions: resolveLayoutOptions({ registry, config: {}, layoutDefinition: null }),
-      layoutDefinition: null,
+      layoutDefinitions: [],
       configuredRules: [],
     },
     capabilitySet: [],

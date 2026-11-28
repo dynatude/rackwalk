@@ -82,7 +82,7 @@ async function simulatedInventory(): Promise<Inventory> {
 function mapWith(inventory: Inventory, previousLayout: Layout): Layout {
   return mapLayout({
     inventory,
-    layoutDefinition: null,
+    layoutDefinitions: [],
     previousLayout,
     options: OPTIONS,
     declarations: REGISTRY.declarations,

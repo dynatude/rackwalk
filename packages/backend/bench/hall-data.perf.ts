@@ -585,7 +585,7 @@ describe("Requirement 7: backend performance at the scale target", () => {
       const mapStart = performance.now();
       const mapped = mapLayout({
         inventory: startState.inventory,
-        layoutDefinition: startState.settings.layoutDefinition,
+        layoutDefinitions: startState.settings.layoutDefinitions,
         previousLayout: startState.layout,
         options: startState.settings.layoutOptions,
         declarations,

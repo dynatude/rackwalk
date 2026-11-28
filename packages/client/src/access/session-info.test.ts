@@ -64,6 +64,7 @@ describe("fetchSessionInfo", () => {
         status: 200,
         headers: { get: () => null },
         json: () => Promise.resolve(INFO),
+        text: () => Promise.resolve(JSON.stringify(INFO)),
       });
     };
     const client = createBackendClient({

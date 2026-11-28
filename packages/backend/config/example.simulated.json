@@ -67,7 +67,14 @@
   // The SQLite file that holds the stored Layout of every Data_Hall, so that Rack_Slots stay put
   // across restarts. packages/backend/var/ is git-ignored and created on first start.
   "storage": {
-    "sqlitePath": "../var/rackwalk.sqlite"
+    "sqlitePath": "../var/rackwalk.sqlite",
+    // The key under which the credentials of the Cloud_Connections that an Administrator saves
+    // are encrypted: 32 bytes in base64, read from the environment variable that the
+    // Secret_Reference names, never from this file. It is needed only for saved Cloud_Connections
+    // with credentials; without the variable the backend starts all the same, and a save that
+    // holds a credential is rejected. For example, with Node.js:
+    //   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+    "credentialKey": { "secretRef": { "env": "RACKWALK_CREDENTIAL_KEY" } }
   },
 
   // Refresh_Interval: the seconds between full refreshes of each Cloud_Connection, 5 to 300.

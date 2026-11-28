@@ -24,8 +24,13 @@
 // file; a value of the wrong type there is left to the schema, so no fault is reported twice.
 // Check 1 covers every credential of the file: those of each Cloud_Connection, the secrets of each
 // Cloud_Connection's Cloud_Sign_In settings (access-and-audit Req 3.12), the Identity_Provider
-// client secret (access-and-audit Req 5.4), and the TLS private key (access-and-audit design
-// choice 14).
+// client secret (access-and-audit Req 5.4), the TLS private key (access-and-audit design
+// choice 14), and the credential key `storage.credentialKey` of the saved Cloud_Connections
+// (administration design choice 1).
+//
+// `connectionIdCollisionFaults` is a further startup check, outside `validateConfig`, because it
+// needs the saved Cloud_Connections, which the entry point reads only after it opens the storage
+// (administration design choice 3).
 //
 // No message holds a credential value. Every message is built here from fixed text, the path of
 // the value at fault, the keys of the file, and the name or identifier of a Cloud_Connection. A
@@ -99,6 +104,11 @@ export const CONFIG_FAULT_TYPES = [
    * Origin check and the redirects (access-and-audit design choices 3 and 4).
    */
   "public-url-not-configured",
+  /**
+   * A Backend_Configuration Cloud_Connection whose identifier a saved Cloud_Connection already
+   * holds (administration design choice 3, Req 1.17).
+   */
+  "id-collision",
 ] as const;
 
 export type ConfigFaultType = (typeof CONFIG_FAULT_TYPES)[number];
@@ -127,9 +137,17 @@ export interface ConfigFault {
   readonly range?: { readonly min: number; readonly max: number };
   /** The path of the value at fault in the Backend_Configuration. */
   readonly path?: readonly (string | number)[];
-  /** The repeated identifier, for `duplicate-connection-identifier`. */
+  /** The repeated identifier, for `duplicate-connection-identifier` and `id-collision`. */
   readonly id?: string;
+  /** The saved Cloud_Connections that the fault concerns, for `id-collision`. */
+  readonly savedConnections?: readonly SavedConnectionRef[];
   readonly message: string;
+}
+
+/** A saved Cloud_Connection that a fault concerns. None of the fields is a credential. */
+export interface SavedConnectionRef {
+  readonly id: string;
+  readonly name: string;
 }
 
 /**
@@ -167,8 +185,10 @@ export type ConfigResult =
 const MS_PER_SECOND = 1_000;
 
 /**
- * The loaded Simulated_Adapter settings: the configured values, with Fault_Duration and the
- * Authentication_Failure_Period converted from seconds to milliseconds. A setting that the
+ * The loaded Simulated_Adapter settings: the configured values, with Fault_Duration, the
+ * Operation_Delay, and the Authentication_Failure_Period converted from seconds to milliseconds.
+ * The Operation-related settings are carried for vm-operations (administration design choice 19);
+ * the Simulated_Adapter reads none of them. A setting that the
  * configuration leaves out stays absent; the seed stays absent where none is configured, and the
  * Inventory_Service chooses one when it loads the Cloud_Connection (Req 1.6).
  */
@@ -200,6 +220,15 @@ export function simSettingsOf(config: SimulatedSettingsConfig): SimSettings {
   }
   if (config.rateLimitRate !== undefined) {
     settings.rateLimitRate = config.rateLimitRate;
+  }
+  if (config.operationDelaySeconds !== undefined) {
+    settings.operationDelay = config.operationDelaySeconds * MS_PER_SECOND;
+  }
+  if (config.operationFailurePercentage !== undefined) {
+    settings.operationFailurePercentage = config.operationFailurePercentage;
+  }
+  if (config.operationPermittedGroups !== undefined) {
+    settings.operationPermittedGroups = [...config.operationPermittedGroups];
   }
   const period = config.authenticationFailurePeriod;
   if (period !== undefined) {
@@ -347,6 +376,8 @@ const ROOT_CREDENTIALS: readonly { readonly path: readonly string[]; readonly na
     name: "the Identity_Provider client secret",
   },
   { path: ["server", "tls", "privateKey"], name: "the TLS private key" },
+  // The key under which saved credentials are encrypted (administration design choice 1).
+  { path: ["storage", "credentialKey"], name: "the credential key of saved Cloud_Connections" },
 ];
 
 /**
@@ -501,6 +532,8 @@ const SIMULATED_RANGES: Readonly<Record<string, SettingRange>> = {
   faultDurationSeconds: R.faultDuration,
   readFailurePercentage: R.readFailurePercentage,
   rateLimitRate: R.rateLimitRate,
+  operationDelaySeconds: R.operationDelay,
+  operationFailurePercentage: R.operationFailurePercentage,
 };
 
 /** The ranges of the Authentication_Failure_Period, by key under `authenticationFailurePeriod`. */
@@ -804,6 +837,50 @@ export function validateConfig(
       registry: registry.registry,
     },
   };
+}
+
+/**
+ * The `id-collision` startup faults (administration design choice 3, Req 1.17): one for each
+ * Backend_Configuration Cloud_Connection whose identifier a saved Cloud_Connection also holds, so
+ * the two are never merged or shadowed and an Administrator resolves the clash. Each fault names
+ * the configured and the saved Cloud_Connection and the shared identifier, in the order of the
+ * configured Cloud_Connections; an empty list where no identifier is shared. Pure; the entry
+ * point calls it after it opens the storage and reports the faults through `startupFaultReport`.
+ *
+ * @param configured The Cloud_Connections of the Backend_Configuration, in file order.
+ * @param saved The saved Cloud_Connections that the storage holds.
+ */
+export function connectionIdCollisionFaults(
+  configured: readonly Pick<CloudConnection, "id" | "name">[],
+  saved: readonly Pick<CloudConnection, "id" | "name">[],
+): ConfigFault[] {
+  const savedById = new Map<string, SavedConnectionRef>();
+  for (const { id, name } of saved) {
+    if (!savedById.has(id)) {
+      savedById.set(id, { id, name });
+    }
+  }
+  return configured.flatMap(({ id, name }, index): ConfigFault[] => {
+    const other = savedById.get(id);
+    if (other === undefined) {
+      return [];
+    }
+    const ref: ConnectionRef = { position: index + 1, name, id };
+    return [
+      {
+        type: "id-collision",
+        connections: [ref],
+        savedConnections: [other],
+        id,
+        path: ["cloudConnections", index, "id"],
+        message:
+          `${capitalized(connectionText(ref))} of the Backend_Configuration and the saved ` +
+          `Cloud_Connection ${JSON.stringify(other.name)} have the same identifier ` +
+          `${JSON.stringify(id)}; give the configured Cloud_Connection another identifier or ` +
+          "delete the saved one, because every Cloud_Connection needs an identifier of its own",
+      },
+    ];
+  });
 }
 
 /**

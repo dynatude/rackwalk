@@ -118,6 +118,35 @@ export const ACCESS_ROUTES = Object.freeze({
 } as const);
 
 /**
+ * The admin routes of the administration spec, all under `/api/admin/` (administration design,
+ * "Admin routes"). The shapes that they send and read are in `admin.ts`.
+ */
+export const ADMIN_ROUTES = Object.freeze({
+  /** GET: every `ConnectionView`. POST: create; 201 with the `ConnectionSaved` (Req 1.1, 1.10). */
+  connections: "/api/admin/cloud-connections",
+  /** PUT: change; 200 with the `ConnectionSaved`. DELETE: delete; 204 (Req 1.3, 1.6). */
+  connection: "/api/admin/cloud-connections/:connectionId",
+  /** POST: test unsaved settings; 200 with the `AdminTestResult` (Req 1.5). */
+  testNew: "/api/admin/cloud-connections/test",
+  /** POST: test a Cloud_Connection with changed settings, unsaved; 200 with the `AdminTestResult`. */
+  testExisting: "/api/admin/cloud-connections/:connectionId/test",
+  /** POST: the file text as the body; 200 with the `AdminUploadResult` (Req 3.1). */
+  layoutUpload: "/api/admin/layout-definitions",
+  /** POST, no body: apply the upload of the token; 204 (Req 3.13). */
+  layoutApply: "/api/admin/layout-definitions/:token/apply",
+  /** GET: the Layout_Definition file of one Data_Hall, as a download (Req 3.11). */
+  layoutExport: "/api/admin/layout-definitions/:connectionId/:regionName",
+  /** POST: the file text as the body; 200 with the `AdminUploadResult` (Req 5.1). */
+  topologyUpload: "/api/admin/topology-definitions",
+  /** POST, no body: apply the upload of the token; 204 (Req 5.12). */
+  topologyApply: "/api/admin/topology-definitions/:token/apply",
+  /** GET: the Topology_Definition file of one Data_Hall, as a download (Req 5.18). */
+  topologyExport: "/api/admin/topology-definitions/:connectionId/:regionName",
+  /** GET: the `AdminRecordsResponse` (design choice 15). */
+  records: "/api/admin/records",
+} as const);
+
+/**
  * The close code with which the Rackwalk_Backend closes a State_Sync socket whose Session has ended
  * or that has no Session. The Rackwalk_Client treats it like an HTTP 401 (Req 1.10, 1.11, 1.13).
  */

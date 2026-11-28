@@ -16,10 +16,14 @@
 // Rules where the requirements leave a choice open:
 // - Where several enabled Extensions declare one feature, it enters only where the Provider_Support
 //   of each of them covers that Extension's part of the feature.
-// - A feature to which a declaration assigns no kind and no Operation is covered by any
-//   Provider_Support of the Extension for the adapter type, because there is nothing to cover; the
-//   Operation features of the Compute_Extension are such features until vm-operations declares
-//   its Operations, and so is `host-maintenance`.
+// - A feature to which a declaration assigns no kind and no Operation is covered only where the
+//   Extension's Provider_Support for the adapter type lists the feature's id in
+//   `ProviderSupport.features`, the way a Provider_Support claims such a feature (administration
+//   design choice 13). `host-maintenance`, `enter-maintenance`, and `exit-maintenance` are such
+//   features, and so are the Operation features of the Compute_Extension until vm-operations
+//   declares its Operations; a Provider_Support that lists none of them leaves them out. A feature
+//   with kinds or Operations is covered by its readers and Operations alone, and listing it in
+//   `features` changes nothing.
 // - The result lists each item once: Change_Events first, then the features in the order of the
 //   registry's declarations and of each declaration's features.
 //
@@ -54,12 +58,17 @@ export interface ExtensionProviderSupport {
 
 /**
  * Whether `support` covers the part of a feature that one declaration gives: the kinds and the
- * Operations that the declaration assigns to the feature (Req 9.28).
+ * Operations that the declaration assigns to the feature (Req 9.28). A part with no kind and no
+ * Operation is covered only where `support` lists the feature's id in `features`
+ * (administration design choice 13).
  */
 export function coversFeature(
   support: ProviderSupport,
-  part: Pick<ResolvedFeature, "kinds" | "operations">,
+  part: Pick<ResolvedFeature, "id" | "kinds" | "operations">,
 ): boolean {
+  if (part.kinds.length === 0 && part.operations.length === 0) {
+    return support.features?.includes(part.id) ?? false;
+  }
   const readKinds = new Set(support.readers.flatMap((reader) => reader.kinds));
   const operations = new Set(support.operations.map((operation) => operation.operation));
   return (

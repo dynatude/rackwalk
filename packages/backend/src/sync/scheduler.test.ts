@@ -161,7 +161,7 @@ function worldOf(connectionId: ConnectionId, refreshInterval: number): WorldStat
         config: {},
         layoutDefinition: null,
       }),
-      layoutDefinition: null,
+      layoutDefinitions: [],
       configuredRules: [],
     },
     capabilitySet: FEATURES,
@@ -427,5 +427,91 @@ describe("RefreshScheduler start and stop", () => {
     await h.run(2 * INTERVAL);
     expect(h.inventory.times(C1)).toEqual([0]);
     expect(() => h.scheduler.start()).toThrow();
+  });
+});
+
+describe("RefreshScheduler runtime add, remove, and replace (administration design choice 17)", () => {
+  it("adds a Cloud_Connection whose first interval tick falls one Refresh_Interval later, leaving the others on their schedule (Req 1.3)", async () => {
+    const h = harness([C1]);
+    h.scheduler.start();
+    await h.run(5_000);
+
+    h.sync.addConnection(worldOf(C2, INTERVAL), NO_READS);
+    h.scheduler.addConnection({ connectionId: C2, refreshInterval: INTERVAL });
+    expect(h.inventory.times(C2)).toEqual([]);
+
+    await h.run(2 * INTERVAL);
+    expect(h.inventory.times(C1)).toEqual([0, INTERVAL, 2 * INTERVAL]);
+    expect(h.inventory.times(C2)).toEqual([5_000 + INTERVAL, 5_000 + 2 * INTERVAL]);
+    expect(h.status(C2)?.lastSuccessfulRefresh).toBe(T0 + 5_000 + 2 * INTERVAL);
+    expect(() =>
+      h.scheduler.addConnection({ connectionId: C2, refreshInterval: INTERVAL }),
+    ).toThrow();
+    await h.scheduler.stop();
+  });
+
+  it("removes a Cloud_Connection, dropping the result of its attempt in flight (Req 1.6)", async () => {
+    const h = harness([C1, C2]);
+    const slow = deferred<TickResult>();
+    h.inventory.scripts.set(C1, () => slow.promise);
+    h.scheduler.start();
+    await h.flush();
+
+    h.scheduler.removeConnection(C1);
+    h.scheduler.removeConnection(C3); // Not scheduled: nothing happens.
+    slow.resolve(refreshed(C1, h.time.now()));
+    await h.flush();
+    expect(h.status(C1)?.lastSuccessfulRefresh).toBeNull();
+
+    await h.run(2 * INTERVAL);
+    expect(h.inventory.times(C1)).toEqual([0]);
+    expect(h.inventory.times(C2)).toEqual([0, INTERVAL, 2 * INTERVAL]);
+    expect(h.status(C1)?.lastSuccessfulRefresh).toBeNull();
+    await h.scheduler.stop();
+    expect(h.time.pendingTimers()).toBe(0);
+  });
+
+  it("replaces a Cloud_Connection's Refresh_Interval, dropping the attempt in flight and never ticking beside it", async () => {
+    const h = harness([C1, C2]);
+    const slow = deferred<TickResult>();
+    h.inventory.scripts.set(C1, (call, at) => (call === 0 ? slow.promise : refreshed(C1, at)));
+    h.scheduler.start();
+    await h.run(5_000);
+
+    h.scheduler.replaceConnection({ connectionId: C1, refreshInterval: 10_000 });
+    await h.run(10_000);
+    // The new entry's first interval tick at 15 s is skipped: the old attempt still runs.
+    expect(h.inventory.times(C1)).toEqual([0]);
+
+    slow.resolve(refreshed(C1, h.time.now()));
+    await h.flush();
+    expect(h.status(C1)?.lastSuccessfulRefresh).toBeNull();
+
+    await h.run(20_000);
+    expect(h.inventory.times(C1)).toEqual([0, 25_000, 35_000]);
+    expect(h.status(C1)?.refreshInterval).toBe(10_000);
+    expect(h.inventory.times(C2)).toEqual([0, INTERVAL]);
+    expect(() => h.scheduler.replaceConnection({ connectionId: C3, refreshInterval: 1 })).toThrow();
+    expect(() => h.scheduler.replaceConnection({ connectionId: C1, refreshInterval: 0 })).toThrow(
+      RangeError,
+    );
+    await h.scheduler.stop();
+  });
+
+  it("before start, changes only the list that start ticks", async () => {
+    const h = harness([C1, C2]);
+    h.sync.addConnection(worldOf(C3, INTERVAL), NO_READS);
+    h.scheduler.removeConnection(C2);
+    h.scheduler.addConnection({ connectionId: C3, refreshInterval: INTERVAL });
+    h.scheduler.replaceConnection({ connectionId: C1, refreshInterval: 10_000 });
+    expect(h.inventory.calls).toEqual([]);
+    expect(h.time.pendingTimers()).toBe(0);
+
+    h.scheduler.start();
+    await h.run(10_000);
+    expect(h.inventory.times(C1)).toEqual([0, 10_000]);
+    expect(h.inventory.times(C2)).toEqual([]);
+    expect(h.inventory.times(C3)).toEqual([0]);
+    await h.scheduler.stop();
   });
 });

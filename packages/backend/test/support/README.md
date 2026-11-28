@@ -18,7 +18,18 @@ cannot make one, for the tests that start the server over TLS (`self-signed-cert
 backend under `plainHttpForTests` with the fake Identity_Provider and an in-memory audit output,
 which signs Users of a given Role in through `/auth/sign-in` and `/auth/callback` and returns the
 `cookie` and `Origin` headers for requests and sockets, for the backend-level tests and the
-benchmarks (`signed-in-backend.ts`).
+benchmarks (`signed-in-backend.ts`), and an in-process `node:http` fake authorization server that
+plays IAM Identity Center (OIDC `RegisterClient`, authorize, and `CreateToken`; SSO
+`ListAccountRoles` and `GetRoleCredentials`) and Microsoft Entra ID (authorize and token with
+refresh and the ARM scope check), checks PKCE S256, is configured with roles per account, refused
+codes, and lifetimes, and records every request, for the AWS and Azure Cloud_Sign_In tests
+(`fake-authorization-server.ts`).
+
+Fakes of the AWS SDK (`AwsSdk`) and the Azure ARM APIs (`AzureApis`, through `createApis`) that
+serve a given instance set to `AwsClient` and `AzureClient`, refuse chosen requests for lack of
+permission, fail authentication, and record every request (`mock-aws-client.ts`,
+`mock-azure-client.ts`), with the arbitraries of provider instances, read outcomes, and
+permission answers for the Production_Adapter properties (`arb/provider.ts`).
 
 Nothing here is imported from `src/`, listed in `src/extensions/modules.ts`, or compiled into
 `dist/`. The package `tsconfig.json` builds `src/` only.

@@ -16,6 +16,13 @@
 // layout row: one whose schema version differs from STORED_SETTINGS_SCHEMA_VERSION, whose JSON does
 // not parse, or whose JSON fails `rackwalkSettingsSchema` reads as not found with a problem, and the
 // next `saveSettings` of that User replaces it. Every statement takes its values as parameters.
+//
+// administration adds `saved_connection`, `saved_credential`, `used_connection_id`,
+// `applied_layout_definition`, and `applied_topology_definition` (administration design, "SQLite
+// tables"), also with `CREATE TABLE IF NOT EXISTS`. A saved Cloud_Connection or applied definition
+// row is read as a layout row is: a schema version this build does not read, JSON that does not
+// parse, or JSON that the caller's `decode` rejects reads as not found with a
+// `stored-...-unreadable` problem. `saved_credential` holds ciphertexts only (design choice 1).
 import {
   type ConnectionId,
   type DataHall,
@@ -31,9 +38,21 @@ import Database from "better-sqlite3";
 import { z } from "zod";
 import type { UserId } from "../auth/session-store.js";
 import type {
+  AppliedDefinitionKind,
+  AppliedDefinitionRecord,
+  CredentialScope,
+  DecodeStored,
+  SavedConnectionRecord,
+  SavedCredential,
   Storage,
+  StoredCiphertext,
+  StoredConnectionProblem,
+  StoredConnections,
+  StoredDefinitionProblem,
+  StoredDefinitions,
   StoredLayoutProblem,
   StoredLayouts,
+  StoredRowProblemReason,
   StoredSettings,
   StoredSettingsProblem,
 } from "./storage.js";
@@ -91,6 +110,186 @@ ON CONFLICT (user_id) DO UPDATE SET
   settings_json = excluded.settings_json,
   schema_version = excluded.schema_version,
   updated_at = excluded.updated_at`;
+
+const DELETE_STORED_LAYOUT = "DELETE FROM stored_layout WHERE data_hall_id = ?";
+
+// administration's tables (administration design, "SQLite tables").
+
+/**
+ * The schema version of the serialized `ConnectionView` of a saved Cloud_Connection that this
+ * build writes and reads. Raise it whenever the stored shape changes.
+ */
+export const STORED_CONNECTION_SCHEMA_VERSION = 1;
+
+/**
+ * The schema version of the serialized applied Layout_Definitions and Topology_Definitions that
+ * this build writes and reads. Raise it whenever the stored shape of either changes.
+ */
+export const APPLIED_DEFINITION_SCHEMA_VERSION = 1;
+
+const CREATE_ADMINISTRATION_TABLES = `
+CREATE TABLE IF NOT EXISTS saved_connection (
+  id TEXT PRIMARY KEY,
+  connection_json TEXT NOT NULL,
+  schema_version INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS saved_credential (
+  connection_id TEXT NOT NULL,
+  setting TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  iv BLOB NOT NULL,
+  tag BLOB NOT NULL,
+  ciphertext BLOB NOT NULL,
+  PRIMARY KEY (connection_id, scope, setting)
+);
+CREATE TABLE IF NOT EXISTS used_connection_id (id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS applied_layout_definition (
+  data_hall_id TEXT PRIMARY KEY,
+  connection_id TEXT NOT NULL,
+  definition_json TEXT NOT NULL,
+  schema_version INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS applied_topology_definition (
+  data_hall_id TEXT PRIMARY KEY,
+  connection_id TEXT NOT NULL,
+  definition_json TEXT NOT NULL,
+  schema_version INTEGER NOT NULL
+)`;
+
+/** The table of each applied definition kind; fixed names, never from input. */
+const DEFINITION_TABLE: Readonly<Record<AppliedDefinitionKind, string>> = {
+  layout: "applied_layout_definition",
+  topology: "applied_topology_definition",
+};
+
+/** One `saved_connection` row, as `loadSavedConnections` selects it. */
+export interface StoredConnectionRow {
+  id: string;
+  connection_json: string;
+  schema_version: number;
+  updated_at: number;
+}
+
+/** One applied definition row, as `loadAppliedDefinitions` selects it. */
+export interface StoredDefinitionRow {
+  data_hall_id: string;
+  connection_id: string;
+  definition_json: string;
+  schema_version: number;
+}
+
+interface SavedCredentialRow {
+  connection_id: string;
+  setting: string;
+  scope: string;
+  iv: Buffer;
+  tag: Buffer;
+  ciphertext: Buffer;
+}
+
+/**
+ * Checks the schema version of a stored document and parses its JSON through `decode`. Pure. The
+ * `describe` texts never quote stored content.
+ */
+function readStoredDocument<T>(
+  schemaVersion: number,
+  expectedVersion: number,
+  json: string,
+  decode: DecodeStored<T>,
+): { ok: true; value: T } | { ok: false; reason: StoredRowProblemReason; detail: string } {
+  if (schemaVersion !== expectedVersion) {
+    return {
+      ok: false,
+      reason: "schema-version-mismatch",
+      detail: `it has schema version ${schemaVersion}, and this Rackwalk_Backend reads schema version ${expectedVersion}`,
+    };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return {
+      ok: false,
+      reason: "unparsable-json",
+      detail: "its serialized form is not valid JSON",
+    };
+  }
+  let value: T | undefined;
+  try {
+    value = decode(parsed);
+  } catch {
+    value = undefined;
+  }
+  if (value === undefined) {
+    return {
+      ok: false,
+      reason: "invalid-content",
+      detail: "its serialized form is not one that this Rackwalk_Backend can use",
+    };
+  }
+  return { ok: true, value };
+}
+
+/** Reads one `saved_connection` row through `decode`. Pure; exported for the tests. */
+export function readStoredConnectionRow<T>(
+  row: StoredConnectionRow,
+  decode: DecodeStored<T>,
+):
+  | { ok: true; record: SavedConnectionRecord<T> }
+  | { ok: false; problem: StoredConnectionProblem } {
+  const id = row.id as ConnectionId;
+  const read = readStoredDocument(
+    row.schema_version,
+    STORED_CONNECTION_SCHEMA_VERSION,
+    row.connection_json,
+    decode,
+  );
+  if (read.ok)
+    return { ok: true, record: { id, connection: read.value, updatedAt: row.updated_at } };
+  return {
+    ok: false,
+    problem: {
+      kind: "stored-connection-unreadable",
+      connectionId: id,
+      reason: read.reason,
+      problem: `The saved Cloud_Connection ${id} is not used: ${read.detail}. It is not loaded until an Administrator saves it again.`,
+    },
+  };
+}
+
+/** Reads one applied definition row of `kind` through `decode`. Pure; exported for the tests. */
+export function readStoredDefinitionRow<T>(
+  kind: AppliedDefinitionKind,
+  row: StoredDefinitionRow,
+  decode: DecodeStored<T>,
+):
+  | { ok: true; record: AppliedDefinitionRecord<T> }
+  | { ok: false; problem: StoredDefinitionProblem } {
+  const dataHall = row.data_hall_id as DataHallId;
+  const connectionId = row.connection_id as ConnectionId;
+  const read = readStoredDocument(
+    row.schema_version,
+    APPLIED_DEFINITION_SCHEMA_VERSION,
+    row.definition_json,
+    decode,
+  );
+  if (read.ok) return { ok: true, record: { dataHall, connectionId, definition: read.value } };
+  const name = kind === "layout" ? "Layout_Definition" : "Topology_Definition";
+  return {
+    ok: false,
+    problem: {
+      kind:
+        kind === "layout"
+          ? "stored-layout-definition-unreadable"
+          : "stored-topology-definition-unreadable",
+      connectionId,
+      dataHall,
+      reason: read.reason,
+      problem: `The applied ${name} of Data_Hall ${dataHall} is not used: ${read.detail}. The Data_Hall has no applied ${name} until an Administrator applies one again.`,
+    },
+  };
+}
 
 /** One stored settings row, as `loadSettings` selects it. */
 export interface StoredSettingsRow {
@@ -241,22 +440,114 @@ export class SqliteStorage implements Storage {
   readonly #upsert: Database.Statement<[StoredLayoutParams], Database.RunResult>;
   readonly #selectSettings: Database.Statement<[string], StoredSettingsRow>;
   readonly #upsertSettings: Database.Statement<[StoredSettingsParams], Database.RunResult>;
+  readonly #deleteLayout: Database.Statement<[string], Database.RunResult>;
+  readonly #selectConnections: Database.Statement<[], StoredConnectionRow>;
+  readonly #upsertConnection: Database.Statement<[StoredConnectionRow], Database.RunResult>;
+  readonly #deleteConnectionRow: Database.Statement<[string], Database.RunResult>;
+  readonly #deleteCredentialsOf: Database.Statement<[string], Database.RunResult>;
+  readonly #upsertCredential: Database.Statement<[SavedCredentialRow], Database.RunResult>;
+  readonly #selectCredential: Database.Statement<[string, string, string], SavedCredentialRow>;
+  readonly #selectCredentialsOf: Database.Statement<[string], SavedCredentialRow>;
+  readonly #deleteCredentialRow: Database.Statement<[string, string, string], Database.RunResult>;
+  readonly #insertUsedId: Database.Statement<[string], Database.RunResult>;
+  readonly #selectUsedId: Database.Statement<[string], { id: string }>;
+  readonly #definitions: Readonly<
+    Record<
+      AppliedDefinitionKind,
+      {
+        select: Database.Statement<[], StoredDefinitionRow>;
+        upsert: Database.Statement<[StoredDefinitionRow], Database.RunResult>;
+        remove: Database.Statement<[string], Database.RunResult>;
+      }
+    >
+  >;
+  readonly #deleteConnection: (id: string) => void;
+  readonly #recordUsedIds: (ids: readonly string[]) => void;
 
   /**
-   * Opens the storage over an open database and creates the `stored_layout` and `user_settings`
-   * tables where the database does not hold them; existing rows stay as they are. The storage owns
-   * the database from then on and closes it on `close`.
+   * Opens the storage over an open database and creates the `stored_layout`, `user_settings`, and
+   * administration tables where the database does not hold them; existing rows stay as they are.
+   * The storage owns the database from then on and closes it on `close`.
    */
   constructor(db: Database.Database) {
     this.#db = db;
     db.exec(CREATE_STORED_LAYOUT);
     db.exec(CREATE_USER_SETTINGS);
+    db.exec(CREATE_ADMINISTRATION_TABLES);
     this.#select = db.prepare<[], StoredLayoutRow>(SELECT_STORED_LAYOUTS);
     this.#upsert = db.prepare<[StoredLayoutParams], Database.RunResult>(UPSERT_STORED_LAYOUT);
     this.#selectSettings = db.prepare<[string], StoredSettingsRow>(SELECT_USER_SETTINGS);
     this.#upsertSettings = db.prepare<[StoredSettingsParams], Database.RunResult>(
       UPSERT_USER_SETTINGS,
     );
+    this.#deleteLayout = db.prepare<[string], Database.RunResult>(DELETE_STORED_LAYOUT);
+
+    this.#selectConnections = db.prepare<[], StoredConnectionRow>(
+      "SELECT id, connection_json, schema_version, updated_at FROM saved_connection ORDER BY id",
+    );
+    this.#upsertConnection = db.prepare<[StoredConnectionRow], Database.RunResult>(`
+      INSERT INTO saved_connection (id, connection_json, schema_version, updated_at)
+      VALUES (@id, @connection_json, @schema_version, @updated_at)
+      ON CONFLICT (id) DO UPDATE SET
+        connection_json = excluded.connection_json,
+        schema_version = excluded.schema_version,
+        updated_at = excluded.updated_at`);
+    this.#deleteConnectionRow = db.prepare<[string], Database.RunResult>(
+      "DELETE FROM saved_connection WHERE id = ?",
+    );
+    this.#deleteCredentialsOf = db.prepare<[string], Database.RunResult>(
+      "DELETE FROM saved_credential WHERE connection_id = ?",
+    );
+    this.#upsertCredential = db.prepare<[SavedCredentialRow], Database.RunResult>(`
+      INSERT INTO saved_credential (connection_id, setting, scope, iv, tag, ciphertext)
+      VALUES (@connection_id, @setting, @scope, @iv, @tag, @ciphertext)
+      ON CONFLICT (connection_id, scope, setting) DO UPDATE SET
+        iv = excluded.iv,
+        tag = excluded.tag,
+        ciphertext = excluded.ciphertext`);
+    this.#selectCredential = db.prepare<[string, string, string], SavedCredentialRow>(`
+      SELECT connection_id, setting, scope, iv, tag, ciphertext FROM saved_credential
+      WHERE connection_id = ? AND scope = ? AND setting = ?`);
+    this.#selectCredentialsOf = db.prepare<[string], SavedCredentialRow>(`
+      SELECT connection_id, setting, scope, iv, tag, ciphertext FROM saved_credential
+      WHERE connection_id = ? ORDER BY scope, setting`);
+    this.#deleteCredentialRow = db.prepare<[string, string, string], Database.RunResult>(
+      "DELETE FROM saved_credential WHERE connection_id = ? AND scope = ? AND setting = ?",
+    );
+    this.#insertUsedId = db.prepare<[string], Database.RunResult>(
+      "INSERT OR IGNORE INTO used_connection_id (id) VALUES (?)",
+    );
+    this.#selectUsedId = db.prepare<[string], { id: string }>(
+      "SELECT id FROM used_connection_id WHERE id = ?",
+    );
+
+    const definitionStatements = (table: string) => ({
+      select: db.prepare<[], StoredDefinitionRow>(
+        `SELECT data_hall_id, connection_id, definition_json, schema_version FROM ${table} ORDER BY data_hall_id`,
+      ),
+      upsert: db.prepare<[StoredDefinitionRow], Database.RunResult>(`
+        INSERT INTO ${table} (data_hall_id, connection_id, definition_json, schema_version)
+        VALUES (@data_hall_id, @connection_id, @definition_json, @schema_version)
+        ON CONFLICT (data_hall_id) DO UPDATE SET
+          connection_id = excluded.connection_id,
+          definition_json = excluded.definition_json,
+          schema_version = excluded.schema_version`),
+      remove: db.prepare<[string], Database.RunResult>(
+        `DELETE FROM ${table} WHERE data_hall_id = ?`,
+      ),
+    });
+    this.#definitions = {
+      layout: definitionStatements(DEFINITION_TABLE.layout),
+      topology: definitionStatements(DEFINITION_TABLE.topology),
+    };
+
+    this.#deleteConnection = db.transaction((id: string) => {
+      this.#deleteCredentialsOf.run(id);
+      this.#deleteConnectionRow.run(id);
+    });
+    this.#recordUsedIds = db.transaction((ids: readonly string[]) => {
+      for (const id of ids) this.#insertUsedId.run(id);
+    });
   }
 
   /**
@@ -306,6 +597,115 @@ export class SqliteStorage implements Storage {
       schemaVersion: STORED_SETTINGS_SCHEMA_VERSION,
       updatedAt: now,
     });
+  }
+
+  deleteLayout(dataHallId: DataHallId): void {
+    this.#deleteLayout.run(dataHallId);
+  }
+
+  loadSavedConnections<T>(decode: DecodeStored<T>): StoredConnections<T> {
+    const connections: SavedConnectionRecord<T>[] = [];
+    const problems: StoredConnectionProblem[] = [];
+    for (const row of this.#selectConnections.all()) {
+      const read = readStoredConnectionRow(row, decode);
+      if (read.ok) connections.push(read.record);
+      else problems.push(read.problem);
+    }
+    return { connections, problems };
+  }
+
+  saveConnection(id: ConnectionId, connection: object, now: number): void {
+    this.#upsertConnection.run({
+      id,
+      connection_json: JSON.stringify(connection),
+      schema_version: STORED_CONNECTION_SCHEMA_VERSION,
+      updated_at: now,
+    });
+  }
+
+  deleteConnection(id: ConnectionId): void {
+    this.#deleteConnection(id);
+  }
+
+  saveCredential(credential: SavedCredential): void {
+    this.#upsertCredential.run({
+      connection_id: credential.connectionId,
+      setting: credential.setting,
+      scope: credential.scope,
+      iv: Buffer.from(credential.iv),
+      tag: Buffer.from(credential.tag),
+      ciphertext: Buffer.from(credential.ciphertext),
+    });
+  }
+
+  loadCredential(
+    connectionId: ConnectionId,
+    scope: CredentialScope,
+    setting: string,
+  ): StoredCiphertext | undefined {
+    const row = this.#selectCredential.get(connectionId, scope, setting);
+    return row === undefined ? undefined : { iv: row.iv, tag: row.tag, ciphertext: row.ciphertext };
+  }
+
+  loadCredentials(connectionId: ConnectionId): readonly SavedCredential[] {
+    const credentials: SavedCredential[] = [];
+    for (const row of this.#selectCredentialsOf.all(connectionId)) {
+      // Only this build writes the scope; a value it does not know is left out, never thrown.
+      if (row.scope !== "credential" && row.scope !== "cloud-sign-in") continue;
+      credentials.push({
+        connectionId,
+        scope: row.scope,
+        setting: row.setting,
+        iv: row.iv,
+        tag: row.tag,
+        ciphertext: row.ciphertext,
+      });
+    }
+    return credentials;
+  }
+
+  deleteCredential(connectionId: ConnectionId, scope: CredentialScope, setting: string): void {
+    this.#deleteCredentialRow.run(connectionId, scope, setting);
+  }
+
+  recordUsedConnectionIds(ids: readonly ConnectionId[]): void {
+    this.#recordUsedIds(ids);
+  }
+
+  isConnectionIdUsed(id: ConnectionId): boolean {
+    return this.#selectUsedId.get(id) !== undefined;
+  }
+
+  loadAppliedDefinitions<T>(
+    kind: AppliedDefinitionKind,
+    decode: DecodeStored<T>,
+  ): StoredDefinitions<T> {
+    const definitions: AppliedDefinitionRecord<T>[] = [];
+    const problems: StoredDefinitionProblem[] = [];
+    for (const row of this.#definitions[kind].select.all()) {
+      const read = readStoredDefinitionRow(kind, row, decode);
+      if (read.ok) definitions.push(read.record);
+      else problems.push(read.problem);
+    }
+    return { definitions, problems };
+  }
+
+  saveAppliedDefinition(
+    kind: AppliedDefinitionKind,
+    dataHallId: DataHallId,
+    connectionId: ConnectionId,
+    definition: object,
+  ): void {
+    this.#definitions[kind].upsert.run({
+      data_hall_id: dataHallId,
+      connection_id: connectionId,
+      definition_json: JSON.stringify(definition),
+      schema_version: APPLIED_DEFINITION_SCHEMA_VERSION,
+    });
+  }
+
+  deleteAppliedDefinition(kind: AppliedDefinitionKind, dataHallId: DataHallId): void {
+    this.#definitions[kind].remove.run(dataHallId);
   }
 
   close(): void {

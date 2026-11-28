@@ -737,6 +737,20 @@ function* simulationCountFaults(
   }
 }
 
+/**
+ * The check of Req 1.28 on its own, for the simulation counts of one or more Cloud_Connections
+ * outside startup: the AdministrationService checks the counts of a create or change request with
+ * it (administration design choice 4), so the range check has one implementation. Returns each
+ * out-of-range count as a `simulation-count-out-of-range` fault that names the Cloud_Connection,
+ * the Extension, the count, and the range; an empty list where every count lies in its range.
+ */
+export function checkSimulationCounts(
+  declarations: readonly ExtensionDeclaration[],
+  counts: readonly ConfiguredSimulationCounts[],
+): DeclarationFault[] {
+  return [...simulationCountFaults(declarations, counts)];
+}
+
 /** Req 9.30: the enabled declarations together declare at most one fallback kind. */
 function* fallbackKindFaults(
   declarations: readonly ExtensionDeclaration[],

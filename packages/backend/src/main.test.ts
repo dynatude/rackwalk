@@ -13,6 +13,9 @@ const MAIN = fileURLToPath(new URL("../dist/main.js", import.meta.url));
 
 const directories: string[] = [];
 
+/** Above the 15 s that `runMain` waits, because the child's startup is slow under a full test run. */
+const SPAWN_TEST_TIMEOUT_MS = 20_000;
+
 afterEach(() => {
   for (const directory of directories.splice(0)) {
     rmSync(directory, { recursive: true, force: true });
@@ -57,13 +60,15 @@ describe("main.js", () => {
     expect(existsSync(MAIN), "run `npm run build` before the tests").toBe(true);
   });
 
-  it("exits with code 1 and one secret-free message for a startup fault", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "rackwalk-main-"));
-    directories.push(directory);
-    const config = join(directory, "bad.config.json");
-    writeFileSync(
-      config,
-      `// A plain-text credential is a startup fault (Req 1.18).
+  it(
+    "exits with code 1 and one secret-free message for a startup fault",
+    async () => {
+      const directory = mkdtempSync(join(tmpdir(), "rackwalk-main-"));
+      directories.push(directory);
+      const config = join(directory, "bad.config.json");
+      writeFileSync(
+        config,
+        `// A plain-text credential is a startup fault (Req 1.18).
 {
   "storage": { "sqlitePath": "var/rackwalk.sqlite" },
   "cloudConnections": [
@@ -82,28 +87,34 @@ describe("main.js", () => {
   ]
 }
 `,
-    );
+      );
 
-    const exit = await runMain(["--config", config], directory);
+      const exit = await runMain(["--config", config], directory);
 
-    expect(exit.code).toBe(1);
-    expect(exit.stdout).toBe("");
-    expect(exit.stderr).toContain("cannot start");
-    expect(exit.stderr).toContain('"Lab"');
-    expect(exit.stderr).toContain('"token"');
-    expect(exit.stderr).not.toContain("plain-secret-0815");
-    expect(existsSync(join(directory, "var"))).toBe(false);
-  });
+      expect(exit.code).toBe(1);
+      expect(exit.stdout).toBe("");
+      expect(exit.stderr).toContain("cannot start");
+      expect(exit.stderr).toContain('"Lab"');
+      expect(exit.stderr).toContain('"token"');
+      expect(exit.stderr).not.toContain("plain-secret-0815");
+      expect(existsSync(join(directory, "var"))).toBe(false);
+    },
+    SPAWN_TEST_TIMEOUT_MS,
+  );
 
-  it("exits with code 1 when the configuration file does not exist", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "rackwalk-main-"));
-    directories.push(directory);
+  it(
+    "exits with code 1 when the configuration file does not exist",
+    async () => {
+      const directory = mkdtempSync(join(tmpdir(), "rackwalk-main-"));
+      directories.push(directory);
 
-    const exit = await runMain([], directory);
+      const exit = await runMain([], directory);
 
-    expect(exit.code).toBe(1);
-    expect(exit.stdout).toBe("");
-    expect(exit.stderr).toContain("rackwalk.config.json");
-    expect(exit.stderr).toContain("does not exist");
-  });
+      expect(exit.code).toBe(1);
+      expect(exit.stdout).toBe("");
+      expect(exit.stderr).toContain("rackwalk.config.json");
+      expect(exit.stderr).toContain("does not exist");
+    },
+    SPAWN_TEST_TIMEOUT_MS,
+  );
 });

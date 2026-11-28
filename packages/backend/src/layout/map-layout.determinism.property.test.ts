@@ -47,7 +47,11 @@ import {
   TAPE_MAX,
   Tape,
 } from "../../test/support/arb/inventory.js";
-import { arbLayoutInput, type LayoutMapperInput } from "../../test/support/arb/layout.js";
+import {
+  arbLayoutInput,
+  type LayoutMapperInput,
+  soleLayoutDefinition,
+} from "../../test/support/arb/layout.js";
 import type { ExtensionRegistry, ResolvedDeclaration } from "../extensions/registry.js";
 import { type MapLayoutInput, mapLayout, type SkippedEntry } from "./map-layout.js";
 
@@ -108,7 +112,7 @@ function cloneDeclaration(declaration: ResolvedDeclaration): ResolvedDeclaration
 function cloneInput(input: MapLayoutInput): LayoutMapperInput {
   return {
     inventory: structuredClone(input.inventory),
-    layoutDefinition: structuredClone(input.layoutDefinition),
+    layoutDefinitions: structuredClone(input.layoutDefinitions),
     previousLayout: structuredClone(input.previousLayout),
     options: structuredClone(input.options),
     declarations: input.declarations.map(cloneDeclaration),
@@ -134,7 +138,7 @@ function deepFrozen<T>(value: T): T {
 function frozenInput(input: LayoutMapperInput): MapLayoutInput {
   return Object.freeze({
     inventory: deepFrozen(input.inventory),
-    layoutDefinition: deepFrozen(input.layoutDefinition),
+    layoutDefinitions: deepFrozen(input.layoutDefinitions),
     previousLayout: deepFrozen(input.previousLayout),
     options: deepFrozen(input.options),
     declarations: Object.freeze(
@@ -225,18 +229,13 @@ function permutedLayout(layout: Layout, tape: Tape): Layout {
   };
 }
 
-function permutedDefinition(
-  definition: LayoutDefinition | null,
-  tape: Tape,
-): LayoutDefinition | null {
-  return definition === null
-    ? null
-    : {
-        ...definition,
-        rows: permuted(definition.rows, tape),
-        racks: permuted(definition.racks, tape),
-        entries: permuted(definition.entries, tape),
-      };
+function permutedDefinition(definition: LayoutDefinition, tape: Tape): LayoutDefinition {
+  return {
+    ...definition,
+    rows: permuted(definition.rows, tape),
+    racks: permuted(definition.racks, tape),
+    entries: permuted(definition.entries, tape),
+  };
 }
 
 /** The input with every list that holds a set permuted. The caller passes an input of its own. */
@@ -245,7 +244,9 @@ function permutedInput(input: LayoutMapperInput, order: readonly number[]): Layo
   return {
     ...input,
     inventory: permutedInventory(input.inventory, tape),
-    layoutDefinition: permutedDefinition(input.layoutDefinition, tape),
+    layoutDefinitions: input.layoutDefinitions.map((definition) =>
+      permutedDefinition(definition, tape),
+    ),
     previousLayout: permutedLayout(input.previousLayout, tape),
     declarations: permuted(input.declarations, tape),
   };
@@ -309,8 +310,8 @@ describe("Feature: hall-model, Property 11: Layout determinism", () => {
       const cases = fc.sample(arbDeterminismCase, { numRuns: 200, seed: 6_811 });
       const has = (test: (c: DeterminismCase) => boolean): boolean => cases.some(test);
 
-      expect(has(({ input }) => (input.layoutDefinition?.entries.length ?? 0) > 0)).toBe(true);
-      expect(has(({ input }) => input.layoutDefinition === null)).toBe(true);
+      expect(has(({ input }) => (soleLayoutDefinition(input)?.entries.length ?? 0) > 0)).toBe(true);
+      expect(has(({ input }) => soleLayoutDefinition(input) === null)).toBe(true);
       expect(has(({ input }) => input.hostsAbsent)).toBe(true);
       expect(has(({ input }) => !input.hostsAbsent)).toBe(true);
       for (const source of ["mapper", "hand-built"] as const) {
@@ -334,7 +335,7 @@ describe("Feature: hall-model, Property 11: Layout determinism", () => {
         has(
           ({ input }) =>
             placementCount(input.previousLayout) > 0 &&
-            (input.layoutDefinition?.entries.length ?? 0) > 1,
+            (soleLayoutDefinition(input)?.entries.length ?? 0) > 1,
         ),
       ).toBe(true);
     },

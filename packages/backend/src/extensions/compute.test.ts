@@ -151,9 +151,17 @@ describe("the Compute_Extension module", () => {
     }
   });
 
-  it("is data that a JSON round trip keeps unchanged, with no Provider_Support yet", () => {
+  it("is data that a JSON round trip keeps unchanged", () => {
     expect(JSON.parse(JSON.stringify(declaration))).toEqual(declaration);
-    expect(computeExtension.providerSupports).toEqual({});
+  });
+
+  it("has an AWS and an Azure Provider_Support that read VMs only, with no Operation and no claimed feature", () => {
+    expect(Object.keys(computeExtension.providerSupports).sort()).toEqual(["aws", "azure"]);
+    for (const support of Object.values(computeExtension.providerSupports)) {
+      expect(support?.readers.map((reader) => reader.kinds)).toEqual([[COMPUTE_KINDS.vm]]);
+      expect(support?.operations).toEqual([]);
+      expect(support?.features).toBeUndefined();
+    }
   });
 });
 

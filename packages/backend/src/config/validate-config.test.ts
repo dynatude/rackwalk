@@ -2,13 +2,14 @@
 // 1.29, 1.30, 9.2, 9.7, 9.25, 9.26). Property 6 is task 13.3, the broader unit tests task 13.4.
 // access-and-audit task 2.3 adds the access, audit, TLS, Session, and plain-text secret checks
 // (access-and-audit Req 1.9, 3.12, 5.1, 5.2, 5.4, 5.6).
-import type { ExtensionModule } from "@rackwalk/contract";
+import type { ConnectionId, ExtensionModule } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { TEST_ACCESS_CONFIG, withAccessAndAudit } from "../../test/support/access-config.js";
 import { FIXTURE_EXTENSION_NAME, fixtureExtension } from "../../test/support/fixture-extension.js";
 import { computeExtension } from "../extensions/compute.js";
 import {
   type ConfigResult,
+  connectionIdCollisionFaults,
   type StartupFault,
   startupFaultReport,
   validateConfig,
@@ -16,6 +17,11 @@ import {
 
 const MODULES: readonly ExtensionModule[] = [computeExtension, fixtureExtension];
 const SECRET = "hunter2-credential-value";
+
+/** A Cloud_Connection's identifier and name, as `connectionIdCollisionFaults` reads them. */
+function named(id: string, name: string): { id: ConnectionId; name: string } {
+  return { id: id as ConnectionId, name };
+}
 
 function simulated(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -67,6 +73,9 @@ describe("validateConfig on a valid configuration", () => {
               vmsPerAvailabilityZone: 4,
               faultRate: 1.5,
               faultDurationSeconds: 90,
+              operationDelaySeconds: 5,
+              operationFailurePercentage: 2.5,
+              operationPermittedGroups: ["rackwalk-operators"],
               authenticationFailurePeriod: { startSeconds: 10, lengthSeconds: 20 },
             },
           }),
@@ -99,6 +108,9 @@ describe("validateConfig on a valid configuration", () => {
           vmsPerAvailabilityZone: 4,
           faultRate: 1.5,
           faultDuration: 90_000,
+          operationDelay: 5_000,
+          operationFailurePercentage: 2.5,
+          operationPermittedGroups: ["rackwalk-operators"],
           authenticationFailurePeriod: { start: 10_000, length: 20_000 },
           extensionCounts: {},
         },
@@ -548,6 +560,57 @@ describe("validateConfig plain-text secrets of access-and-audit (Req 3.12, 5.4)"
         credentials: { clientKey: { env: "LAB_SIGN_IN_KEY" } },
       });
     }
+  });
+});
+
+describe("the startup checks of administration (Req 1.9, 1.17)", () => {
+  it("reports a plain-text storage.credentialKey by its setting name, never the value", () => {
+    const faults = faultsOf(
+      validateConfig(config({ storage: { credentialKey: SECRET } }), MODULES, OPTIONS),
+    );
+    expect(faults).toHaveLength(1);
+    expect(faults[0]).toMatchObject({
+      type: "plain-text-credential",
+      setting: "storage.credentialKey",
+      path: ["storage", "credentialKey"],
+    });
+    expect(faults[0]?.message).toContain("storage.credentialKey");
+    expect(JSON.stringify(faults)).not.toContain(SECRET);
+    expect(startupFaultReport(faults)).not.toContain(SECRET);
+  });
+
+  it("accepts storage.credentialKey given as a Secret_Reference", () => {
+    const result = validateConfig(
+      config({ storage: { credentialKey: { secretRef: { env: "RACKWALK_CREDENTIAL_KEY" } } } }),
+      MODULES,
+      OPTIONS,
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it("reports an identifier that a configured and a saved Cloud_Connection share, naming both", () => {
+    const faults = connectionIdCollisionFaults(
+      [named("lab", "Lab"), named("prod", "Production")],
+      [named("prod", "Saved production"), named("other", "Other")],
+    );
+    expect(faults).toEqual([
+      expect.objectContaining({
+        type: "id-collision",
+        id: "prod",
+        connections: [{ position: 2, name: "Production", id: "prod" }],
+        savedConnections: [{ id: "prod", name: "Saved production" }],
+        path: ["cloudConnections", 1, "id"],
+      }),
+    ]);
+    expect(faults[0]?.message).toContain('"Production"');
+    expect(faults[0]?.message).toContain('"Saved production"');
+    expect(faults[0]?.message).toContain('"prod"');
+  });
+
+  it("reports nothing where no identifier is shared", () => {
+    expect(connectionIdCollisionFaults([named("lab", "Lab")], [named("prod", "Lab")])).toEqual([]);
+    expect(connectionIdCollisionFaults([named("lab", "Lab")], [])).toEqual([]);
+    expect(connectionIdCollisionFaults([], [named("lab", "Lab")])).toEqual([]);
   });
 });
 

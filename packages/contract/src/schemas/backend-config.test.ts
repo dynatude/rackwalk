@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  adminConnectionRequestSchema,
   type BackendConfig,
   backendConfigSchema,
   CORE_SETTING_RANGES,
@@ -180,6 +181,18 @@ describe("range checks of the core settings", () => {
       simPath("rateLimitRate"),
     ],
     [
+      "Operation_Delay",
+      R.operationDelay,
+      (v) => withConnection(simulatedConnection({ operationDelaySeconds: v })),
+      simPath("operationDelaySeconds"),
+    ],
+    [
+      "Operation_Failure_Percentage",
+      R.operationFailurePercentage,
+      (v) => withConnection(simulatedConnection({ operationFailurePercentage: v })),
+      simPath("operationFailurePercentage"),
+    ],
+    [
       "Authentication_Failure_Period start",
       R.authenticationFailurePeriodStart,
       (v) =>
@@ -235,6 +248,8 @@ describe("range checks of the core settings", () => {
       ["Rate_Limit_Rate", 0, 60, undefined],
       ["Authentication_Failure_Period start", 0, 86_400, undefined],
       ["Authentication_Failure_Period length", 1, 86_400, undefined],
+      ["Operation_Delay", 0, 600, undefined],
+      ["Operation_Failure_Percentage", 0, 100, undefined],
       ["Session_Idle_Timeout", 5, 480, 30],
       ["Session_Max_Lifetime", 1, 168, 12],
     ]);
@@ -346,6 +361,25 @@ describe("Simulated_Adapter settings", () => {
         extensionCounts: { Network: { switchesPerRegion: 4 } },
       },
     });
+  });
+
+  it("take the Identity_Provider groups permitted to run Operations, and reject an empty name", () => {
+    const parsed = backendConfigSchema.parse(
+      withConnection(simulatedConnection({ operationPermittedGroups: ["ops", "sre"] })),
+    );
+    expect(parsed.cloudConnections[0]).toMatchObject({
+      simulated: { operationPermittedGroups: ["ops", "sre"] },
+    });
+    const groupsPath = "cloudConnections.0.simulated.operationPermittedGroups";
+    for (const value of [[""], "ops", [1]]) {
+      const issues = issuesOf(
+        withConnection(simulatedConnection({ operationPermittedGroups: value })),
+      );
+      expect(
+        issues.some(({ path }) => path.slice(0, 4).join(".") === groupsPath),
+        JSON.stringify(value),
+      ).toBe(true);
+    }
   });
 
   it("reject a seed outside the unsigned 32-bit range and a fractional simulation count", () => {
@@ -717,5 +751,100 @@ describe("access, audit, TLS, and Cloud_Sign_In sections", () => {
     const schema = z.toJSONSchema(backendConfigSchema, { io: "input" });
     expect(schema).toHaveProperty("properties.access");
     expect(schema).toHaveProperty("properties.audit");
+  });
+});
+
+describe("administration additions", () => {
+  const simPath = (key: string): Path => ["cloudConnections", 0, "simulated", key];
+
+  it("reject an Operation_Delay of 601 seconds and an Operation_Failure_Percentage of 101 by name", () => {
+    // administration Req 1.12.
+    const delay = issueAt(
+      issuesOf(withConnection(simulatedConnection({ operationDelaySeconds: 601 }))),
+      simPath("operationDelaySeconds"),
+    );
+    expect(delay?.message).toBe("Operation_Delay must be a whole number from 0 to 600 seconds");
+    const failure = issueAt(
+      issuesOf(withConnection(simulatedConnection({ operationFailurePercentage: 101 }))),
+      simPath("operationFailurePercentage"),
+    );
+    expect(failure?.message).toBe("Operation_Failure_Percentage must be a number from 0 to 100");
+  });
+
+  it("turn a plain-text credentialKey into the plain-text marker without its value", () => {
+    const key = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+    const parsed = backendConfigSchema.parse({ storage: { credentialKey: key } });
+    expect(parsed.storage.credentialKey).toEqual({ plainText: true });
+    expect(JSON.stringify(parsed)).not.toContain(key);
+    const reference = backendConfigSchema.parse({
+      storage: { credentialKey: { secretRef: { env: "RACKWALK_CREDENTIAL_KEY" } } },
+    });
+    expect(reference.storage.credentialKey).toEqual({
+      secretRef: { env: "RACKWALK_CREDENTIAL_KEY" },
+    });
+    expect(backendConfigSchema.parse({}).storage.credentialKey).toBeUndefined();
+  });
+
+  describe("adminConnectionRequestSchema", () => {
+    it("accepts plaintext AWS credentials and Cloud_Sign_In settings", () => {
+      // administration Req 1.2.
+      const request = {
+        adapterType: "aws",
+        name: "Production AWS",
+        credentials: { accessKeyId: "AKIAEXAMPLE", secretAccessKey: "plain-secret" },
+        cloudSignIn: {
+          options: {
+            region: "eu-west-1",
+            issuerUrl: "https://example.awsapps.com/start",
+            accountId: "123456789012",
+          },
+          credentials: { clientSecret: "plain-client-secret" },
+        },
+        excludedResourceTypes: ["AWS::EC2::Volume"],
+      };
+      expect(adminConnectionRequestSchema.parse(request)).toEqual(request);
+    });
+
+    it("accepts plaintext Azure credentials and Cloud_Sign_In settings", () => {
+      const request = {
+        adapterType: "azure",
+        name: "Production Azure",
+        credentials: {
+          tenantId: "tenant",
+          clientId: "client",
+          clientSecret: "plain-secret",
+          subscriptionId: "subscription",
+        },
+        cloudSignIn: { options: { tenantId: "tenant", clientId: "sign-in-client" } },
+      };
+      expect(adminConnectionRequestSchema.parse(request)).toEqual(request);
+    });
+
+    it("rejects an unknown field", () => {
+      const result = adminConnectionRequestSchema.safeParse({
+        adapterType: "aws",
+        name: "AWS",
+        region: "eu-west-1",
+      });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues.some((issue) => issue.code === "unrecognized_keys")).toBe(true);
+    });
+
+    it("accepts a partial change request, leaving absent fields absent", () => {
+      // administration Req 1.3: an absent credential keeps the stored one.
+      const parsed = adminConnectionRequestSchema.parse({ adapterType: "azure", name: "Renamed" });
+      expect(parsed).toEqual({ adapterType: "azure", name: "Renamed" });
+      expect("credentials" in parsed).toBe(false);
+    });
+
+    it("never puts a plaintext value in an issue", () => {
+      const secret = "hunter2-admin-secret";
+      const result = adminConnectionRequestSchema.safeParse({
+        adapterType: "aws",
+        credentials: { secretAccessKey: secret, roleArn: "arn:aws:iam::123456789012:role/x" },
+      });
+      expect(result.success).toBe(false);
+      expect(JSON.stringify(result.error?.issues)).not.toContain(secret);
+    });
   });
 });

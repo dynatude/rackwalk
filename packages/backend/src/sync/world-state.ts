@@ -53,16 +53,20 @@ import { mapLayout, type SkippedEntry } from "../layout/map-layout.js";
 // ---------------------------------------------------------------------------------------------
 
 /**
- * The inputs of the mapping and the health computation that stay fixed while the backend runs.
- * Two WorldStates that a reducer step relates share one `WorldSettings`.
+ * The inputs of the mapping and the health computation that stay fixed while the backend runs,
+ * apart from `layoutDefinitions`, which the State_Sync's `definitions` step replaces. Two
+ * WorldStates that any other reducer step relates share one `WorldSettings`.
  */
 export interface WorldSettings {
   /** The enabled Extensions; `mapLayout` and `computeHealth` read its declarations. */
   readonly registry: ExtensionRegistry;
   /** The layout options without a Layout_Definition (`resolveLayoutOptions`). */
   readonly layoutOptions: LayoutOptions;
-  /** The Layout_Definition that administration supplies; null in hall-model. */
-  readonly layoutDefinition: LayoutDefinition | null;
+  /**
+   * The applied Layout_Definitions of the Cloud_Connection, at most one per Data_Hall, which
+   * administration supplies; empty in hall-model (administration design choice 7).
+   */
+  readonly layoutDefinitions: readonly LayoutDefinition[];
   /** The configured Health_Rules in Backend_Configuration order (design choice 9). */
   readonly configuredRules: readonly ConfiguredHealthRule[];
 }
@@ -243,7 +247,7 @@ export function recompute(state: WorldState, now: number): WorldState {
   const declarations = settings.registry.declarations;
   const mapped = mapLayout({
     inventory,
-    layoutDefinition: settings.layoutDefinition,
+    layoutDefinitions: settings.layoutDefinitions,
     previousLayout: state.storedLayout ?? state.layout,
     options: settings.layoutOptions,
     declarations,

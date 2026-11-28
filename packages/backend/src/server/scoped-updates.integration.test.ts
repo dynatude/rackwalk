@@ -212,7 +212,7 @@ async function startBackend(): Promise<Backend> {
         config: config.parsed,
         layoutDefinition: null,
       }),
-      layoutDefinition: null,
+      layoutDefinitions: [],
       configuredRules: config.parsed.healthRules,
     };
     const initial = createWorldState({

@@ -17,6 +17,7 @@ import {
   type RawInventory,
   type ReadResult,
   type SimSettings,
+  type TopologyItem,
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { fakeAdapterRuntime } from "../../test/support/fake-runtime.js";
@@ -28,6 +29,7 @@ import {
 import { simulatedCapabilitySet } from "../adapters/simulated/capabilities.js";
 import { SIMULATED_CLOUD_SIGN_IN } from "../adapters/simulated/simulated-adapter.js";
 import { SecretResolver } from "../config/secrets.js";
+import { dataHallId, entityKey } from "../core/keys.js";
 import { buildExtensionRegistry, type ExtensionRegistry } from "../extensions/registry.js";
 import { InventoryService, type TickResult } from "./inventory-service.js";
 
@@ -174,10 +176,14 @@ interface Harness {
   readonly time: ReturnType<typeof fakeAdapterRuntime>["time"];
 }
 
-/** A service whose `aws` adapters are scripted adapters, set up by `script` before first use. */
+/**
+ * A service whose `aws` adapters are scripted adapters, set up by `script` before first use, with
+ * the given Topology_Definition items in effect for every Cloud_Connection.
+ */
 function harness(
   env: Record<string, string | undefined> = {},
   script: (id: string, adapter: ScriptedAdapter) => void = () => {},
+  topology: readonly TopologyItem[] = [],
 ): Harness {
   const registry = computeRegistry();
   const { runtime, time } = fakeAdapterRuntime(1_000);
@@ -197,6 +203,7 @@ function harness(
     secrets: new SecretResolver({ env }),
     constructors,
     chooseSeed: () => 4_242,
+    topology: () => topology,
   });
   return { service, env, adapters, registry, time };
 }
@@ -300,6 +307,46 @@ describe("InventoryService.register (Req 1.3)", () => {
     expect(result.connection.capabilitySet).toEqual(simulatedCapabilitySet(h.registry, renamed));
     expect(result.connection.capabilitySet).not.toContain(COMPUTE_FEATURES.hosts);
     expect(h.service.connections.size).toBe(1);
+  });
+});
+
+describe("InventoryService.remove (administration Req 1.6; administration design choice 17)", () => {
+  it("stops serving the removed Cloud_Connection's ticks and recorded problems, and leaves the others", async () => {
+    const h = harness();
+    await h.service.load([scripted("bad", "Bad", "MISSING_TOKEN"), simulated("lab", "Lab")]);
+    expect(h.service.recordedProblems(id("bad"))).not.toEqual([]);
+
+    expect(h.service.remove(id("bad"))).toBe(true);
+    await expect(h.service.tick(id("bad"))).rejects.toThrow(RangeError);
+    expect(h.service.recordedProblems(id("bad"))).toEqual([]);
+    expect(h.service.connection(id("bad"))).toBeUndefined();
+    expect([...h.service.connections.keys()]).toEqual(["lab"]);
+    expectOutcome(await h.service.tick(id("lab")), "refreshed");
+    // Removing an identifier that is not registered does nothing.
+    expect(h.service.remove(id("bad"))).toBe(false);
+  });
+});
+
+describe("Superseded Topology_Definition entries (administration Req 5.13; administration design choice 15)", () => {
+  it("records one topology-entry-superseded record for a reported item with a Topology_Definition entry's key", async () => {
+    const entry: TopologyItem = { ...vm("i-1", "web-1-from-topology"), category: "entity" };
+    const h = harness({ PROD_TOKEN: SECRET }, () => {}, [entry]);
+    await h.service.load([scripted("prod", "Production")]);
+
+    const result = expectOutcome(await h.service.tick(id("prod")), "refreshed");
+    expect(result.superseded).toEqual([entry]);
+    // The reported item is the one in the Inventory.
+    expect(result.refresh.inventory.entities.map(({ name }) => name)).toEqual(["web-1"]);
+    expect(h.service.recordedProblems(id("prod"))).toEqual([
+      {
+        kind: "topology-entry-superseded",
+        connectionId: "prod",
+        dataHall: dataHallId(id("prod"), "eu-west-1"),
+        entryCategory: "entity",
+        key: entityKey(id("prod"), "i-1"),
+        problem: expect.stringContaining('"i-1"'),
+      },
+    ]);
   });
 });
 

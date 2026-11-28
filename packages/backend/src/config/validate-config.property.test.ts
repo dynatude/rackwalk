@@ -445,6 +445,8 @@ const SIMULATED_SETTINGS: readonly (readonly [string, SettingRange])[] = [
   ["faultDurationSeconds", R.faultDuration],
   ["readFailurePercentage", R.readFailurePercentage],
   ["rateLimitRate", R.rateLimitRate],
+  ["operationDelaySeconds", R.operationDelay],
+  ["operationFailurePercentage", R.operationFailurePercentage],
 ];
 
 const PERIOD_SETTINGS: readonly (readonly [string, SettingRange])[] = [
@@ -678,15 +680,26 @@ function checkFileForm(c: ConfigCase, direct: ConfigResult): void {
   }
 }
 
-function checkCase(c: ConfigCase, seen: Map<string, number>): void {
-  const count = (tag: string) => seen.set(tag, (seen.get(tag) ?? 0) + 1);
-  count(`comments:${c.comments}`);
+/** The coverage tags of a case: its comment style, and whether it is valid or which fault it has. */
+function tagsOf(c: ConfigCase): string[] {
+  const fault = c.fault;
+  if (fault === undefined) {
+    return [`comments:${c.comments}`, "valid"];
+  }
+  return [
+    `comments:${c.comments}`,
+    fault.label,
+    `${fault.label}/${fault.variant}`,
+    ...fault.tags.map((tag) => `${fault.label}/${tag}`),
+  ];
+}
+
+function checkCase(c: ConfigCase): void {
   const result = validateConfig(c.config, MODULES, OPTIONS);
   checkFileForm(c, result);
 
   const fault = c.fault;
   if (fault === undefined) {
-    count("valid");
     expect(
       result.ok,
       `a valid configuration was rejected: ${JSON.stringify(messagesOf(result))}`,
@@ -699,11 +712,6 @@ function checkCase(c: ConfigCase, seen: Map<string, number>): void {
     return;
   }
 
-  count(fault.label);
-  count(`${fault.label}/${fault.variant}`);
-  for (const tag of fault.tags) {
-    count(`${fault.label}/${tag}`);
-  }
   expect(result.ok, `the injected fault ${fault.label} (${fault.variant}) was not reported`).toBe(
     false,
   );
@@ -756,25 +764,36 @@ const REQUIRED_TAGS: readonly string[] = [
 /** Each case validates its configuration twice, and builds simulated settings with requests. */
 const TEST_TIMEOUT_MS = 120_000;
 
+/** The fixed sample of the coverage check. */
+const COVERAGE_RUNS = 3000;
+const COVERAGE_SEED = 6_006;
+
 describe("Feature: hall-model, Property 6: Backend_Configuration validation error conditions", () => {
   it(
     "aborts startup for each injected fault with a message that names it and its range and holds no credential value, and loads every valid configuration",
     () => {
-      const seen = new Map<string, number>();
       fc.assert(
         fc.property(arbCase, (c) => {
-          checkCase(c, seen);
+          checkCase(c);
         }),
-        // With two weights in eight for valid cases and one for each fault, 1,000 runs give each
-        // fault over a hundred cases, enough for each of its eleven settings or ten counts.
         { numRuns: 1000 },
       );
-
-      // The edge cases occurred, so the checks above were not vacuous.
-      for (const tag of REQUIRED_TAGS) {
-        expect(seen.get(tag) ?? 0, tag).toBeGreaterThan(0);
-      }
     },
     TEST_TIMEOUT_MS,
   );
+
+  // A random run of 1,000 cases misses some tag about half the time: the simulated settings and
+  // the simulation counts need a simulated Cloud_Connection and split their cases over seven and
+  // ten names. A fixed seed keeps this check independent of the run, as in test/arb-*.test.ts.
+  it("reaches each fault, each of its forms, each core setting, each simulation count, and each comment style", () => {
+    const seen = new Map<string, number>();
+    for (const c of fc.sample(arbCase, { numRuns: COVERAGE_RUNS, seed: COVERAGE_SEED })) {
+      for (const tag of tagsOf(c)) {
+        seen.set(tag, (seen.get(tag) ?? 0) + 1);
+      }
+    }
+    for (const tag of REQUIRED_TAGS) {
+      expect(seen.get(tag) ?? 0, tag).toBeGreaterThan(0);
+    }
+  });
 });

@@ -33,7 +33,7 @@ export function worldOfSequence(sequence: SequenceWorld): WorldState {
     settings: {
       registry,
       layoutOptions: resolveLayoutOptions({ registry, config: {}, layoutDefinition: null }),
-      layoutDefinition: null,
+      layoutDefinitions: [],
       configuredRules: [],
     },
     capabilitySet,

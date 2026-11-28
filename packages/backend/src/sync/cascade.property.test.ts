@@ -226,7 +226,7 @@ function run(plan: CascadePlan, visit: (applied: AppliedStep) => void): void {
     settings: {
       registry,
       layoutOptions: resolveLayoutOptions({ registry, config: {}, layoutDefinition: null }),
-      layoutDefinition: null,
+      layoutDefinitions: [],
       configuredRules: [],
     },
     capabilitySet: sequence.capabilitySet,

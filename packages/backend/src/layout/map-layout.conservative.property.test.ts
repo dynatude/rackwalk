@@ -95,7 +95,11 @@ import {
   normalizeConnection,
   type RawConnectionCase,
 } from "../../test/support/arb/inventory.js";
-import { arbLayoutInput, type LayoutInputCase } from "../../test/support/arb/layout.js";
+import {
+  arbLayoutInput,
+  type LayoutInputCase,
+  soleLayoutDefinition,
+} from "../../test/support/arb/layout.js";
 import { FIXTURE_EXTENSION_NAME } from "../../test/support/fixture-extension.js";
 import { dataHallId } from "../core/keys.js";
 import { COMPUTE_EXTENSION_NAME } from "../extensions/compute.js";
@@ -410,7 +414,9 @@ function listedRowsOfNone(input: MapLayoutInput): ReadonlyMap<string, ReadonlySe
  * them (user decision, 2026-11-26, task 7.12).
  */
 function listedRowsWithoutRacks(input: MapLayoutInput): ReadonlyMap<string, ReadonlySet<number>> {
-  const rackRows = new Set(input.layoutDefinition?.racks.map(({ rowPosition }) => rowPosition));
+  const rackRows = new Set(
+    soleLayoutDefinition(input)?.racks.map(({ rowPosition }) => rowPosition),
+  );
   return listedRowPositions(input, ({ position }) => !rackRows.has(position));
 }
 
@@ -419,7 +425,7 @@ function listedRowPositions(
   input: MapLayoutInput,
   test: (row: LayoutDefinitionRow) => boolean,
 ): ReadonlyMap<string, ReadonlySet<number>> {
-  const definition = input.layoutDefinition;
+  const definition = soleLayoutDefinition(input);
   if (definition === null || definition.connectionId !== input.inventory.connectionId) {
     return new Map();
   }
@@ -700,7 +706,7 @@ describe("Feature: hall-model, Property 33: Conservative extension", () => {
         const enabled = mapLayout(input).layout;
         const { allowed, blocked } = disablingsOf(c.registry);
         counts.blocked += blocked.length;
-        if ((input.layoutDefinition?.entries.length ?? 0) > 0) {
+        if ((soleLayoutDefinition(input)?.entries.length ?? 0) > 0) {
           counts.withEntries += 1;
         }
 

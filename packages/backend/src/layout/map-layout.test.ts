@@ -109,7 +109,7 @@ function map(entities: readonly Entity[], params: MapParams = {}): Layout {
   const registry = params.registry ?? FIXTURE_REGISTRY;
   const result = mapLayout({
     inventory: inventoryOf(entities),
-    layoutDefinition: null,
+    layoutDefinitions: [],
     previousLayout: params.previous ?? { dataHalls: [] },
     options: params.options ?? optionsOf(registry),
     declarations: registry.declarations,
@@ -192,7 +192,7 @@ describe("mapLayout without a Previous_Layout", () => {
     const entities = [host("h1", "az-a"), host("h2", "az-a"), vm("v1", "az-a"), vm("v2", "az-a")];
     const layout = mapLayout({
       inventory: inventoryOf([...entities, vm("v3", "az-b")], [REGION, "region-2"]),
-      layoutDefinition: null,
+      layoutDefinitions: [],
       previousLayout: { dataHalls: [] },
       options: optionsOf(COMPUTE_REGISTRY),
       declarations: COMPUTE_REGISTRY.declarations,
@@ -405,7 +405,7 @@ describe("mapLayout and the enabled Extensions", () => {
     const previous = map(entities);
     const layout = mapLayout({
       inventory: inventoryOf(entities, [REGION, "region-2"]),
-      layoutDefinition: null,
+      layoutDefinitions: [],
       previousLayout: previous,
       options: optionsOf(EMPTY_REGISTRY),
       declarations: EMPTY_REGISTRY.declarations,
@@ -436,7 +436,7 @@ function mapWith(
   const registry = params.registry ?? FIXTURE_REGISTRY;
   return mapLayout({
     inventory: inventoryOf(entities, params.regions ?? [REGION]),
-    layoutDefinition: definition,
+    layoutDefinitions: definition === null ? [] : [definition],
     previousLayout: params.previous ?? { dataHalls: [] },
     options: params.options ?? optionsOf(registry),
     declarations: registry.declarations,
@@ -1060,7 +1060,7 @@ describe("mapLayout over generated inputs", () => {
       ]) {
         fc.assert(
           fc.property(arb, ({ input }) => {
-            const entries = input.layoutDefinition?.entries ?? [];
+            const entries = input.layoutDefinitions.flatMap(({ entries }) => entries);
             for (const { entry } of mapLayout(input).skipped) {
               expect(entries).toContain(entry);
             }

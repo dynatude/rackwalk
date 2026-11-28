@@ -258,7 +258,7 @@ describe("applyRefresh", () => {
             config: {},
             layoutDefinition: null,
           }),
-          layoutDefinition: null,
+          layoutDefinitions: [],
           configuredRules: [],
         },
         capabilitySet: sequence.capabilitySet,

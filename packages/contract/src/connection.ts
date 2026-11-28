@@ -12,10 +12,15 @@ import type { ConnectionId, FeatureId } from "./keys.js";
 /**
  * A Backend_Configuration value that names where a credential is held, in place of the credential
  * (Req 1.17, 1.18; design choice 1). `env` names an environment variable, and `store` names a file
- * in the configured secrets directory. Exactly one of the two is given. The configuration file
- * wraps it as `{ "secretRef": ... }`.
+ * in the configured secrets directory. The configuration file wraps it as `{ "secretRef": ... }`.
+ * `saved` names an encrypted credential of a Cloud_Connection saved through Cloud_Connection
+ * management (administration design choice 2); only the Rackwalk_Backend creates it, never the
+ * configuration file. Exactly one of the three is given.
  */
-export type SecretReference = { env: string; store?: never } | { store: string; env?: never };
+export type SecretReference =
+  | { env: string; store?: never; saved?: never }
+  | { store: string; env?: never; saved?: never }
+  | { saved: string; env?: never; store?: never };
 
 /** The type of a Cloud_Adapter: the Simulated_Adapter or one Production_Adapter. */
 export type CloudAdapterType = "simulated" | ProductionAdapterType;
@@ -57,6 +62,21 @@ export interface SimSettings {
   /** Rate_Limit_Rate, 0 to 60 per minute (Req 1.11). */
   rateLimitRate?: number;
   authenticationFailurePeriod?: AuthenticationFailurePeriod;
+  /**
+   * Operation_Delay, 0 to 600 seconds, given here in milliseconds (administration Req 1.2, 1.12;
+   * administration design choice 19). Stored now; vm-operations reads it.
+   */
+  operationDelay?: number;
+  /**
+   * Operation_Failure_Percentage, 0 to 100 (administration Req 1.2, 1.12; design choice 19).
+   * Stored now; vm-operations reads it.
+   */
+  operationFailurePercentage?: number;
+  /**
+   * The Identity_Provider groups permitted to run Operations with this simulated Cloud_Connection
+   * (administration Req 1.2; design choice 19). Stored now; vm-operations reads it.
+   */
+  operationPermittedGroups?: string[];
   /**
    * The counts that the settings configure for each Extension's simulation definition, by Extension
    * name and count name (Req 1.26, 1.28). A count that is absent takes the declared default.

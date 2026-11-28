@@ -168,7 +168,31 @@ export interface IncompleteData extends RecordedProblemBase {
   region?: string;
 }
 
-/** Every problem that hall-model records for Administrators. */
+/**
+ * A Topology_Definition entry in effect that the Cloud_Adapter's report superseded, as the most
+ * recent full read found it (administration Req 5.13; administration design choice 15). An
+ * entity, Component, or Link entry is superseded by a reported item with its key; a membership
+ * entry by reported memberships of its member in its Association_Kind. The entry stays in the
+ * Topology_Definition, and the record stands until a full read no longer supersedes it.
+ */
+export interface TopologyEntrySuperseded extends RecordedProblemBase {
+  kind: "topology-entry-superseded";
+  /** The Data_Hall whose Topology_Definition holds the entry. */
+  dataHall: DataHallId;
+  /** What the entry adds. */
+  entryCategory: "entity" | "component" | "link" | "membership";
+  /**
+   * The key of the superseded entry; for a membership, the key of its member, an Equipment item
+   * given by its entity's key.
+   */
+  key: ItemKey;
+  /** For a membership: its Association_Kind. */
+  associationKind?: KindName;
+  /** For a membership: the key of its group entity. */
+  groupEntityKey?: EntityKey;
+}
+
+/** Every problem that hall-model records for Administrators, and administration's additions. */
 export type RecordedProblem =
   | LayoutIdentifierUnmatched
   | LayoutEntrySkipped
@@ -179,4 +203,5 @@ export type RecordedProblem =
   | DuplicateProviderIdSkipped
   | UnmatchedHealthSignals
   | CloudConnectionError
-  | IncompleteData;
+  | IncompleteData
+  | TopologyEntrySuperseded;

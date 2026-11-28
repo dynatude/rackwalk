@@ -55,6 +55,25 @@
 // `stop()` cancels every timer, starts no new attempt, and resolves once the attempts in flight
 // have returned and their results have been applied; a result that arrives after `stop()` is
 // applied but not retried.
+//
+// Runtime changes (administration design choice 17; administration Req 1.3, 1.6). The set of
+// Cloud_Connections can change while the scheduler runs, and each change touches one
+// Cloud_Connection's timers only:
+// - `addConnection(scheduled)` schedules a Cloud_Connection that is not scheduled yet. After
+//   `start()`, its first interval tick falls one Refresh_Interval after the add, and its ticks
+//   follow at fixed rate from there. The add makes no attempt at once, because the
+//   AdministrationService runs the immediate refresh of a new Cloud_Connection itself (Req 1.3).
+// - `removeConnection(connectionId)` cancels the Cloud_Connection's interval timer and pending
+//   retry. An attempt in flight is left to return, and its result is dropped: no State_Sync call,
+//   no status change, no retry, and no recorded problem. Removing a Cloud_Connection that is not
+//   scheduled does nothing, so a rollback can call it safely.
+// - `replaceConnection(scheduled)` is a removal followed by an add with the new Refresh_Interval,
+//   for a change of the Refresh_Interval. The result of an attempt in flight is dropped as for a
+//   removal, and the new entry skips each interval tick while that attempt still runs, so at most
+//   one `tick` of a Cloud_Connection runs at a time, as the Inventory_Service relies on.
+// Before `start()`, the three calls change only the list of Cloud_Connections that `start()`
+// ticks; after `stop()`, they change the list and start no timer. `stop()` also waits for the
+// attempts whose results were dropped.
 import type { CloudConnectionError, CloudConnectionStatus, ConnectionId } from "@rackwalk/contract";
 import type { Clock, Timers } from "../adapters/runtime.js";
 import type {
@@ -121,6 +140,15 @@ interface Entry {
   availability: ConnectionAvailability | undefined;
 }
 
+/** @throws RangeError when the Refresh_Interval is not a positive number of milliseconds. */
+function checkInterval({ connectionId, refreshInterval }: ScheduledConnection): void {
+  if (!Number.isFinite(refreshInterval) || refreshInterval <= 0) {
+    throw new RangeError(
+      `The Refresh_Interval of Cloud_Connection ${connectionId} must be a positive number of milliseconds`,
+    );
+  }
+}
+
 /** A short, secret-free description of a thrown value: its error code or name, never its message. */
 function describe(error: unknown): string {
   if (error instanceof Error) {
@@ -153,31 +181,26 @@ export class RefreshScheduler {
   readonly #clock: Clock;
   readonly #timers: Timers;
   readonly #onProblem: ((problem: SchedulerProblem) => void) | undefined;
-  readonly #entries: Entry[];
+  /** The scheduled Cloud_Connections, in the order in which they were added. */
+  readonly #entries = new Map<ConnectionId, Entry>();
+  /** Every attempt that runs, including those whose results are dropped; `stop()` awaits them. */
+  readonly #running = new Set<Promise<void>>();
   #started = false;
   #stopped = false;
 
+  /**
+   * @throws RangeError when a Refresh_Interval is not a positive number of milliseconds.
+   * @throws Error when a Cloud_Connection is listed twice.
+   */
   constructor(options: RefreshSchedulerOptions) {
     this.#inventory = options.inventory;
     this.#sync = options.sync;
     this.#clock = options.clock;
     this.#timers = options.timers;
     this.#onProblem = options.onProblem;
-    this.#entries = options.connections.map(({ connectionId, refreshInterval }) => {
-      if (!Number.isFinite(refreshInterval) || refreshInterval <= 0) {
-        throw new RangeError(
-          `The Refresh_Interval of Cloud_Connection ${connectionId} must be a positive number of milliseconds`,
-        );
-      }
-      return {
-        connectionId,
-        interval: refreshInterval,
-        cancelInterval: undefined,
-        cancelRetry: undefined,
-        inFlight: undefined,
-        availability: undefined,
-      };
-    });
+    for (const scheduled of options.connections) {
+      this.addConnection(scheduled);
+    }
   }
 
   /**
@@ -191,7 +214,7 @@ export class RefreshScheduler {
     }
     this.#started = true;
     const now = this.#clock.now();
-    for (const entry of this.#entries) {
+    for (const entry of this.#entries.values()) {
       this.#onInterval(entry, now);
     }
   }
@@ -199,21 +222,96 @@ export class RefreshScheduler {
   /** Cancels every timer and waits for the attempts in flight (file header). */
   async stop(): Promise<void> {
     this.#stopped = true;
-    for (const entry of this.#entries) {
-      entry.cancelInterval?.();
-      entry.cancelInterval = undefined;
-      entry.cancelRetry?.();
-      entry.cancelRetry = undefined;
+    for (const entry of this.#entries.values()) {
+      this.#cancelTimers(entry);
     }
-    await Promise.all(this.#entries.map(({ inFlight }) => inFlight));
+    await Promise.all([...this.#running]);
+  }
+
+  /**
+   * Schedules a Cloud_Connection; after `start()`, its first interval tick falls one
+   * Refresh_Interval from now (file header, "Runtime changes").
+   *
+   * @throws RangeError when the Refresh_Interval is not a positive number of milliseconds.
+   * @throws Error when the Cloud_Connection is scheduled already.
+   */
+  addConnection(scheduled: ScheduledConnection): void {
+    if (this.#entries.has(scheduled.connectionId)) {
+      throw new Error(`Cloud_Connection ${scheduled.connectionId} is scheduled already`);
+    }
+    this.#add(scheduled, undefined);
+  }
+
+  /**
+   * Stops refreshing a Cloud_Connection and drops the result of its attempt in flight; does
+   * nothing for a Cloud_Connection that is not scheduled (file header, "Runtime changes").
+   */
+  removeConnection(connectionId: ConnectionId): void {
+    const entry = this.#entries.get(connectionId);
+    if (entry === undefined) {
+      return;
+    }
+    this.#cancelTimers(entry);
+    this.#entries.delete(connectionId);
+  }
+
+  /**
+   * Replaces a scheduled Cloud_Connection's entry with one of the new Refresh_Interval (file
+   * header, "Runtime changes").
+   *
+   * @throws RangeError when the Refresh_Interval is not a positive number of milliseconds.
+   * @throws Error when the Cloud_Connection is not scheduled.
+   */
+  replaceConnection(scheduled: ScheduledConnection): void {
+    const old = this.#entries.get(scheduled.connectionId);
+    if (old === undefined) {
+      throw new Error(`Cloud_Connection ${scheduled.connectionId} is not scheduled`);
+    }
+    checkInterval(scheduled);
+    this.#cancelTimers(old);
+    this.#entries.delete(scheduled.connectionId);
+    this.#add(scheduled, old.inFlight);
   }
 
   // -------------------------------------------------------------------------------------------
 
+  /** Adds an entry and, while the scheduler runs, starts its interval timer. */
+  #add(scheduled: ScheduledConnection, inFlight: Promise<void> | undefined): void {
+    checkInterval(scheduled);
+    const entry: Entry = {
+      connectionId: scheduled.connectionId,
+      interval: scheduled.refreshInterval,
+      cancelInterval: undefined,
+      cancelRetry: undefined,
+      inFlight,
+      availability: undefined,
+    };
+    this.#entries.set(entry.connectionId, entry);
+    if (this.#started && !this.#stopped) {
+      const due = this.#clock.now() + entry.interval;
+      entry.cancelInterval = this.#timers.setTimeout(
+        () => this.#onInterval(entry, due),
+        entry.interval,
+      );
+    }
+  }
+
+  #cancelTimers(entry: Entry): void {
+    entry.cancelInterval?.();
+    entry.cancelInterval = undefined;
+    entry.cancelRetry?.();
+    entry.cancelRetry = undefined;
+  }
+
+  /** Whether the entry is still the scheduled one of its Cloud_Connection. */
+  #isCurrent(entry: Entry): boolean {
+    return this.#entries.get(entry.connectionId) === entry;
+  }
+
   /** One interval tick, standing for the boundary `due` (file header, steps 1 to 3). */
   #onInterval(entry: Entry, due: number): void {
     entry.cancelInterval = undefined;
-    if (this.#stopped) {
+    if (this.#stopped || !this.#isCurrent(entry)) {
       return;
     }
     const now = this.#clock.now();
@@ -241,20 +339,38 @@ export class RefreshScheduler {
   #attempt(entry: Entry, refresh: Refresh): void {
     entry.cancelRetry = undefined;
     refresh.attempts += 1;
-    const run = (async () => {
+    // Assigned before the body passes its first `await`, which is the only place it is read.
+    let run!: Promise<void>;
+    run = (async () => {
       let result: TickResult | undefined;
+      let threw: unknown;
+      let failed = false;
       try {
         result = await this.#inventory.tick(entry.connectionId);
       } catch (error) {
+        failed = true;
+        threw = error;
+      }
+      this.#running.delete(run);
+      // The entry that waits on this attempt: this one, or the one that replaced it.
+      const current = this.#entries.get(entry.connectionId);
+      if (current?.inFlight === run) {
+        current.inFlight = undefined;
+      }
+      entry.inFlight = undefined;
+      if (current !== entry) {
+        return; // Removed or replaced while in flight: the result is dropped.
+      }
+      if (failed) {
         this.#problem({
           kind: "tick-threw",
           connectionId: entry.connectionId,
-          problem: `A refresh attempt failed unexpectedly (${describe(error)}).`,
+          problem: `A refresh attempt failed unexpectedly (${describe(threw)}).`,
         });
       }
-      entry.inFlight = undefined;
       this.#settle(entry, refresh, result);
     })();
+    this.#running.add(run);
     entry.inFlight = run;
   }
 

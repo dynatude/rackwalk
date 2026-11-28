@@ -8,8 +8,8 @@
 // The Simulated_Adapter generates the Hosts and VMs itself from its settings (task 10.1), so the
 // generator here returns no items. The simulation definition exists so that the fault pool of
 // design choice 12 holds the `status` faults of Hosts and VMs like those of every other Extension.
-// The Production_Adapters bring their Provider_Supports in administration, and vm-operations adds
-// the Operation declarations to the Operation features, which list no Operation until then.
+// The Provider_Supports for AWS and Azure read VMs only (administration); vm-operations adds the
+// Operation declarations to the Operation features, which list no Operation until then.
 import {
   COMPUTE_FEATURES,
   COMPUTE_KINDS,
@@ -23,9 +23,12 @@ import {
   type HealthStatus,
   type HostFields,
   type PowerState,
+  type ProviderSupport,
   STATUS_SIGNAL,
   type VmFields,
 } from "@rackwalk/contract";
+import { type AwsVmReadClient, readAwsVms } from "../adapters/aws/compute-provider.js";
+import { type AzureVmReadClient, readAzureVms } from "../adapters/azure/compute-provider.js";
 
 /** The name of the Compute_Extension, under which the Backend_Configuration enables or disables it. */
 export const COMPUTE_EXTENSION_NAME = "Compute";
@@ -259,6 +262,25 @@ const declaration: ExtensionDeclaration = {
   },
 };
 
+// ---------------------------------------------------------------------------------------------
+// Provider_Supports (administration design.md, "Compute_Extension Provider_Supports (backend)";
+// administration design choices 13 and 16)
+// ---------------------------------------------------------------------------------------------
+
+// Each reader reports the VM kind only, which covers the `virtual-machines` feature; no reader
+// reports Host, so `hosts` stays uncovered (administration Req 2.3, 2.4). `operations` stays empty
+// until vm-operations declares the VM Operations, and `features` is left out, so that no empty
+// Compute feature, such as `host-maintenance`, enters the Capability_Set.
+const awsCompute: ProviderSupport<AwsVmReadClient> = {
+  readers: [{ kinds: [COMPUTE_KINDS.vm], read: readAwsVms }],
+  operations: [],
+};
+
+const azureCompute: ProviderSupport<AzureVmReadClient> = {
+  readers: [{ kinds: [COMPUTE_KINDS.vm], read: readAzureVms }],
+  operations: [],
+};
+
 /** The Compute_Extension module, which `src/extensions/modules.ts` lists first (design choice 16). */
 export const computeExtension: ExtensionModule = {
   declaration,
@@ -268,5 +290,5 @@ export const computeExtension: ExtensionModule = {
     generate: () => ({}),
     operationChanges: [],
   },
-  providerSupports: {},
+  providerSupports: { aws: awsCompute, azure: azureCompute },
 };

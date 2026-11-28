@@ -72,6 +72,7 @@ import {
   emptyLayout,
   type LayoutArbSize,
   type LayoutMapperInput,
+  soleLayoutDefinition,
 } from "../../test/support/arb/layout.js";
 import { dataHallId } from "../core/keys.js";
 import { COMPUTE_EXTENSION_NAME, computeExtension } from "../extensions/compute.js";
@@ -526,7 +527,7 @@ describe("Feature: hall-model, Property 16: Extension Rack ordering", () => {
           const { layout } = mapLayout({
             ...input,
             previousLayout: emptyLayout(),
-            layoutDefinition: null,
+            layoutDefinitions: [],
           });
 
           const violations: string[] = [];
@@ -628,7 +629,7 @@ describe("Feature: hall-model, Property 16: Extension Rack ordering", () => {
               );
             }
           }
-          const definition = input.layoutDefinition;
+          const definition = soleLayoutDefinition(input);
           const definitionHall = definitionHallOf(definition, input);
           // Every position that the Layout_Definition lists counts as fixed, whether or not its
           // Rack stands: a Rack there may then be a new one, which this leaves unchecked.

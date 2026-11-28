@@ -14,6 +14,7 @@ import {
   type EntityKey,
   type Inventory,
   type ItemKey,
+  type LayoutDefinition,
   type ProviderOrder,
   type RawItem,
   type ReadResult,
@@ -171,7 +172,7 @@ function worldOf(connectionId: ConnectionId, stored?: StoredLayouts): WorldState
         config: {},
         layoutDefinition: null,
       }),
-      layoutDefinition: null,
+      layoutDefinitions: [],
       configuredRules: [],
     },
     capabilitySet: FEATURES,
@@ -240,12 +241,15 @@ function harness(storage = new RecordingStorage()) {
   const time = new FakeTime(T0);
   const emissions: Emitted[] = [];
   const problems: StateSyncProblem[] = [];
+  /** The applied Layout_Definitions that `applyDefinitions` reads, by Cloud_Connection. */
+  const definitions = new Map<ConnectionId, readonly LayoutDefinition[]>();
   const sync = new StateSync({
     clock: time,
     timers: time,
     storage,
     sink: (emission) => emissions.push({ ...emission, at: time.now() }),
     onProblem: (problem) => problems.push(problem),
+    layoutDefinitions: (connectionId) => definitions.get(connectionId) ?? [],
   });
   const adapters = new Map<ConnectionId, ScriptedAdapter>();
   const add = (connectionId: ConnectionId, stored?: StoredLayouts): ScriptedAdapter => {
@@ -254,7 +258,7 @@ function harness(storage = new RecordingStorage()) {
     sync.addConnection(worldOf(connectionId, stored), adapter);
     return adapter;
   };
-  return { sync, time, storage, emissions, problems, add };
+  return { sync, time, storage, emissions, problems, definitions, add };
 }
 
 const criticalNames = (parts: readonly StateSyncPart[]): string[] =>
@@ -689,5 +693,44 @@ describe("StateSync status and recompute steps", () => {
     sync.recomputeNow(C1);
     expect(emissions.map(({ step }) => step)).toEqual(["status", "recompute"]);
     expect(sync.state(C1)?.health.items.get(entityKey(C1, "v1"))?.state).toBe("Unknown");
+  });
+});
+
+describe("StateSync.applyDefinitions (administration Req 3.13, 3.17)", () => {
+  it("maps the Layout again with the applied Layout_Definitions in one update and reads no provider", () => {
+    const { sync, emissions, definitions, add } = harness();
+    const adapter = add(C1);
+    sync.applyFullRefresh(C1, refreshOf(C1, 10));
+    emissions.length = 0;
+    const vmRacks = (region: string): number[] =>
+      (sync.state(C1)?.layout.dataHalls ?? [])
+        .filter(({ regionName }) => regionName === region)
+        .flatMap(({ rows }) => rows.flatMap(({ racks }) => racks))
+        .filter(({ rackKind }) => rackKind === COMPUTE_KINDS.vmRack)
+        .map(({ slotCount }) => slotCount);
+    expect(vmRacks("region-1")).toEqual([40]);
+
+    definitions.set(C1, [
+      {
+        connectionId: C1,
+        regionName: "region-1",
+        options: { vmSlotsPerRack: 1 },
+        rows: [],
+        racks: [],
+        entries: [],
+      },
+    ]);
+    const update = sync.applyDefinitions(C1);
+
+    expect(emissions).toHaveLength(1);
+    expect(emissions[0]?.step).toBe("definitions");
+    expect(emissions[0]?.update).toBe(update);
+    expect(sync.state(C1)?.settings.layoutDefinitions).toEqual(definitions.get(C1));
+    // v1 and v2 now take one VM_Rack each; the Data_Hall of region-2 keeps the options as given.
+    expect(vmRacks("region-1")).toEqual([1, 1]);
+    expect(vmRacks("region-2")).toEqual([40]);
+    const halls = update?.parts.flatMap((part) => (part.kind === "hall" ? [part.dataHall] : []));
+    expect(halls).toContain(hallOf(C1, "region-1"));
+    expect(adapter.requested).toEqual([]);
   });
 });

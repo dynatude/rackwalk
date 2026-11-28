@@ -9,10 +9,25 @@
 //    ranges, the credentials, and the Extension_Registry, which it builds once from `modules`
 //    and loads the Extension_Declaration of every enabled Extension (Req 9.1).
 // 2. The adapter types: a Cloud_Connection whose adapter type the build does not provide.
-// 3. The Inventory_Service loads every Cloud_Connection (Req 1.1): its Cloud_Adapter behind a read
-//    gate, its Capability_Set, and its credentials through the Secret_References. It makes no
-//    provider request; an unreadable Secret_Reference marks only its Cloud_Connection Unavailable.
-// 3a. The Auth_Service's startup step (access-and-audit design choice 19): the Identity_Provider
+// 3. The storage opens the SQLite file (a file that cannot be opened is a `storage-unopenable`
+//    startup fault) and loads the stored Layout of every Data_Hall, which each Cloud_Connection's
+//    initial WorldState carries as its Previous_Layout (Req 3.19). A stored row that cannot be
+//    used is a `stored-layout-unreadable` problem: it is reported through `onProblem` (the server
+//    log by default) and kept in `storedLayoutProblems` for administration, and its Data_Hall is
+//    mapped as if nothing were stored (Req 3.20). Over the storage come administration's
+//    SavedConnectionStore, with the saved Cloud_Connections (administration Req 1.7), and the
+//    DefinitionStore, with the applied Layout_Definitions and Topology_Definitions (administration
+//    Req 3.14, 5.14); their unusable rows are problems too. A configured identifier that a saved
+//    Cloud_Connection holds is an `id-collision` fault naming both (administration design
+//    choice 3); otherwise every configured identifier is recorded in `used_connection_id`.
+// 3a. The Inventory_Service loads every Cloud_Connection (Req 1.1), the configured ones and then
+//    the saved ones: its Cloud_Adapter behind a read gate, its Capability_Set, and its credentials
+//    through the Secret_References. The SavedSecretResolver decrypts a `saved` reference under
+//    `storage.credentialKey` and hands every other to the base SecretResolver (administration
+//    design choice 2). It makes no provider request; an unreadable Secret_Reference marks only its
+//    Cloud_Connection Unavailable. Its `topology` reads the DefinitionStore (administration
+//    Req 5.12).
+// 4. The Auth_Service's startup step (access-and-audit design choice 19): the Identity_Provider
 //    client secret is resolved through its Secret_Reference (`client-secret-unreadable`, Req 5.3,
 //    5.5) and the `OpenIdClient` is built over it, unless the test option `identityProvider`
 //    gives the client; outside the test option `plainHttpForTests`, the TLS certificate chain is
@@ -29,19 +44,17 @@
 //    routes and the SessionStore write every other Cloud_Identity and Session entry. The
 //    problems of the AuditLog, the SessionStore, and the vault reach `onProblem`. The vault's
 //    `credentialsFor` is reachable through `Backend.vault` for later specs (vm-operations).
-// 4. The storage opens the SQLite file and loads the stored Layout of every Data_Hall, which each
-//    Cloud_Connection's initial WorldState carries as its Previous_Layout (Req 3.19). A stored row
-//    that cannot be used is a `stored-layout-unreadable` problem: it is reported through
-//    `onProblem` (the server log by default) and kept in `storedLayoutProblems` for
-//    administration, and its Data_Hall is mapped as if nothing were stored (Req 3.20). A file
-//    that cannot be opened is a `storage-unopenable` startup fault.
-// 5. The State_Sync pipeline, the HallDataService, the Search_Service, the update hub, the refresh
-//    scheduler, and the Fastify server, which does not listen yet. The State_Sync's one update
+// 5. The State_Sync pipeline, whose `layoutDefinitions` source is the DefinitionStore, the
+//    HallDataService, the Search_Service, the update hub, the refresh scheduler, the
+//    AdministrationService, and the Fastify server, which does not listen yet; the admin routes
+//    are registered after the Cloud_Identity routes. The State_Sync's one update
 //    sink is `fanOut(hallData.sink, search.apply, hub.sink)`: the HallDataService first, so a
 //    client that requests a Layout and state as soon as an update reaches it never receives a
 //    response from before the update, then the Search_Service, then the hub.
+// Where a step after 3 finds a fault, the storage and an opened audit output are closed again.
 //
-// start() adds every Cloud_Connection to the State_Sync with its initial WorldState, which also
+// start() adds every Cloud_Connection to the State_Sync with its initial WorldState, which carries
+// the applied Layout_Definitions of its Data_Halls (administration Req 3.14) and also
 // subscribes to its Change_Events, indexes the initial states in the Search_Service, listens on
 // the configured host and port, and then starts the 1-second Session sweeper (design choice 5)
 // and the scheduler, whose `start` runs the first refresh of every Cloud_Connection at once
@@ -107,6 +120,14 @@ import {
   type Timers,
 } from "./adapters/runtime.js";
 import type { SimulationTicker } from "./adapters/simulated/simulated-adapter.js";
+import {
+  type AdministrationProblem,
+  AdministrationService,
+} from "./administration/administration-service.js";
+import { DefinitionStore } from "./administration/definition-store.js";
+import { registerAdminRoutes } from "./administration/routes.js";
+import { SavedConnectionStore } from "./administration/saved-connection-store.js";
+import { SavedSecretResolver } from "./administration/saved-secret-resolver.js";
 import { type AuditLog, type AuditLogProblem, createAuditLog } from "./audit/audit-log.js";
 import { type AuditOutput, FileAuditOutput, StdoutAuditOutput } from "./audit/audit-output.js";
 import { PendingCloudSignInStore } from "./auth/cloud-identity/flow.js";
@@ -126,7 +147,12 @@ import {
 } from "./auth/session-store.js";
 import { registerSignInRoutes } from "./auth/sign-in-routes.js";
 import { SecretResolver, type SecretValue } from "./config/secrets.js";
-import { type LoadedConfig, type StartupFault, validateConfig } from "./config/validate-config.js";
+import {
+  connectionIdCollisionFaults,
+  type LoadedConfig,
+  type StartupFault,
+  validateConfig,
+} from "./config/validate-config.js";
 import type { ExtensionRegistry } from "./extensions/registry.js";
 import { HallDataService } from "./hall-data/hall-data-service.js";
 import { type ConnectionRuntime, InventoryService } from "./inventory/inventory-service.js";
@@ -134,7 +160,13 @@ import { resolveLayoutOptions } from "./layout/options.js";
 import { SearchService } from "./search/search-service.js";
 import { createServer, type ServerLogLevel, type ServerTls } from "./server/create-server.js";
 import { SqliteStorage } from "./storage/sqlite-storage.js";
-import { type StoredLayoutProblem, type StoredLayouts, storedLayoutOf } from "./storage/storage.js";
+import {
+  type StoredConnectionProblem,
+  type StoredDefinitionProblem,
+  type StoredLayoutProblem,
+  type StoredLayouts,
+  storedLayoutOf,
+} from "./storage/storage.js";
 import { fanOut } from "./sync/fan-out.js";
 import { currentDataHallsOf, type HubProblem, UpdateHub } from "./sync/hub.js";
 import { RefreshScheduler, type SchedulerProblem } from "./sync/scheduler.js";
@@ -226,6 +258,9 @@ export type BackendProblem =
   | SchedulerProblem
   | HubProblem
   | StoredLayoutProblem
+  | StoredConnectionProblem
+  | StoredDefinitionProblem
+  | AdministrationProblem
   | AuditLogProblem
   | SessionStoreProblem
   | BackendOwnProblem;
@@ -344,6 +379,8 @@ export interface Backend {
   readonly audit: AuditLog;
   /** The Cloud_Identity credentials of each Session. */
   readonly vault: CloudIdentityVault;
+  /** The Cloud_Connection management and the definitions of the admin routes (administration). */
+  readonly administration: AdministrationService;
   /** The SQLite file in use, resolved, or `:memory:`. */
   readonly sqlitePath: string;
   /** The stored rows that were not used as a Previous_Layout at startup, for administration. */
@@ -655,7 +692,8 @@ export async function createBackend(
     return { ok: false, faults: typeFaults };
   }
 
-  // 3. The Cloud_Connections (Req 1.1).
+  // 3. The storage, the saved Cloud_Connections, and the definitions in effect (Req 3.18, 3.19;
+  //    administration Req 1.7, 1.17, 3.14, 5.14).
   const baseDirectory = options.baseDirectory ?? process.cwd();
   const runtime: AdapterRuntime = {
     clock,
@@ -666,100 +704,132 @@ export async function createBackend(
   let report: (problem: BackendProblem) => void = options.onProblem ?? (() => {});
   const onProblem = (problem: BackendProblem): void => report(problem);
 
-  const secrets = new SecretResolver({
-    ...(options.env !== undefined ? { env: options.env } : {}),
-    storeDirectory:
-      parsed.secretStore === undefined
-        ? undefined
-        : resolve(baseDirectory, parsed.secretStore.directory),
-  });
-  const inventory = new InventoryService({
-    registry,
-    runtime,
-    secrets,
-    constructors,
-    ...(options.cloudSignInFlows !== undefined
-      ? { cloudSignInFlows: options.cloudSignInFlows }
-      : {}),
-    ...(options.chooseSeed !== undefined ? { chooseSeed: options.chooseSeed } : {}),
-    onSinkError: (error) =>
-      onProblem({
-        kind: "change-event-sink-failed",
-        problem: `The State_Sync could not receive a Change_Event (${describe(error)}).`,
-      }),
-  });
-  const registration = await inventory.load(loaded.cloudConnections);
-  if (!registration.ok) {
-    return registration;
-  }
-  const connections = registration.connections;
-
-  // 3a. The Identity_Provider client secret, the TLS material, and the audit output
-  //     (access-and-audit design choice 19).
-  // `validateConfig` reports a missing `access` or `access.identityProvider` (Req 5.1).
-  const access = parsed.access;
-  if (access?.identityProvider === undefined) {
-    throw new Error("validateConfig accepted a configuration without access.identityProvider");
-  }
-  const accessFaults: AccessStartupFault[] = [];
-  let identityProvider = options.identityProvider;
-  if (identityProvider === undefined) {
-    const secret = await readClientSecret(access.identityProvider, secrets);
-    if (secret.ok) {
-      identityProvider = new OpenIdClient({
-        settings: access.identityProvider,
-        clientSecret: secret.value,
-      });
-    } else {
-      accessFaults.push(secret.fault);
-    }
-  }
-  const plainHttp = options.plainHttpForTests === true;
-  let tls: ServerTls | undefined;
-  if (!plainHttp) {
-    // `validateConfig` reports a missing `server.tls` outside `plainHttpForTests`.
-    const configured = parsed.server.tls;
-    if (configured === undefined) {
-      throw new Error("validateConfig accepted a configuration without server.tls");
-    }
-    const read = await readServerTls(configured, baseDirectory, secrets);
-    if (read.ok) {
-      tls = read.tls;
-    } else {
-      accessFaults.push(...read.faults);
-    }
-  }
-  if (accessFaults.length > 0 || identityProvider === undefined) {
-    return { ok: false, faults: accessFaults };
-  }
-  const signInClient: IdentityProviderClient = identityProvider;
-  const auditConfig = parsed.audit?.output;
-  const auditOutput =
-    options.auditOutput ??
-    (auditConfig === undefined ? undefined : configuredAuditOutput(auditConfig, baseDirectory));
-  if (auditOutput === undefined) {
-    // `validateConfig` reports a missing `audit.output`.
-    throw new Error("validateConfig accepted a configuration without audit.output");
-  }
-  const auditFault = await openAuditOutput(
-    auditOutput,
-    options.auditOutput === undefined ? auditConfig : undefined,
-  );
-  if (auditFault !== undefined) {
-    return { ok: false, faults: [auditFault] };
-  }
-
-  // 4. The storage and the stored Layouts (Req 3.18, 3.19).
   const sqlitePath = sqlitePathOf(parsed.storage.sqlitePath, options.sqlitePath, baseDirectory);
   const opened = openStorage(sqlitePath);
   if (!opened.ok) {
-    await auditOutput.close().catch(() => undefined);
     return { ok: false, faults: [opened.fault] };
   }
   const storage = opened.storage;
+  // The audit output, once opened, is closed with the storage where startup stops after it.
+  let openedAudit: AuditOutput | undefined;
+  const release = async (): Promise<void> => {
+    storage.close();
+    await openedAudit?.close().catch(() => undefined);
+  };
 
   try {
     const stored = storage.loadLayouts();
+    const savedConnections = new SavedConnectionStore({ storage, clock });
+    const definitions = new DefinitionStore({ storage, clock });
+    const saved = savedConnections.load();
+    const configured = loaded.cloudConnections;
+    // Design choice 3: a configured identifier that a saved row holds aborts startup naming both;
+    // otherwise every configured identifier is recorded as used, so no saved one ever takes it.
+    const collisions = connectionIdCollisionFaults(
+      configured,
+      saved.connections.map(({ connection }) => connection),
+    );
+    if (collisions.length > 0) {
+      await release();
+      return { ok: false, faults: collisions };
+    }
+    savedConnections.recordUsed(configured.map(({ id }) => id));
+
+    // 3a. The Cloud_Connections (Req 1.1): the configured ones in file order, then the saved ones
+    //     (administration Req 1.7), whose `saved` Secret_References the SavedSecretResolver
+    //     decrypts under `storage.credentialKey` (administration design choice 2).
+    const secrets = new SecretResolver({
+      ...(options.env !== undefined ? { env: options.env } : {}),
+      storeDirectory:
+        parsed.secretStore === undefined
+          ? undefined
+          : resolve(baseDirectory, parsed.secretStore.directory),
+    });
+    const credentialKey = parsed.storage.credentialKey?.secretRef;
+    const connectionSecrets = new SavedSecretResolver({ base: secrets, storage, credentialKey });
+    const inventory = new InventoryService({
+      registry,
+      runtime,
+      secrets: connectionSecrets,
+      constructors,
+      ...(options.cloudSignInFlows !== undefined
+        ? { cloudSignInFlows: options.cloudSignInFlows }
+        : {}),
+      ...(options.chooseSeed !== undefined ? { chooseSeed: options.chooseSeed } : {}),
+      topology: (connectionId) => definitions.topology(connectionId),
+      onSinkError: (error) =>
+        onProblem({
+          kind: "change-event-sink-failed",
+          problem: `The State_Sync could not receive a Change_Event (${describe(error)}).`,
+        }),
+    });
+    const registration = await inventory.load([
+      ...configured,
+      ...saved.connections.map(({ connection }) => connection),
+    ]);
+    if (!registration.ok) {
+      await release();
+      return registration;
+    }
+    const connections = registration.connections;
+
+    // 4. The Identity_Provider client secret, the TLS material, and the audit output
+    //    (access-and-audit design choice 19).
+    // `validateConfig` reports a missing `access` or `access.identityProvider` (Req 5.1).
+    const access = parsed.access;
+    if (access?.identityProvider === undefined) {
+      throw new Error("validateConfig accepted a configuration without access.identityProvider");
+    }
+    const accessFaults: AccessStartupFault[] = [];
+    let identityProvider = options.identityProvider;
+    if (identityProvider === undefined) {
+      const secret = await readClientSecret(access.identityProvider, secrets);
+      if (secret.ok) {
+        identityProvider = new OpenIdClient({
+          settings: access.identityProvider,
+          clientSecret: secret.value,
+        });
+      } else {
+        accessFaults.push(secret.fault);
+      }
+    }
+    const plainHttp = options.plainHttpForTests === true;
+    let tls: ServerTls | undefined;
+    if (!plainHttp) {
+      // `validateConfig` reports a missing `server.tls` outside `plainHttpForTests`.
+      const configuredTls = parsed.server.tls;
+      if (configuredTls === undefined) {
+        throw new Error("validateConfig accepted a configuration without server.tls");
+      }
+      const read = await readServerTls(configuredTls, baseDirectory, secrets);
+      if (read.ok) {
+        tls = read.tls;
+      } else {
+        accessFaults.push(...read.faults);
+      }
+    }
+    if (accessFaults.length > 0 || identityProvider === undefined) {
+      await release();
+      return { ok: false, faults: accessFaults };
+    }
+    const signInClient: IdentityProviderClient = identityProvider;
+    const auditConfig = parsed.audit?.output;
+    const auditOutput =
+      options.auditOutput ??
+      (auditConfig === undefined ? undefined : configuredAuditOutput(auditConfig, baseDirectory));
+    if (auditOutput === undefined) {
+      // `validateConfig` reports a missing `audit.output`.
+      throw new Error("validateConfig accepted a configuration without audit.output");
+    }
+    const auditFault = await openAuditOutput(
+      auditOutput,
+      options.auditOutput === undefined ? auditConfig : undefined,
+    );
+    if (auditFault !== undefined) {
+      await release();
+      return { ok: false, faults: [auditFault] };
+    }
+    openedAudit = auditOutput;
 
     // 5. The pipeline, the services, the hub, the scheduler, and the server.
     const sync: StateSync = new StateSync({
@@ -768,6 +838,7 @@ export async function createBackend(
       storage,
       sink: (emission) => sink(emission),
       onProblem,
+      layoutDefinitions: (connectionId) => definitions.layoutDefinitions(connectionId),
     });
     const hallData = new HallDataService({ source: sync, registry });
     const search = new SearchService(registry);
@@ -784,7 +855,7 @@ export async function createBackend(
       })),
       onProblem,
     });
-    // The Auth_Service and the Audit_Log (step 3a). Every problem of the AuditLog, the vault, and
+    // The Auth_Service and the Audit_Log (step 4). Every problem of the AuditLog, the vault, and
     // the SessionStore names an event type, a step, a Cloud_Connection, or an error code only,
     // and reaches `onProblem`.
     const publicUrl = parsed.server.publicUrl ?? PLAIN_HTTP_TEST_PUBLIC_URL;
@@ -797,8 +868,9 @@ export async function createBackend(
     const vault = new CloudIdentityVault({
       clock,
       timers: runtime.timers,
+      // Read at every call, so a Cloud_Connection that an Administrator saves is included.
       connections: () =>
-        connections.map(({ connection, adapter }) => ({
+        [...inventory.connections.values()].map(({ connection, adapter }) => ({
           connectionId: connection.id,
           connectionName: connection.name,
           signIn: adapter.cloudSignIn,
@@ -825,6 +897,33 @@ export async function createBackend(
       inventory,
       onProblem,
     });
+    // Administration (administration design.md, "What administration adds to the existing
+    // flows"): the service changes the stores and the running components above.
+    const settings = worldSettingsOf(loaded);
+    const administration = new AdministrationService({
+      registry,
+      configured,
+      store: savedConnections,
+      definitions,
+      storage,
+      inventory,
+      sync,
+      storedLayoutProblems: stored.problems,
+      search,
+      scheduler,
+      hallData,
+      audit,
+      secrets: connectionSecrets,
+      credentialKey,
+      settings,
+      refreshInterval: loaded.refreshInterval,
+      runtime,
+      constructors,
+      ...(options.cloudSignInFlows !== undefined
+        ? { cloudSignInFlows: options.cloudSignInFlows }
+        : {}),
+      onProblem,
+    });
     const server = await createServer({
       hub,
       logLevel: options.logLevel ?? "off",
@@ -844,7 +943,7 @@ export async function createBackend(
         registerSessionRoutes(app, { sessions, cloudIdentities: vault, storage, clock });
         await registerCloudIdentityRoutes(app, {
           connections: inventory,
-          secrets,
+          secrets: connectionSecrets,
           vault,
           sessionClients,
           audit,
@@ -852,6 +951,9 @@ export async function createBackend(
           clock,
           pendingSignIns: pendingCloudSignIns,
         });
+        // The admin routes, each under its Permission_Matrix action (administration design
+        // choice 9).
+        await registerAdminRoutes(app, { administration });
       },
       ...(tls !== undefined ? { tls } : { plainHttpForTests: true }),
       trustProxy: parsed.server.trustProxy,
@@ -872,7 +974,7 @@ export async function createBackend(
         );
       };
     }
-    for (const problem of stored.problems) {
+    for (const problem of [...stored.problems, ...saved.problems, ...definitions.problems()]) {
       onProblem(problem);
     }
 
@@ -880,9 +982,12 @@ export async function createBackend(
       ok: true,
       backend: wire({
         loaded,
+        settings,
         inventory,
         connections,
         stored,
+        definitions,
+        administration,
         storage,
         sync,
         hallData,
@@ -903,17 +1008,36 @@ export async function createBackend(
       }),
     };
   } catch (error) {
-    storage.close();
-    await auditOutput.close().catch(() => undefined);
+    await release();
     throw error;
   }
 }
 
+/**
+ * The settings of every WorldState. The applied Layout_Definitions are per Cloud_Connection, so
+ * `start` seeds them for each and the AdministrationService reads them for each new one.
+ */
+function worldSettingsOf(loaded: LoadedConfig): WorldSettings {
+  return {
+    registry: loaded.registry,
+    layoutOptions: resolveLayoutOptions({
+      registry: loaded.registry,
+      config: loaded.parsed,
+      layoutDefinition: null,
+    }),
+    layoutDefinitions: [],
+    configuredRules: loaded.parsed.healthRules,
+  };
+}
+
 interface Parts {
   readonly loaded: LoadedConfig;
+  readonly settings: WorldSettings;
   readonly inventory: InventoryService;
   readonly connections: readonly ConnectionRuntime[];
   readonly stored: StoredLayouts;
+  readonly definitions: Pick<DefinitionStore, "layoutDefinitions">;
+  readonly administration: AdministrationService;
   readonly storage: SqliteStorage;
   readonly sync: StateSync;
   readonly hallData: HallDataService;
@@ -936,16 +1060,6 @@ interface Parts {
 /** The `Backend` over the wired parts, with `start` and `stop` (file header). */
 function wire(parts: Parts): Backend {
   const { loaded, sync, search, scheduler, server, storage } = parts;
-  const settings: WorldSettings = {
-    registry: loaded.registry,
-    layoutOptions: resolveLayoutOptions({
-      registry: loaded.registry,
-      config: loaded.parsed,
-      layoutDefinition: null,
-    }),
-    layoutDefinition: null,
-    configuredRules: loaded.parsed.healthRules,
-  };
   let starting: Promise<BackendAddress> | undefined;
   let stopping: Promise<void> | undefined;
 
@@ -954,7 +1068,11 @@ function wire(parts: Parts): Backend {
       const initial = createWorldState({
         connectionId: connection.id,
         connectionName: connection.name,
-        settings,
+        // The applied Layout_Definitions of the Cloud_Connection's Data_Halls (Req 3.14).
+        settings: {
+          ...parts.settings,
+          layoutDefinitions: parts.definitions.layoutDefinitions(connection.id),
+        },
         capabilitySet,
         refreshInterval: loaded.refreshInterval,
         storedLayout: storedLayoutOf(parts.stored, connection.id),
@@ -1048,6 +1166,7 @@ function wire(parts: Parts): Backend {
     sessions: parts.sessions,
     audit: parts.audit,
     vault: parts.vault,
+    administration: parts.administration,
     sqlitePath: parts.sqlitePath,
     storedLayoutProblems: parts.stored.problems,
     start(): Promise<BackendAddress> {

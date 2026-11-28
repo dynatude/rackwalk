@@ -26,6 +26,19 @@
 // - `recompute`: the Health_States recomputed at the current time, which the scheduler runs on
 //   every tick, so items turn Unknown past the Staleness_Threshold even when no data arrives
 //   (Req 4.9).
+// - `definitions`: the applied Layout_Definitions of the Cloud_Connection changed (administration
+//   Req 3.13, 3.17; administration design, "State_Sync change"). `applyDefinitions` reads them
+//   from the injected `layoutDefinitions` source, swaps the WorldState's `WorldSettings` for one
+//   that holds them, and maps the Layout and computes the Health_States again. The Layout is a
+//   pure function of the Inventory and the settings, so the step makes no provider request.
+// - `rename`: the name of the Cloud_Connection changed (administration Req 1.3; administration
+//   design, "What administration adds to the existing flows", item 2). `renameConnection` sets the
+//   WorldState's `connectionName`, so the `data-hall-list` part carries the new name of each of
+//   its Data_Halls (hall-model Req 8.9).
+// - `removal`: the Cloud_Connection is deleted (administration Req 1.6). `removeConnection` with
+//   `announce` first empties the WorldState's Inventory and Layout in one step, so the update
+//   removes every Data_Hall of the Cloud_Connection from the Data_Hall list of every client
+//   (hall-model Req 8.9), and then drops the Cloud_Connection.
 // A step whose reducer returns the WorldState unchanged, for example a window of Change_Events
 // that are all not newer than the displayed state (Req 5.3), stores nothing and sends nothing. A
 // step whose update has no part, because nothing that the clients receive changed, sends nothing.
@@ -92,6 +105,7 @@ import type {
   DataHall,
   DataHallId,
   ItemKey,
+  LayoutDefinition,
   ReadResult,
   StateSyncUpdate,
   Unsubscribe,
@@ -102,7 +116,13 @@ import type { Storage } from "../storage/storage.js";
 import { applyReadResult, type ReductionDraft, reduceChangeEvent } from "./apply-event.js";
 import { applyRefresh, type FullRefresh } from "./apply-refresh.js";
 import { diff } from "./diff.js";
-import { recompute, type WorldState } from "./world-state.js";
+import {
+  EMPTY_REVERSE_INDEX,
+  emptyHealth,
+  emptyInventory,
+  recompute,
+  type WorldState,
+} from "./world-state.js";
 
 /** The grouping window of Change_Events, from the first buffered Change_Event (Req 8.11). */
 export const CHANGE_EVENT_WINDOW_MS = 1_000;
@@ -115,7 +135,21 @@ export const CHANGE_EVENT_WINDOW_MS = 1_000;
 export const MAX_HELD_CHANGE_EVENTS = 100_000;
 
 /** The kind of a pipeline step (file header). */
-export type StepKind = "full-refresh" | "change-events" | "read-result" | "status" | "recompute";
+export type StepKind =
+  | "full-refresh"
+  | "change-events"
+  | "read-result"
+  | "status"
+  | "recompute"
+  | "definitions"
+  | "rename"
+  | "removal";
+
+/**
+ * The applied Layout_Definitions of a Cloud_Connection, at most one per Data_Hall, which the
+ * administration `DefinitionStore` supplies (administration design choice 7).
+ */
+export type LayoutDefinitionSource = (connectionId: ConnectionId) => readonly LayoutDefinition[];
 
 /** What the pipeline hands to the update sink after a step whose update has parts. */
 export interface StateSyncEmission {
@@ -174,6 +208,11 @@ export interface StateSyncOptions {
   readonly sink: UpdateSink;
   /** Receives every problem as it is recorded, for example to log it. */
   readonly onProblem?: (problem: StateSyncProblem) => void;
+  /**
+   * The applied Layout_Definitions that `applyDefinitions` reads. Absent: no Cloud_Connection has
+   * an applied Layout_Definition, as in hall-model.
+   */
+  readonly layoutDefinitions?: LayoutDefinitionSource;
 }
 
 /** A new Cloud_Connection_Status, which the refresh scheduler gives (Req 8.7). */
@@ -274,6 +313,7 @@ export class StateSync {
   readonly #storage: Pick<Storage, "saveLayout">;
   readonly #sink: UpdateSink;
   readonly #onProblem: ((problem: StateSyncProblem) => void) | undefined;
+  readonly #layoutDefinitions: LayoutDefinitionSource;
   readonly #entries = new Map<ConnectionId, Entry>();
 
   constructor(options: StateSyncOptions) {
@@ -282,6 +322,7 @@ export class StateSync {
     this.#storage = options.storage;
     this.#sink = options.sink;
     this.#onProblem = options.onProblem;
+    this.#layoutDefinitions = options.layoutDefinitions ?? (() => []);
   }
 
   /** The identifiers of the Cloud_Connections that the pipeline holds, in the order added. */
@@ -333,12 +374,30 @@ export class StateSync {
 
   /**
    * Removes a Cloud_Connection: ends its Change_Event subscription and drops its open grouping
-   * window. Does nothing for a Cloud_Connection that the pipeline does not hold.
+   * window. With `announce`, a `removal` step first empties its Inventory and Layout, so the update
+   * removes its Data_Halls from every client's Data_Hall list (file header). Does nothing for a
+   * Cloud_Connection that the pipeline does not hold.
    */
-  removeConnection(connectionId: ConnectionId): void {
+  removeConnection(
+    connectionId: ConnectionId,
+    options: { readonly announce?: boolean } = {},
+  ): void {
     const entry = this.#entries.get(connectionId);
     if (entry === undefined) {
       return;
+    }
+    if (options.announce === true) {
+      this.#step(entry, "removal", (state) =>
+        state.layout.dataHalls.length === 0 && state.inventory.entities.length === 0
+          ? state
+          : {
+              ...state,
+              inventory: emptyInventory(connectionId),
+              layout: { dataHalls: [] },
+              health: emptyHealth(),
+              reverseIndex: EMPTY_REVERSE_INDEX,
+            },
+      );
     }
     this.#entries.delete(connectionId);
     entry.unsubscribe?.();
@@ -405,6 +464,39 @@ export class StateSync {
   recomputeNow(connectionId: ConnectionId): StateSyncUpdate | undefined {
     const entry = this.#entry(connectionId);
     const outcome = this.#step(entry, "recompute", (state, now) => recompute(state, now));
+    return outcome.ok ? outcome.update : undefined;
+  }
+
+  /**
+   * Sets the name of a Cloud_Connection as one `rename` step, so the update carries the new name
+   * of each of its Data_Halls (file header). Returns the update, or undefined where nothing was
+   * sent.
+   *
+   * @throws RangeError for a Cloud_Connection that the pipeline does not hold.
+   */
+  renameConnection(connectionId: ConnectionId, name: string): StateSyncUpdate | undefined {
+    const entry = this.#entry(connectionId);
+    const outcome = this.#step(entry, "rename", (state) =>
+      state.connectionName === name ? state : { ...state, connectionName: name },
+    );
+    return outcome.ok ? outcome.update : undefined;
+  }
+
+  /**
+   * Reads the applied Layout_Definitions of a Cloud_Connection from the `layoutDefinitions`
+   * source, puts them in the WorldState's settings, and maps the Layout and computes the
+   * Health_States again as one `definitions` step with one update (administration Req 3.13,
+   * 3.17). Makes no provider request. A source that throws is a `step-failed` problem and changes
+   * nothing. Returns the update, or undefined where nothing was sent.
+   *
+   * @throws RangeError for a Cloud_Connection that the pipeline does not hold.
+   */
+  applyDefinitions(connectionId: ConnectionId): StateSyncUpdate | undefined {
+    const entry = this.#entry(connectionId);
+    const outcome = this.#step(entry, "definitions", (state, now) => {
+      const layoutDefinitions = [...this.#layoutDefinitions(connectionId)];
+      return recompute({ ...state, settings: { ...state.settings, layoutDefinitions } }, now);
+    });
     return outcome.ok ? outcome.update : undefined;
   }
 

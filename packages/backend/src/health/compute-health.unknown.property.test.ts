@@ -156,7 +156,7 @@ const arbUnknownCase: fc.Arbitrary<UnknownCase> = arbInventory({
       };
       const { layout } = mapLayout({
         inventory,
-        layoutDefinition: null,
+        layoutDefinitions: [],
         previousLayout: emptyLayout(),
         options,
         declarations: REGISTRY.declarations,

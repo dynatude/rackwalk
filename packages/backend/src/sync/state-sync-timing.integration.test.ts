@@ -308,7 +308,7 @@ async function startBackend(
           config: config.parsed,
           layoutDefinition: null,
         }),
-        layoutDefinition: null,
+        layoutDefinitions: [],
         configuredRules: config.parsed.healthRules,
       },
       capabilitySet: connection.capabilitySet,

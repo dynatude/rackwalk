@@ -12,6 +12,7 @@ import {
   cloudConnectionConfigSchema,
   SIMULATION_SEED_RANGE,
   type SimulatedSettingsConfig,
+  settingRangeMessage,
   simulatedSettingsConfigSchema,
 } from "@rackwalk/contract";
 import fc from "fast-check";
@@ -20,6 +21,7 @@ import { computeExtension } from "../src/extensions/compute.js";
 import { buildExtensionRegistry } from "../src/extensions/registry.js";
 import { COMPUTE_REGISTRY, EMPTY_REGISTRY, FIXTURE_REGISTRY } from "./support/arb/inventory.js";
 import {
+  arbOperationSettingOutOfRange,
   arbSimRegistry,
   arbSimSettings,
   authenticationFailureWindow,
@@ -49,7 +51,9 @@ type RangedSetting =
   | "faultRate"
   | "faultDurationSeconds"
   | "readFailurePercentage"
-  | "rateLimitRate";
+  | "rateLimitRate"
+  | "operationDelaySeconds"
+  | "operationFailurePercentage";
 
 const RANGED_SETTINGS: readonly [RangedSetting, { min: number; max: number }][] = [
   ["migrationRate", R.migrationRate],
@@ -57,6 +61,8 @@ const RANGED_SETTINGS: readonly [RangedSetting, { min: number; max: number }][] 
   ["faultDurationSeconds", R.faultDuration],
   ["readFailurePercentage", R.readFailurePercentage],
   ["rateLimitRate", R.rateLimitRate],
+  ["operationDelaySeconds", R.operationDelay],
+  ["operationFailurePercentage", R.operationFailurePercentage],
 ];
 
 const COUNTS = [
@@ -122,6 +128,13 @@ describe("arbSimSettings", () => {
       expect(settings.faultDuration).toBe(
         config.faultDurationSeconds === undefined ? undefined : config.faultDurationSeconds * 1_000,
       );
+      expect(settings.operationDelay).toBe(
+        config.operationDelaySeconds === undefined
+          ? undefined
+          : config.operationDelaySeconds * 1_000,
+      );
+      expect(settings.operationFailurePercentage).toBe(config.operationFailurePercentage);
+      expect(settings.operationPermittedGroups).toEqual(config.operationPermittedGroups);
       const period = config.authenticationFailurePeriod;
       expect(settings.authenticationFailurePeriod).toEqual(
         period === undefined
@@ -239,9 +252,14 @@ describe("arbSimSettings edge cases", () => {
       "faultRate",
       "readFailurePercentage",
       "rateLimitRate",
+      "operationFailurePercentage",
     ] as const) {
       expect(all.some((config) => !Number.isInteger(config[name] ?? 0))).toBe(true);
     }
+    const groups = all.map(({ operationPermittedGroups }) => operationPermittedGroups);
+    expect(groups.some((list) => list === undefined)).toBe(true);
+    expect(groups.some((list) => list !== undefined && list.length === 0)).toBe(true);
+    expect(groups.some((list) => list !== undefined && list.length > 1)).toBe(true);
     const periods = all.flatMap(({ authenticationFailurePeriod: p }) =>
       p === undefined ? [] : [p],
     );
@@ -357,5 +375,25 @@ describe("arbSimSettings edge cases", () => {
       atLastMs: true,
       atEnd: true,
     });
+  });
+});
+
+describe("arbOperationSettingOutOfRange", () => {
+  it("gives settings that the schema rejects with the Operation setting's range message", () => {
+    const cases = fc.sample(arbOperationSettingOutOfRange(), { numRuns: 200, seed: 10_503 });
+    const keys = new Set<string>();
+    for (const { key, range, simulated } of cases) {
+      keys.add(key);
+      const parsed = simulatedSettingsConfigSchema.safeParse(simulated);
+      expect(parsed.success).toBe(false);
+      const issues = parsed.error?.issues ?? [];
+      expect(issues.map(({ path }) => path.join("."))).toEqual([key]);
+      expect(issues[0]?.message).toBe(settingRangeMessage(range));
+      // The same settings with the value back inside the range parse.
+      expect(
+        simulatedSettingsConfigSchema.safeParse({ ...simulated, [key]: range.max }).success,
+      ).toBe(true);
+    }
+    expect(keys).toEqual(new Set(["operationDelaySeconds", "operationFailurePercentage"]));
   });
 });

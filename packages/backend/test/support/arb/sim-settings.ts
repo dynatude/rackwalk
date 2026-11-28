@@ -19,9 +19,12 @@
 // 0 to 100, Rate_Limit_Rate from 0 to 60 per minute, and the Authentication_Failure_Period with a
 // start from 0 to 86,400 seconds and a length from 1 to 86,400 seconds. Each of them is absent at
 // times, because the requirements apply them only where they are configured, and takes each end of
-// its range at times; rates and percentages are also fractional. Operation_Delay and
-// Operation_Failure_Percentage are not generated: vm-operations adds them to the schema, and the
-// strict schema of this spec rejects them.
+// its range at times; rates and percentages are also fractional. The Operation-related settings
+// (administration design choice 19) follow the same pattern: the Operation_Delay from 0 to 600
+// seconds, the Operation_Failure_Percentage from 0 to 100, and the Identity_Provider groups
+// permitted to run Operations as a list of group names, each absent at times. The Simulated_Adapter
+// reads none of them. `arbOperationSettingOutOfRange` gives Simulated_Adapter settings with one of
+// the two ranged Operation settings outside its range, for the range-check tests (Req 1.12).
 //
 // Bounds chosen so that a property over generated worlds stays fast (`DEFAULT_SIM_SETTINGS_SIZE`):
 // - at most 3 Regions, 3 Availability_Zones per Region, 4 Hosts and 8 VMs per Availability_Zone, so
@@ -237,6 +240,15 @@ export const arbSeed: fc.Arbitrary<number> = fc.oneof(
   },
 );
 
+/**
+ * The Identity_Provider groups permitted to run Operations (administration design choice 19): an
+ * empty list at times, else a few distinct non-empty group names.
+ */
+const arbGroupNames: fc.Arbitrary<string[]> = fc.uniqueArray(
+  fc.constantFrom("rackwalk-operators", "ops", "sre", "Domain Admins", "team/α", "a"),
+  { maxLength: 4 },
+);
+
 /** The value, or undefined for a setting that is not configured, one time in three. */
 function optional<T>(arbitrary: fc.Arbitrary<T>): fc.Arbitrary<T | undefined> {
   return fc.option(arbitrary, { nil: undefined, freq: 3 });
@@ -320,6 +332,11 @@ function arbSimulatedConfig(
         arbSetting(R.readFailurePercentage, R.readFailurePercentage.max),
       ),
       rateLimitRate: optional(arbSetting(R.rateLimitRate, R.rateLimitRate.max)),
+      operationDelaySeconds: optional(arbSetting(R.operationDelay, R.operationDelay.max)),
+      operationFailurePercentage: optional(
+        arbSetting(R.operationFailurePercentage, R.operationFailurePercentage.max),
+      ),
+      operationPermittedGroups: optional(arbGroupNames),
       authenticationFailurePeriod: optional(
         fc.record({
           startSeconds: arbSetting(R.authenticationFailurePeriodStart, TYPICAL_MAX.periodSeconds),
@@ -345,16 +362,64 @@ function arbSimulatedConfig(
         "faultDurationSeconds",
         "readFailurePercentage",
         "rateLimitRate",
+        "operationDelaySeconds",
+        "operationFailurePercentage",
       ] as const) {
         const value = drawn[key];
         if (value !== undefined) {
           config[key] = value;
         }
       }
+      if (drawn.operationPermittedGroups !== undefined) {
+        config.operationPermittedGroups = drawn.operationPermittedGroups;
+      }
       if (drawn.authenticationFailurePeriod !== undefined) {
         config.authenticationFailurePeriod = drawn.authenticationFailurePeriod;
       }
       return config;
+    });
+}
+
+/** The ranged Operation settings by their key under `simulated` (administration Req 1.12). */
+export const OPERATION_SETTING_RANGES = [
+  ["operationDelaySeconds", CORE_SETTING_RANGES.operationDelay],
+  ["operationFailurePercentage", CORE_SETTING_RANGES.operationFailurePercentage],
+] as const satisfies readonly (readonly [keyof SimulatedSettingsConfig, SettingRange])[];
+
+/** One ranged Operation setting set outside its range in otherwise valid settings. */
+export interface OperationSettingOutOfRange {
+  readonly key: (typeof OPERATION_SETTING_RANGES)[number][0];
+  readonly range: SettingRange;
+  /** The Simulated_Adapter settings in the file's units, with `key` set to the value outside. */
+  readonly simulated: Record<string, unknown>;
+}
+
+/**
+ * Valid Simulated_Adapter settings in which one of the Operation_Delay and the
+ * Operation_Failure_Percentage lies outside its range: below the minimum, above the maximum, or,
+ * for the whole-second Operation_Delay, fractional within the range.
+ */
+export function arbOperationSettingOutOfRange(
+  options: SimSettingsOptions = {},
+): fc.Arbitrary<OperationSettingOutOfRange> {
+  const size = sizeOf(options.size);
+  return fc
+    .record({
+      base: arbSimulatedConfig(COMPUTE_REGISTRY, size),
+      target: fc.constantFrom(...OPERATION_SETTING_RANGES),
+      delta: fc.oneof(fc.constant(1e-6), fc.double({ min: 1e-6, max: 1e6, noNaN: true })),
+      side: fc.constantFrom("below", "above", "fractional"),
+    })
+    .map(({ base, target: [key, range], delta, side }) => {
+      let value: number;
+      if (side === "fractional" && range.whole) {
+        value = range.min + 0.5;
+      } else if (side === "below") {
+        value = range.min - delta;
+      } else {
+        value = range.max + delta;
+      }
+      return { key, range, simulated: { ...base, [key]: value } };
     });
 }
 

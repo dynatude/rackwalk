@@ -16,7 +16,8 @@
 // properties that carry known secrets and Secret_References, as a careless caller that spread a
 // Session, a vault record, or resolved settings into an event would add them. The expected values
 // are stated here once, from the property and Requirement 4, independently of the builder's
-// tables.
+// tables. administration's events are left out: its Property 19 states their outcome, action,
+// target, and reason.
 import type { RackwalkAction } from "@rackwalk/contract";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
@@ -26,10 +27,10 @@ import {
   forbiddenFragmentsIn,
 } from "../../test/support/arb/audit-events.js";
 import {
-  AUDIT_EVENT_TYPES,
+  ACCESS_AUDIT_EVENT_TYPES,
+  type AccessAuditEventType,
   type AuditEntry,
   type AuditEvent,
-  type AuditEventType,
   type AuditOutcome,
   auditEntryId,
   auditLine,
@@ -42,8 +43,14 @@ import {
 // Expected values
 // ---------------------------------------------------------------------------------------------
 
+/** An event of access-and-audit. */
+type AccessAuditEvent = Extract<AuditEvent, { type: AccessAuditEventType }>;
+
+/** The events of access-and-audit's event types. */
+const arbAccessAuditEvent = () => arbAuditEvent({ types: ACCESS_AUDIT_EVENT_TYPES });
+
 /** The outcome that Requirement 4, criteria 1 and 3 give each event type. */
-function expectedOutcome(type: AuditEventType): AuditOutcome {
+function expectedOutcome(type: AccessAuditEventType): AuditOutcome {
   switch (type) {
     case "sign-in-failed":
       return "Failed";
@@ -57,7 +64,7 @@ function expectedOutcome(type: AuditEventType): AuditOutcome {
 }
 
 /** The recorded action of each event type: sign-in, sign-out, a Session end, or a RackwalkAction. */
-function expectedAction(event: AuditEvent): string {
+function expectedAction(event: AccessAuditEvent): string {
   switch (event.type) {
     case "sign-in":
     case "sign-in-failed":
@@ -78,7 +85,7 @@ function expectedAction(event: AuditEvent): string {
 }
 
 /** The target of the event with its declared fields only, or undefined where it has none. */
-function expectedTarget(event: AuditEvent): AuditEntry["target"] {
+function expectedTarget(event: AccessAuditEvent): AuditEntry["target"] {
   switch (event.type) {
     case "cloud-sign-in":
     case "cloud-sign-in-failed":
@@ -87,9 +94,20 @@ function expectedTarget(event: AuditEvent): AuditEntry["target"] {
       return { type: "cloud-connection", id: event.connection.id, name: event.connection.name };
     case "authorization-error":
       if (event.target === undefined) return undefined;
-      return event.target.type === "cloud-connection"
-        ? { type: "cloud-connection", id: event.target.id, name: event.target.name }
-        : { type: "route", path: event.target.path, params: { ...event.target.params } };
+      switch (event.target.type) {
+        case "cloud-connection":
+          return { type: "cloud-connection", id: event.target.id, name: event.target.name };
+        case "data-hall":
+          return {
+            type: "data-hall",
+            id: event.target.id,
+            connectionId: event.target.connectionId,
+            regionName: event.target.regionName,
+          };
+        case "route":
+          return { type: "route", path: event.target.path, params: { ...event.target.params } };
+      }
+      return undefined;
     default:
       return undefined;
   }
@@ -99,7 +117,7 @@ function expectedTarget(event: AuditEvent): AuditEntry["target"] {
  * The reason of the event: a string where Requirement 4 or the event gives it, `"fixed"` where
  * the builder supplies a fixed, non-empty text of Rackwalk, or undefined where there is none.
  */
-function expectedReason(event: AuditEvent): string | "fixed" | undefined {
+function expectedReason(event: AccessAuditEvent): string | "fixed" | undefined {
   switch (event.type) {
     case "sign-in-failed":
       // Req 4.5: the Identity_Provider error, or that the groups map to no Role.
@@ -142,7 +160,7 @@ const arbNow = fc.integer({ min: Date.UTC(2000, 0, 1), max: Date.UTC(2100, 0, 1)
 
 /** A batch of events, each with its own UUID version 4, as the AuditLog draws them. */
 const arbBatch = fc
-  .array(fc.tuple(arbAuditEvent(), arbNow), { minLength: 1, maxLength: 8 })
+  .array(fc.tuple(arbAccessAuditEvent(), arbNow), { minLength: 1, maxLength: 8 })
   .chain((items) =>
     fc
       .uniqueArray(fc.uuid({ version: 4 }), {
@@ -156,7 +174,7 @@ const arbBatch = fc
 // Checks
 // ---------------------------------------------------------------------------------------------
 
-function checkEntry(event: AuditEvent, id: string, now: number, entry: AuditEntry): void {
+function checkEntry(event: AccessAuditEvent, id: string, now: number, entry: AuditEntry): void {
   // Only the fields of an Audit_Entry, and every required one.
   const keys = Object.keys(entry);
   for (const key of REQUIRED_KEYS) {
@@ -262,9 +280,9 @@ describe("Feature: access-and-audit, Property 12: The Audit_Entry builder sets t
   });
 
   it("generates every event type, events with smuggled secrets, and failed sign-ins without an identity", () => {
-    const events = fc.sample(arbAuditEvent(), { numRuns: 2_000, seed: 4_012 });
+    const events = fc.sample(arbAccessAuditEvent(), { numRuns: 2_000, seed: 4_012 });
 
-    for (const type of AUDIT_EVENT_TYPES) {
+    for (const type of ACCESS_AUDIT_EVENT_TYPES) {
       expect({ type, found: events.some((event) => event.type === type) }).toStrictEqual({
         type,
         found: true,

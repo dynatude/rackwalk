@@ -1,0 +1,281 @@
+// A fake of the AWS SDK clients that `AwsClient` uses (administration tasks.md, task 7.9; design.md,
+// "ProductionAdapter (backend)" and Testing Strategy; Req 2.5, 2.6, 2.14, 2.19, 2.23, 2.25).
+//
+// `mockAwsSdk` implements `AwsSdk` (src/adapters/aws/client.ts), so a test passes it as
+// `AwsClientInput.sdk` and no test reaches AWS. The fake:
+// - serves a given instance set: `DescribeRegions` gives the configured Regions (by default the
+//   Regions of the instances), `DescribeInstances` and `DescribeInstanceStatus` give the instances
+//   and status records of the Region that the EC2 client was built for, filtered by `InstanceIds`,
+//   in pages of `pageSize` with a `NextToken`, and `DescribeInstanceTypes` gives the memory and vCPU
+//   count of each requested type (2 vCPUs and 2,048 MiB unless `instanceTypes` sets them);
+// - refuses chosen requests for lack of permission: a request for which `refuse` answers true
+//   rejects with the EC2 error `UnauthorizedOperation`, and a refused `AssumeRole` with the STS
+//   error `AccessDenied`;
+// - fails authentication: while `failAuthentication` is set, every EC2 request rejects with
+//   `AuthFailure` and every `AssumeRole` with `InvalidClientTokenId`;
+// - answers `fail` with any other error, such as a throttling code (`ec2Error`) or a network error;
+// - records every request, with the service, the Region, the operation, the input, and the
+//   credentials that it was signed with, in `requests`, in the order sent.
+//
+// As in EC2, `DescribeInstances` naming only instances that the Region does not hold rejects with
+// `InvalidInstanceID.NotFound`. The answers are SDK-shaped objects, so `AwsClient` reads them as it
+// reads the real SDK's. The error messages carry `AWS_MOCK_SECRET`, so a test can check that no
+// SDK message reaches a problem text.
+import {
+  DescribeInstanceStatusCommand,
+  DescribeInstancesCommand,
+  DescribeRegionsCommand,
+  EC2ServiceException,
+  type Instance,
+  type InstanceStatus,
+} from "@aws-sdk/client-ec2";
+import { STSServiceException } from "@aws-sdk/client-sts";
+import type { AwsCredentials, AwsEc2ReadCommand, AwsSdk } from "../../src/adapters/aws/client.js";
+
+/** A value that every error message of the fake carries, and no problem text may. */
+export const AWS_MOCK_SECRET = "aws-mock-secret-wJalrXUtnFEMI";
+
+/** The account that owns the instances unless an instance names another. */
+export const AWS_MOCK_ACCOUNT = "123456789012";
+
+/** The EC2 operations of `AwsEc2ReadCommand`, and STS `AssumeRole`. */
+export type AwsMockOperation =
+  | "DescribeRegions"
+  | "DescribeInstances"
+  | "DescribeInstanceStatus"
+  | "DescribeInstanceTypes"
+  | "AssumeRole";
+
+/** One request that the fake received. */
+export interface AwsMockRequest {
+  readonly service: "ec2" | "sts";
+  /** The Region that the client was built for. */
+  readonly region: string;
+  readonly operation: AwsMockOperation;
+  readonly input: Readonly<Record<string, unknown>>;
+  /** The credentials that an EC2 request was signed with; absent for STS. */
+  readonly credentials?: AwsCredentials;
+}
+
+/** One instance that the fake serves. */
+export interface AwsMockInstance {
+  readonly region: string;
+  readonly instance: Instance;
+  /** The `DescribeInstanceStatus` record of the instance; none where absent. */
+  readonly status?: InstanceStatus;
+  /** The `Reservation.OwnerId`; `AWS_MOCK_ACCOUNT` where absent. */
+  readonly accountId?: string;
+}
+
+/** The memory and vCPU count of one instance type. */
+export interface AwsMockInstanceType {
+  readonly memoryMiB: number;
+  readonly vcpus: number;
+}
+
+/** The fake's state. Every field can be changed between requests through `MockAwsSdk.world`. */
+export interface AwsMockWorld {
+  instances: readonly AwsMockInstance[];
+  /** The enabled Regions; the distinct Regions of `instances`, sorted, where absent. */
+  regions?: readonly string[];
+  instanceTypes?: Readonly<Record<string, AwsMockInstanceType>>;
+  /** The most instances or status records per page; all on one page where absent. */
+  pageSize?: number;
+  /** Refuses the request for lack of permission where it answers true. */
+  refuse?: (request: AwsMockRequest) => boolean;
+  /** While true, every request fails authentication. */
+  failAuthentication?: boolean;
+  /** Answers the request with this error instead, where it returns one. */
+  fail?: (request: AwsMockRequest) => unknown;
+  /** The temporary credentials of `AssumeRole`. */
+  assumedCredentials?: Required<AwsCredentials>;
+}
+
+export interface MockAwsSdk {
+  readonly sdk: AwsSdk;
+  /** Every request, in the order sent. */
+  readonly requests: AwsMockRequest[];
+  /** The fake's state; change it to change the next answers. */
+  readonly world: AwsMockWorld;
+  /** The requests of one operation. */
+  requestsOf(operation: AwsMockOperation): AwsMockRequest[];
+}
+
+/** An EC2 error as the SDK throws it, with the given AWS error code. */
+export function ec2Error(code: string): EC2ServiceException {
+  return new EC2ServiceException({
+    name: code,
+    $fault: "client",
+    $metadata: { httpStatusCode: 400 },
+    message: `EC2 answered ${code} to a request carrying ${AWS_MOCK_SECRET}`,
+  });
+}
+
+/** An STS error as the SDK throws it, with the given AWS error code. */
+export function stsError(code: string): STSServiceException {
+  return new STSServiceException({
+    name: code,
+    $fault: "client",
+    $metadata: { httpStatusCode: 403 },
+    message: `STS answered ${code} to a request carrying ${AWS_MOCK_SECRET}`,
+  });
+}
+
+/** Refuses every request of the operations, in every Region or in the listed ones. */
+export function refuseOperations(
+  operations: readonly AwsMockOperation[],
+  regions?: readonly string[],
+): (request: AwsMockRequest) => boolean {
+  return (request) =>
+    operations.includes(request.operation) &&
+    (regions === undefined || regions.includes(request.region));
+}
+
+const DEFAULT_TYPE: AwsMockInstanceType = { memoryMiB: 2048, vcpus: 2 };
+
+const DEFAULT_ASSUMED: Required<AwsCredentials> = {
+  accessKeyId: "ASIA-mock-assumed",
+  secretAccessKey: "mock-assumed-secret",
+  sessionToken: "mock-assumed-token",
+  expiration: new Date(Date.UTC(2100, 0, 1)),
+};
+
+function operationOf(command: AwsEc2ReadCommand): AwsMockOperation {
+  if (command instanceof DescribeRegionsCommand) return "DescribeRegions";
+  if (command instanceof DescribeInstancesCommand) return "DescribeInstances";
+  if (command instanceof DescribeInstanceStatusCommand) return "DescribeInstanceStatus";
+  return "DescribeInstanceTypes";
+}
+
+/** One page of `items` from the `NextToken` (the start index) with `pageSize` items. */
+function page<T>(
+  items: readonly T[],
+  token: unknown,
+  pageSize: number | undefined,
+): { items: T[]; NextToken?: string } {
+  const start = typeof token === "string" ? Number(token) : 0;
+  const size = pageSize === undefined || pageSize < 1 ? items.length : pageSize;
+  const end = start + Math.max(size, 1);
+  const slice = items.slice(start, end);
+  return end < items.length ? { items: slice, NextToken: String(end) } : { items: slice };
+}
+
+/** Answers one EC2 read request from the world. */
+function answerEc2(
+  world: AwsMockWorld,
+  region: string,
+  operation: AwsMockOperation,
+  input: Readonly<Record<string, unknown>>,
+): object {
+  const ids = input.InstanceIds as readonly string[] | undefined;
+  const inRegion = world.instances.filter(
+    (entry) =>
+      entry.region === region &&
+      (ids === undefined || ids.includes(entry.instance.InstanceId ?? "")),
+  );
+  switch (operation) {
+    case "DescribeRegions": {
+      const regions =
+        world.regions ?? [...new Set(world.instances.map((entry) => entry.region))].sort();
+      return { Regions: regions.map((RegionName) => ({ RegionName })) };
+    }
+    case "DescribeInstances": {
+      if (ids !== undefined && inRegion.length === 0) {
+        throw ec2Error("InvalidInstanceID.NotFound");
+      }
+      const { items, NextToken } = page(inRegion, input.NextToken, world.pageSize);
+      // One reservation per instance, so instances of different accounts keep their owner.
+      return {
+        Reservations: items.map((entry) => ({
+          OwnerId: entry.accountId ?? AWS_MOCK_ACCOUNT,
+          Instances: [entry.instance],
+        })),
+        ...(NextToken !== undefined ? { NextToken } : {}),
+      };
+    }
+    case "DescribeInstanceStatus": {
+      const statuses = inRegion.flatMap((entry) =>
+        entry.status === undefined
+          ? []
+          : [{ InstanceId: entry.instance.InstanceId, ...entry.status }],
+      );
+      const { items, NextToken } = page(statuses, input.NextToken, world.pageSize);
+      return { InstanceStatuses: items, ...(NextToken !== undefined ? { NextToken } : {}) };
+    }
+    default: {
+      const types = (input.InstanceTypes as readonly string[] | undefined) ?? [];
+      return {
+        InstanceTypes: types.map((type) => {
+          const info = world.instanceTypes?.[type] ?? DEFAULT_TYPE;
+          return {
+            InstanceType: type,
+            MemoryInfo: { SizeInMiB: info.memoryMiB },
+            VCpuInfo: { DefaultVCpus: info.vcpus },
+          };
+        }),
+      };
+    }
+  }
+}
+
+/** A fake `AwsSdk` over the given world. */
+export function mockAwsSdk(world: AwsMockWorld = { instances: [] }): MockAwsSdk {
+  const requests: AwsMockRequest[] = [];
+  const sdk: AwsSdk = {
+    ec2: (region, credentials) => ({
+      send(command) {
+        const operation = operationOf(command);
+        const input = { ...(command.input as Record<string, unknown>) };
+        const request: AwsMockRequest = { service: "ec2", region, operation, input, credentials };
+        requests.push(request);
+        try {
+          if (world.failAuthentication === true) {
+            throw ec2Error("AuthFailure");
+          }
+          if (world.refuse?.(request) === true) {
+            throw ec2Error("UnauthorizedOperation");
+          }
+          const failure = world.fail?.(request);
+          if (failure !== undefined) {
+            throw failure;
+          }
+          return Promise.resolve(answerEc2(world, region, operation, input));
+        } catch (error) {
+          return Promise.reject(error);
+        }
+      },
+    }),
+    sts: (region) => ({
+      send(command) {
+        const input: Record<string, unknown> = { ...command.input };
+        const request: AwsMockRequest = { service: "sts", region, operation: "AssumeRole", input };
+        requests.push(request);
+        if (world.failAuthentication === true) {
+          return Promise.reject(stsError("InvalidClientTokenId"));
+        }
+        if (world.refuse?.(request) === true) {
+          return Promise.reject(stsError("AccessDenied"));
+        }
+        const failure = world.fail?.(request);
+        if (failure !== undefined) {
+          return Promise.reject(failure);
+        }
+        const assumed = world.assumedCredentials ?? DEFAULT_ASSUMED;
+        return Promise.resolve({
+          Credentials: {
+            AccessKeyId: assumed.accessKeyId,
+            SecretAccessKey: assumed.secretAccessKey,
+            SessionToken: assumed.sessionToken,
+            Expiration: assumed.expiration,
+          },
+        });
+      },
+    }),
+  };
+  return {
+    sdk,
+    requests,
+    world,
+    requestsOf: (operation) => requests.filter((request) => request.operation === operation),
+  };
+}

@@ -156,6 +156,10 @@ export function fakeFetch(respond: (url: URL, init: FetchInit | undefined) => Fa
       status: answer.status,
       headers: { get: (name) => headers.get(name.toLowerCase()) ?? null },
       json: () => Promise.resolve(answer.body),
+      text: () =>
+        Promise.resolve(
+          typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body ?? null),
+        ),
     };
     return Promise.resolve(response);
   };
@@ -200,6 +204,8 @@ export function createFakeBackend(): FakeBackend {
   const client: BackendClient = {
     get: notUsed,
     post: notUsed,
+    postText: notUsed,
+    getText: notUsed,
     put: notUsed,
     delete: notUsed,
     onSessionEnded: (listener) => {

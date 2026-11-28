@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inspect } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { REDACTED, type SecretResolution, SecretResolver, SecretValue } from "./secrets.js";
+import {
+  describeSecretReference,
+  REDACTED,
+  type SecretResolution,
+  SecretResolver,
+  SecretValue,
+} from "./secrets.js";
 
 const SECRET = "s3cr3t-credential-value";
 const STORE = resolve("/rackwalk-secrets");
@@ -83,6 +89,33 @@ describe("SecretResolver, env references", () => {
     expect(revealed(await resolver.resolve({ env: "KEY" }))).toBe("first");
     env.KEY = "second";
     expect(revealed(await resolver.resolve({ env: "KEY" }))).toBe("second");
+  });
+});
+
+describe("SecretResolver, saved references", () => {
+  it("answers a saved reference as unreadable, naming its handle only", async () => {
+    let reads = 0;
+    const resolver = new SecretResolver({
+      env: { "cred-1": SECRET },
+      storeDirectory: STORE,
+      readFile: async () => {
+        reads += 1;
+        return SECRET;
+      },
+    });
+    const error = failed(await resolver.resolve({ saved: "cred-1" }));
+    expect(error).toMatchObject({ reference: { saved: "cred-1" }, reason: "saved-unreadable" });
+    expect(error.message).toBe(
+      'The Secret_Reference to the saved credential "cred-1" cannot be read because no saved credentials are available.',
+    );
+    expect(JSON.stringify(error)).not.toContain(SECRET);
+    expect(reads).toBe(0);
+  });
+
+  it("describes a saved reference by its handle", () => {
+    expect(describeSecretReference({ saved: "h-42" })).toBe('saved credential "h-42"');
+    expect(describeSecretReference({ env: "K" })).toBe('environment variable "K"');
+    expect(describeSecretReference({ store: "a/b" })).toBe('secret store entry "a/b"');
   });
 });
 

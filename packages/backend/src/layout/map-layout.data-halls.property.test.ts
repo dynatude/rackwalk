@@ -51,6 +51,7 @@ import {
   arbLayoutOptions,
   emptyLayout,
   placementsIn,
+  soleLayoutDefinition,
 } from "../../test/support/arb/layout.js";
 import { dataHallId } from "../core/keys.js";
 import type { ExtensionRegistry } from "../extensions/registry.js";
@@ -155,7 +156,8 @@ type DataHallCase = SingleCase | ConnectionsCase;
  * a mapper that took the Previous_Layout's Data_Halls or their Equipment would show it.
  */
 function varied(input: MapLayoutInput, variation: Variation): MapLayoutInput {
-  const { inventory, previousLayout, layoutDefinition } = input;
+  const { inventory, previousLayout } = input;
+  const layoutDefinition = soleLayoutDefinition(input);
   const regionNames = regionNamesOf(inventory);
   const rows = previousLayout.dataHalls[0]?.rows ?? [];
   const added: DataHall[] = [];
@@ -215,7 +217,7 @@ const arbConnectionsCase: fc.Arbitrary<ConnectionsCase> = arbInventoryRegistry.c
           fc.record({ options: arbLayoutOptions(registry), hostsAbsent: fc.boolean() }).map(
             ({ options, hostsAbsent }): MapLayoutInput => ({
               inventory,
-              layoutDefinition: null,
+              layoutDefinitions: [],
               previousLayout: emptyLayout(),
               options,
               declarations: registry.declarations,
@@ -345,7 +347,7 @@ function checkMapping(
     seen.repeatedRegions += 1;
   }
   seen.staleHalls += input.previousLayout.dataHalls.filter(({ id }) => !expected.has(id)).length;
-  const definition = input.layoutDefinition;
+  const definition = soleLayoutDefinition(input);
   if (
     definition !== null &&
     definition.connectionId === connectionId &&

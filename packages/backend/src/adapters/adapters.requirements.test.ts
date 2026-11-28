@@ -12,6 +12,7 @@ import {
   type CloudAdapter,
   type CloudConnection,
   type CloudSignInDescriptor,
+  COMPUTE_FEATURES,
   type ConnectionId,
   type ExtensionModule,
   type FeatureId,
@@ -380,6 +381,9 @@ describe("Requirement 6.2: a rate-limit response pauses the read requests to tha
 
 const ALL_FIXTURE_FEATURES: readonly FeatureId[] = Object.values(FIXTURE_FEATURES);
 
+/** The feature that the Compute_Extension's aws and azure Provider_Supports cover: VMs only. */
+const COMPUTE_COVERED: readonly FeatureId[] = [COMPUTE_FEATURES.virtualMachines];
+
 function fixtureAwsSupport(): ProviderSupport {
   const support = fixtureExtension.providerSupports.aws;
   if (support === undefined) {
@@ -457,7 +461,7 @@ describe("Requirement 9.28: a feature of an Extension enters the Capability_Set 
 
   it("9.28: includes every feature where the Provider_Support reads every kind and carries out every Operation", () => {
     const capabilitySet = capabilitySetOf(registryOf(fixtureWith({ aws: coveringAll() })), "aws");
-    expect([...capabilitySet].sort()).toEqual([...ALL_FIXTURE_FEATURES].sort());
+    expect([...capabilitySet].sort()).toEqual([...COMPUTE_COVERED, ...ALL_FIXTURE_FEATURES].sort());
   });
 
   it("9.28: leaves a feature out where the Provider_Support does not read one of its kinds", () => {
@@ -467,7 +471,11 @@ describe("Requirement 9.28: a feature of an Extension enters the Capability_Set 
         "aws",
       );
       expect(capabilitySet, kind).not.toContain(FIXTURE_FEATURES.appliances);
-      expect(capabilitySet, kind).toEqual([FIXTURE_FEATURES.resources, FIXTURE_FEATURES.isolate]);
+      expect(capabilitySet, kind).toEqual([
+        ...COMPUTE_COVERED,
+        FIXTURE_FEATURES.resources,
+        FIXTURE_FEATURES.isolate,
+      ]);
     }
     // Reading Fixture_Segment_Membership as well brings fixture-segments in.
     const segmentsOnly: ProviderSupport = {
@@ -488,18 +496,23 @@ describe("Requirement 9.28: a feature of an Extension enters the Capability_Set 
       "aws",
     );
     expect(capabilitySet).not.toContain(FIXTURE_FEATURES.isolate);
-    expect(capabilitySet).toEqual([FIXTURE_FEATURES.appliances, FIXTURE_FEATURES.resources]);
+    expect(capabilitySet).toEqual([
+      ...COMPUTE_COVERED,
+      FIXTURE_FEATURES.appliances,
+      FIXTURE_FEATURES.resources,
+    ]);
   });
 
   it("9.28: gives a Production_Adapter type without a Provider_Support no Extension feature", () => {
-    // The fixture has no Provider_Support for azure, and the Compute_Extension has none at all.
+    // The fixture has no Provider_Support for azure; only the Compute_Extension's VM feature enters.
     const registry = registryOf(fixtureExtension);
-    expect(capabilitySetOf(registry, "azure")).toEqual([]);
+    expect(capabilitySetOf(registry, "azure")).toEqual(COMPUTE_COVERED);
     expect(capabilitySetOf(registry, "azure", { changeEvents: true })).toEqual([
       CHANGE_EVENTS_FEATURE,
+      ...COMPUTE_COVERED,
     ]);
     // Without its aws Provider_Support, the fixture brings no feature to aws either.
-    expect(capabilitySetOf(registryOf(fixtureWith({})), "aws")).toEqual([]);
+    expect(capabilitySetOf(registryOf(fixtureWith({})), "aws")).toEqual(COMPUTE_COVERED);
   });
 
   it("9.28: leaves the Capability_Set of the Simulated_Adapter unchanged by the Provider_Supports", () => {

@@ -6,8 +6,11 @@ import {
   CHANGE_EVENTS_FEATURE,
   type CloudAdapter,
   type CloudConnection,
+  COMPUTE_FEATURES,
+  COMPUTE_KINDS,
   type ConnectionId,
   type FeatureId,
+  type ProviderSupport,
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { fakeAdapterRuntime } from "../../test/support/fake-runtime.js";
@@ -18,7 +21,7 @@ import {
   FIXTURE_KINDS,
   fixtureExtension,
 } from "../../test/support/fixture-extension.js";
-import { computeExtension } from "../extensions/compute.js";
+import { COMPUTE_EXTENSION_NAME, computeExtension } from "../extensions/compute.js";
 import { buildExtensionRegistry, type ExtensionRegistry } from "../extensions/registry.js";
 import { createCloudAdapter, DEFAULT_ADAPTER_CONSTRUCTORS } from "./factory.js";
 import {
@@ -73,13 +76,19 @@ function adapterFor(
 describe("providerCapabilitySet", () => {
   it("includes exactly the features that the Extension's Provider_Support covers (Req 9.28)", () => {
     const registry = registryOf(true);
-    expect(providerCapabilitySet(registry, "aws", NO_REMOVALS)).toEqual(
-      FIXTURE_AWS_COVERED_FEATURES,
-    );
-    // The Compute_Extension and the fixture have no Provider_Support for azure.
-    expect(providerCapabilitySet(registry, "azure", NO_REMOVALS)).toEqual([]);
+    // The Compute_Extension's Provider_Supports read VMs only.
+    expect(providerCapabilitySet(registry, "aws", NO_REMOVALS)).toEqual([
+      COMPUTE_FEATURES.virtualMachines,
+      ...FIXTURE_AWS_COVERED_FEATURES,
+    ]);
+    // The fixture has no Provider_Support for azure.
+    expect(providerCapabilitySet(registry, "azure", NO_REMOVALS)).toEqual([
+      COMPUTE_FEATURES.virtualMachines,
+    ]);
     // A disabled Extension brings no feature.
-    expect(providerCapabilitySet(registryOf(false), "aws", NO_REMOVALS)).toEqual([]);
+    expect(providerCapabilitySet(registryOf(false), "aws", NO_REMOVALS)).toEqual([
+      COMPUTE_FEATURES.virtualMachines,
+    ]);
   });
 
   it("adds Change_Events first where the adapter emits them, and applies the removals", () => {
@@ -91,6 +100,7 @@ describe("providerCapabilitySet", () => {
       }),
     ).toEqual([
       CHANGE_EVENTS_FEATURE,
+      COMPUTE_FEATURES.virtualMachines,
       ...FIXTURE_AWS_COVERED_FEATURES.filter((id) => id !== FIXTURE_FEATURES.resources),
     ]);
   });
@@ -108,7 +118,69 @@ describe("coversFeature", () => {
     }
     // The fake Provider_Support reads the group entity kind but not its membership kind.
     expect(coversFeature(support, segments)).toBe(false);
-    expect(coversFeature(support, { kinds: [FIXTURE_KINDS.segment], operations: [] })).toBe(true);
+    expect(
+      coversFeature(support, {
+        id: FIXTURE_FEATURES.segments,
+        kinds: [FIXTURE_KINDS.segment],
+        operations: [],
+      }),
+    ).toBe(true);
+  });
+
+  it("covers a feature with no kind and no Operation only where `features` lists it", () => {
+    const support = fixtureExtension.providerSupports.aws;
+    if (support === undefined) {
+      throw new Error("expected the fixture's aws Provider_Support");
+    }
+    const empty = { id: COMPUTE_FEATURES.hostMaintenance, kinds: [], operations: [] };
+    expect(coversFeature({ ...support, features: [] }, empty)).toBe(false);
+    expect(coversFeature({ readers: [], operations: [] }, empty)).toBe(false);
+    expect(coversFeature({ ...support, features: [empty.id] }, empty)).toBe(true);
+  });
+
+  it("ignores a `features` entry for a feature with kinds", () => {
+    const support = fixtureExtension.providerSupports.aws;
+    const segments = registryOf(true).feature(FIXTURE_FEATURES.segments);
+    if (support === undefined || segments === undefined) {
+      throw new Error("expected the fixture's aws Provider_Support and the segments feature");
+    }
+    expect(coversFeature({ ...support, features: [segments.id] }, segments)).toBe(false);
+  });
+});
+
+describe("providerCapabilitySet with a Compute_Extension Provider_Support", () => {
+  it("holds virtual-machines only where the aws Provider_Support reads the VM kind (Req 2.3, 2.4)", () => {
+    const vmOnly: ProviderSupport = {
+      readers: [
+        {
+          kinds: [COMPUTE_KINDS.vm],
+          read: () => Promise.reject(new Error("not read in this test")),
+        },
+      ],
+      operations: [],
+    };
+    const result = buildExtensionRegistry({}, [
+      { ...computeExtension, providerSupports: { aws: vmOnly } },
+    ]);
+    if (!result.ok) {
+      throw new Error(result.faults.map((fault) => fault.message).join("\n"));
+    }
+    const capabilitySet = providerCapabilitySet(result.registry, "aws", NO_REMOVALS);
+    expect(capabilitySet).toContain(COMPUTE_FEATURES.virtualMachines);
+    for (const absent of [
+      COMPUTE_FEATURES.hosts,
+      COMPUTE_FEATURES.hostMaintenance,
+      COMPUTE_FEATURES.enterMaintenance,
+      COMPUTE_FEATURES.exitMaintenance,
+      COMPUTE_FEATURES.powerOn,
+      COMPUTE_FEATURES.powerOff,
+      COMPUTE_FEATURES.forcePowerOff,
+      COMPUTE_FEATURES.reboot,
+      COMPUTE_FEATURES.suspend,
+      COMPUTE_FEATURES.resume,
+    ]) {
+      expect(capabilitySet).not.toContain(absent);
+    }
   });
 });
 
@@ -133,9 +205,13 @@ describe("productionAdapterConstructor", () => {
     if (!result.ok) {
       throw new Error(result.fault.message);
     }
-    expect(result.created.adapter.capabilitySet).toEqual(FIXTURE_AWS_COVERED_FEATURES);
+    expect(result.created.adapter.capabilitySet).toEqual([
+      COMPUTE_FEATURES.virtualMachines,
+      ...FIXTURE_AWS_COVERED_FEATURES,
+    ]);
     expect(received?.providerSupports).toEqual(providerSupportsFor(registry, "aws"));
     expect(received?.providerSupports.map(({ extension }) => extension)).toEqual([
+      COMPUTE_EXTENSION_NAME,
       FIXTURE_EXTENSION_NAME,
     ]);
   });

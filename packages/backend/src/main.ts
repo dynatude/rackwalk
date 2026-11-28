@@ -19,6 +19,11 @@
 // Logging. The server logs at `info`: one line per request with the method and path only, and the
 // problems of the components as warnings (`create-server.ts`, "Logging").
 import { dirname } from "node:path";
+import { DEFAULT_ADAPTER_CONSTRUCTORS, DEFAULT_CLOUD_SIGN_IN_FLOWS } from "./adapters/factory.js";
+import {
+  PRODUCTION_ADAPTER_CONSTRUCTORS,
+  PRODUCTION_CLOUD_SIGN_IN_FLOWS,
+} from "./adapters/production-adapters.js";
 import { SYSTEM_CLOCK } from "./adapters/runtime.js";
 import { createBackend } from "./backend.js";
 import { readConfigFile } from "./config/load-config.js";
@@ -51,6 +56,10 @@ async function main(): Promise<void> {
   const created = await createBackend(file.value, EXTENSION_MODULES, SYSTEM_CLOCK, {
     baseDirectory: dirname(file.path),
     logLevel: "info",
+    // The Production_Adapters beside the Simulated_Adapter, so a Backend_Configuration or a saved
+    // Cloud_Connection can name `aws` and `azure` (administration Req 2.1).
+    adapterConstructors: { ...DEFAULT_ADAPTER_CONSTRUCTORS, ...PRODUCTION_ADAPTER_CONSTRUCTORS },
+    cloudSignInFlows: { ...DEFAULT_CLOUD_SIGN_IN_FLOWS, ...PRODUCTION_CLOUD_SIGN_IN_FLOWS },
   });
   if (!created.ok) {
     writeError(startupFaultReport(created.faults));

@@ -573,7 +573,7 @@ function mapWith(
 ): Layout {
   return mapLayout({
     inventory,
-    layoutDefinition,
+    layoutDefinitions: layoutDefinition === null ? [] : [layoutDefinition],
     previousLayout,
     options: resolveLayoutOptions({ registry, config, layoutDefinition: null }),
     declarations: registry.declarations,

@@ -13,6 +13,10 @@
 //   where the type makes it optional;
 // - authorization errors over every RackwalkAction, with and without a target, the target either a
 //   Cloud_Connection or a route with its parameters;
+// - administration's change events (administration tasks.md, task 5.6; Req 4.1, 4.3): each with a
+//   User identity, a Role, a client IP address or `null`, and its target, a Cloud_Connection for
+//   the Cloud_Connection changes and a Data_Hall for the definition applications, and each
+//   `-failed` event with a reason;
 // - texts (reasons, names, identity fields, route parameters) that hold control characters, line
 //   breaks, U+2028 and U+2029, lone surrogates, quotes and backslashes, long runs, and
 //   secret-looking values such as `token=...`, `Bearer eyJ...`, and `AKIA...` access key ids.
@@ -25,7 +29,7 @@
 // (`CloudCredentials`), resolved Cloud_Sign_In settings (`SecretValue`, a Secret_Reference), or a
 // provider error object into the event. `arbAuditEvent` attaches such extras to about half of the
 // events (`smuggleSecrets`, on by default), at the top level and inside `user`, `connection`,
-// `failure`, and `target`. Every extra holds one of the `KNOWN_SECRETS`, a known Secret_Reference
+// `failure`, and `target` (of an authorization error or an administration change). Every extra holds one of the `KNOWN_SECRETS`, a known Secret_Reference
 // name, or both, as a raw string or wrapped in `SecretValue`, `SecretText`, or `CloudCredentials`.
 // Extras never use the name of a field that the event type declares, so the typed fields of an
 // event are always the generated ones.
@@ -51,7 +55,9 @@ import {
 import fc from "fast-check";
 import {
   AUDIT_EVENT_TYPES,
+  type AuditCloudConnectionTarget,
   type AuditConnection,
+  type AuditDataHallTarget,
   type AuditEvent,
   type AuditEventType,
   type AuditTarget,
@@ -66,6 +72,7 @@ import {
   SecretText,
   SecretValue,
 } from "../../../src/config/secrets.js";
+import { dataHallId } from "../../../src/core/keys.js";
 
 // ---------------------------------------------------------------------------------------------
 // Known secrets
@@ -345,13 +352,13 @@ const arbSignInFailure: fc.Arbitrary<SignInFailure> = fc.oneof(
 /** The routes whose parameters a denied request records. */
 const ROUTE_PATHS = [
   "/api/admin/cloud-connections/:connectionId",
-  "/api/admin/layout-definitions/:dataHallId",
-  "/api/admin/topology-definitions/:connectionId",
+  "/api/admin/layout-definitions/:connectionId/:regionName",
+  "/api/admin/topology-definitions/:token/apply",
   "/api/admin/records",
 ] as const;
 
 const arbRouteParams: fc.Arbitrary<Record<string, string>> = fc.dictionary(
-  fc.constantFrom("connectionId", "dataHallId", "definitionId"),
+  fc.constantFrom("connectionId", "regionName", "token"),
   clean(fc.oneof(arbConnectionId, arbAnyText)),
   { maxKeys: 3 },
 );
@@ -362,6 +369,47 @@ export const arbAuditTarget: fc.Arbitrary<AuditTarget> = fc.oneof(
   fc
     .record({ path: fc.constantFrom(...ROUTE_PATHS), params: arbRouteParams })
     .map(({ path, params }): AuditTarget => ({ type: "route", path, params })),
+);
+
+/** The target of a Cloud_Connection change (administration Req 4.1). */
+export const arbAuditCloudConnectionTarget: fc.Arbitrary<AuditCloudConnectionTarget> =
+  arbAuditConnection.map(({ id, name }) => ({ type: "cloud-connection", id, name }));
+
+const arbRegionName: fc.Arbitrary<string> = clean(
+  fc.oneof(
+    {
+      arbitrary: fc.constantFrom("us-east-1", "eu-west-2", "westeurope", "sim-region-1"),
+      weight: 2,
+    },
+    { arbitrary: arbAnyText, weight: 1 },
+  ),
+);
+
+/** The Data_Hall that an applied Layout_Definition or Topology_Definition names (Req 4.1). */
+export const arbAuditDataHallTarget: fc.Arbitrary<AuditDataHallTarget> = fc
+  .tuple(arbConnectionId, arbRegionName)
+  .map(
+    ([connectionId, regionName]): AuditDataHallTarget => ({
+      type: "data-hall",
+      id: dataHallId(connectionId, regionName),
+      connectionId,
+      regionName,
+    }),
+  )
+  .filter(({ id }) => holdsNoForbiddenFragment(id));
+
+/** The reason of a failed administration change: a fixed reason of Rackwalk or a provider error. */
+const arbAdminFailureReason: fc.Arbitrary<string> = fc.oneof(
+  {
+    arbitrary: fc.constantFrom(
+      "The credentials could not be stored.",
+      "The Cloud_Connection could not be reached with the new settings.",
+      "The stored Layout could not be written.",
+      "The Topology_Definition names a kind that no enabled Extension declares.",
+    ),
+    weight: 1,
+  },
+  { arbitrary: arbProviderErrorText, weight: 2 },
 );
 
 // ---------------------------------------------------------------------------------------------
@@ -383,7 +431,97 @@ function optionalField<K extends string, V>(key: K, value: V | undefined): { [P 
   return (value === undefined ? {} : { [key]: value }) as { [P in K]?: V };
 }
 
+/** The fields of a Cloud_Connection change event, and of its `-failed` event. */
+const arbConnectionChange = fc.record({
+  user: arbAuditUserIdentity,
+  role: arbRole,
+  clientIp: arbClientIp,
+  target: arbAuditCloudConnectionTarget,
+});
+const arbConnectionChangeFailed = fc.record({
+  user: arbAuditUserIdentity,
+  role: arbRole,
+  clientIp: arbClientIp,
+  target: arbAuditCloudConnectionTarget,
+  reason: arbAdminFailureReason,
+});
+
+/** The fields of a definition application event, and of its `-failed` event. */
+const arbDefinitionApply = fc.record({
+  user: arbAuditUserIdentity,
+  role: arbRole,
+  clientIp: arbClientIp,
+  target: arbAuditDataHallTarget,
+});
+const arbDefinitionApplyFailed = fc.record({
+  user: arbAuditUserIdentity,
+  role: arbRole,
+  clientIp: arbClientIp,
+  target: arbAuditDataHallTarget,
+  reason: arbAdminFailureReason,
+});
+
 const EVENT_ARBITRARIES: { readonly [T in AuditEventType]: fc.Arbitrary<EventOf<T>> } = {
+  "cloud-connection-created": arbConnectionChange.map(
+    (fields): EventOf<"cloud-connection-created"> => ({
+      type: "cloud-connection-created",
+      ...fields,
+    }),
+  ),
+  "cloud-connection-create-failed": arbConnectionChangeFailed.map(
+    (fields): EventOf<"cloud-connection-create-failed"> => ({
+      type: "cloud-connection-create-failed",
+      ...fields,
+    }),
+  ),
+  "cloud-connection-changed": arbConnectionChange.map(
+    (fields): EventOf<"cloud-connection-changed"> => ({
+      type: "cloud-connection-changed",
+      ...fields,
+    }),
+  ),
+  "cloud-connection-change-failed": arbConnectionChangeFailed.map(
+    (fields): EventOf<"cloud-connection-change-failed"> => ({
+      type: "cloud-connection-change-failed",
+      ...fields,
+    }),
+  ),
+  "cloud-connection-deleted": arbConnectionChange.map(
+    (fields): EventOf<"cloud-connection-deleted"> => ({
+      type: "cloud-connection-deleted",
+      ...fields,
+    }),
+  ),
+  "cloud-connection-delete-failed": arbConnectionChangeFailed.map(
+    (fields): EventOf<"cloud-connection-delete-failed"> => ({
+      type: "cloud-connection-delete-failed",
+      ...fields,
+    }),
+  ),
+  "layout-definition-applied": arbDefinitionApply.map(
+    (fields): EventOf<"layout-definition-applied"> => ({
+      type: "layout-definition-applied",
+      ...fields,
+    }),
+  ),
+  "layout-definition-apply-failed": arbDefinitionApplyFailed.map(
+    (fields): EventOf<"layout-definition-apply-failed"> => ({
+      type: "layout-definition-apply-failed",
+      ...fields,
+    }),
+  ),
+  "topology-definition-applied": arbDefinitionApply.map(
+    (fields): EventOf<"topology-definition-applied"> => ({
+      type: "topology-definition-applied",
+      ...fields,
+    }),
+  ),
+  "topology-definition-apply-failed": arbDefinitionApplyFailed.map(
+    (fields): EventOf<"topology-definition-apply-failed"> => ({
+      type: "topology-definition-apply-failed",
+      ...fields,
+    }),
+  ),
   "sign-in": arbSessionBase.map((base): EventOf<"sign-in"> => ({ type: "sign-in", ...base })),
   "sign-in-failed": fc
     .record({
@@ -560,11 +698,7 @@ export function withSmuggledSecrets(event: AuditEvent, smuggling: Smuggling): Au
   if (event.type === "sign-in-failed" && smuggling.failure !== undefined) {
     out.failure = { ...smuggling.failure, ...event.failure };
   }
-  if (
-    event.type === "authorization-error" &&
-    event.target !== undefined &&
-    smuggling.target !== undefined
-  ) {
+  if ("target" in event && event.target !== undefined && smuggling.target !== undefined) {
     out.target = { ...smuggling.target, ...event.target };
   }
   return out as AuditEvent;
@@ -589,7 +723,7 @@ export function carriesSmuggledSecrets(event: AuditEvent): boolean {
     user: ["issuer", "subject", "displayName"],
     connection: ["id", "name"],
     failure: ["kind", "message"],
-    target: ["type", "id", "name", "path", "params"],
+    target: ["type", "id", "name", "connectionId", "regionName", "path", "params"],
   };
   const extra = (value: unknown, allowed: readonly string[] | undefined) =>
     typeof value === "object" &&
@@ -606,32 +740,36 @@ export function carriesSmuggledSecrets(event: AuditEvent): boolean {
 // Events
 // ---------------------------------------------------------------------------------------------
 
-export interface AuditEventOptions {
-  /** The event types to generate; every event type of this spec by default. */
-  readonly types?: readonly AuditEventType[];
+export interface AuditEventOptions<T extends AuditEventType = AuditEventType> {
+  /** The event types to generate; every event type, administration's included, by default. */
+  readonly types?: readonly T[];
   /** Whether about half of the events carry smuggled secrets; true by default. */
   readonly smuggleSecrets?: boolean;
 }
 
 /**
- * Audit events of every event type of this spec (or of `types`), each type equally often, with and
- * without each optional field, and, unless `smuggleSecrets` is false, with smuggled secrets on
- * about half of them.
+ * Audit events of every event type (or of `types`), each type equally often, with and without
+ * each optional field, and, unless `smuggleSecrets` is false, with smuggled secrets on about half
+ * of them. The events are typed by `types`, so a property over some event types narrows on them.
  */
-export function arbAuditEvent(options: AuditEventOptions = {}): fc.Arbitrary<AuditEvent> {
-  const types = options.types ?? AUDIT_EVENT_TYPES;
+export function arbAuditEvent<T extends AuditEventType = AuditEventType>(
+  options: AuditEventOptions<T> = {},
+): fc.Arbitrary<EventOf<T>> {
+  // Without `types`, T is every event type.
+  const types = options.types ?? (AUDIT_EVENT_TYPES as readonly AuditEventType[] as readonly T[]);
   if (types.length === 0) {
     throw new RangeError("arbAuditEvent needs at least one event type.");
   }
+  // Each arbitrary gives events of its own type, so the union gives events of the types in `types`.
   const events = fc.oneof(
     ...types.map((type): fc.Arbitrary<AuditEvent> => EVENT_ARBITRARIES[type]),
-  );
+  ) as fc.Arbitrary<EventOf<T>>;
   if (options.smuggleSecrets === false) {
     return events;
   }
   return fc
     .tuple(events, fc.option(arbSmuggling, { nil: undefined, freq: 2 }))
     .map(([event, smuggling]) =>
-      smuggling === undefined ? event : withSmuggledSecrets(event, smuggling),
+      smuggling === undefined ? event : (withSmuggledSecrets(event, smuggling) as EventOf<T>),
     );
 }

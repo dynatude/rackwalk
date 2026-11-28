@@ -186,12 +186,17 @@ describe("smoke test of the example Backend_Configuration", () => {
     const { time, ticker } = fakeAdapterRuntime(START);
     const problems: BackendProblem[] = [];
     const audit = new MemoryAuditOutput();
+    expect(file.value).toMatchObject({
+      storage: { credentialKey: { secretRef: { env: "RACKWALK_CREDENTIAL_KEY" } } },
+    });
     const created = await createBackend(file.value, EXTENSION_MODULES, time, {
       baseDirectory: dirname(file.path),
       sqlitePath,
       listen: { port: 0 },
       timers: time,
       ticker,
+      // No RACKWALK_CREDENTIAL_KEY either: the example names `storage.credentialKey`, which only
+      // saved Cloud_Connections with credentials need, so the backend starts without it.
       env: {},
       onProblem: (problem) => problems.push(problem),
       // In place of the certificate, the Identity_Provider, and the client secret that a

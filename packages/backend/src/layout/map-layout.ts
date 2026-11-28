@@ -79,9 +79,10 @@
 // The Layout_Definition (task 6.3):
 // - A Layout_Definition is of one Data_Hall, which it names by Cloud_Connection identifier and
 //   Region name, and applies to that Data_Hall only (administration Requirement 3, criterion 17).
-//   Its option values apply there through `withLayoutDefinitionOptions` (Req 3.22), and every other
-//   Data_Hall uses `options` as given. A Layout_Definition of another Cloud_Connection has no
-//   effect and gives no record. Where the mapping has no Data_Hall of the named Region, for which
+//   The input holds at most one per Data_Hall (administration design choice 7); where two name the
+//   same Data_Hall, the first applies. Each one's option values apply in its Data_Hall through
+//   `withLayoutDefinitionOptions` (Req 3.22), and a Data_Hall without one uses `options` as given.
+//   A Layout_Definition of another Cloud_Connection has no effect and gives no record. Where the mapping has no Data_Hall of the named Region, for which
 //   the Layout_Mapper creates no Data_Hall (Req 3.1), every entry is recorded as unmatched, because
 //   the named Data_Hall holds none of its entities (Req 3.16; administration Requirement 3,
 //   criterion 15).
@@ -165,8 +166,11 @@ export type { SkippedEntry } from "./layout-definition.js";
 export interface MapLayoutInput {
   /** The normalized Inventory of one Cloud_Connection. */
   readonly inventory: Inventory;
-  /** The Layout_Definition of one Data_Hall, which administration supplies, or null. */
-  readonly layoutDefinition: LayoutDefinition | null;
+  /**
+   * The Layout_Definitions in effect, at most one per Data_Hall, which administration supplies;
+   * empty in hall-model (administration design choice 7).
+   */
+  readonly layoutDefinitions: readonly LayoutDefinition[];
   /** The stored Layout of the Cloud_Connection; empty `dataHalls` when none is stored (Req 3.20). */
   readonly previousLayout: Layout;
   /**
@@ -873,25 +877,25 @@ function mapDataHall(
 /**
  * Maps the Inventory of one Cloud_Connection to its Layout: one Data_Hall per Region, with the
  * Equipment of every entity of a declared kind with Equipment in Rack_Slots of one Rack of an
- * allowed Row, applying the Layout_Definition of one Data_Hall and keeping the Previous_Layout
- * where it stays valid. The file header describes the steps and the choices.
+ * allowed Row, applying the Layout_Definition of each Data_Hall that has one and keeping the
+ * Previous_Layout where it stays valid. The file header describes the steps and the choices.
  */
 export function mapLayout(input: MapLayoutInput): MapLayoutResult {
   const context = contextOf(input, input.options);
   const { inventory } = input;
 
-  // The Layout_Definition applies to the Data_Hall it names, with its option values (Req 3.22).
-  const definition =
-    input.layoutDefinition?.connectionId === inventory.connectionId ? input.layoutDefinition : null;
-  const definitionHall =
-    definition === null ? undefined : dataHallId(definition.connectionId, definition.regionName);
-  const definitionContext =
-    definition === null
-      ? context
-      : contextOf(
-          input,
-          withLayoutDefinitionOptions(input.options, definition, input.declarations),
-        );
+  // Each Layout_Definition applies to the Data_Hall it names, with its option values (Req 3.17,
+  // 3.22). The first definition that names a Data_Hall is the one in effect there.
+  const definitions = new Map<DataHallId, LayoutDefinition>();
+  for (const definition of input.layoutDefinitions) {
+    if (definition.connectionId !== inventory.connectionId) {
+      continue;
+    }
+    const id = dataHallId(definition.connectionId, definition.regionName);
+    if (!definitions.has(id)) {
+      definitions.set(id, definition);
+    }
+  }
 
   const previousHalls = new Map<DataHallId, DataHall>();
   for (const dataHall of input.previousLayout.dataHalls) {
@@ -922,14 +926,19 @@ export function mapLayout(input: MapLayoutInput): MapLayoutResult {
   const skipped: SkippedEntry[] = [];
   for (const regionName of regionNames) {
     const id = dataHallId(inventory.connectionId, regionName);
-    const defined = id === definitionHall;
+    const definition = definitions.get(id) ?? null;
     const result = mapDataHall(
-      defined ? definitionContext : context,
+      definition === null
+        ? context
+        : contextOf(
+            input,
+            withLayoutDefinitionOptions(input.options, definition, input.declarations),
+          ),
       inventory,
       regionName,
       entitiesByRegion.get(regionName) ?? [],
       previousHalls.get(id),
-      defined ? definition : null,
+      definition,
     );
     dataHalls.push(result.dataHall);
     for (const record of result.skipped) {
@@ -938,13 +947,11 @@ export function mapLayout(input: MapLayoutInput): MapLayoutResult {
   }
 
   // A Data_Hall that the mapping lacks holds none of the entities (Req 3.16).
-  if (
-    definition !== null &&
-    definitionHall !== undefined &&
-    !dataHalls.some(({ id }) => id === definitionHall)
-  ) {
-    for (const entry of definition.entries) {
-      skipped.push(unmatchedEntry(inventory.connectionId, definitionHall, entry));
+  for (const [id, definition] of definitions) {
+    if (!dataHalls.some((dataHall) => dataHall.id === id)) {
+      for (const entry of definition.entries) {
+        skipped.push(unmatchedEntry(inventory.connectionId, id, entry));
+      }
     }
   }
   return { layout: { dataHalls }, skipped };

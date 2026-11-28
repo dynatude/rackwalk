@@ -4,7 +4,10 @@
 // A credential of a Cloud_Connection is given as a Secret_Reference: an `env` reference names an
 // environment variable, and a `store` reference names a file in the configured secret store
 // directory. The SecretResolver reads the value that a reference names and hands it back wrapped
-// in a SecretValue, which prints as a redacted marker everywhere except through `reveal()`.
+// in a SecretValue, which prints as a redacted marker everywhere except through `reveal()`. A
+// `saved` reference names an encrypted credential of a saved Cloud_Connection (administration
+// design choice 2); this resolver answers it as unreadable, and the SavedSecretResolver, which
+// wraps this one, resolves it.
 //
 // Rules:
 // - Every call reads again. The resolver keeps no value between calls, and the environment record
@@ -105,7 +108,8 @@ export type SecretFailureReason =
   | "store-not-configured"
   | "store-entry-invalid"
   | "store-unreadable"
-  | "store-empty";
+  | "store-empty"
+  | "saved-unreadable";
 
 /**
  * A Secret_Reference that could not be read (Req 1.23). It names the reference and holds no
@@ -140,11 +144,18 @@ export interface SecretSources {
   readonly readFile?: (path: string) => Promise<string>;
 }
 
-/** Names a Secret_Reference for messages: by its variable or its store entry, never a value. */
+/**
+ * Names a Secret_Reference for messages: by its variable, its store entry, or its saved handle,
+ * never a value or a ciphertext.
+ */
 export function describeSecretReference(reference: SecretReference): string {
-  return reference.env !== undefined
-    ? `environment variable "${reference.env}"`
-    : `secret store entry "${reference.store}"`;
+  if (reference.env !== undefined) {
+    return `environment variable "${reference.env}"`;
+  }
+  if (reference.store !== undefined) {
+    return `secret store entry "${reference.store}"`;
+  }
+  return `saved credential "${reference.saved}"`;
 }
 
 /** Reads the values that Secret_References name. Holds no value between calls. */
@@ -160,11 +171,23 @@ export class SecretResolver {
     this.#readFile = sources.readFile ?? ((path) => fsReadFile(path, "utf8"));
   }
 
-  /** Reads the value that one Secret_Reference names, again at every call. */
+  /**
+   * Reads the value that one Secret_Reference names, again at every call. A `saved` reference is
+   * unreadable here: only the SavedSecretResolver (administration design choice 2) holds the key
+   * and the ciphertexts that resolve it.
+   */
   async resolve(reference: SecretReference): Promise<SecretResolution> {
-    return reference.env !== undefined
-      ? this.#resolveEnv(reference, reference.env)
-      : this.#resolveStore(reference, reference.store);
+    if (reference.env !== undefined) {
+      return this.#resolveEnv(reference, reference.env);
+    }
+    if (reference.store !== undefined) {
+      return this.#resolveStore(reference, reference.store);
+    }
+    return failure(
+      reference,
+      "saved-unreadable",
+      "cannot be read because no saved credentials are available",
+    );
   }
 
   /**
@@ -177,21 +200,7 @@ export class SecretResolver {
     credentials: Readonly<Record<string, SecretReference>>,
     label = "Credential",
   ): Promise<CredentialsResolution> {
-    const values: Record<string, SecretValue> = {};
-    const errors: SecretReferenceError[] = [];
-    for (const [setting, reference] of Object.entries(credentials)) {
-      const result = await this.resolve(reference);
-      if (result.ok) {
-        values[setting] = result.value;
-      } else {
-        errors.push({
-          ...result.error,
-          setting,
-          message: `${label} "${setting}": ${result.error.message}`,
-        });
-      }
-    }
-    return errors.length === 0 ? { ok: true, values } : { ok: false, errors };
+    return resolveCredentials((reference) => this.resolve(reference), credentials, label);
   }
 
   #resolveEnv(reference: SecretReference, name: string): SecretResolution {
@@ -239,6 +248,32 @@ export class SecretResolver {
     }
     return { ok: true, value: new SecretValue(value) };
   }
+}
+
+/**
+ * Resolves every credential of one Cloud_Connection by its setting name through `resolve`, as
+ * `SecretResolver.resolveAll` does; the SavedSecretResolver uses it with its own `resolve`.
+ */
+export async function resolveCredentials(
+  resolve: (reference: SecretReference) => Promise<SecretResolution>,
+  credentials: Readonly<Record<string, SecretReference>>,
+  label = "Credential",
+): Promise<CredentialsResolution> {
+  const values: Record<string, SecretValue> = {};
+  const errors: SecretReferenceError[] = [];
+  for (const [setting, reference] of Object.entries(credentials)) {
+    const result = await resolve(reference);
+    if (result.ok) {
+      values[setting] = result.value;
+    } else {
+      errors.push({
+        ...result.error,
+        setting,
+        message: `${label} "${setting}": ${result.error.message}`,
+      });
+    }
+  }
+  return errors.length === 0 ? { ok: true, values } : { ok: false, errors };
 }
 
 function failure(

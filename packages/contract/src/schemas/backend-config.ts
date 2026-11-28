@@ -93,6 +93,21 @@ export const CORE_SETTING_RANGES = {
     whole: true,
     unit: "seconds",
   },
+  /** administration Req 1.12; design choice 19. Whole seconds in the file. */
+  operationDelay: {
+    setting: "Operation_Delay",
+    min: 0,
+    max: 600,
+    whole: true,
+    unit: "seconds",
+  },
+  /** administration Req 1.12; design choice 19. */
+  operationFailurePercentage: {
+    setting: "Operation_Failure_Percentage",
+    min: 0,
+    max: 100,
+    whole: false,
+  },
   /** access-and-audit Req 5.2; whole minutes, as the glossary gives the range. */
   sessionIdleTimeout: {
     setting: "Session_Idle_Timeout",
@@ -255,6 +270,22 @@ export const simulatedSettingsConfigSchema = z.strictObject(
       })
       .optional(),
     /**
+     * The Operation_Delay in whole seconds (administration Req 1.2, 1.12; design choice 19).
+     * Stored and range-checked now; vm-operations reads it.
+     */
+    operationDelaySeconds: rangedNumber(R.operationDelay).optional(),
+    /** The Operation_Failure_Percentage (administration Req 1.2, 1.12; design choice 19). */
+    operationFailurePercentage: rangedNumber(R.operationFailurePercentage).optional(),
+    /**
+     * The Identity_Provider groups permitted to run Operations with the simulated
+     * Cloud_Connection (administration Req 1.2; design choice 19).
+     */
+    operationPermittedGroups: z
+      .array(text("An Identity_Provider group name"), {
+        error: "operationPermittedGroups must be a list of Identity_Provider group names",
+      })
+      .optional(),
+    /**
      * The counts of each Extension's simulation definition, by Extension name and count name
      * (Req 1.26). The Extension_Registry checks each against its declared range (Req 1.28); a
      * count that is absent takes the declared default.
@@ -311,6 +342,20 @@ export const cloudSignInConfigSchema = z.strictObject({
     .default({}),
 });
 
+/**
+ * The Capability_Set items that a Cloud_Connection removes (Req 1.12), without a default, so the
+ * admin change request can tell an absent list from an empty one.
+ */
+const capabilityRemovalsSchema = z.array(
+  text("A Capability_Set item").transform((value) => value as FeatureId),
+);
+
+/**
+ * The types of resources, as the provider names them, that a Cloud_Connection leaves out
+ * (Req 9.31), without a default, for the same reason.
+ */
+const excludedResourceTypesSchema = z.array(text("An excluded resource type"));
+
 const connectionShape = {
   /**
    * The identifier (Req 1.29). Optional here, so the ConfigLoader reports a missing one by name
@@ -328,11 +373,9 @@ const connectionShape = {
   /** Each credential by its setting name (Req 1.17, 1.18). */
   credentials: z.record(text("A credential setting name"), credentialConfigSchema).default({}),
   /** The Capability_Set items that the Backend_Configuration removes (Req 1.12). */
-  capabilityRemovals: z
-    .array(text("A Capability_Set item").transform((value) => value as FeatureId))
-    .default([]),
+  capabilityRemovals: capabilityRemovalsSchema.default([]),
   /** The types of resources, as the provider names them, to leave out (Req 9.31). */
-  excludedResourceTypes: z.array(text("An excluded resource type")).default([]),
+  excludedResourceTypes: excludedResourceTypesSchema.default([]),
   /** The Cloud_Sign_In settings, where the Cloud_Sign_In of the adapter type needs any. */
   cloudSignIn: cloudSignInConfigSchema.optional(),
 };
@@ -352,6 +395,168 @@ export const cloudConnectionConfigSchema = z.discriminatedUnion(
     z.strictObject({
       ...connectionShape,
       adapterType: z.enum(["aws", "azure"]),
+    }),
+  ],
+  { error: (issue) => (issue.code === "invalid_union" ? ADAPTER_TYPE_MESSAGE : undefined) },
+);
+
+// ---------------------------------------------------------------------------------------------
+// Admin create and change requests (administration design choices 4 and 18)
+// ---------------------------------------------------------------------------------------------
+//
+// An Administrator types credential values, so these schemas take each credential and each
+// Cloud_Sign_In secret as plaintext, which the AdministrationService encrypts at once
+// (administration design choice 1). The plain-text check of `credentialConfigSchema` does not
+// apply here. As in the rest of this file, no message holds a value: every message is fixed text,
+// and Zod's own messages name expected types and key names only.
+//
+// One schema serves create and change. Every field apart from `adapterType` is optional, because
+// a change request is partial: an absent field, including an absent credential, keeps the stored
+// value (Req 1.3). The AdministrationService checks that a create request gives what the adapter
+// type needs. `adapterType` selects the credential and Cloud_Sign_In field names of the adapter
+// type, so a change request names the adapter type of the Cloud_Connection too.
+
+/** A plaintext secret value that an Administrator entered. */
+const adminSecretValueSchema = z
+  .string({ error: "A credential value must be a string" })
+  .min(1, { error: "A credential value must not be empty" });
+
+/** A text field that a blank value does not satisfy; the value is trimmed. */
+function nonBlank(subject: string) {
+  const message = `${subject} must be a non-empty string`;
+  return z.string({ error: message }).trim().min(1, { error: message });
+}
+
+/**
+ * The credentials or the Cloud_Sign_In secrets of an admin request: plaintext values by setting
+ * name (administration design choice 4). The AWS and Azure requests fix the names (design
+ * choice 18); every value of theirs is also an `AdminCredentials` value.
+ */
+export const adminCredentialsSchema = z.record(
+  text("A credential setting name"),
+  adminSecretValueSchema,
+);
+
+/** The scalar Cloud_Sign_In options of a simulated Cloud_Connection's admin request. */
+const adminSignInOptionsSchema = z.record(
+  text("A Cloud_Sign_In option name"),
+  z.union([z.string(), z.number(), z.boolean()], {
+    error: "A Cloud_Sign_In option must be a string, a number, or a boolean",
+  }),
+);
+
+/** The fields that every adapter type's admin request shares. */
+const adminRequestShape = {
+  name: nonBlank("A Cloud_Connection name").optional(),
+  /** The Capability_Set items to remove (Req 1.12). */
+  capabilityRemovals: capabilityRemovalsSchema.optional(),
+  /** The types of resources to leave out (Req 1.19). */
+  excludedResourceTypes: excludedResourceTypesSchema.optional(),
+};
+
+const AWS_ACCESS_KEY_FIELDS = ["accessKeyId", "secretAccessKey", "sessionToken"] as const;
+
+/**
+ * The AWS read credentials (design choice 18): an IAM access key (`accessKeyId`,
+ * `secretAccessKey`, optional `sessionToken`) or a role to assume (`roleArn`), not both in one
+ * request.
+ */
+export const adminAwsCredentialsSchema = z
+  .strictObject({
+    accessKeyId: adminSecretValueSchema.optional(),
+    secretAccessKey: adminSecretValueSchema.optional(),
+    sessionToken: adminSecretValueSchema.optional(),
+    roleArn: adminSecretValueSchema.optional(),
+  })
+  .refine(
+    (credentials) =>
+      credentials.roleArn === undefined ||
+      AWS_ACCESS_KEY_FIELDS.every((field) => credentials[field] === undefined),
+    {
+      error: "The AWS credentials are either an access key or a roleArn, not both",
+    },
+  );
+
+/**
+ * The AWS Cloud_Sign_In settings (design choices 10 and 18): the IAM Identity Center instance
+ * Region and start URL, the account of the Cloud_Connection, and the client secret where the
+ * instance issues one.
+ */
+export const adminAwsCloudSignInSchema = z.strictObject({
+  options: z
+    .strictObject({
+      region: nonBlank("The IAM Identity Center Region").optional(),
+      issuerUrl: webUrl("The IAM Identity Center issuerUrl").optional(),
+      accountId: z
+        .string({ error: "The AWS accountId must be 12 digits" })
+        .regex(/^\d{12}$/, { error: "The AWS accountId must be 12 digits" })
+        .optional(),
+    })
+    .optional(),
+  credentials: z.strictObject({ clientSecret: adminSecretValueSchema.optional() }).optional(),
+});
+
+/**
+ * The Azure read credentials (design choice 18): the service principal with reader access and the
+ * subscription.
+ */
+export const adminAzureCredentialsSchema = z.strictObject({
+  tenantId: adminSecretValueSchema.optional(),
+  clientId: adminSecretValueSchema.optional(),
+  clientSecret: adminSecretValueSchema.optional(),
+  subscriptionId: adminSecretValueSchema.optional(),
+});
+
+/**
+ * The Azure Cloud_Sign_In settings (design choices 11 and 18): the tenant and the client of the
+ * Entra app registration for the User sign-in, and the app's client secret where it uses one.
+ */
+export const adminAzureCloudSignInSchema = z.strictObject({
+  options: z
+    .strictObject({
+      tenantId: nonBlank("The Cloud_Sign_In tenantId").optional(),
+      clientId: nonBlank("The Cloud_Sign_In clientId").optional(),
+    })
+    .optional(),
+  credentials: z.strictObject({ clientSecret: adminSecretValueSchema.optional() }).optional(),
+});
+
+/**
+ * A create or change request for a Cloud_Connection (administration design choice 4). The
+ * Simulated_Adapter settings reuse `simulatedSettingsConfigSchema`, so the same source checks
+ * their shape and ranges (Req 1.2, 1.12); where present, they are given whole. The Extension
+ * simulation counts are checked by the Extension_Registry's count check. An AWS request has no
+ * endpoint, because the EC2 client derives it from the Region; an Azure request sets one only for
+ * a sovereign cloud (design choice 18).
+ */
+export const adminConnectionRequestSchema = z.discriminatedUnion(
+  "adapterType",
+  [
+    z.strictObject({
+      ...adminRequestShape,
+      adapterType: z.literal("simulated"),
+      endpoint: nonBlank("A Cloud_Connection endpoint").optional(),
+      simulated: simulatedSettingsConfigSchema.optional(),
+      credentials: adminCredentialsSchema.optional(),
+      cloudSignIn: z
+        .strictObject({
+          options: adminSignInOptionsSchema.optional(),
+          credentials: adminCredentialsSchema.optional(),
+        })
+        .optional(),
+    }),
+    z.strictObject({
+      ...adminRequestShape,
+      adapterType: z.literal("aws"),
+      credentials: adminAwsCredentialsSchema.optional(),
+      cloudSignIn: adminAwsCloudSignInSchema.optional(),
+    }),
+    z.strictObject({
+      ...adminRequestShape,
+      adapterType: z.literal("azure"),
+      endpoint: webUrl("The Azure endpoint").optional(),
+      credentials: adminAzureCredentialsSchema.optional(),
+      cloudSignIn: adminAzureCloudSignInSchema.optional(),
     }),
   ],
   { error: (issue) => (issue.code === "invalid_union" ? ADAPTER_TYPE_MESSAGE : undefined) },
@@ -643,9 +848,19 @@ export const auditConfigSchema = z.strictObject({
   output: auditOutputConfigSchema.optional(),
 });
 
-/** The SQLite file of the durable storage (design choice 3). */
+/**
+ * The SQLite file of the durable storage (design choice 3), and the key under which the
+ * credentials of saved Cloud_Connections are encrypted (administration design choice 1).
+ */
 export const storageConfigSchema = z.strictObject({
   sqlitePath: text("The SQLite file path").default("rackwalk.sqlite"),
+  /**
+   * The 32-byte AES-256-GCM key, base64, as a credential (administration design.md, "Backend_
+   * Configuration addition"). A plain-text key parses to the plain-text marker, so startup stops
+   * as for every plain-text credential (hall-model Req 1.18). Needed only where a saved
+   * Cloud_Connection has a credential.
+   */
+  credentialKey: credentialConfigSchema.optional(),
 });
 
 /** The directory whose files `store` Secret_References name (design.md, "ConfigLoader"). */
@@ -692,6 +907,12 @@ export type BackendConfig = z.output<typeof backendConfigSchema>;
 
 /** One Cloud_Connection of the parsed Backend_Configuration. */
 export type CloudConnectionConfig = z.output<typeof cloudConnectionConfigSchema>;
+
+/** The plaintext credentials or Cloud_Sign_In secrets of an admin request, by setting name. */
+export type AdminCredentials = z.output<typeof adminCredentialsSchema>;
+
+/** A create or change request for a Cloud_Connection, after the schema. */
+export type AdminConnectionRequest = z.output<typeof adminConnectionRequestSchema>;
 
 /** The Simulated_Adapter settings of one Cloud_Connection, in seconds and per minute. */
 export type SimulatedSettingsConfig = z.output<typeof simulatedSettingsConfigSchema>;
@@ -745,6 +966,10 @@ type AdapterTypesMatch = ExpectTrue<Same<(typeof CLOUD_ADAPTER_TYPES)[number], C
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
 type AdapterTypeOutputMatches = ExpectTrue<
   Same<CloudConnectionConfig["adapterType"], CloudAdapterType>
+>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type AdminAdapterTypeMatches = ExpectTrue<
+  Same<AdminConnectionRequest["adapterType"], CloudAdapterType>
 >;
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
 type CredentialOutputMatches = ExpectTrue<

@@ -22,13 +22,25 @@
 // - `get`, `post`, `put`, and `delete` send `credentials: "same-origin"`, so the Session cookie
 //   travels with the User's own Session requests (access-and-audit design.md, "Session routes").
 //   `get` serves `GET /api/session` (`access/session-info.ts`).
+// - A response that is not 2xx and declares JSON puts its parsed body on the `BackendHttpError`,
+//   from which the admin panels read the message (administration task 14.1).
+// - `createAdminRequests` holds the admin requests (administration design, "Admin routes"): an
+//   upload sends the file's text unchanged through `postText`, and an export reads the file as
+//   text with its download name through `getText`.
 import {
+  ADMIN_ROUTES,
+  type AdminConnectionRequestBody,
+  type AdminRecordsResponse,
+  type AdminTestResult,
+  type AdminUploadResult,
   CLOUD_IDENTITIES_MESSAGE_TYPE,
   CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
   type CloudIdentitiesMessage,
   type CloudIdentityStatus,
   type CloudSignInResultMessage,
   type ConnectionId,
+  type ConnectionSaved,
+  type ConnectionView,
   type DataHallId,
   type DataHallListResponse,
   encodeSearchCursor,
@@ -63,6 +75,8 @@ export interface ResponseLike {
   readonly status: number;
   readonly headers: { get(name: string): string | null };
   json(): Promise<unknown>;
+  /** The body as text, as an exported Layout_Definition or Topology_Definition file is read. */
+  text(): Promise<string>;
 }
 
 /** The request options that the client sets; a subset of the browser's `RequestInit`. */
@@ -162,6 +176,13 @@ export interface SentResponse {
   body: unknown;
 }
 
+/** A response body read as text, with the download name that the response gives it. */
+export interface TextResponse {
+  text: string;
+  /** The `filename` of the `Content-Disposition` header, where the response names one. */
+  fileName?: string;
+}
+
 export interface BackendClient {
   fetchDataHallList(): Promise<Fetched<DataHallListResponse>>;
   fetchLayoutAndState(id: DataHallId): Promise<Fetched<LayoutAndState>>;
@@ -177,6 +198,16 @@ export interface BackendClient {
    * `BackendHttpError` for a status that is not 2xx.
    */
   post(path: string, body?: unknown, options?: SendOptions): Promise<SentResponse>;
+  /**
+   * Sends a POST to `path` with `text` as the body, unchanged, as a file upload sends the file's
+   * text (administration Req 3.1, 5.1). Rejects like `post`.
+   */
+  postText(path: string, text: string): Promise<SentResponse>;
+  /**
+   * Sends a GET to `path` and resolves with the body as text and its download name, as an export
+   * reads a file (administration Req 3.11, 5.18). Rejects like `get`.
+   */
+  getText(path: string): Promise<TextResponse>;
   /** Sends a PUT to `path` with `body` as JSON; rejects like `post`. */
   put(path: string, body: unknown, options?: SendOptions): Promise<SentResponse>;
   /** Sends a DELETE to `path`; rejects like `post`. */
@@ -189,16 +220,22 @@ export interface BackendClient {
   onSessionEnded(listener: () => void): () => void;
 }
 
-/** A hall-data response whose status is not 2xx. */
+/** A response whose status is not 2xx. */
 export class BackendHttpError extends Error {
   readonly status: number;
   readonly path: string;
+  /**
+   * The parsed JSON body of the response where it declares JSON and parses, else undefined. The
+   * admin panels read their error messages from it (`admin/admin-api.ts`).
+   */
+  readonly body: unknown;
 
-  constructor(status: number, path: string) {
+  constructor(status: number, path: string, body?: unknown) {
     super(`The backend answered ${path} with HTTP ${status}.`);
     this.name = "BackendHttpError";
     this.status = status;
     this.path = path;
+    this.body = body;
   }
 }
 
@@ -387,6 +424,123 @@ export function searchUrl(baseUrl: string, request: SearchRequest): string {
   return url.toString();
 }
 
+/** The body of a request: a value sent as JSON, or text sent unchanged. */
+type RequestBody = { json: unknown } | { text: string };
+
+/** Whether the response declares a JSON body. */
+function declaresJson(response: ResponseLike): boolean {
+  return (response.headers.get("Content-Type") ?? "").toLowerCase().includes("application/json");
+}
+
+/**
+ * The `filename` of a `Content-Disposition` header, or undefined where it names none. The admin
+ * exports give a quoted name of `[A-Za-z0-9._-]` characters only (administration Req 3.11, 5.18).
+ */
+export function dispositionFileName(header: string | null): string | undefined {
+  if (header === null) {
+    return undefined;
+  }
+  const match = /filename="([^"]+)"/i.exec(header) ?? /filename=([^;\s]+)/i.exec(header);
+  return match?.[1];
+}
+
+// ---------------------------------------------------------------------------------------------
+// The admin requests (administration design, "Admin routes"; Req 1.1, 1.5, 3.1, 3.11, 5.1, 5.18)
+// ---------------------------------------------------------------------------------------------
+
+/** A Layout_Definition or a Topology_Definition file. */
+export type DefinitionKind = "layout" | "topology";
+
+/**
+ * The path of an admin route with its `:name` parameters filled in, each encoded as one path
+ * segment. Pure.
+ */
+export function adminRoutePath(template: string, params: Readonly<Record<string, string>>): string {
+  return template.replace(/:([A-Za-z]+)/g, (whole, name: string) => {
+    const value = params[name];
+    return value === undefined ? whole : encodeURIComponent(value);
+  });
+}
+
+/**
+ * The admin requests, typed with the contract's `admin.ts` shapes. Each rejects with a
+ * `BackendHttpError` for a status that is not 2xx, whose `body` is the `AdminErrorBody`;
+ * `admin/admin-api.ts` turns it into a message.
+ */
+export interface AdminRequests {
+  /** GET: every Cloud_Connection, with no credential value (Req 1.10). */
+  listConnections(): Promise<ConnectionView[]>;
+  /** POST: creates a saved Cloud_Connection and reports its authentication (Req 1.1, 1.4). */
+  createConnection(request: AdminConnectionRequestBody): Promise<ConnectionSaved>;
+  /** PUT: changes a saved Cloud_Connection with the changed fields only (Req 1.3). */
+  changeConnection(id: ConnectionId, request: AdminConnectionRequestBody): Promise<ConnectionSaved>;
+  /** DELETE: deletes a saved Cloud_Connection (Req 1.6). */
+  deleteConnection(id: ConnectionId): Promise<void>;
+  /**
+   * POST: tests settings without saving them (Req 1.5); with `id`, the settings override those of
+   * that Cloud_Connection.
+   */
+  testConnection(request: AdminConnectionRequestBody, id?: ConnectionId): Promise<AdminTestResult>;
+  /** POST: uploads a file as its text; the result is valid with a token or lists the errors. */
+  uploadDefinition(kind: DefinitionKind, fileText: string): Promise<AdminUploadResult>;
+  /** POST: applies the valid upload of the token (Req 3.13, 5.12). */
+  applyDefinition(kind: DefinitionKind, token: string): Promise<void>;
+  /** GET: the file of one Data_Hall as text, with its download name (Req 3.11, 5.18). */
+  exportDefinition(
+    kind: DefinitionKind,
+    connectionId: ConnectionId,
+    regionName: string,
+  ): Promise<TextResponse>;
+  /** GET: the records shown to Administrators (design choice 15). */
+  records(): Promise<AdminRecordsResponse>;
+}
+
+/** The admin requests over the `get`, `post`, `postText`, `getText`, `put`, and `delete` helpers. */
+export function createAdminRequests(
+  client: Pick<BackendClient, "get" | "post" | "postText" | "getText" | "put" | "delete">,
+): AdminRequests {
+  const connectionPath = (id: ConnectionId) =>
+    adminRoutePath(ADMIN_ROUTES.connection, { connectionId: id });
+  const routes = {
+    layout: {
+      upload: ADMIN_ROUTES.layoutUpload,
+      apply: ADMIN_ROUTES.layoutApply,
+      export: ADMIN_ROUTES.layoutExport,
+    },
+    topology: {
+      upload: ADMIN_ROUTES.topologyUpload,
+      apply: ADMIN_ROUTES.topologyApply,
+      export: ADMIN_ROUTES.topologyExport,
+    },
+  } as const;
+
+  return {
+    listConnections: async () => (await client.get(ADMIN_ROUTES.connections)) as ConnectionView[],
+    createConnection: async (request) =>
+      (await client.post(ADMIN_ROUTES.connections, request)).body as ConnectionSaved,
+    changeConnection: async (id, request) =>
+      (await client.put(connectionPath(id), request)).body as ConnectionSaved,
+    deleteConnection: async (id) => {
+      await client.delete(connectionPath(id));
+    },
+    testConnection: async (request, id) => {
+      const path =
+        id === undefined
+          ? ADMIN_ROUTES.testNew
+          : adminRoutePath(ADMIN_ROUTES.testExisting, { connectionId: id });
+      return (await client.post(path, request)).body as AdminTestResult;
+    },
+    uploadDefinition: async (kind, fileText) =>
+      (await client.postText(routes[kind].upload, fileText)).body as AdminUploadResult,
+    applyDefinition: async (kind, token) => {
+      await client.post(adminRoutePath(routes[kind].apply, { token }));
+    },
+    exportDefinition: (kind, connectionId, regionName) =>
+      client.getText(adminRoutePath(routes[kind].export, { connectionId, regionName })),
+    records: async () => (await client.get(ADMIN_ROUTES.records)) as AdminRecordsResponse,
+  };
+}
+
 // ---------------------------------------------------------------------------------------------
 // The client
 // ---------------------------------------------------------------------------------------------
@@ -427,16 +581,26 @@ export function createBackendClient(deps: BackendClientDeps): BackendClient {
     };
   }
 
-  /** Throws a `BackendHttpError` for a status that is not 2xx; a 401 also ends the Session. */
-  function checkStatus(response: ResponseLike, url: string): void {
+  /**
+   * Throws a `BackendHttpError` for a status that is not 2xx, with the JSON body where the
+   * response declares one; a 401 also ends the Session.
+   */
+  async function checkStatus(response: ResponseLike, url: string): Promise<void> {
     if (response.ok) {
       return;
     }
-    const error = new BackendHttpError(response.status, new URL(url).pathname);
     if (response.status === 401) {
       endSession();
     }
-    throw error;
+    let body: unknown;
+    if (declaresJson(response)) {
+      try {
+        body = await response.json();
+      } catch {
+        body = undefined;
+      }
+    }
+    throw new BackendHttpError(response.status, new URL(url).pathname, body);
   }
 
   // --- HTTP -----------------------------------------------------------------------------------
@@ -447,30 +611,43 @@ export function createBackendClient(deps: BackendClientDeps): BackendClient {
       headers: { Accept: "application/json" },
       credentials: "same-origin",
     });
-    checkStatus(response, path);
+    await checkStatus(response, path);
     return { response, body: await response.json() };
+  }
+
+  async function getText(path: string): Promise<TextResponse> {
+    const url = new URL(path, baseUrl).toString();
+    const response = await fetchFn(url, {
+      method: "GET",
+      headers: { Accept: "application/json, text/plain" },
+      credentials: "same-origin",
+    });
+    await checkStatus(response, url);
+    const text = await response.text();
+    const fileName = dispositionFileName(response.headers.get("Content-Disposition"));
+    return fileName === undefined ? { text } : { text, fileName };
   }
 
   async function send(
     method: "POST" | "PUT" | "DELETE",
     path: string,
-    body: unknown,
+    body: RequestBody | undefined,
     options: SendOptions | undefined,
   ): Promise<SentResponse> {
     const url = new URL(path, baseUrl).toString();
     const headers: Record<string, string> = { Accept: "application/json" };
     const init: FetchInit = { method, headers, credentials: "same-origin" };
     if (body !== undefined) {
+      // An uploaded file is a JSON document, well-formed or not; the backend reads it as text.
       headers["Content-Type"] = "application/json";
-      init.body = JSON.stringify(body);
+      init.body = "text" in body ? body.text : JSON.stringify(body.json);
     }
     if (options?.keepalive === true) {
       init.keepalive = true;
     }
     const response = await fetchFn(url, init);
-    checkStatus(response, url);
-    const contentType = response.headers.get("Content-Type") ?? "";
-    const json = response.status !== 204 && contentType.toLowerCase().includes("application/json");
+    await checkStatus(response, url);
+    const json = response.status !== 204 && declaresJson(response);
     return { status: response.status, body: json ? await response.json() : undefined };
   }
 
@@ -569,8 +746,12 @@ export function createBackendClient(deps: BackendClientDeps): BackendClient {
     search: async (request) => (await getJson(searchUrl(baseUrl, request))).body as SearchResponse,
     connect,
     get: async (path) => (await getJson(new URL(path, baseUrl).toString())).body,
-    post: (path, body, options) => send("POST", path, body, options),
-    put: (path, body, options) => send("PUT", path, body, options),
+    post: (path, body, options) =>
+      send("POST", path, body === undefined ? undefined : { json: body }, options),
+    postText: (path, text) => send("POST", path, { text }, undefined),
+    getText,
+    put: (path, body, options) =>
+      send("PUT", path, body === undefined ? undefined : { json: body }, options),
     delete: (path, options) => send("DELETE", path, undefined, options),
     onSessionEnded,
   };

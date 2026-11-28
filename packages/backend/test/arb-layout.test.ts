@@ -51,6 +51,7 @@ import {
   optionsWithDefinition,
   type PreviousLayoutCase,
   placementsIn,
+  soleLayoutDefinition,
 } from "./support/arb/layout.js";
 
 /** Fixed seeds, so that the checks of what occurs across samples do not depend on the run. */
@@ -257,7 +258,7 @@ function expectConsistentChanges(c: PreviousLayoutCase): void {
 
 /** The input and history facts that hold for every Previous_Layout case. */
 function expectConsistentCase(c: PreviousLayoutCase): void {
-  expect(c.input.layoutDefinition).toBeNull();
+  expect(c.input.layoutDefinitions).toEqual([]);
   expect(c.input.declarations).toHaveLength(c.registry.declarations.length);
   for (const [index, declaration] of c.registry.declarations.entries()) {
     expect(c.input.declarations[index]).toBe(declaration);
@@ -496,7 +497,7 @@ describe("arbPreviousLayout with a stub mapper", () => {
       for (const step of c.history) {
         const expected = stub({
           inventory: step.inventory,
-          layoutDefinition: null,
+          layoutDefinitions: [],
           previousLayout,
           options: step.options,
           declarations: [...c.registry.declarations],
@@ -685,7 +686,8 @@ describe("arbLayoutInput", () => {
   it("carries the Layout_Definition of the case, or null, with the Previous_Layout case's input", () => {
     const cases = fc.sample(arbLayoutInput(), { numRuns: 60, seed: 6_410 });
     for (const c of cases) {
-      expect(c.input.layoutDefinition).toBe(c.definition?.layoutDefinition ?? null);
+      expect(c.input.layoutDefinitions.length).toBeLessThanOrEqual(1);
+      expect(soleLayoutDefinition(c.input)).toBe(c.definition?.layoutDefinition ?? null);
       expect(c.input.inventory).toBe(c.previous.input.inventory);
       expect(c.input.previousLayout).toBe(c.previous.input.previousLayout);
       expect(c.input.hostsAbsent).toBe(c.previous.input.hostsAbsent);
@@ -706,7 +708,7 @@ describe("arbLayoutInput", () => {
     });
     for (const c of cases) {
       expect(c.previous.source).toBe("mapper");
-      expect(c.input.layoutDefinition).toBeNull();
+      expect(c.input.layoutDefinitions).toEqual([]);
       expectConsistentCase(c.previous);
     }
   });

@@ -1,0 +1,620 @@
+// The generic Production_Adapter (administration design.md, "ProductionAdapter (backend)" and design
+// choices 12 to 14; administration Req 2.2, 2.4, 2.5, 2.10, 2.11, 2.13, 2.23 to 2.25). AWS and Azure
+// differ only in their `ProviderClient` and in the Provider_Supports of the enabled Extensions, so
+// one class serves both.
+//
+// Full read. `retrieveInventory` runs the readers in a fixed order, so that each receives the right
+// `ProviderReadContext.compute`:
+// 1. The Compute_Extension's readers run first, with an empty `ComputeItems`: the Regions, zones,
+//    and VMs are what they produce, not what they read. They are the only readers of VMs.
+// 2. The adapter forms the `ComputeItems` from the Hosts and VMs that they report and the Regions
+//    and Availability_Zones that those carry.
+// 3. Every other enabled Extension's readers run with that `ComputeItems`; the adapter folds the
+//    `computeRelationships` that they report into the Hosts and VMs.
+// The `RawInventory` holds only the Regions and Availability_Zones of the reported entities and
+// fallback-kind resources (Req 2.24), the fallback-kind resources that the classifier keeps
+// (hall-model Req 9.29, 9.31), and no Hosting_Association (Req 2.4).
+//
+// Errors. The client classifies a provider error (`ProviderClient.classifyReadError`). A read that
+// the provider refuses for lack of permission is no failure: the adapter leaves out that reader's
+// items only, completes the retrieval, and adds one `IncompleteRead` per kind of the reader, with
+// the Region where the refused request reads one Region (Req 2.25). An authentication error, a
+// provider error, and a rate-limit response fail the request as the contract `AdapterFailure`s.
+// An error that the client does not classify, such as a thrown SDK error, becomes a
+// `ProviderFailure` whose problem text does not include the error's message, so that no provider
+// detail, which might echo a credential, reaches a record. No method rejects.
+//
+// Read on request. `readOne` reads a VM through the client's `readOne` and an Extension entity,
+// Component, Link, or fallback-kind resource by running again the reader that reported it in the
+// last full read and selecting the item, because a Provider_Support reader has no single-item read
+// (hall-model Req 8.16, 8.17). A key that the last full read did not report is read as a VM.
+//
+// Change_Events. The class exposes no `subscribeChangeEvents`: neither Production_Adapter emits
+// Change_Events, and the full refreshes keep the Inventory current (Req 2.11; design choice 13).
+import {
+  type AdapterFailure,
+  type AdapterResult,
+  type AuthResult,
+  type AvailabilityZone,
+  type CapabilitySet,
+  type CloudAdapter,
+  type CloudConnection,
+  type CloudSignInDescriptor,
+  COMPUTE_KINDS,
+  type ComputeEntity,
+  type ComputeItems,
+  type IncompleteRead,
+  type ItemKey,
+  type KindName,
+  type OperationPermission,
+  type ProviderId,
+  type ProviderKindReader,
+  type ProviderOrder,
+  type RawComponent,
+  type RawComputeRelationships,
+  type RawEntity,
+  type RawExtensionItems,
+  type RawFallbackResource,
+  type RawInventory,
+  type RawItem,
+  type RawItemCategory,
+  type RawLink,
+  type ReadResult,
+  type Region,
+} from "@rackwalk/contract";
+import { entityKey } from "../core/keys.js";
+import { COMPUTE_EXTENSION_NAME } from "../extensions/compute.js";
+import { classifyFallbackResources } from "./fallback-classifier.js";
+import type { ProductionAdapterContext } from "./provider-support.js";
+
+// ---------------------------------------------------------------------------------------------
+// The provider client
+// ---------------------------------------------------------------------------------------------
+
+/** A read request that the provider refused for lack of permission (Req 2.25). */
+export interface RefusedRead {
+  outcome: "refused";
+  /** The Region that the refused request reads, where it reads one Region. */
+  region?: string;
+  /** What was refused, for Administrators, without any credential value. */
+  problem: string;
+}
+
+/** A provider error as the client classifies it. */
+export type ClassifiedReadError = RefusedRead | AdapterFailure;
+
+/**
+ * The provider client of one Production_Adapter, built from the Cloud_Connection's credentials and
+ * used for read requests only (Req 2.7). `AwsClient` and `AzureClient` implement it; the
+ * Provider_Support readers receive it as their `ProviderReadContext.client`.
+ */
+export interface ProviderClient {
+  /** Authenticates with the Cloud_Connection's credentials (Req 1.4, 2.2). */
+  authenticate(): Promise<AuthResult>;
+  /**
+   * Reads the current state of one VM (hall-model Req 8.16, 8.17): found with its values, or
+   * not-found where the provider no longer reports it. `providerId` is the VM's identifier at the
+   * provider, from which `key` derives.
+   */
+  readOne(key: ItemKey, providerId: ProviderId): Promise<AdapterResult<ReadResult>>;
+  /**
+   * Classifies an error that a read request of this client threw: a refused read, an
+   * authentication error, a provider error, or a rate-limit response. `undefined` where the error
+   * is none the client recognizes; the adapter then reports a provider error without its message.
+   */
+  classifyReadError(error: unknown): ClassifiedReadError | undefined;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pure helpers
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The Availability_Zone of a resource: the provider's zone, or, where the provider reports none,
+ * one Availability_Zone named after the Region (Req 2.5).
+ */
+export function zoneOrRegion(regionName: string, zone: string | null | undefined): string {
+  return zone !== undefined && zone !== null && zone !== "" ? zone : regionName;
+}
+
+/**
+ * The Operation_Permission of an Operation from the answers of the provider's permission check,
+ * one per request that the Operation would make (Req 2.10, 2.23; design choice 14): Permitted only
+ * where every request is permitted, Refused where one is refused, and Unknown otherwise, also
+ * where no check is made (`undefined`) or the check covers no request.
+ */
+export function aggregatePermission(
+  answers: readonly OperationPermission[] | undefined,
+): OperationPermission {
+  if (answers === undefined || answers.length === 0) {
+    return "Unknown";
+  }
+  if (answers.includes("Refused")) {
+    return "Refused";
+  }
+  return answers.every((answer) => answer === "Permitted") ? "Permitted" : "Unknown";
+}
+
+// ---------------------------------------------------------------------------------------------
+// Assembly
+// ---------------------------------------------------------------------------------------------
+
+const EMPTY_COMPUTE: ComputeItems = Object.freeze({
+  regions: Object.freeze([]),
+  availabilityZones: Object.freeze([]),
+  entities: Object.freeze([]),
+});
+
+type Relationships = Pick<RawComputeRelationships, "groupEntities" | "pairAssociations">;
+
+/** Appends the group entities and the other ends of `extra` to `into`, each once. */
+function mergeRelationships(into: Relationships, extra: Readonly<Relationships>): void {
+  if (extra.groupEntities !== undefined) {
+    into.groupEntities ??= [];
+    for (const id of extra.groupEntities) {
+      if (!into.groupEntities.includes(id)) {
+        into.groupEntities.push(id);
+      }
+    }
+  }
+  if (extra.pairAssociations !== undefined) {
+    into.pairAssociations ??= {};
+    for (const [kind, ends] of Object.entries(extra.pairAssociations)) {
+      const target = into.pairAssociations[kind as KindName] ?? [];
+      into.pairAssociations[kind as KindName] = target;
+      for (const id of ends) {
+        if (!target.includes(id)) {
+          target.push(id);
+        }
+      }
+    }
+  }
+}
+
+function isComputeEntity(entity: RawEntity): boolean {
+  return entity.kind === COMPUTE_KINDS.vm || entity.kind === COMPUTE_KINDS.host;
+}
+
+/**
+ * The entity with the relationships folded in and without a Hosting_Association, which neither
+ * provider reports (Req 2.4).
+ */
+function withRelationships(entity: RawEntity, extra: Relationships | undefined): RawEntity {
+  const relationships: Relationships = {};
+  mergeRelationships(relationships, entity);
+  if (extra !== undefined) {
+    mergeRelationships(relationships, extra);
+  }
+  const pairs = Object.entries(relationships.pairAssociations ?? {}).filter(
+    ([kind]) => kind !== COMPUTE_KINDS.hostingAssociation,
+  );
+  const { groupEntities: _groups, pairAssociations: _pairs, ...rest } = entity;
+  const result: RawEntity = { ...rest };
+  if (relationships.groupEntities !== undefined) {
+    result.groupEntities = relationships.groupEntities;
+  }
+  if (pairs.length > 0) {
+    result.pairAssociations = Object.fromEntries(pairs) as Record<KindName, ProviderId[]>;
+  }
+  return result;
+}
+
+/** The distinct Regions and Availability_Zones of the located items, in first-seen order. */
+function placesOf(items: readonly Pick<RawEntity, "region" | "availabilityZone">[]): {
+  regions: Region[];
+  availabilityZones: AvailabilityZone[];
+} {
+  const regions: Region[] = [];
+  const zones: AvailabilityZone[] = [];
+  const seenRegions = new Set<string>();
+  const seenZones = new Set<string>();
+  for (const item of items) {
+    if (!seenRegions.has(item.region)) {
+      seenRegions.add(item.region);
+      regions.push({ name: item.region });
+    }
+    const zone = item.availabilityZone;
+    if (zone !== undefined && zone !== "none") {
+      const id = JSON.stringify([item.region, zone]);
+      if (!seenZones.has(id)) {
+        seenZones.add(id);
+        zones.push({ name: zone, region: item.region });
+      }
+    }
+  }
+  return { regions, availabilityZones: zones };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The adapter
+// ---------------------------------------------------------------------------------------------
+
+/** What one reader's run gives: its items, the records of a refused read, or a failure. */
+type ReaderOutcome =
+  | { outcome: "ok"; items: RawExtensionItems }
+  | { outcome: "refused"; records: IncompleteRead[] }
+  | AdapterFailure;
+
+/** Where an item of the last full read came from, so that `readOne` can read it again. */
+interface ItemSource {
+  readonly category: RawItemCategory;
+  /** The index in `context.providerSupports`. */
+  readonly support: number;
+  /** The index in that Provider_Support's `readers`. */
+  readonly reader: number;
+}
+
+/** The readers of one stage, each with its place. */
+interface StageReader {
+  readonly support: number;
+  readonly reader: number;
+  readonly read: ProviderKindReader<unknown>;
+}
+
+/** The items that one stage reports, each with the reader that reported it. */
+interface StageItems {
+  readonly support: number;
+  readonly reader: number;
+  readonly items: RawExtensionItems;
+}
+
+/** The constructor input of a Production_Adapter. */
+export interface ProductionAdapterInput {
+  readonly connection: Pick<CloudConnection, "id" | "excludedResourceTypes">;
+  readonly context: ProductionAdapterContext;
+  /** The `AwsClient` or `AzureClient`, built from the Cloud_Connection's credentials. */
+  readonly client: ProviderClient;
+  /** The provider's Cloud_Sign_In; the adapter factory overrides it with the flow's descriptor. */
+  readonly cloudSignIn: CloudSignInDescriptor;
+}
+
+/** The Cloud_Adapter of one AWS or Azure Cloud_Connection. */
+export class ProductionAdapter implements CloudAdapter {
+  readonly capabilitySet: CapabilitySet;
+  readonly cloudSignIn: CloudSignInDescriptor | null;
+  readonly #connection: ProductionAdapterInput["connection"];
+  readonly #context: ProductionAdapterContext;
+  readonly #client: ProviderClient;
+  /** The provider identifier prefix of this Cloud_Connection's keys. */
+  readonly #keyPrefix: string;
+  /** The sources of the items of the last full read. */
+  #sources = new Map<ProviderId, ItemSource>();
+  /** The relationships that other Extensions reported for each Host and VM in the last full read. */
+  #relationships = new Map<ProviderId, Relationships>();
+  /** The `ComputeItems` of the last full read. */
+  #compute: ComputeItems = EMPTY_COMPUTE;
+
+  constructor(input: ProductionAdapterInput) {
+    this.#connection = input.connection;
+    this.#context = input.context;
+    this.#client = input.client;
+    this.capabilitySet = input.context.capabilitySet;
+    this.cloudSignIn = input.cloudSignIn;
+    this.#keyPrefix = entityKey(input.connection.id, "" as ProviderId);
+  }
+
+  async authenticate(): Promise<AuthResult> {
+    try {
+      return await this.#client.authenticate();
+    } catch {
+      return { outcome: "provider-error", problem: "The provider did not answer the sign-in" };
+    }
+  }
+
+  async retrieveInventory(): Promise<AdapterResult<RawInventory>> {
+    const order = this.#order();
+    const supports = this.#context.providerSupports;
+    const computeIndex = supports.findIndex((entry) => entry.extension === COMPUTE_EXTENSION_NAME);
+    const incompleteReads: IncompleteRead[] = [];
+
+    // 1: the Compute_Extension's readers, with an empty ComputeItems.
+    const computeStage = await this.#runStage(
+      this.#stageReaders((index) => index === computeIndex),
+      EMPTY_COMPUTE,
+      incompleteReads,
+    );
+    if (!Array.isArray(computeStage)) {
+      return computeStage;
+    }
+    // 2: the ComputeItems of the reported Hosts and VMs.
+    const computeEntities = computeStage.flatMap((stage) =>
+      (stage.items.entities ?? []).filter(isComputeEntity),
+    );
+    const compute: ComputeItems = {
+      ...placesOf(computeEntities),
+      entities: computeEntities.map(
+        (entity): ComputeEntity => ({
+          providerId: entity.providerId,
+          kind: entity.kind,
+          name: entity.name,
+          region: entity.region,
+          ...(entity.availabilityZone !== undefined
+            ? { availabilityZone: entity.availabilityZone }
+            : {}),
+        }),
+      ),
+    };
+    // 3: every other enabled Extension's readers, with the ComputeItems.
+    const otherStage = await this.#runStage(
+      this.#stageReaders((index) => index !== computeIndex),
+      compute,
+      incompleteReads,
+    );
+    if (!Array.isArray(otherStage)) {
+      return otherStage;
+    }
+
+    return {
+      outcome: "ok",
+      value: this.#assemble(order, compute, [...computeStage, ...otherStage], incompleteReads),
+    };
+  }
+
+  async readOne(key: ItemKey): Promise<AdapterResult<ReadResult>> {
+    const order = this.#order();
+    const providerId = (
+      key.startsWith(this.#keyPrefix) ? key.slice(this.#keyPrefix.length) : key
+    ) as ProviderId;
+    const source = this.#sources.get(providerId);
+    const computeIndex = this.#context.providerSupports.findIndex(
+      (entry) => entry.extension === COMPUTE_EXTENSION_NAME,
+    );
+    if (source === undefined || source.support === computeIndex) {
+      return this.#readVm(key, providerId);
+    }
+    const reader = this.#context.providerSupports[source.support]?.support.readers[source.reader];
+    if (reader === undefined) {
+      return { outcome: "ok", value: { result: "not-found", key, order } };
+    }
+    const outcome = await this.#runReader(reader, this.#compute);
+    if (outcome.outcome === "refused") {
+      const problem = outcome.records[0]?.problem ?? "The provider refused the read";
+      return { outcome: "provider-error", problem };
+    }
+    if (outcome.outcome !== "ok") {
+      return outcome;
+    }
+    const item = this.#select(outcome.items, source.category, providerId);
+    return {
+      outcome: "ok",
+      value:
+        item === undefined
+          ? { result: "not-found", key, order }
+          : { result: "found", key, order, item },
+    };
+  }
+
+  /** The provider order of a read that starts now: the time, in epoch milliseconds. */
+  #order(): ProviderOrder {
+    return { basis: "timestamp", value: this.#context.runtime.clock.now() };
+  }
+
+  /** The readers of the Provider_Supports whose index `include` accepts, in order. */
+  #stageReaders(include: (index: number) => boolean): StageReader[] {
+    return this.#context.providerSupports.flatMap((entry, support) =>
+      include(support)
+        ? entry.support.readers.map((read, reader) => ({ support, reader, read }))
+        : [],
+    );
+  }
+
+  /**
+   * Runs the readers of one stage at once. Gives their items in reader order, or the first
+   * failure in reader order; adds the records of each refused read to `incompleteReads`.
+   */
+  async #runStage(
+    readers: readonly StageReader[],
+    compute: ComputeItems,
+    incompleteReads: IncompleteRead[],
+  ): Promise<StageItems[] | AdapterFailure> {
+    const outcomes = await Promise.all(
+      readers.map((reader) => this.#runReader(reader.read, compute)),
+    );
+    const items: StageItems[] = [];
+    for (const [index, outcome] of outcomes.entries()) {
+      const reader = readers[index];
+      if (reader === undefined) {
+        continue;
+      }
+      if (outcome.outcome === "ok") {
+        items.push({ support: reader.support, reader: reader.reader, items: outcome.items });
+      } else if (outcome.outcome === "refused") {
+        for (const record of outcome.records) {
+          if (!incompleteReads.some((existing) => existing.kind === record.kind)) {
+            incompleteReads.push(record);
+          }
+        }
+      } else {
+        return outcome;
+      }
+    }
+    return items;
+  }
+
+  /** Runs one reader and classifies what it throws. */
+  async #runReader(
+    reader: ProviderKindReader<unknown>,
+    compute: ComputeItems,
+  ): Promise<ReaderOutcome> {
+    try {
+      const items = await reader.read({ client: this.#client, compute });
+      return { outcome: "ok", items };
+    } catch (error) {
+      return this.#classify(error, reader.kinds);
+    }
+  }
+
+  #classify(error: unknown, kinds: readonly KindName[]): Exclude<ReaderOutcome, { outcome: "ok" }> {
+    let classified: ClassifiedReadError | undefined;
+    try {
+      classified = this.#client.classifyReadError(error);
+    } catch {
+      classified = undefined;
+    }
+    if (classified === undefined) {
+      return {
+        outcome: "provider-error",
+        problem: `The provider request that reads ${kinds.length > 0 ? kinds.join(", ") : "the inventory"} failed`,
+      };
+    }
+    if (classified.outcome !== "refused") {
+      return classified;
+    }
+    const base = {
+      ...(classified.region !== undefined ? { region: classified.region } : {}),
+      problem: classified.problem,
+    };
+    const records: IncompleteRead[] =
+      kinds.length > 0 ? kinds.map((kind) => ({ kind, ...base })) : [base];
+    return { outcome: "refused", records };
+  }
+
+  /** Builds the RawInventory of one full read and keeps what `readOne` needs. */
+  #assemble(
+    order: ProviderOrder,
+    compute: ComputeItems,
+    stages: readonly StageItems[],
+    incompleteReads: IncompleteRead[],
+  ): RawInventory {
+    const sources = new Map<ProviderId, ItemSource>();
+    const note = (providerId: ProviderId, source: ItemSource): void => {
+      if (!sources.has(providerId)) {
+        sources.set(providerId, source);
+      }
+    };
+    const entities: RawEntity[] = [];
+    const components: RawComponent[] = [];
+    const links: RawLink[] = [];
+    const candidates: RawFallbackResource[] = [];
+    const relationships = new Map<ProviderId, Relationships>();
+    for (const { support, reader, items } of stages) {
+      for (const entity of items.entities ?? []) {
+        entities.push(entity);
+        note(entity.providerId, { category: "entity", support, reader });
+      }
+      for (const component of items.components ?? []) {
+        components.push(component);
+        note(component.providerId, { category: "component", support, reader });
+      }
+      for (const link of items.links ?? []) {
+        links.push(link);
+        note(link.providerId, { category: "link", support, reader });
+      }
+      for (const resource of items.fallbackResources ?? []) {
+        candidates.push(resource);
+      }
+      for (const extra of items.computeRelationships ?? []) {
+        const into = relationships.get(extra.providerId) ?? {};
+        mergeRelationships(into, extra);
+        relationships.set(extra.providerId, into);
+      }
+    }
+    // Fold the relationships of other Extensions into the Hosts and VMs, without a
+    // Hosting_Association (Req 2.4).
+    const computeIds = new Set(compute.entities.map((entity) => entity.providerId));
+    const folded = entities.map((entity) =>
+      isComputeEntity(entity) && computeIds.has(entity.providerId)
+        ? withRelationships(entity, relationships.get(entity.providerId))
+        : entity,
+    );
+    const reported = new Set<ProviderId>([
+      ...folded.map((entity) => entity.providerId),
+      ...components.map((component) => component.providerId),
+      ...links.map((link) => link.providerId),
+    ]);
+    const fallbackResources = classifyFallbackResources({
+      resources: candidates,
+      reportedProviderIds: reported,
+      excludedResourceTypes: this.#connection.excludedResourceTypes,
+    });
+    for (const resource of fallbackResources) {
+      const stage = stages.find((entry) =>
+        (entry.items.fallbackResources ?? []).some(
+          (candidate) => candidate.providerId === resource.providerId,
+        ),
+      );
+      if (stage !== undefined) {
+        note(resource.providerId, {
+          category: "fallback-resource",
+          support: stage.support,
+          reader: stage.reader,
+        });
+      }
+    }
+
+    this.#sources = sources;
+    this.#relationships = relationships;
+    this.#compute = compute;
+    return {
+      order,
+      ...placesOf([...folded, ...fallbackResources]),
+      entities: folded,
+      components,
+      links,
+      fallbackResources,
+      incompleteReads,
+    };
+  }
+
+  /** Reads one VM through the client, with the relationships of the last full read folded in. */
+  async #readVm(key: ItemKey, providerId: ProviderId): Promise<AdapterResult<ReadResult>> {
+    let result: AdapterResult<ReadResult>;
+    try {
+      result = await this.#client.readOne(key, providerId);
+    } catch (error) {
+      const classified = this.#classify(error, [COMPUTE_KINDS.vm]);
+      if (classified.outcome === "refused") {
+        const problem = classified.records[0]?.problem ?? "The provider refused the read";
+        return { outcome: "provider-error", problem };
+      }
+      return classified;
+    }
+    if (
+      result.outcome !== "ok" ||
+      result.value.result !== "found" ||
+      result.value.item.category !== "entity"
+    ) {
+      return result;
+    }
+    const { category: _category, ...entity } = result.value.item;
+    const item: RawItem = {
+      ...withRelationships(entity, this.#relationships.get(entity.providerId)),
+      category: "entity",
+    };
+    return { outcome: "ok", value: { ...result.value, item } };
+  }
+
+  /** The item with the provider identifier among the items of one category, where reported. */
+  #select(
+    items: RawExtensionItems,
+    category: RawItemCategory,
+    providerId: ProviderId,
+  ): RawItem | undefined {
+    switch (category) {
+      case "entity": {
+        const entity = items.entities?.find((item) => item.providerId === providerId);
+        return entity === undefined ? undefined : { ...entity, category };
+      }
+      case "component": {
+        const component = items.components?.find((item) => item.providerId === providerId);
+        return component === undefined ? undefined : { ...component, category };
+      }
+      case "link": {
+        const link = items.links?.find((item) => item.providerId === providerId);
+        return link === undefined ? undefined : { ...link, category };
+      }
+      case "fallback-resource": {
+        const resource = items.fallbackResources?.find((item) => item.providerId === providerId);
+        if (resource === undefined) {
+          return undefined;
+        }
+        const [kept] = classifyFallbackResources({
+          resources: [resource],
+          reportedProviderIds: [],
+          excludedResourceTypes: this.#connection.excludedResourceTypes,
+        });
+        return kept === undefined ? undefined : { ...kept, category };
+      }
+    }
+  }
+}

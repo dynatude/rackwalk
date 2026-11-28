@@ -23,9 +23,18 @@
 //   A reason is fixed text, a name, or the error text that the Identity_Provider or the provider
 //   returned.
 // - The timestamp is the time in epoch milliseconds written as ISO 8601 UTC with milliseconds.
+//
+// administration (administration design.md, "Audit_Entry additions"; administration Req 4.1, 4.3)
+// adds one success event and one `-failed` event per change type. The success event is the entry
+// written before the change takes effect and has the outcome Accepted; the `-failed` event is the
+// second entry of a change that failed afterwards and has the outcome Failed and the reason. Both
+// record the change type as the action and the affected Cloud_Connection, or the Data_Hall that the
+// applied definition names, as the target, so a failure names the same action and target as its
+// success event.
 import type {
   Brand,
   ConnectionId,
+  DataHallId,
   ExpectTrue,
   IsJson,
   RackwalkAction,
@@ -36,8 +45,8 @@ import type {
 // Types
 // ---------------------------------------------------------------------------------------------
 
-/** The event types of this spec. administration adds its own (administration Requirement 4). */
-export type AuditEventType =
+/** The event types of access-and-audit. */
+export type AccessAuditEventType =
   | "sign-in"
   | "sign-in-failed"
   | "sign-out"
@@ -49,8 +58,24 @@ export type AuditEventType =
   | "cloud-identity-expired"
   | "authorization-error";
 
-/** Every event type of this spec. */
-export const AUDIT_EVENT_TYPES = Object.freeze([
+/** The event types of administration: a success and a `-failed` event per change type (Req 4.1, 4.3). */
+export type AdminAuditEventType =
+  | "cloud-connection-created"
+  | "cloud-connection-create-failed"
+  | "cloud-connection-changed"
+  | "cloud-connection-change-failed"
+  | "cloud-connection-deleted"
+  | "cloud-connection-delete-failed"
+  | "layout-definition-applied"
+  | "layout-definition-apply-failed"
+  | "topology-definition-applied"
+  | "topology-definition-apply-failed";
+
+/** Every event type. */
+export type AuditEventType = AccessAuditEventType | AdminAuditEventType;
+
+/** Every event type of access-and-audit. */
+export const ACCESS_AUDIT_EVENT_TYPES = Object.freeze([
   "sign-in",
   "sign-in-failed",
   "sign-out",
@@ -61,7 +86,38 @@ export const AUDIT_EVENT_TYPES = Object.freeze([
   "cloud-identity-disconnected",
   "cloud-identity-expired",
   "authorization-error",
+] as const satisfies readonly AccessAuditEventType[]);
+
+/** Every event type of administration. */
+export const ADMIN_AUDIT_EVENT_TYPES = Object.freeze([
+  "cloud-connection-created",
+  "cloud-connection-create-failed",
+  "cloud-connection-changed",
+  "cloud-connection-change-failed",
+  "cloud-connection-deleted",
+  "cloud-connection-delete-failed",
+  "layout-definition-applied",
+  "layout-definition-apply-failed",
+  "topology-definition-applied",
+  "topology-definition-apply-failed",
+] as const satisfies readonly AdminAuditEventType[]);
+
+/** Every event type. */
+export const AUDIT_EVENT_TYPES = Object.freeze([
+  ...ACCESS_AUDIT_EVENT_TYPES,
+  ...ADMIN_AUDIT_EVENT_TYPES,
 ] as const satisfies readonly AuditEventType[]);
+
+/**
+ * The change type that an administration entry records as its action (administration Req 4.1).
+ * It is no Permission_Matrix action: the gate checks that one on the route.
+ */
+export type AdminChangeAction =
+  | "create-cloud-connection"
+  | "change-cloud-connection"
+  | "delete-cloud-connection"
+  | "apply-layout-definition"
+  | "apply-topology-definition";
 
 /**
  * The Audit_Outcome: Accepted or Rejected for the decision on a request, and Succeeded, Failed, or
@@ -91,10 +147,22 @@ export interface AuditConnection {
   readonly name: string;
 }
 
-/** The target of an entry: a Cloud_Connection, or the route of a denied request with its parameters. */
+/**
+ * The target of an entry: a Cloud_Connection, the Data_Hall that an applied Layout_Definition or
+ * Topology_Definition names (administration Req 4.1), or the route of a denied request with its
+ * parameters. The Data_Hall target also holds, for readability, its Cloud_Connection identifier
+ * and Region name.
+ */
 export type AuditTarget =
   | { type: "cloud-connection"; id: ConnectionId; name: string }
+  | { type: "data-hall"; id: DataHallId; connectionId: ConnectionId; regionName: string }
   | { type: "route"; path: string; params: Record<string, string> };
+
+/** The target of a Cloud_Connection change. */
+export type AuditCloudConnectionTarget = Extract<AuditTarget, { type: "cloud-connection" }>;
+
+/** The target of a Layout_Definition or Topology_Definition application. */
+export type AuditDataHallTarget = Extract<AuditTarget, { type: "data-hall" }>;
 
 /** The fields that every event of a signed-in User carries. */
 interface SessionEventBase {
@@ -122,6 +190,25 @@ export type SessionTimeoutCause = "idle-timeout" | "max-lifetime";
 
 /** Why a Session ended other than by sign-out or timeout (design choice 20). */
 export type SessionEndCause = "backend-stopped";
+
+/** An administration change that an Administrator requested, before it takes effect (Req 4.1). */
+type AdminChangeEvent<
+  T extends AdminAuditEventType,
+  Target extends AuditTarget,
+> = SessionEventBase & {
+  readonly type: T;
+  /** The affected Cloud_Connection, or the Data_Hall that the applied definition names. */
+  readonly target: Target;
+};
+
+/** An administration change that failed after its Accepted entry was written (Req 4.3). */
+type AdminChangeFailedEvent<
+  T extends AdminAuditEventType,
+  Target extends AuditTarget,
+> = AdminChangeEvent<T, Target> & {
+  /** Why the change failed: a fixed reason of Rackwalk, or the error text that the provider gave. */
+  readonly reason: string;
+};
 
 /** An event that a Rackwalk_Backend component reports to the AuditLog. */
 export type AuditEvent =
@@ -176,7 +263,18 @@ export type AuditEvent =
       readonly action: RackwalkAction;
       /** The target of the request, where the action has one. */
       readonly target?: AuditTarget;
-    });
+    })
+  // administration (Req 4.1, 4.3): a success event and a `-failed` event per change type.
+  | AdminChangeEvent<"cloud-connection-created", AuditCloudConnectionTarget>
+  | AdminChangeFailedEvent<"cloud-connection-create-failed", AuditCloudConnectionTarget>
+  | AdminChangeEvent<"cloud-connection-changed", AuditCloudConnectionTarget>
+  | AdminChangeFailedEvent<"cloud-connection-change-failed", AuditCloudConnectionTarget>
+  | AdminChangeEvent<"cloud-connection-deleted", AuditCloudConnectionTarget>
+  | AdminChangeFailedEvent<"cloud-connection-delete-failed", AuditCloudConnectionTarget>
+  | AdminChangeEvent<"layout-definition-applied", AuditDataHallTarget>
+  | AdminChangeFailedEvent<"layout-definition-apply-failed", AuditDataHallTarget>
+  | AdminChangeEvent<"topology-definition-applied", AuditDataHallTarget>
+  | AdminChangeFailedEvent<"topology-definition-apply-failed", AuditDataHallTarget>;
 
 /** One record of the Audit_Log (Req 4.4), in the order in which the fields are written. */
 export interface AuditEntry {
@@ -189,7 +287,7 @@ export interface AuditEntry {
   /** ISO 8601 UTC with milliseconds. */
   timestamp: string;
   clientIp: string | null;
-  /** `sign-in`, `sign-out`, `end-session`, or a RackwalkAction. */
+  /** `sign-in`, `sign-out`, `end-session`, an AdminChangeAction, or a RackwalkAction. */
   action: string;
   target?: AuditTarget;
   /** The name of the Cloud_Identity as the provider reports it (Req 4.2). */
@@ -215,6 +313,16 @@ export const AUDIT_OUTCOME_BY_EVENT: Readonly<Record<AuditEventType, AuditOutcom
     "cloud-identity-disconnected": "Succeeded",
     "cloud-identity-expired": "Succeeded",
     "authorization-error": "Rejected",
+    "cloud-connection-created": "Accepted",
+    "cloud-connection-create-failed": "Failed",
+    "cloud-connection-changed": "Accepted",
+    "cloud-connection-change-failed": "Failed",
+    "cloud-connection-deleted": "Accepted",
+    "cloud-connection-delete-failed": "Failed",
+    "layout-definition-applied": "Accepted",
+    "layout-definition-apply-failed": "Failed",
+    "topology-definition-applied": "Accepted",
+    "topology-definition-apply-failed": "Failed",
   },
 );
 
@@ -230,9 +338,19 @@ const ACTION_BY_EVENT: Readonly<Record<Exclude<AuditEventType, "authorization-er
     "cloud-sign-in-failed": "use-cloud-identity",
     "cloud-identity-disconnected": "use-cloud-identity",
     "cloud-identity-expired": "use-cloud-identity",
+    "cloud-connection-created": "create-cloud-connection",
+    "cloud-connection-create-failed": "create-cloud-connection",
+    "cloud-connection-changed": "change-cloud-connection",
+    "cloud-connection-change-failed": "change-cloud-connection",
+    "cloud-connection-deleted": "delete-cloud-connection",
+    "cloud-connection-delete-failed": "delete-cloud-connection",
+    "layout-definition-applied": "apply-layout-definition",
+    "layout-definition-apply-failed": "apply-layout-definition",
+    "topology-definition-applied": "apply-topology-definition",
+    "topology-definition-apply-failed": "apply-topology-definition",
   } satisfies Record<
     Exclude<AuditEventType, "authorization-error">,
-    "sign-in" | "sign-out" | "end-session" | RackwalkAction
+    "sign-in" | "sign-out" | "end-session" | AdminChangeAction | RackwalkAction
   >);
 
 /** The text of each action of the Permission_Matrix, as the rows of Requirement 2 name it. */
@@ -351,6 +469,27 @@ export function buildAuditEntry(event: AuditEvent, id: AuditEntryId, now: number
         outcome,
         reason: authorizationReason(event.role, event.action),
       };
+    case "cloud-connection-created":
+    case "cloud-connection-changed":
+    case "cloud-connection-deleted":
+    case "layout-definition-applied":
+    case "topology-definition-applied":
+      return {
+        ...sessionPart(head, event, timestamp, ACTION_BY_EVENT[event.type]),
+        target: copyTarget(event.target),
+        outcome,
+      };
+    case "cloud-connection-create-failed":
+    case "cloud-connection-change-failed":
+    case "cloud-connection-delete-failed":
+    case "layout-definition-apply-failed":
+    case "topology-definition-apply-failed":
+      return {
+        ...sessionPart(head, event, timestamp, ACTION_BY_EVENT[event.type]),
+        target: copyTarget(event.target),
+        outcome,
+        reason: event.reason,
+      };
   }
 }
 
@@ -411,6 +550,14 @@ function connectionTarget(connection: AuditConnection): AuditTarget {
 function copyTarget(target: AuditTarget): AuditTarget {
   if (target.type === "cloud-connection") {
     return connectionTarget(target);
+  }
+  if (target.type === "data-hall") {
+    return {
+      type: "data-hall",
+      id: target.id,
+      connectionId: target.connectionId,
+      regionName: target.regionName,
+    };
   }
   const params: Record<string, string> = {};
   for (const [name, value] of Object.entries(target.params)) {

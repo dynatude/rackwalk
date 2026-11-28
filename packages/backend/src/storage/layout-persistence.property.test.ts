@@ -118,7 +118,7 @@ const arbConnectionsHalls: fc.Arbitrary<DataHall[]> = arbInventoryRegistry.chain
             .map(([first, second, hostsAbsent]) => {
               const input: MapLayoutInput = {
                 inventory,
-                layoutDefinition: null,
+                layoutDefinitions: [],
                 previousLayout: emptyLayout(),
                 options: first,
                 declarations: registry.declarations,
