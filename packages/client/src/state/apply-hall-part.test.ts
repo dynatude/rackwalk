@@ -1,4 +1,5 @@
 import type {
+  ActiveOperation,
   AssociationRel,
   ComponentKey,
   ConnectionId,
@@ -12,6 +13,8 @@ import type {
   LayoutAndState,
   Link,
   LinkKey,
+  OperationId,
+  OperationName,
   RackId,
   RowId,
   WireComponent,
@@ -20,6 +23,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import { applyHallPart } from "./apply-hall-part.js";
 import {
+  activeOperationsOn,
   type DisplayedState,
   emptyChangeSet,
   fromLayoutAndState,
@@ -151,6 +155,7 @@ function s0(): LayoutAndState {
       },
     },
     capabilitySet: ["hosts" as FeatureId],
+    operations: [],
     connectionStatus: {
       lastSuccessfulRefresh: 1_000,
       refreshInterval: 30_000,
@@ -622,5 +627,86 @@ describe("applyHallPart: unresolved references", () => {
     const state = fromLayoutAndState(s0());
     expect(() => applyHallPart(state, part(removeSwitchChanges(), [], [hostingRel]))).not.toThrow();
     expect(state.entities.size).toBe(3);
+  });
+});
+
+describe("applyHallPart: active Operations (vm-operations Req 5.2, 5.17)", () => {
+  const opA = "op-a" as OperationId;
+  const opB = "op-b" as OperationId;
+  const powerOff = (id: OperationId, target: EntityKey | ComponentKey, startedAt: number) =>
+    ({
+      id,
+      operation: "Power_Off" as OperationName,
+      target,
+      submittedBy: "Ada",
+      startedAt,
+    }) satisfies ActiveOperation;
+
+  it("keeps the active Operations of the Layout and state, indexed by target", () => {
+    const response = s0();
+    response.operations = [
+      powerOff(opB, vm, 20),
+      powerOff(opA, vm, 10),
+      powerOff("op-c" as OperationId, vmNic, 5),
+    ];
+    const state = fromLayoutAndState(response);
+
+    expect(state.operations.size).toBe(3);
+    expect(activeOperationsOn(state, vm).map((op) => op.id)).toEqual([opA, opB]);
+    expect(activeOperationsOn(state, vmNic).map((op) => op.id)).toEqual(["op-c"]);
+    expect(activeOperationsOn(state, host)).toEqual([]);
+  });
+
+  it("adds, replaces, and ends Operations, naming each target, and equals a fresh build", () => {
+    const state = fromLayoutAndState(s0());
+    const added = applyHallPart(
+      state,
+      part([{ change: "operation", operation: powerOff(opA, vm, 10) }]),
+    );
+    expect(added.operationTargets).toEqual(new Set([vm]));
+    const withA = s0();
+    withA.operations = [powerOff(opA, vm, 10)];
+    expect(comparable(state)).toEqual(comparable(fromLayoutAndState(withA)));
+
+    // A replacement that moves the Operation names both targets and leaves no index entry behind.
+    const moved = applyHallPart(
+      state,
+      part([{ change: "operation", operation: powerOff(opA, host, 10) }]),
+    );
+    expect(moved.operationTargets).toEqual(new Set([vm, host]));
+    expect(state.operationsByTarget.has(vm)).toBe(false);
+    expect(activeOperationsOn(state, host).map((op) => op.id)).toEqual([opA]);
+
+    const ended = applyHallPart(state, part([{ change: "operation-ended", id: opA }]));
+    expect(ended.operationTargets).toEqual(new Set([host]));
+    expect(comparable(state)).toEqual(comparable(fromLayoutAndState(s0())));
+  });
+
+  it("ends an absent Operation without effect and replays a part without effect", () => {
+    const state = fromLayoutAndState(s0());
+    const none = applyHallPart(state, part([{ change: "operation-ended", id: opB }]));
+    expect(none.operationTargets.size).toBe(0);
+
+    const replay = part([
+      { change: "operation", operation: powerOff(opA, vm, 10) },
+      { change: "operation-ended", id: opB },
+    ]);
+    applyHallPart(state, replay);
+    const once = comparable(state);
+    applyHallPart(state, replay);
+    expect(comparable(state)).toEqual(once);
+  });
+
+  it("applies an Operation on a Component added in the same part, listed before it", () => {
+    const state = fromLayoutAndState(s0());
+    applyHallPart(
+      state,
+      part([
+        { change: "operation", operation: powerOff(opA, hostPort, 10) },
+        { change: "component", component: component(hostPort, host) },
+      ]),
+    );
+    expect(activeOperationsOn(state, hostPort).map((op) => op.id)).toEqual([opA]);
+    expect(isComponentResolved(state, hostPort)).toBe(true);
   });
 });

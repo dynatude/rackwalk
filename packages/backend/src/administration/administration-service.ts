@@ -319,6 +319,11 @@ export interface AdministrationServiceOptions {
   /** Draws a version-4 UUID; `crypto.randomUUID` unless a test gives another. */
   readonly randomUuid?: () => string;
   readonly onProblem?: (problem: AdministrationProblem) => void;
+  /**
+   * Called once a Cloud_Connection has been deleted, after the State_Sync dropped it, so the
+   * Operation_Service fails its active Operations (vm-operations); nothing by default.
+   */
+  readonly onConnectionRemoved?: (id: ConnectionId) => void;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -776,6 +781,7 @@ export class AdministrationService {
   readonly #cloudSignInFlows: CloudSignInFlows | undefined;
   readonly #randomUuid: () => string;
   readonly #onProblem: ((problem: AdministrationProblem) => void) | undefined;
+  readonly #onConnectionRemoved: ((id: ConnectionId) => void) | undefined;
   readonly #storedLayoutProblems: readonly StoredLayoutProblem[];
   /** The tail of the queue of creates, changes, and deletes; it never rejects. */
   #tail: Promise<unknown> = Promise.resolve();
@@ -803,6 +809,7 @@ export class AdministrationService {
     this.#cloudSignInFlows = options.cloudSignInFlows;
     this.#randomUuid = options.randomUuid ?? randomUUID;
     this.#onProblem = options.onProblem;
+    this.#onConnectionRemoved = options.onConnectionRemoved;
     this.#storedLayoutProblems = options.storedLayoutProblems ?? [];
   }
 
@@ -1062,7 +1069,6 @@ export class AdministrationService {
       // Last, so a delete that failed before has taken no Data_Hall off a client's list.
       this.#sync.removeConnection(id, { announce: true });
       this.#hallData.invalidateConnection(id);
-      return { ok: true, value: undefined };
     } catch (error) {
       await bestEffort([
         () => {
@@ -1082,6 +1088,10 @@ export class AdministrationService {
       ]);
       return this.#failed("cloud-connection-delete-failed", actor, target, error);
     }
+    // After the delete, outside the rollback: the deleted Cloud_Connection's active Operations
+    // fail with Not_Found (vm-operations, "The Cloud_Connection was removed.").
+    this.#onConnectionRemoved?.(id);
+    return { ok: true, value: undefined };
   }
 
   /** The Layout_Definitions and Topology_Definitions in effect for the Data_Halls of the Regions. */

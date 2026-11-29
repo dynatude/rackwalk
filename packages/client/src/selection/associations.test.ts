@@ -233,6 +233,7 @@ function hall(options: HallOptions = {}): DisplayedState {
     associations: options.associations ?? [hosting(vm1, host), hosting(vm2, host)],
     health: { dataHall: { state: "Healthy" }, rows: {}, racks: {}, equipment: {}, items: {} },
     capabilitySet: [],
+    operations: [],
     connectionStatus: {
       lastSuccessfulRefresh: 1_000,
       refreshInterval: 30_000,

@@ -167,6 +167,7 @@ describe("bannersOf and statusesOf", () => {
       associations: [],
       health: { dataHall: { state: "Healthy" }, rows: {}, racks: {}, equipment: {}, items: {} },
       capabilitySet: [],
+      operations: [],
       connectionStatus: s,
     });
     expect([...statusesOf(state)]).toEqual([[A, s]]);

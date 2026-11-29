@@ -381,8 +381,16 @@ describe("Requirement 6.2: a rate-limit response pauses the read requests to tha
 
 const ALL_FIXTURE_FEATURES: readonly FeatureId[] = Object.values(FIXTURE_FEATURES);
 
-/** The feature that the Compute_Extension's aws and azure Provider_Supports cover: VMs only. */
-const COMPUTE_COVERED: readonly FeatureId[] = [COMPUTE_FEATURES.virtualMachines];
+/** The features that the Compute_Extension's aws and azure Provider_Supports cover: VMs and the VM Operations. */
+const COMPUTE_COVERED: readonly FeatureId[] = [
+  COMPUTE_FEATURES.virtualMachines,
+  COMPUTE_FEATURES.powerOn,
+  COMPUTE_FEATURES.powerOff,
+  COMPUTE_FEATURES.forcePowerOff,
+  COMPUTE_FEATURES.reboot,
+  COMPUTE_FEATURES.suspend,
+  COMPUTE_FEATURES.resume,
+];
 
 function fixtureAwsSupport(): ProviderSupport {
   const support = fixtureExtension.providerSupports.aws;
@@ -504,7 +512,7 @@ describe("Requirement 9.28: a feature of an Extension enters the Capability_Set 
   });
 
   it("9.28: gives a Production_Adapter type without a Provider_Support no Extension feature", () => {
-    // The fixture has no Provider_Support for azure; only the Compute_Extension's VM feature enters.
+    // The fixture has no Provider_Support for azure; only the Compute_Extension's features enter.
     const registry = registryOf(fixtureExtension);
     expect(capabilitySetOf(registry, "azure")).toEqual(COMPUTE_COVERED);
     expect(capabilitySetOf(registry, "azure", { changeEvents: true })).toEqual([

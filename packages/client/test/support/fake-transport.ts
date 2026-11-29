@@ -214,6 +214,7 @@ export function createFakeBackend(): FakeBackend {
         sessionEndedListeners.delete(listener);
       };
     },
+    onOperationUpdate: () => () => {},
     fetchDataHallList: () => {
       const d = deferred<Fetched<DataHallListResponse>>();
       lists.push(d);

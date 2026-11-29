@@ -346,8 +346,12 @@ export interface OperationDeclCommon {
   /** The kind of the target: an entity kind or a Component_Kind. */
   targetKind: KindName;
   validity: OperationValidityTable;
-  /** The value of the target's state while the Operation is Submitted or In_Progress. */
-  pendingValue: FieldScalar;
+  /**
+   * The value of the target's state while the Operation is Submitted or In_Progress. Absent only
+   * for the Compute_Extension's Host Operations, which have no pending overlay (vm-operations
+   * Req 3.17, 5.15; design choice 2).
+   */
+  pendingValue?: FieldScalar;
   /** The Capability_Set feature that the Operation is assigned to (vm-operations Req 3.26). */
   feature: FeatureId;
 }
@@ -812,6 +816,12 @@ export interface ProviderOperationContext<Client> {
    */
   client: Client;
   target: OperationTarget;
+  /**
+   * Called by an entry that waits for completion, such as the Azure entries, when the provider
+   * accepts the request. Where an entry never calls it, the resolution of `run` is the
+   * acknowledgement (vm-operations Req 5.13; design choice 3). Absent in permission checks.
+   */
+  accepted?(requestId?: string): void;
 }
 
 /** The result of an Operation request that the provider accepted. */

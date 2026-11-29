@@ -7,9 +7,13 @@
 // - `OverlayShell`, the Overlay_Panels: banners and messages, the Hall_Selector, search, entity
 //   details, the View_Layer_Control, the Health_Summary, the Next_Issue_Control and the
 //   Clear_Selection_Control, the Association_Panel, the Overview_Map, the Notification_Center, the
-//   AccountPanel (access-and-audit task 11.8), the admin panels (administration task 14.5), and the
-//   Keyboard_Help. The AccountPanel comes after the hall's panels, so the Focus_Switch_Key does not
-//   land on its sign-out control first.
+//   AccountPanel (access-and-audit task 11.8), the admin panels (administration task 14.5), the
+//   Keyboard_Help, and, while one is open, the modal Confirmation_Dialog (vm-operations task 9.12).
+//   The AccountPanel comes after the hall's panels, so the Focus_Switch_Key does not land on its
+//   sign-out control first.
+// - The panel in Interactive_Mode and the entity details get their Operations from
+//   `ShellModel.operations` (vm-operations task 9.12): the offer context, the pick, the
+//   Cloud_Sign_In of the AccountPanel's controller, and the permission requests of their targets.
 // - The admin panels show only where `SessionInfo.permittedActions` holds their action (Req 1.16;
 //   access-and-audit Req 2.5): the ConnectionsPanel for `manage-cloud-connections`, one
 //   DefinitionFilesPanel for `manage-layout-definitions` and one for
@@ -44,10 +48,12 @@ import { RecordsPanel } from "../admin/RecordsPanel.js";
 import type { HallGeometry, Pose } from "../geometry/place-hall.js";
 import type { Vec2 } from "../geometry/vec.js";
 import type { NextIssueTarget } from "../navigation/next-issue.js";
+import type { OperationsController } from "../operations/operations-controller.js";
 import { AccountPanel } from "../overlays/AccountPanel.js";
 import { AssociationPanel } from "../overlays/AssociationPanel.js";
 import type { AccountController } from "../overlays/account-controller.js";
 import { Banners } from "../overlays/Banners.js";
+import { ConfirmationDialog } from "../overlays/ConfirmationDialog.js";
 import { EntityDetailsPanel } from "../overlays/EntityDetailsPanel.js";
 import { HallSelector } from "../overlays/HallSelector.js";
 import { HealthSummary } from "../overlays/HealthSummary.js";
@@ -120,6 +126,8 @@ export interface ShellModel {
   account: AccountController;
   /** The admin panels' API and the Session's permitted actions (administration task 14.5). */
   admin: AdminShellModel;
+  /** The Operation flow: offers, the Confirmation_Dialog, and the notifications (vm-operations). */
+  operations: OperationsController;
   /** Speaks a text in the Screen_Reader_Live_Region. */
   announce(text: string): void;
   actions: ShellActions;
@@ -153,6 +161,7 @@ export function HallLayer({ model }: ShellProps): JSX.Element {
         onFocusTarget={actions.panelFocused}
         onTabOrder={actions.panelTabOrder}
         onGoToRearPanel={actions.goToRearPanel}
+        {...operationProps(model)}
       />
       <HallTooltip store={store} target={model.tooltip} viewport={model.viewport} id={TOOLTIP_ID} />
       <LiveRegion announcement={model.announcement.value} />
@@ -219,6 +228,32 @@ function AdminPanels({ model }: ShellProps): JSX.Element {
   );
 }
 
+/** The Operation props of the panel in Interactive_Mode and of the entity details. */
+function operationProps(model: ShellModel) {
+  const { operations, account } = model;
+  return {
+    operations: operations.context,
+    onOperation: operations.pick,
+    onCloudSignIn: account.startSignIn,
+    onOperationTargets: operations.openTargets,
+  };
+}
+
+/** The Confirmation_Dialog while one is open. */
+function OperationDialog({ operations }: { operations: OperationsController }): JSX.Element | null {
+  const dialog = operations.dialog.value;
+  if (dialog === null) return null;
+  return (
+    <ConfirmationDialog
+      dialog={dialog}
+      onTypeName={operations.typeName}
+      onAcknowledge={operations.acknowledge}
+      onConfirm={operations.confirm}
+      onCancel={operations.cancel}
+    />
+  );
+}
+
 /** The Overlay_Panels; see the file header. */
 export function OverlayShell({ model }: ShellProps): JSX.Element {
   const { store, actions } = model;
@@ -244,6 +279,7 @@ export function OverlayShell({ model }: ShellProps): JSX.Element {
           onClose={() => {
             model.details.value = null;
           }}
+          {...operationProps(model)}
         />
       )}
       <ViewLayerControl store={store} />
@@ -255,10 +291,11 @@ export function OverlayShell({ model }: ShellProps): JSX.Element {
       />
       <AssociationPanel store={store} onGoTo={actions.goTo} />
       <OverviewSection model={model} />
-      <NotificationCenter store={store} />
+      <NotificationCenter store={store} operations={model.operations} />
       <AccountPanel account={model.account} />
       <AdminPanels model={model} />
       <KeyboardHelp focusSwitchKey={model.focusSwitchKey()} />
+      <OperationDialog operations={model.operations} />
     </>
   );
 }

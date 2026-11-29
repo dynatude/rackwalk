@@ -113,6 +113,7 @@ function layoutAndState(
     associations: [],
     health: { dataHall: { state: "Healthy" }, rows: {}, racks: {}, equipment: {}, items: {} },
     capabilitySet: ["hosts" as FeatureId],
+    operations: [],
     connectionStatus: {
       lastSuccessfulRefresh: 1_000,
       refreshInterval: 30_000,

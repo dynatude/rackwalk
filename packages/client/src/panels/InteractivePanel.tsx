@@ -18,10 +18,17 @@
 // Selecting a Component makes it the Selected_Item (5.18) and shows its details on the panel
 // (4.15); the details' Group_Entities select the Group_Entity. The control of 4.16 asks the shell
 // to move the camera to the Rear_Panel (4.17), which then puts the Rear_Panel in Interactive_Mode.
+//
+// Operations (vm-operations task 9.9): with an `operations` context, the panel shows the entries of
+// `panel-model.ts` (offered controls and not-permitted entries, the Cloud_Identity name, and the
+// Cloud_Sign_In control) and, in the details and with each Component, the name and elapsed time of
+// active Operations. A pick is reported through `onOperation` and `onCloudSignIn`; the panel sends
+// no request itself.
 import type { ReadonlySignal } from "@preact/signals";
 import { useComputed } from "@preact/signals";
 import {
   type ComponentKey,
+  type ConnectionId,
   type EntityKey,
   type HealthState,
   type LinkKey,
@@ -44,7 +51,7 @@ import {
   SURFACES,
   TEXT_COLOURS,
 } from "../overlays/palette.js";
-import type { DisplayedState } from "../state/displayed-state.js";
+import type { DisplayedState, OperationTargetKey } from "../state/displayed-state.js";
 import {
   bytesText,
   fieldValueText,
@@ -53,6 +60,13 @@ import {
   percentText,
   timeText,
 } from "./format.js";
+import {
+  ActiveOperations,
+  OperationButton,
+  type OperationPick,
+  RunsAs,
+  useNow,
+} from "./OperationControls.js";
 import {
   type ComponentDetails,
   type EquipmentDetails,
@@ -69,6 +83,9 @@ import {
   focusEntryId,
   groupControlId,
   interactivePanelModel,
+  OPERATION_TEXTS,
+  type OperationContext,
+  type OperationEntry,
   PANEL_CONTROLS,
   panelOrder,
 } from "./panel-model.js";
@@ -99,6 +116,23 @@ export interface InteractivePanelProps {
   onTabOrder?: (panel: FocusPanel | null) => void;
   /** The control of Req 4.16: move the camera to the Rear_Panel of the Equipment item (4.17). */
   onGoToRearPanel: (entityKey: EntityKey) => void;
+  /**
+   * What the panel reads to offer Operations (vm-operations Req 2); absent or null shows no
+   * Operations. A new value re-renders the panel, so the caller replaces it when a Cloud_Identity,
+   * an Operation_Permission, or the Session's Operations change.
+   */
+  operations?: ReadonlySignal<OperationContext | null>;
+  /** The User picked an offered Operation (the Confirmation_Dialog or the request follows). */
+  onOperation?: (pick: OperationPick) => void;
+  /** The User picked the Cloud_Sign_In control of the Cloud_Connection (Req 2.7, 7.8). */
+  onCloudSignIn?: (connectionId: ConnectionId) => void;
+  /**
+   * The targets whose Operation_Permissions the panel shows, on entering Interactive_Mode and on
+   * each change (Req 6.5); the returned function runs when they change again or the panel closes.
+   */
+  onOperationTargets?: (targets: readonly OperationTargetKey[]) => (() => void) | undefined;
+  /** The clock of the elapsed times of active Operations (Req 5.2). Default `Date.now`. */
+  now?: () => number;
 }
 
 /** The panel in Interactive_Mode, or nothing while no panel is in Interactive_Mode. */
@@ -167,6 +201,7 @@ function Leader(props: {
 
 function PanelBody(props: InteractivePanelProps): JSX.Element | null {
   const { store, drawnLinks, focusRequest, onFocusTarget, onTabOrder, onGoToRearPanel } = props;
+  const { onOperation, onCloudSignIn, onOperationTargets } = props;
   const [detailsOpen, setDetailsOpen] = useState(false);
   const rootRef = useRef<HTMLElement>(null);
 
@@ -177,14 +212,29 @@ function PanelBody(props: InteractivePanelProps): JSX.Element | null {
   const selection = store.selection.value;
   const drawn = drawnLinks.value;
   const request = focusRequest?.value ?? null;
+  const context = props.operations?.value ?? undefined;
 
   const model =
-    state === null ? undefined : interactivePanelModel(state, panel, selection, detailsOpen, decls);
+    state === null
+      ? undefined
+      : interactivePanelModel(state, panel, selection, detailsOpen, decls, context);
   const order =
     state === null || model === undefined ? [] : panelOrder(state, model, (key) => drawn.has(key));
   const signature = order.map(focusEntryId).join("\n");
   const entityKey = model?.entityKey;
   const face = model?.face;
+  const ticking =
+    model !== undefined &&
+    (model.entityActive.length > 0 ||
+      [...model.componentActive.values()].some((list) => list.length > 0));
+  const now = useNow(ticking, props.now);
+
+  // The permission requests of the targets shown (Req 6.5). `targetsKey` stands for the targets.
+  const targetsKey = (model?.operations?.targets ?? []).join("\n");
+  useEffect(() => {
+    if (targetsKey === "" || onOperationTargets === undefined) return;
+    return onOperationTargets(targetsKey.split("\n") as OperationTargetKey[]) ?? undefined;
+  }, [targetsKey, onOperationTargets]);
 
   // The shell keeps the tab order for `tabInHall` and `isHallTargetShown`.
   // `signature` stands for `order` in the dependencies.
@@ -253,9 +303,24 @@ function PanelBody(props: InteractivePanelProps): JSX.Element | null {
               </button>
             ) : null,
           )}
+        {tabbable && (
+          <ActiveOperations active={model.componentActive.get(key) ?? []} now={now} style={MUTED} />
+        )}
+        {tabbable && (model.operations?.components.get(key) ?? []).map(operationButton)}
       </>
     );
   };
+  // Operation controls carry their place in the tab order (`entry.controlId`).
+  const operationButton = (entry: OperationEntry): JSX.Element => (
+    <OperationButton
+      key={entry.controlId}
+      entry={entry}
+      style={CONTROL}
+      disabledStyle={DISABLED_CONTROL}
+      onOperation={onOperation}
+      extra={focusProps({ ...ref, kind: "control", id: entry.controlId })}
+    />
+  );
   const control = (
     id: string,
     text: string,
@@ -274,6 +339,8 @@ function PanelBody(props: InteractivePanelProps): JSX.Element | null {
     </button>
   );
 
+  const ops = model.operations;
+  const signIn = ops?.access.signIn;
   const content = model.faceContent.content;
   const faceName = model.face === "front" ? "Front_Panel" : "Rear_Panel";
   const headingId = `rw-panel-heading-${cssId(model.entityKey)}-${model.face}`;
@@ -317,6 +384,21 @@ function PanelBody(props: InteractivePanelProps): JSX.Element | null {
         </section>
       )}
 
+      {ops !== undefined &&
+        (ops.entity.length > 0 ||
+          ops.access.identityName !== undefined ||
+          ops.access.signIn !== undefined) && (
+          <section aria-label={OPERATION_TEXTS.heading}>
+            <h3 style={SUBHEADING}>{OPERATION_TEXTS.heading}</h3>
+            <RunsAs name={ops.access.identityName} style={MUTED} />
+            {ops.entity.map(operationButton)}
+            {signIn !== undefined &&
+              control(PANEL_CONTROLS.cloudSignIn, signIn.label, () =>
+                onCloudSignIn?.(signIn.connectionId),
+              )}
+          </section>
+        )}
+
       {model.face === "front" &&
         control(
           PANEL_CONTROLS.viewDetails,
@@ -327,6 +409,7 @@ function PanelBody(props: InteractivePanelProps): JSX.Element | null {
 
       {model.details !== undefined && (
         <DetailsView details={model.details}>
+          <ActiveOperations active={model.entityActive} now={now} style={MUTED} />
           {model.details.components.length > 0 && (
             <section aria-label="Components">
               <h3 style={SUBHEADING}>Components</h3>
@@ -366,6 +449,14 @@ function PanelBody(props: InteractivePanelProps): JSX.Element | null {
               ))}
             </ul>
           )}
+          {model.selectedComponent !== undefined && (
+            <ActiveOperations
+              active={model.componentActive.get(model.selectedComponent) ?? []}
+              now={now}
+              style={MUTED}
+            />
+          )}
+          {(ops?.selectedComponent ?? []).map(operationButton)}
         </ComponentDetailsView>
       )}
 
@@ -656,4 +747,12 @@ const CONTROL: CSSProperties = {
   background: controlText.background,
   color: controlText.text,
   margin: "4px 4px 0 0",
+};
+/** A not-permitted Operation (vm-operations Req 2.9): muted text on the panel, not clickable. */
+const DISABLED_CONTROL: CSSProperties = {
+  ...CONTROL,
+  background: panelMuted.background,
+  color: panelMuted.text,
+  border: `1px dashed ${panelMuted.text}`,
+  cursor: "not-allowed",
 };

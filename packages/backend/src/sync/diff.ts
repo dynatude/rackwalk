@@ -27,10 +27,18 @@
 // - An Equipment item that appears already Critical counts as a change to Critical, so that the
 //   clients learn of it (Req 8.14); one that stays Critical does not.
 //
+// Active Operations (vm-operations design choice 4, Req 5.15, 5.17). Entities and Components are
+// compared and sent with the pending overlay of the active Operations applied (`overlay.ts`), so a
+// provider change of an overlaid state sends nothing and the end of an Operation sends the
+// provider value. Each Data_Hall's part also carries the active Operations whose targets it holds
+// that started or changed (`operation`) and those that ended or whose targets left it
+// (`operation-ended`).
+//
 // A relationship goes out only while the state holds both of its ends (Req 8.21): one whose other
 // end the state does not hold yet is added once the item arrives, and one whose end a removal
 // removes is removed in the same update as the removal (Req 5.7).
 import type {
+  ActiveOperation,
   AssociationRel,
   Component,
   ComponentKey,
@@ -47,6 +55,7 @@ import type {
   KindName,
   Link,
   LinkKey,
+  OperationId,
   RackId,
   RowId,
   StateSyncPart,
@@ -58,6 +67,7 @@ import type {
   WireRow,
 } from "@rackwalk/contract";
 import { dataHallId } from "../core/keys.js";
+import { overlayRecord, overlaysOf } from "./overlay.js";
 import { relationshipsNaming, type WorldState } from "./world-state.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -96,6 +106,11 @@ export interface HallContents {
   readonly entities: Map<EntityKey, Entity>;
   readonly components: Map<ComponentKey, Component>;
   readonly links: Map<LinkKey, Link>;
+  /**
+   * The active Operations whose targets the Data_Hall holds (vm-operations Req 5.17). The entities
+   * and Components above carry the pending overlay of these (vm-operations design choice 4).
+   */
+  readonly operations: Map<OperationId, ActiveOperation>;
 }
 
 /** The Data_Halls of one WorldState and the keys of every item that the state holds. */
@@ -117,6 +132,7 @@ function emptyHall(id: DataHallId, regionName: string): HallContents {
     entities: new Map(),
     components: new Map(),
     links: new Map(),
+    operations: new Map(),
   };
 }
 
@@ -148,6 +164,9 @@ function indexOf(state: WorldState): HallIndex {
   }
 
   const held = new Set<ItemKey>();
+  // The records go to the wire with the pending overlay of the active Operations applied
+  // (vm-operations design choice 4); the Inventory keeps provider values.
+  const overlays = overlaysOf(state);
   // An entity lies in the Data_Hall of its Region, a Component in that of its entity, and a Link
   // in that of its Components, which share one Data_Hall (Req 9.14).
   const hallOfEntity = new Map<EntityKey, HallContents>();
@@ -155,7 +174,7 @@ function indexOf(state: WorldState): HallIndex {
     held.add(entity.key);
     const hall = halls.get(dataHallId(state.connectionId, entity.region));
     if (hall !== undefined) {
-      hall.entities.set(entity.key, entity);
+      hall.entities.set(entity.key, overlayRecord(entity, overlays));
       hallOfEntity.set(entity.key, hall);
     }
   }
@@ -164,13 +183,21 @@ function indexOf(state: WorldState): HallIndex {
     held.add(component.key);
     const hall = hallOfEntity.get(component.entityKey);
     if (hall !== undefined) {
-      hall.components.set(component.key, component);
+      hall.components.set(component.key, overlayRecord(component, overlays));
       hallOfComponent.set(component.key, hall);
     }
   }
   for (const link of state.inventory.links) {
     held.add(link.key);
     hallOfComponent.get(link.endpoints[0])?.links.set(link.key, link);
+  }
+  // An active Operation lies in the Data_Hall of its target; one whose target the state does not
+  // hold lies in none (vm-operations Req 5.17).
+  for (const active of state.operations.values()) {
+    const hall =
+      hallOfEntity.get(active.target as EntityKey) ??
+      hallOfComponent.get(active.target as ComponentKey);
+    hall?.operations.set(active.id, active);
   }
 
   const index: HallIndex = { halls, held, relationships: new Map() };
@@ -252,7 +279,7 @@ function compareCodeUnits(a: string, b: string): number {
 }
 
 /** Whether two JSON values are equal; a property whose value is undefined counts as absent. */
-function deepEqual(a: unknown, b: unknown): boolean {
+export function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) {
     return true;
   }
@@ -283,7 +310,8 @@ function withoutStamps(record: WireEntity | WireComponent | Link): unknown {
   return { ...rest, healthSignals: healthSignals.map(({ name, value }) => ({ name, value })) };
 }
 
-function sameRecord(
+/** Whether two wire records are equal apart from the receipt stamps (see the file header). */
+export function sameRecord(
   a: WireEntity | WireComponent | Link,
   b: WireEntity | WireComponent | Link,
 ): boolean {
@@ -393,6 +421,7 @@ function hallPart(
     sameRecord(toWireComponent(a), toWireComponent(b)),
   );
   const links = diffRecords(before.links, after.links, sameRecord);
+  const operations = diffRecords(before.operations, after.operations, deepEqual);
 
   const changes: HallChange[] = [
     ...rows.upserted.map((row): HallChange => ({ change: "row", row })),
@@ -405,6 +434,8 @@ function hallPart(
       (component): HallChange => ({ change: "component", component: toWireComponent(component) }),
     ),
     ...links.upserted.map((link): HallChange => ({ change: "link", link })),
+    ...operations.upserted.map((operation): HallChange => ({ change: "operation", operation })),
+    ...operations.removed.map((opId): HallChange => ({ change: "operation-ended", id: opId })),
     ...links.removed.map((key): HallChange => ({ change: "link-removed", key })),
     ...components.removed.map((key): HallChange => ({ change: "component-removed", key })),
     ...placements.removed.map(

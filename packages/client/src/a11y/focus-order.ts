@@ -14,11 +14,19 @@
 // criterion 2). Only drawable Equipment items (`isEquipmentResolved`) take focus. Tab on a panel
 // in Interactive_Mode walks that panel's tab order: its Components and controls in the order the
 // panel shows them, each Component followed by the drawn Links that end at it (Requirement 9,
-// criterion 14). Neither walk wraps: past the last target (or, with Shift+Tab, before the first)
+// criterion 14) and then by the Component's Operation controls (vm-operations Req 8.2). The
+// Operation controls are an input, so this file does not depend on panel code. Neither walk wraps: past the last target (or, with Shift+Tab, before the first)
 // the result is `leave`, and the shell lets the browser's default Tab action move focus out of the
 // canvas to the next page element, so the Hall_View has no keyboard trap (Requirement 9,
 // criterion 10; WCAG 2.1 success criterion 2.1.2).
-import type { ComponentKey, EntityKey, Link, LinkKey, PanelFace } from "@rackwalk/contract";
+import type {
+  ComponentKey,
+  EntityKey,
+  Link,
+  LinkKey,
+  OperationName,
+  PanelFace,
+} from "@rackwalk/contract";
 import { type DisplayedState, isEquipmentResolved } from "../state/displayed-state.js";
 
 /** The Front_Panel or the Rear_Panel of one Equipment item, by the entity it represents. */
@@ -48,6 +56,26 @@ export type PanelEntry = { kind: "component"; key: ComponentKey } | { kind: "con
 /** What `panelTabOrder` reads of a panel: the panel and its entries in display order. */
 export interface PanelTabSource extends PanelRef {
   entries: readonly PanelEntry[];
+  /**
+   * The Operation controls that the panel shows for each of its Components, offered and
+   * not-permitted alike, by Operation name in the order the panel shows them (vm-operations
+   * Req 8.2). Each takes its place after the Component and the Links that follow it, before the
+   * next entry, with the control id `componentOperationControlId`. A Component without an entry
+   * has none; controls of a Component that `entries` does not hold are left out.
+   */
+  componentOperations?: ReadonlyMap<ComponentKey, readonly OperationName[]>;
+}
+
+/**
+ * The control id of the control for Operation `operation` of Component `component` in the tab
+ * order (vm-operations Req 8.2). The panel gives the control's button this id, so a focus move
+ * onto the button matches its place in the order.
+ */
+export function componentOperationControlId(
+  component: ComponentKey,
+  operation: OperationName,
+): string {
+  return `op:${component}:${operation}`;
 }
 
 /** The panel in Interactive_Mode and its tab order (`panelTabOrder`). */
@@ -153,8 +181,10 @@ function stepEquipment(
 /**
  * The tab order of a panel in Interactive_Mode: its Components and controls in the panel's
  * display order, each Component directly followed by the drawn Links that end at it, in Link key
- * order. A drawn Link that connects two Components of the panel follows each of them. `drawnLinks`
- * are the Links that the Hall_Renderer draws; a Link that it does not draw is left out.
+ * order, and then by the Component's Operation controls (`componentOperations`, vm-operations
+ * Req 8.2), before the next entry. A drawn Link that connects two Components of the panel follows
+ * each of them. `drawnLinks` are the Links that the Hall_Renderer draws; a Link that it does not
+ * draw is left out.
  */
 export function panelTabOrder(
   panel: PanelTabSource,
@@ -192,6 +222,12 @@ export function panelTabOrder(
     order.push({ ...ref, kind: "component", key: entry.key });
     const links = [...(linksAt.get(entry.key) ?? [])].sort(compareText);
     for (const key of links) order.push({ ...ref, kind: "link", key, after: entry.key });
+    for (const operation of panel.componentOperations?.get(entry.key) ?? []) {
+      const controlId = componentOperationControlId(entry.key, operation);
+      if (seen.has(`k:${controlId}`)) continue;
+      seen.add(`k:${controlId}`);
+      order.push({ ...ref, kind: "control", id: controlId });
+    }
   }
   return order;
 }

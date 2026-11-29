@@ -6,7 +6,20 @@ import {
   type CloudSignInResultMessage,
 } from "./access.js";
 import { COMPUTE_KINDS, hostKeyOf, isVm } from "./inventory.js";
-import type { ConnectionId, DataHallId, EntityKey, ItemKey, KindName, ProviderId } from "./keys.js";
+import type {
+  ConnectionId,
+  DataHallId,
+  EntityKey,
+  ItemKey,
+  KindName,
+  OperationName,
+  ProviderId,
+} from "./keys.js";
+import {
+  OPERATION_UPDATE_MESSAGE_TYPE,
+  type OperationId,
+  type OperationUpdateMessage,
+} from "./operations.js";
 import {
   type AssociationRel,
   decodeSearchCursor,
@@ -16,6 +29,7 @@ import {
   isCloudIdentitiesMessage,
   isCloudSignInResultMessage,
   isOpenDataHallsAck,
+  isOperationUpdateMessage,
   layoutAndStatePath,
   MAX_DATA_HALL_ID_LENGTH,
   MAX_OPEN_DATA_HALLS,
@@ -225,6 +239,22 @@ describe("server message type guards", () => {
     outcome: "failed",
     reason: "The User cancelled the sign-in.",
   };
+  const operationUpdate: OperationUpdateMessage = {
+    type: OPERATION_UPDATE_MESSAGE_TYPE,
+    operation: {
+      id: "op-1" as OperationId,
+      operation: "Power_On" as OperationName,
+      target: {
+        key: entityKey("sim-1:VM:vm-1"),
+        kind: COMPUTE_KINDS.vm,
+        name: "vm-1",
+        connectionId,
+        dataHall: dataHallId("sim-1:region-1"),
+      },
+      status: "Submitted",
+      submittedAt: 1_000,
+    },
+  };
 
   it("isCloudIdentitiesMessage accepts its message and rejects the other server messages", () => {
     expect(isCloudIdentitiesMessage(identities)).toBe(true);
@@ -244,9 +274,23 @@ describe("server message type guards", () => {
 
   it("isOpenDataHallsAck rejects the session messages", () => {
     expect(isOpenDataHallsAck(ack)).toBe(true);
-    for (const other of [update, identities, connected, failed]) {
+    for (const other of [update, identities, connected, failed, operationUpdate]) {
       expect(isOpenDataHallsAck(other)).toBe(false);
     }
+  });
+
+  it("isOperationUpdateMessage accepts its message and rejects the other server messages", () => {
+    expect(isOperationUpdateMessage(operationUpdate)).toBe(true);
+    expect(
+      isOperationUpdateMessage(
+        JSON.parse(JSON.stringify(operationUpdate)) as StateSyncServerMessage,
+      ),
+    ).toBe(true);
+    for (const other of [update, ack, identities, connected, failed]) {
+      expect(isOperationUpdateMessage(other)).toBe(false);
+    }
+    expect(isCloudIdentitiesMessage(operationUpdate)).toBe(false);
+    expect(isCloudSignInResultMessage(operationUpdate)).toBe(false);
   });
 
   it("tell the messages apart after a JSON round trip", () => {

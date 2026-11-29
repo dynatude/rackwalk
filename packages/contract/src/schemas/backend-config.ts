@@ -62,6 +62,15 @@ export const CORE_SETTING_RANGES = {
   hostSlotsPerRack: { setting: "Host_Slots_Per_Rack", min: 1, max: 48, whole: true, default: 20 },
   vmSlotsPerRack: { setting: "VM_Slots_Per_Rack", min: 1, max: 48, whole: true, default: 40 },
   racksPerRow: { setting: "Racks_Per_Row", min: 1, max: 50, whole: true, default: 20 },
+  /** vm-operations Req 5.21; whole seconds. */
+  operationTimeout: {
+    setting: "Operation_Timeout",
+    min: 10,
+    max: 3_600,
+    whole: true,
+    unit: "seconds",
+    default: 300,
+  },
   migrationRate: {
     setting: "Migration_Rate",
     min: 0,
@@ -884,6 +893,8 @@ export const backendConfigSchema = z.strictObject({
   hostSlotsPerRack: rangedNumber(R.hostSlotsPerRack).default(R.hostSlotsPerRack.default),
   vmSlotsPerRack: rangedNumber(R.vmSlotsPerRack).default(R.vmSlotsPerRack.default),
   racksPerRow: rangedNumber(R.racksPerRow).default(R.racksPerRow.default),
+  /** The Operation_Timeout (vm-operations Req 5.21). */
+  operationTimeoutSeconds: rangedNumber(R.operationTimeout).default(R.operationTimeout.default),
   rackKindSlots: rackKindSlotsSchema.default({}),
   healthRules: healthRulesSchema.default([]),
   extensions: z.record(text("An Extension name"), extensionConfigSchema).default({}),

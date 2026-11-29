@@ -745,7 +745,7 @@ function operationPublic(operation: OperationDecl): OperationPublic {
     name: operation.name,
     targetKind: operation.targetKind,
     validity: validityPublic(operation.validity),
-    pendingValue: operation.pendingValue,
+    ...(operation.pendingValue !== undefined ? { pendingValue: operation.pendingValue } : {}),
     feature: operation.feature,
   };
   return operation.disruptive

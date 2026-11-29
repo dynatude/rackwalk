@@ -58,6 +58,7 @@ describe("backendConfigSchema defaults", () => {
       hostSlotsPerRack: 20,
       vmSlotsPerRack: 40,
       racksPerRow: 20,
+      operationTimeoutSeconds: 300,
       rackKindSlots: {},
       healthRules: [],
       extensions: {},
@@ -215,6 +216,12 @@ describe("range checks of the core settings", () => {
       [...simPath("authenticationFailurePeriod"), "lengthSeconds"],
     ],
     [
+      "Operation_Timeout",
+      R.operationTimeout,
+      (v) => ({ operationTimeoutSeconds: v }),
+      ["operationTimeoutSeconds"],
+    ],
+    [
       "Session_Idle_Timeout",
       R.sessionIdleTimeout,
       (v) => ({ access: { sessionIdleTimeoutMinutes: v } }),
@@ -241,6 +248,7 @@ describe("range checks of the core settings", () => {
       ["Host_Slots_Per_Rack", 1, 48, 20],
       ["VM_Slots_Per_Rack", 1, 48, 40],
       ["Racks_Per_Row", 1, 50, 20],
+      ["Operation_Timeout", 10, 3_600, 300],
       ["Migration_Rate", 0, 1_000, undefined],
       ["Fault_Rate", 0, 1_000, undefined],
       ["Fault_Duration", 1, 86_400, undefined],

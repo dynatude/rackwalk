@@ -167,6 +167,8 @@ export interface LoadedConfig {
   readonly parsed: BackendConfig;
   /** The Refresh_Interval, in milliseconds (Req 1.19). */
   readonly refreshInterval: number;
+  /** The Operation_Timeout, in milliseconds (vm-operations Req 5.21). */
+  readonly operationTimeout: number;
   /** The Cloud_Connections in file order, in their loaded form (Req 1.1, 1.20, 1.29). */
   readonly cloudConnections: readonly CloudConnection[];
   /** The Extension_Registry of the enabled Extensions, with the configured values in effect. */
@@ -522,6 +524,7 @@ const ROOT_RANGES: Readonly<Record<string, SettingRange>> = {
   hostSlotsPerRack: R.hostSlotsPerRack,
   vmSlotsPerRack: R.vmSlotsPerRack,
   racksPerRow: R.racksPerRow,
+  operationTimeoutSeconds: R.operationTimeout,
 };
 
 /** The ranged Simulated_Adapter settings, by key under `simulated`. */
@@ -833,6 +836,7 @@ export function validateConfig(
     config: {
       parsed: parsed.data,
       refreshInterval: parsed.data.refreshIntervalSeconds * MS_PER_SECOND,
+      operationTimeout: parsed.data.operationTimeoutSeconds * MS_PER_SECOND,
       cloudConnections: parsed.data.cloudConnections.map(cloudConnectionOf),
       registry: registry.registry,
     },

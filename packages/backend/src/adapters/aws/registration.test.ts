@@ -22,7 +22,7 @@ const CONNECTION: CloudConnection = {
 };
 
 describe("awsAdapterConstructor", () => {
-  it("gives a Capability_Set with virtual-machines and no Host, maintenance, VM Operation, or Change_Event feature", () => {
+  it("gives a Capability_Set with virtual-machines and the VM Operations, and no Host, maintenance, or Change_Event feature", () => {
     const built = buildExtensionRegistry({});
     if (!built.ok) {
       throw new Error(built.faults.map((fault) => fault.message).join("\n"));
@@ -32,16 +32,20 @@ describe("awsAdapterConstructor", () => {
 
     expect(adapter.capabilitySet).toContain("virtual-machines");
     for (const feature of [
-      COMPUTE_FEATURES.hosts,
-      COMPUTE_FEATURES.hostMaintenance,
-      COMPUTE_FEATURES.enterMaintenance,
-      COMPUTE_FEATURES.exitMaintenance,
       COMPUTE_FEATURES.powerOn,
       COMPUTE_FEATURES.powerOff,
       COMPUTE_FEATURES.forcePowerOff,
       COMPUTE_FEATURES.reboot,
       COMPUTE_FEATURES.suspend,
       COMPUTE_FEATURES.resume,
+    ]) {
+      expect(adapter.capabilitySet).toContain(feature);
+    }
+    for (const feature of [
+      COMPUTE_FEATURES.hosts,
+      COMPUTE_FEATURES.hostMaintenance,
+      COMPUTE_FEATURES.enterMaintenance,
+      COMPUTE_FEATURES.exitMaintenance,
       CHANGE_EVENTS_FEATURE,
     ]) {
       expect(adapter.capabilitySet).not.toContain(feature);

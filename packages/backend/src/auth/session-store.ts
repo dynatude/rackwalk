@@ -164,6 +164,14 @@ export interface SessionPendingCloudSignIns {
   endSession(key: SessionKey): void;
 }
 
+/**
+ * The part of the Operation_Service that the store calls when a Session ends: it drops the
+ * Session's Operation list and cached Operation_Permissions (vm-operations design, "auth/").
+ */
+export interface SessionOperationsEnder {
+  endSession(key: SessionKey): void;
+}
+
 /** The part of SessionClients that the store calls when a Session ends (Req 1.13). */
 export interface SessionSockets {
   /** Unregisters each socket of the Session from the hub and closes it with 4401. */
@@ -179,7 +187,7 @@ export type SessionStoreProblem =
     }
   | {
       readonly kind: "session-end-step-failed";
-      readonly step: "cloud-identities" | "pending-cloud-sign-ins" | "sockets";
+      readonly step: "cloud-identities" | "pending-cloud-sign-ins" | "operations" | "sockets";
       readonly cause: SessionEndCause;
       readonly errorCode: string;
       readonly problem: string;
@@ -195,6 +203,8 @@ export interface SessionStoreOptions {
   readonly sockets: SessionSockets;
   /** The pending Cloud_Sign_Ins, dropped for an ended Session; none by default. */
   readonly pendingCloudSignIns?: SessionPendingCloudSignIns;
+  /** The Operation_Service, told of every ended Session; none by default. */
+  readonly operations?: SessionOperationsEnder;
   /** Draws random bytes; `crypto.randomBytes` by default. */
   readonly randomBytes?: (size: number) => Buffer;
   /** Receives every problem as it is recorded, for example to log it. */
@@ -249,6 +259,7 @@ export class SessionStore {
   readonly #cloudIdentities: SessionCloudIdentities;
   readonly #sockets: SessionSockets;
   readonly #pendingCloudSignIns: SessionPendingCloudSignIns | undefined;
+  readonly #operations: SessionOperationsEnder | undefined;
   readonly #randomBytes: (size: number) => Buffer;
   readonly #onProblem: ((problem: SessionStoreProblem) => void) | undefined;
   /** The open Sessions by key; a Session that is ending stays here until its record is deleted. */
@@ -266,6 +277,7 @@ export class SessionStore {
     this.#cloudIdentities = options.cloudIdentities;
     this.#sockets = options.sockets;
     this.#pendingCloudSignIns = options.pendingCloudSignIns;
+    this.#operations = options.operations;
     this.#randomBytes = options.randomBytes ?? randomBytes;
     this.#onProblem = options.onProblem;
   }
@@ -485,6 +497,11 @@ export class SessionStore {
     } catch (error) {
       this.#stepFailed("pending-cloud-sign-ins", cause, error);
     }
+    try {
+      this.#operations?.endSession(key);
+    } catch (error) {
+      this.#stepFailed("operations", cause, error);
+    }
 
     // 4. The State_Sync sockets, closed with 4401 (Req 1.13).
     try {
@@ -497,7 +514,7 @@ export class SessionStore {
   }
 
   #stepFailed(
-    step: "cloud-identities" | "pending-cloud-sign-ins" | "sockets",
+    step: "cloud-identities" | "pending-cloud-sign-ins" | "operations" | "sockets",
     cause: SessionEndCause,
     error: unknown,
   ): void {

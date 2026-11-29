@@ -1,5 +1,6 @@
 // The Extension_Declaration validator (design.md, "Extension_Registry" and Error Handling,
-// "Startup faults"; Req 1.28, 9.3 to 9.8, 9.23, 9.26, 9.30). A pure function, no I/O.
+// "Startup faults"; Req 1.28, 9.3 to 9.8, 9.23, 9.26, 9.30, and vm-operations Req 3.17). A pure
+// function, no I/O.
 //
 // The Extension_Registry runs it at startup over the declarations of the enabled Extensions and the
 // Backend_Configuration values whose ranges the declarations give: the configured numbers of
@@ -19,13 +20,19 @@
 // an Equipment_Kind held by a Rack_Kind whose number of Rack_Slots in effect is itself at fault.
 import {
   COMPUTE_KINDS,
+  type ComponentKindDecl,
   type EquipmentKindDecl,
   type ExtensionDeclaration,
+  type FeatureId,
   type KindName,
+  type OperationDecl,
+  type OperationName,
+  parseImpactTemplate,
   RACK_POSITIONS,
   RACK_SLOT_COUNT_RANGE,
   type RackKindDecl,
 } from "@rackwalk/contract";
+import { COMPUTE_EXTENSION_NAME } from "./compute-name.js";
 
 // ---------------------------------------------------------------------------------------------
 // Inputs
@@ -91,6 +98,24 @@ export const DECLARATION_FAULT_TYPES = [
   "multiple-fallback-kinds",
   /** A membership Association_Kind among the Health_Signal inputs of a Component_Kind or an entity kind (Req 9.37). */
   "membership-health-input",
+  /** An Operation name that the enabled declarations declare more than once (vm-operations Req 3.17). */
+  "duplicate-operation",
+  /** An Operation whose target kind is no entity kind or Component_Kind of an enabled declaration. */
+  "operation-target-kind",
+  /** An Operation whose validity table names a state field that its target kind does not declare. */
+  "operation-state-field",
+  /**
+   * An Operation with `entityState` or `conflictsWith` on an entity kind target, or whose
+   * `entityState` or `conflictsWith` names a field or Operations of no entity kind that its
+   * Component_Kind belongs to.
+   */
+  "operation-entity-part",
+  /** An Operation assigned to a Capability_Set feature that no enabled declaration declares. */
+  "operation-feature",
+  /** An Operation outside the Compute_Extension without a pending value (vm-operations design choice 2). */
+  "operation-pending-value",
+  /** An impact statement that does not parse or that names a field its target or entity does not declare. */
+  "operation-impact-statement",
 ] as const;
 
 export type DeclarationFaultType = (typeof DECLARATION_FAULT_TYPES)[number];
@@ -122,6 +147,8 @@ export interface DeclarationFault {
    * VM_Slots_Per_Rack where one of them is at fault.
    */
   readonly setting?: string;
+  /** For the Operation faults: the name of the Operation at fault. */
+  readonly operation?: string;
   /** For `simulation-count-out-of-range`: the Cloud_Connection whose settings set the count. */
   readonly connection?: string;
   /** The value at fault: a number of Rack_Slots, a height, a Rack position, a setting, or a count. */
@@ -824,6 +851,245 @@ function* membershipHealthInputFaults(
 }
 
 // ---------------------------------------------------------------------------------------------
+// Operations (vm-operations Req 3.17; design.md, "extensions/validate-declarations.ts")
+// ---------------------------------------------------------------------------------------------
+
+/** What the Operation checks look up across the enabled declarations. */
+interface OperationIndex {
+  /** The declared field names of each entity kind and Component_Kind, from the first declaration. */
+  readonly fields: ReadonlyMap<KindName, ReadonlySet<string>>;
+  /** The first Component_Kind of each name. */
+  readonly components: ReadonlyMap<KindName, ComponentKindDecl>;
+  /** The Operations of each target kind, across the enabled declarations. */
+  readonly operationsByTarget: ReadonlyMap<KindName, ReadonlySet<OperationName>>;
+  /** The Capability_Set features of the enabled declarations. */
+  readonly features: ReadonlySet<FeatureId>;
+}
+
+function indexOperations(declarations: readonly ExtensionDeclaration[]): OperationIndex {
+  const fields = new Map<KindName, ReadonlySet<string>>();
+  const components = new Map<KindName, ComponentKindDecl>();
+  const operationsByTarget = new Map<KindName, Set<OperationName>>();
+  const features = new Set<FeatureId>();
+  for (const declaration of declarations) {
+    for (const kind of [...declaration.entityKinds, ...declaration.componentKinds]) {
+      if (!fields.has(kind.name)) {
+        fields.set(kind.name, new Set(kind.fields.map(({ name }) => name)));
+      }
+    }
+    for (const kind of declaration.componentKinds) {
+      if (!components.has(kind.name)) {
+        components.set(kind.name, kind);
+      }
+    }
+    for (const operation of declaration.operations) {
+      const named = operationsByTarget.get(operation.targetKind);
+      if (named === undefined) {
+        operationsByTarget.set(operation.targetKind, new Set([operation.name]));
+      } else {
+        named.add(operation.name);
+      }
+    }
+    for (const feature of declaration.capabilityFeatures) {
+      features.add(feature.id);
+    }
+  }
+  return { fields, components, operationsByTarget, features };
+}
+
+/**
+ * The entity kinds that a Component_Kind belongs to, through the entity kinds of its
+ * Equipment_Kinds; `undefined` where an Equipment_Kind or its entity kind is undeclared, which the
+ * reference check reports, so that the fault brings no further fault with it.
+ */
+function entityKindsOf(
+  component: ComponentKindDecl,
+  index: KindIndex,
+): readonly KindName[] | undefined {
+  const entityKinds: KindName[] = [];
+  for (const equipmentName of component.equipmentKinds) {
+    const equipment = index.equipment.get(equipmentName);
+    if (equipment === undefined || !isDeclaredAs(index, equipment.decl.entityKind, ["entity"])) {
+      return undefined;
+    }
+    entityKinds.push(equipment.decl.entityKind);
+  }
+  return unique(entityKinds);
+}
+
+/** The Operation checks of vm-operations Req 3.17, in declaration order. */
+function* operationFaults(
+  declarations: readonly ExtensionDeclaration[],
+  index: KindIndex,
+): Generator<DeclarationFault> {
+  const operations = indexOperations(declarations);
+  const firstOwner = new Map<OperationName, string>();
+  for (const declaration of declarations) {
+    for (const operation of declaration.operations) {
+      const earlier = firstOwner.get(operation.name);
+      if (earlier === undefined) {
+        firstOwner.set(operation.name, declaration.name);
+      } else {
+        yield {
+          type: "duplicate-operation",
+          extensions: unique([declaration.name, earlier]),
+          kinds: [operation.targetKind],
+          operation: operation.name,
+          message:
+            `The Extension ${declaration.name} declares the Operation ${operation.name}, which ` +
+            `the Extension ${earlier} already declares; an Operation name may be declared only ` +
+            "once across the enabled Extensions",
+        };
+      }
+      yield* oneOperationFaults(declaration.name, operation, index, operations);
+    }
+  }
+}
+
+function* oneOperationFaults(
+  extension: string,
+  operation: OperationDecl,
+  index: KindIndex,
+  operations: OperationIndex,
+): Generator<DeclarationFault> {
+  const { name, targetKind, validity } = operation;
+  const fault = (
+    type: DeclarationFaultType,
+    detail: string,
+    kinds: readonly KindName[] = [targetKind],
+  ): DeclarationFault => ({
+    type,
+    extensions: [extension],
+    kinds,
+    operation: name,
+    message: `The Extension ${extension} declares the Operation ${name} on ${targetKind}, ${detail}`,
+  });
+
+  if (!operations.features.has(operation.feature)) {
+    yield fault(
+      "operation-feature",
+      `assigned to the Capability_Set feature ${operation.feature}, which no enabled Extension declares`,
+    );
+  }
+  if (operation.pendingValue === undefined && extension !== COMPUTE_EXTENSION_NAME) {
+    yield fault(
+      "operation-pending-value",
+      "without a pending value; every Operation outside the Compute_Extension declares the value " +
+        "of its target's state while it is Submitted or In_Progress",
+    );
+  }
+  const parts =
+    operation.disruptive && typeof operation.impactStatement === "string"
+      ? parseImpactTemplate(operation.impactStatement)
+      : [];
+  if (parts === undefined) {
+    yield fault(
+      "operation-impact-statement",
+      `with the impact statement ${JSON.stringify(operation.impactStatement)}, which does not ` +
+        "parse; the allowed placeholders are {target.<field>}, {entity.<field>}, and {groupEntities}",
+    );
+  }
+
+  const isEntity = isDeclaredAs(index, targetKind, ["entity"]);
+  const isComponent = isDeclaredAs(index, targetKind, ["component"]);
+  if (!isEntity && !isComponent) {
+    yield fault(
+      "operation-target-kind",
+      `but no enabled Extension declares an entity kind or a Component_Kind named ${targetKind}`,
+    );
+    return;
+  }
+
+  const targetFields = operations.fields.get(targetKind) ?? new Set<string>();
+  if (!targetFields.has(validity.stateField)) {
+    yield fault(
+      "operation-state-field",
+      `whose validity table names the state field ${validity.stateField}, which ${targetKind} ` +
+        "does not declare",
+    );
+  }
+
+  const component = isComponent ? operations.components.get(targetKind) : undefined;
+  const entityKinds = component === undefined ? [] : entityKindsOf(component, index);
+  const entityFieldDeclared = (field: string) =>
+    entityKinds?.some((kind) => operations.fields.get(kind)?.has(field) ?? false) ?? true;
+  const entitiesText = joinList(entityKinds ?? [], "or");
+
+  if (component === undefined) {
+    if (validity.entityState !== undefined) {
+      yield fault(
+        "operation-entity-part",
+        "with an entity state in its validity table; only an Operation on a Component_Kind may " +
+          "name a state of its target's entity",
+      );
+    }
+    if (operation.conflictsWith !== undefined) {
+      yield fault(
+        "operation-entity-part",
+        "with conflicting Operations; only an Operation on a Component_Kind may name Operations " +
+          "of its target's entity",
+      );
+    }
+  } else if (entityKinds !== undefined) {
+    const field = validity.entityState?.field;
+    if (field !== undefined && !entityFieldDeclared(field)) {
+      yield fault(
+        "operation-entity-part",
+        `whose validity table names the entity state field ${field}, which no entity kind that ` +
+          `${targetKind} belongs to declares (${entitiesText})`,
+        [targetKind, ...entityKinds],
+      );
+    }
+    const entityOperations = new Set(
+      entityKinds.flatMap((kind) => [...(operations.operationsByTarget.get(kind) ?? [])]),
+    );
+    for (const conflict of unique(operation.conflictsWith ?? [])) {
+      if (entityOperations.has(conflict)) {
+        continue;
+      }
+      yield fault(
+        "operation-entity-part",
+        `conflicting with the Operation ${conflict}, which is no Operation on an entity kind ` +
+          `that ${targetKind} belongs to (${entitiesText})`,
+        [targetKind, ...entityKinds],
+      );
+    }
+  }
+
+  for (const part of parts ?? []) {
+    if (part.kind === "target" && !targetFields.has(part.field)) {
+      yield fault(
+        "operation-impact-statement",
+        `whose impact statement names {target.${part.field}}, a field that ${targetKind} does ` +
+          "not declare",
+      );
+    } else if (part.kind === "entity" && component === undefined) {
+      yield fault(
+        "operation-impact-statement",
+        `whose impact statement names {entity.${part.field}}; only the impact statement of an ` +
+          "Operation on a Component_Kind may name a field of the target's entity",
+      );
+    } else if (part.kind === "entity" && !entityFieldDeclared(part.field)) {
+      yield fault(
+        "operation-impact-statement",
+        `whose impact statement names {entity.${part.field}}, a field that no entity kind that ` +
+          `${targetKind} belongs to declares (${entitiesText})`,
+        [targetKind, ...(entityKinds ?? [])],
+      );
+    }
+  }
+}
+
+/** The Operation faults, grouped by type in the order of `DECLARATION_FAULT_TYPES`. */
+function sortedOperationFaults(
+  declarations: readonly ExtensionDeclaration[],
+  index: KindIndex,
+): DeclarationFault[] {
+  const order = (fault: DeclarationFault) => DECLARATION_FAULT_TYPES.indexOf(fault.type);
+  return [...operationFaults(declarations, index)].sort((a, b) => order(a) - order(b));
+}
+
+// ---------------------------------------------------------------------------------------------
 
 /**
  * Checks the declarations of the enabled Extensions and the configured values that their
@@ -848,6 +1114,7 @@ export function validateDeclarations(
     ...simulationCountFaults(declarations, input.simulationCounts),
     ...fallbackKindFaults(declarations),
     ...membershipHealthInputFaults(declarations),
+    ...sortedOperationFaults(declarations, index),
   ];
   return faults.length === 0 ? { ok: true, declarations } : { ok: false, faults };
 }

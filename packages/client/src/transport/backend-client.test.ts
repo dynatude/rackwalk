@@ -9,7 +9,9 @@ import {
   layoutAndStatePath,
   OPEN_DATA_HALLS_ACK_TYPE,
   OPEN_DATA_HALLS_MESSAGE_TYPE,
+  OPERATION_UPDATE_MESSAGE_TYPE,
   type OpenDataHallsAck,
+  type OperationUpdateMessage,
   SESSION_ENDED_CLOSE_CODE,
   type SearchCursor,
   type SearchRecord,
@@ -534,6 +536,120 @@ describe("the session messages of the State_Sync socket (Req 3.9, 3.11)", () => 
     // A well-formed message still reaches the listener afterwards.
     socket.fireMessage(JSON.stringify(connectedResult));
     expect(recorded.sessionMessages).toHaveLength(1);
+  });
+});
+
+describe("Operations on the State_Sync socket (vm-operations Req 5.17, 5.22)", () => {
+  const failed = {
+    id: "op-1",
+    operation: "Reboot",
+    target: {
+      key: "conn-1:vm-1",
+      kind: "VM",
+      name: "web-1",
+      connectionId: "conn-1",
+      dataHall: hallId,
+      extra: "dropped",
+    },
+    status: "Failed",
+    submittedAt: 1_000,
+    completedAt: 2_000,
+    errorCategory: "Authorization",
+    message: "Refused by the provider.",
+    requestId: "req-9",
+    completion: "completed",
+    secret: "must-not-pass",
+  };
+  const update = { type: OPERATION_UPDATE_MESSAGE_TYPE, operation: failed };
+  const active = {
+    id: "op-1",
+    operation: "Reboot",
+    target: "conn-1:vm-1",
+    submittedBy: "Ada",
+    startedAt: 1_000,
+  };
+  const hallUpdate = (changes: unknown[]) =>
+    JSON.stringify({
+      connectionId: "conn-1",
+      parts: [
+        {
+          kind: "hall",
+          dataHall: hallId,
+          changes,
+          associations: { added: [], removed: [] },
+        },
+      ],
+    });
+
+  it("hands each Operation update to every onOperationUpdate listener, copied field by field", () => {
+    const { client, sockets, warnings } = clientWith(recordingFetch(200).fetch);
+    const events: string[] = [];
+    const recorded = sessionHandlers(events);
+    const received: OperationUpdateMessage[] = [];
+    const removed: OperationUpdateMessage[] = [];
+    client.onOperationUpdate((message) => received.push(message));
+    const stop = client.onOperationUpdate((message) => removed.push(message));
+    stop();
+    client.connect(recorded.handlers);
+    const socket = at(sockets, 0);
+    socket.fireOpen();
+    socket.fireMessage(JSON.stringify(update));
+
+    const { secret: _secret, ...declared } = failed;
+    const { extra: _extra, ...target } = failed.target;
+    expect(received).toEqual([
+      { type: OPERATION_UPDATE_MESSAGE_TYPE, operation: { ...declared, target } },
+    ]);
+    expect(JSON.stringify(received)).not.toContain("must-not-pass");
+    expect(removed).toEqual([]);
+    expect(recorded.updates).toEqual([]);
+    expect(recorded.sessionMessages).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("drops and logs a malformed Operation update", () => {
+    const malformed: unknown[] = [
+      { type: OPERATION_UPDATE_MESSAGE_TYPE },
+      { ...update, operation: { ...failed, id: "" } },
+      { ...update, operation: { ...failed, status: "Pending" } },
+      { ...update, operation: { ...failed, errorCategory: "Oops" } },
+      { ...update, operation: { ...failed, submittedAt: "now" } },
+      { ...update, operation: { ...failed, completion: "maybe" } },
+      { ...update, operation: { ...failed, target: { ...failed.target, dataHall: 4 } } },
+    ];
+    const { client, sockets, warnings } = clientWith(recordingFetch(200).fetch);
+    const received: OperationUpdateMessage[] = [];
+    client.onOperationUpdate((message) => received.push(message));
+    client.connect(sessionHandlers([]).handlers);
+    const socket = at(sockets, 0);
+    socket.fireOpen();
+    for (const message of malformed) {
+      expect(parseServerMessage(JSON.stringify(message))).toBeUndefined();
+      socket.fireMessage(JSON.stringify(message));
+    }
+    expect(warnings).toHaveLength(malformed.length);
+    expect(received).toEqual([]);
+    expect(socket.closeCode).toBeUndefined();
+  });
+
+  it("accepts the operation and operation-ended changes of a hall part and rejects malformed ones", () => {
+    expect(
+      parseServerMessage(
+        hallUpdate([
+          { change: "operation", operation: active },
+          { change: "operation-ended", id: "op-0" },
+        ]),
+      ),
+    ).toBeDefined();
+    for (const change of [
+      { change: "operation" },
+      { change: "operation", operation: { ...active, target: "" } },
+      { change: "operation", operation: { ...active, startedAt: null } },
+      { change: "operation-ended" },
+      { change: "operation-ended", id: "" },
+    ]) {
+      expect(parseServerMessage(hallUpdate([change]))).toBeUndefined();
+    }
   });
 });
 

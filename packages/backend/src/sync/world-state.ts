@@ -24,6 +24,7 @@
 //
 // Nothing here assumes a Host or a VM: an Inventory without either is ordinary (design choice 15).
 import {
+  type ActiveOperation,
   type AssociationRel,
   type CapabilitySet,
   type CloudConnectionError,
@@ -39,6 +40,7 @@ import {
   type Layout,
   type LayoutDefinition,
   type LayoutOptions,
+  type OperationId,
   type PairAssociations,
   type ProviderOrder,
   type RecordedProblem,
@@ -135,6 +137,13 @@ export interface WorldState {
   readonly problems: WorldProblems;
   /** The holders that name each key in their `pairAssociations` (design choice 14). */
   readonly reverseIndex: ReverseIndex;
+  /**
+   * The Submitted and In_Progress Operations on targets of the Cloud_Connection, which the
+   * Operation_Service sets through `StateSync.applyOperations` (vm-operations Req 5.17). Their
+   * pending overlay (`overlay.ts`) is applied only where records go to the wire, never to
+   * `inventory` (vm-operations design choice 4).
+   */
+  readonly operations: ReadonlyMap<OperationId, ActiveOperation>;
 }
 
 /** What `createWorldState` needs. */
@@ -210,6 +219,7 @@ export function createWorldState(init: WorldStateInit): WorldState {
     hostsAbsent: false,
     problems: NO_PROBLEMS,
     reverseIndex: EMPTY_REVERSE_INDEX,
+    operations: new Map(),
   };
 }
 

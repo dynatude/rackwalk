@@ -6,7 +6,7 @@
 // carry the User's identity and Identity_Provider groups. vm-operations reads them through
 // `simulatedCloudIdentityOf` for its simulated permission rule. The credentials never expire, so
 // the flow offers no renewal, and there is nothing at a provider to revoke.
-import { SIMULATED_CLOUD_SIGN_IN } from "../../adapters/simulated/simulated-adapter.js";
+import { SIMULATED_CLOUD_SIGN_IN } from "../../adapters/simulated/sign-in.js";
 import { CloudCredentials } from "./credentials.js";
 import type {
   CloudSignInContext,

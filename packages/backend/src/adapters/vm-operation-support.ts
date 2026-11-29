@@ -36,6 +36,17 @@ export class InvalidVmTargetError extends Error {
   }
 }
 
+/**
+ * The credentials handed to `operationClientFor` are no Cloud_Identity credentials of the provider
+ * (vm-operations Req 6.1); no request is sent, and the failure is classified as Authentication.
+ */
+export class OperationCredentialsError extends Error {
+  override readonly name = "OperationCredentialsError";
+  constructor(provider: "AWS" | "Azure") {
+    super(`The Cloud_Identity holds no ${provider} sign-in credentials.`);
+  }
+}
+
 /** Whether the target's current Power_State field is Suspended. */
 export function isSuspended(fields: Readonly<Record<string, FieldValue>>): boolean {
   return fields.powerState === "Suspended";

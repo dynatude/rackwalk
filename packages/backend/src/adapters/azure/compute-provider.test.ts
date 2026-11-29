@@ -149,6 +149,8 @@ describe("readAzureVms with a pending transition", () => {
 function operationClient(
   input: {
     answer?: (action: AzureVmAction, index: number) => Promise<{ operationId?: string }>;
+    /** The async operation id of each request's 202, before its answer; no 202 where absent. */
+    accept?: (index: number) => string | undefined;
     permissions?: readonly AzurePermission[] | Error;
     pending?: AzurePendingTransitions;
   } = {},
@@ -156,9 +158,10 @@ function operationClient(
   const actions: AzureVmAction[] = [];
   const pendingDuring: boolean[] = [];
   const fake: AzureOperationClient = {
-    runVmAction: async (id, action) => {
+    runVmAction: async (id, action, onAccepted) => {
       actions.push(action);
       pendingDuring.push(input.pending?.has(id) === true);
+      if (input.accept !== undefined) onAccepted?.(input.accept(actions.length - 1));
       return (await input.answer?.(action, actions.length - 1)) ?? {};
     },
     permissionsForResource: async () => {
@@ -241,6 +244,81 @@ describe("AZURE_VM_OPERATION_ENTRIES", () => {
     expect(pendingDuring).toEqual([true, true]);
     expect(pending.has(vmId("web"))).toBe(false);
     expect(result).toEqual({ requestId: "op-power-off", completion: "completed" });
+  });
+
+  it("calls accepted on the 202 of the first request, before the completion (design choice 3)", async () => {
+    let releaseFirst: () => void = () => {};
+    const { fake } = operationClient({
+      accept: (index) => (index === 0 ? "op-power-off" : "op-deallocate"),
+      answer: (_action, index) =>
+        index === 0
+          ? new Promise((resolve) => {
+              releaseFirst = () => resolve({ operationId: "op-power-off" });
+            })
+          : Promise.resolve({ operationId: "op-deallocate" }),
+    });
+    const acknowledgements: (string | undefined)[] = [];
+    let settled = false;
+    const run = entry(AZURE_VM_OPERATION_ENTRIES, "Force_Power_Off")
+      .run({ client: fake, target: target(), accepted: (id) => acknowledgements.push(id) })
+      .finally(() => {
+        settled = true;
+      });
+    await Promise.resolve();
+    expect(acknowledgements).toEqual(["op-power-off"]);
+    expect(settled).toBe(false);
+    releaseFirst();
+    expect(await run).toEqual({ requestId: "op-power-off", completion: "completed" });
+    expect(acknowledgements).toEqual(["op-power-off"]);
+  });
+
+  it("calls Power_Off's accepted once, before completion, even where the 202 is reported twice", async () => {
+    const request = held();
+    const actions: AzureVmAction[] = [];
+    const fake: AzureOperationClient = {
+      runVmAction: async (_id, action, onAccepted) => {
+        actions.push(action);
+        onAccepted?.("op-deallocate");
+        onAccepted?.("op-deallocate");
+        return request.answer;
+      },
+      permissionsForResource: async () => [],
+    };
+    const acknowledgements: (string | undefined)[] = [];
+    let settled = false;
+    const run = entry(AZURE_VM_OPERATION_ENTRIES, "Power_Off")
+      .run({ client: fake, target: target(), accepted: (id) => acknowledgements.push(id) })
+      .finally(() => {
+        settled = true;
+      });
+    await Promise.resolve();
+    // Graceful: a deallocate, which shuts the guest down, and no power off without shutdown.
+    expect(actions).toEqual([{ action: "deallocate", hibernate: false }]);
+    expect(acknowledgements).toEqual(["op-deallocate"]);
+    expect(settled).toBe(false);
+    request.release({ operationId: "op-deallocate" });
+    expect(await run).toEqual({ requestId: "op-deallocate", completion: "completed" });
+    expect(acknowledgements).toEqual(["op-deallocate"]);
+  });
+
+  it("calls accepted without an id where the 202 gives none, and not at all without a 202", async () => {
+    const withoutId: (string | undefined)[] = [];
+    const accepting = operationClient({ accept: () => "" });
+    await entry(AZURE_VM_OPERATION_ENTRIES, "Reboot").run({
+      client: accepting.fake,
+      target: target(),
+      accepted: (id) => withoutId.push(id),
+    });
+    expect(withoutId).toEqual([undefined]);
+
+    const none: (string | undefined)[] = [];
+    const silent = operationClient();
+    await entry(AZURE_VM_OPERATION_ENTRIES, "Reboot").run({
+      client: silent.fake,
+      target: target(),
+      accepted: (id) => none.push(id),
+    });
+    expect(none).toEqual([]);
   });
 
   it("rejects with ARM's error where the second request fails, and ends the Pending mark", async () => {

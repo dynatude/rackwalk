@@ -191,6 +191,9 @@ export function layoutAndStateOf(state: WorldState, id: DataHallId): LayoutAndSt
     health: hallHealth,
     capabilitySet: state.capabilitySet,
     connectionStatus: state.connectionStatus,
+    // The active Operations whose targets the Data_Hall holds (vm-operations Req 5.17); the
+    // entities and Components above carry their pending overlay (design choice 4).
+    operations: sortedValues(contents.operations),
   };
 }
 

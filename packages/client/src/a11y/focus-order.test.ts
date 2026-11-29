@@ -1,4 +1,4 @@
-import type { ComponentKey, EntityKey, LinkKey } from "@rackwalk/contract";
+import type { ComponentKey, EntityKey, LinkKey, OperationName } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import {
   type FixedRow,
@@ -9,6 +9,7 @@ import {
 } from "../../test/support/fixed-hall.js";
 import { fromLayoutAndState } from "../state/displayed-state.js";
 import {
+  componentOperationControlId,
   equipmentFocusOrder,
   FocusModel,
   type HallFocusTarget,
@@ -146,6 +147,33 @@ describe("Panel tab order (Requirement 9, criterion 14)", () => {
   it("leaves out a Link that is not drawn", () => {
     const withoutLinks = panelTabOrder(source, []);
     expect(withoutLinks.map((t) => t.kind)).toEqual(["component", "component", "control"]);
+  });
+
+  it("puts a Component's Operation controls after its Links, before the next Component (vm-operations Req 8.2)", () => {
+    const connect = "Connect_Interface" as OperationName;
+    const disconnect = "Disconnect_Interface" as OperationName;
+    const withOperations = panelTabOrder(
+      {
+        ...source,
+        componentOperations: new Map([
+          [p1, [disconnect, connect]],
+          [comp("not-on-panel"), [connect]],
+        ]),
+      },
+      drawn,
+    );
+    const control = (id: string) => ({ ...ref, kind: "control" as const, id });
+    expect(withOperations).toEqual([
+      { ...ref, kind: "component", key: p1 },
+      { ...ref, kind: "link", key: link("L1"), after: p1 },
+      { ...ref, kind: "link", key: link("L2"), after: p1 },
+      { ...ref, kind: "link", key: link("L3"), after: p1 },
+      control(componentOperationControlId(p1, disconnect)),
+      control(componentOperationControlId(p1, connect)),
+      { ...ref, kind: "component", key: p2 },
+      { ...ref, kind: "link", key: link("L3"), after: p2 },
+      control("front-panel"),
+    ]);
   });
 
   it("walks the order from the panel and leaves past either end", () => {

@@ -881,7 +881,16 @@ describe("Extension_Registry: public parts", () => {
       associationKinds: [
         { name: COMPUTE_KINDS.hostingAssociation, features: [COMPUTE_FEATURES.hosts] },
       ],
-      operations: [],
+      operations: [
+        { name: "Power_On", targetKind: COMPUTE_KINDS.vm, disruptive: false },
+        { name: "Power_Off", targetKind: COMPUTE_KINDS.vm, disruptive: true },
+        { name: "Force_Power_Off", targetKind: COMPUTE_KINDS.vm, disruptive: true },
+        { name: "Reboot", targetKind: COMPUTE_KINDS.vm, disruptive: true },
+        { name: "Suspend", targetKind: COMPUTE_KINDS.vm, disruptive: true },
+        { name: "Resume", targetKind: COMPUTE_KINDS.vm, disruptive: false },
+        { name: "Enter_Maintenance", targetKind: COMPUTE_KINDS.host, disruptive: true },
+        { name: "Exit_Maintenance", targetKind: COMPUTE_KINDS.host, disruptive: false },
+      ],
     });
     expect(compute).not.toHaveProperty("viewLayer");
     expect(compute?.associationKinds[0]).not.toHaveProperty("membershipGroupEntityKind");
@@ -897,6 +906,22 @@ describe("Extension_Registry: public parts", () => {
 
   it("survives a JSON round trip unchanged", () => {
     expect(JSON.parse(JSON.stringify(parts))).toStrictEqual(parts);
+  });
+
+  it("leaves out the pending value of an Operation that declares none (vm-operations Req 5.15)", () => {
+    // Only the Compute_Extension's Host Operations declare none (vm-operations design choice 2);
+    // the validator rejects an Operation of any other Extension without one.
+    const compute = registryOf(
+      buildExtensionRegistry(enableFixture(), [computeExtension, fixtureExtension]),
+    ).publicParts()[0];
+    const hostOperations = (compute?.operations ?? []).filter(
+      ({ targetKind }) => targetKind === COMPUTE_KINDS.host,
+    );
+
+    expect(hostOperations.length).toBeGreaterThan(0);
+    for (const operation of hostOperations) {
+      expect(operation).not.toHaveProperty("pendingValue");
+    }
   });
 });
 

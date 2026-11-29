@@ -8,8 +8,10 @@
 // The Simulated_Adapter generates the Hosts and VMs itself from its settings (task 10.1), so the
 // generator here returns no items. The simulation definition exists so that the fault pool of
 // design choice 12 holds the `status` faults of Hosts and VMs like those of every other Extension.
-// The Provider_Supports for AWS and Azure read VMs only (administration); vm-operations adds the
-// Operation declarations to the Operation features, which list no Operation until then.
+// The Provider_Supports for AWS and Azure read VMs only (administration) and carry out the six VM
+// Operations; the declaration holds the eight Operations of vm-operations, each under the feature
+// of its name. The rules that vm-operations states for named Compute Operations, such as the
+// Suspend rule, live in the contract's `compute-operation-rules.ts`, not in this declaration.
 import {
   COMPUTE_FEATURES,
   COMPUTE_KINDS,
@@ -17,21 +19,37 @@ import {
   type ExtensionDeclaration,
   type ExtensionModule,
   type FeatureDecl,
+  type FeatureId,
   type FieldDecl,
   type HealthCondition,
   type HealthRuleId,
   type HealthStatus,
   type HostFields,
+  type OperationConfirmation,
+  type OperationDecl,
+  type OperationName,
   type PowerState,
   type ProviderSupport,
+  type SimulatedOperationChange,
   STATUS_SIGNAL,
   type VmFields,
 } from "@rackwalk/contract";
-import { type AwsVmReadClient, readAwsVms } from "../adapters/aws/compute-provider.js";
-import { type AzureVmReadClient, readAzureVms } from "../adapters/azure/compute-provider.js";
+import {
+  AWS_VM_OPERATION_ENTRIES,
+  type AwsOperationClient,
+  type AwsVmReadClient,
+  readAwsVms,
+} from "../adapters/aws/compute-provider.js";
+import {
+  AZURE_VM_OPERATION_ENTRIES,
+  type AzureOperationClient,
+  type AzureVmReadClient,
+  readAzureVms,
+} from "../adapters/azure/compute-provider.js";
 
-/** The name of the Compute_Extension, under which the Backend_Configuration enables or disables it. */
-export const COMPUTE_EXTENSION_NAME = "Compute";
+import { COMPUTE_EXTENSION_NAME } from "./compute-name.js";
+
+export { COMPUTE_EXTENSION_NAME };
 
 // ---------------------------------------------------------------------------------------------
 // Fields of Host and VM (Req 2.2, 2.5, 2.6; design choice 14)
@@ -126,7 +144,7 @@ const HOST_AND_VM = [COMPUTE_KINDS.host, COMPUTE_KINDS.vm];
 // Capability_Set features (Req 9.9, 9.10; design choice 16)
 // ---------------------------------------------------------------------------------------------
 
-/** The features of the Operations on VMs and Hosts, whose Operations vm-operations declares. */
+/** The features of the Operations on VMs and Hosts, one per Operation of the same name. */
 const OPERATION_FEATURES = [
   COMPUTE_FEATURES.powerOn,
   COMPUTE_FEATURES.powerOff,
@@ -138,10 +156,14 @@ const OPERATION_FEATURES = [
   COMPUTE_FEATURES.exitMaintenance,
 ];
 
+/** The Operation of the same name as an Operation feature: each Operation has its own feature. */
+const operationOf = (feature: FeatureId) => feature as string as OperationName;
+
 /**
  * VM is reported under `virtual-machines`, and Host and the Hosting_Association only under `hosts`,
  * so a Cloud_Adapter exposes Hosts exactly when its Capability_Set includes `hosts`. Host
- * maintenance gates the Maintenance_Mode field (Req 2.5) and holds no kind.
+ * maintenance gates the Maintenance_Mode field (Req 2.5) and holds no kind. Each Operation feature
+ * holds the Operation of its name (vm-operations Req 3.26).
  */
 const CAPABILITY_FEATURES: FeatureDecl[] = [
   { id: COMPUTE_FEATURES.virtualMachines, kinds: [COMPUTE_KINDS.vm], operations: [] },
@@ -151,8 +173,120 @@ const CAPABILITY_FEATURES: FeatureDecl[] = [
     operations: [],
   },
   { id: COMPUTE_FEATURES.hostMaintenance, kinds: [], operations: [] },
-  ...OPERATION_FEATURES.map((id) => ({ id, kinds: [], operations: [] })),
+  ...OPERATION_FEATURES.map((id) => ({ id, kinds: [], operations: [operationOf(id)] })),
 ];
+
+// ---------------------------------------------------------------------------------------------
+// Operations (vm-operations design.md, "extensions/compute.ts"; Req 3.1 to 3.3, 3.11, 4.1, 4.5)
+// ---------------------------------------------------------------------------------------------
+
+const RUNNING: PowerState = "Running";
+const SUSPENDED: PowerState = "Suspended";
+const PENDING: PowerState = "Pending";
+const MAINTENANCE_MODE_FIELD = "maintenanceMode" satisfies keyof HostFields;
+const LAST_POWER_CHANGE_FIELD = "lastPowerChange" satisfies keyof VmFields;
+
+/** A VM Operation: its state is the Power_State, which reads Pending while it runs (Req 5.15). */
+function vmOperation(
+  feature: FeatureId,
+  validFrom: PowerState[],
+  expectedResult: PowerState,
+  confirmation: OperationConfirmation,
+): OperationDecl {
+  return {
+    name: operationOf(feature),
+    targetKind: COMPUTE_KINDS.vm,
+    validity: { stateField: POWER_STATE_FIELD, validFrom, expectedResult },
+    pendingValue: PENDING,
+    feature,
+    ...confirmation,
+  };
+}
+
+/** A Host Operation: its state is the Maintenance_Mode status, with no pending value (design choice 2). */
+function hostOperation(
+  feature: FeatureId,
+  validFrom: boolean,
+  confirmation: OperationConfirmation,
+): OperationDecl {
+  return {
+    name: operationOf(feature),
+    targetKind: COMPUTE_KINDS.host,
+    validity: {
+      stateField: MAINTENANCE_MODE_FIELD,
+      validFrom: [validFrom],
+      expectedResult: !validFrom,
+    },
+    feature,
+    ...confirmation,
+  };
+}
+
+const NOT_DISRUPTIVE: OperationConfirmation = { disruptive: false };
+
+/** A Disruptive_Operation with its fixed impact statement (Req 4.1) and typed-name flag (Req 4.5). */
+function disruptive(requiresTypedName: boolean, impactStatement: string): OperationConfirmation {
+  return { disruptive: true, requiresTypedName, impactStatement };
+}
+
+/** The eight Operations, in the order of the Operation_Validity_Table (Req 3.1, 3.2, 3.3). */
+const OPERATIONS: OperationDecl[] = [
+  vmOperation(COMPUTE_FEATURES.powerOn, [STOPPED], RUNNING, NOT_DISRUPTIVE),
+  vmOperation(
+    COMPUTE_FEATURES.powerOff,
+    [RUNNING],
+    STOPPED,
+    disruptive(false, "The guest operating system shuts down and every workload on the VM stops."),
+  ),
+  vmOperation(
+    COMPUTE_FEATURES.forcePowerOff,
+    [RUNNING, SUSPENDED, PENDING],
+    STOPPED,
+    disruptive(
+      true,
+      "The VM stops at once without a guest shutdown; every workload on the VM stops and unsaved data is lost.",
+    ),
+  ),
+  vmOperation(
+    COMPUTE_FEATURES.reboot,
+    [RUNNING],
+    RUNNING,
+    disruptive(
+      false,
+      "The guest operating system restarts and every workload on the VM stops until it is back.",
+    ),
+  ),
+  vmOperation(
+    COMPUTE_FEATURES.suspend,
+    [RUNNING],
+    SUSPENDED,
+    disruptive(false, "The VM is suspended and every workload on the VM pauses until Resume."),
+  ),
+  vmOperation(COMPUTE_FEATURES.resume, [SUSPENDED], RUNNING, NOT_DISRUPTIVE),
+  hostOperation(
+    COMPUTE_FEATURES.enterMaintenance,
+    false,
+    disruptive(true, "The provider stops placing new VMs on the Host."),
+  ),
+  hostOperation(COMPUTE_FEATURES.exitMaintenance, true, NOT_DISRUPTIVE),
+];
+
+/**
+ * The simulated change of each Operation: the expected result of its validity table, and for a VM
+ * Operation the time of the power change (Req 1.27 of hall-model).
+ */
+const OPERATION_CHANGES: SimulatedOperationChange[] = OPERATIONS.map((operation) => ({
+  operation: operation.name,
+  apply: () => ({
+    fields:
+      operation.targetKind === COMPUTE_KINDS.vm
+        ? {
+            [operation.validity.stateField]: operation.validity.expectedResult,
+            [LAST_POWER_CHANGE_FIELD]: Date.now(),
+          }
+        : { [operation.validity.stateField]: operation.validity.expectedResult },
+  }),
+}));
 
 // ---------------------------------------------------------------------------------------------
 // The declaration and the module
@@ -242,7 +376,7 @@ const declaration: ExtensionDeclaration = {
     },
   ],
   settings: [],
-  operations: [],
+  operations: OPERATIONS,
   capabilityFeatures: CAPABILITY_FEATURES,
   topologyEntries: [],
   simulation: {
@@ -268,17 +402,19 @@ const declaration: ExtensionDeclaration = {
 // ---------------------------------------------------------------------------------------------
 
 // Each reader reports the VM kind only, which covers the `virtual-machines` feature; no reader
-// reports Host, so `hosts` stays uncovered (administration Req 2.3, 2.4). `operations` stays empty
-// until vm-operations declares the VM Operations, and `features` is left out, so that no empty
-// Compute feature, such as `host-maintenance`, enters the Capability_Set.
-const awsCompute: ProviderSupport<AwsVmReadClient> = {
+// reports Host, so `hosts` stays uncovered (administration Req 2.3, 2.4). `operations` holds the
+// six VM Operations, which cover their features; no entry covers a Host Operation, because neither
+// provider reports Hosts. `features` is left out, so that no empty Compute feature, such as
+// `host-maintenance`, enters the Capability_Set. The readers use the Cloud_Connection's client and
+// the Operations the User's Cloud_Identity client (administration Req 2.7, 2.8).
+const awsCompute: ProviderSupport<AwsVmReadClient & AwsOperationClient> = {
   readers: [{ kinds: [COMPUTE_KINDS.vm], read: readAwsVms }],
-  operations: [],
+  operations: [...AWS_VM_OPERATION_ENTRIES],
 };
 
-const azureCompute: ProviderSupport<AzureVmReadClient> = {
+const azureCompute: ProviderSupport<AzureVmReadClient & AzureOperationClient> = {
   readers: [{ kinds: [COMPUTE_KINDS.vm], read: readAzureVms }],
-  operations: [],
+  operations: [...AZURE_VM_OPERATION_ENTRIES],
 };
 
 /** The Compute_Extension module, which `src/extensions/modules.ts` lists first (design choice 16). */
@@ -288,7 +424,7 @@ export const computeExtension: ExtensionModule = {
   simulation: {
     // The Simulated_Adapter generates the Hosts and VMs itself (Req 1.5, 1.7, 1.14).
     generate: () => ({}),
-    operationChanges: [],
+    operationChanges: OPERATION_CHANGES,
   },
   providerSupports: { aws: awsCompute, azure: azureCompute },
 };

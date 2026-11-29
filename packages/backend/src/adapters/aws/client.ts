@@ -67,6 +67,7 @@ import {
   type AwsResourceList,
   type AwsResourceReadClient,
   COMPUTE_KINDS,
+  type ErrorCategory,
   type IncompleteResourceRegion,
   type ItemKey,
   type ProviderId,
@@ -77,8 +78,17 @@ import {
   zoneOrRegion,
 } from "@rackwalk/contract";
 import type { CredentialSource } from "../factory.js";
-import type { ClassifiedReadError, ProviderClient } from "../production-adapter.js";
+import type {
+  ClassifiedOperationError,
+  ClassifiedReadError,
+  ProviderClient,
+} from "../production-adapter.js";
 import { type Clock, SYSTEM_CLOCK } from "../runtime.js";
+import {
+  InvalidVmTargetError,
+  OperationCredentialsError,
+  SuspendedPowerOffError,
+} from "../vm-operation-support.js";
 import { awsInstanceIsVm, awsPowerState } from "./power-state.js";
 import { type AwsStatusInput, awsStatus } from "./status.js";
 
@@ -475,6 +485,52 @@ function classifyRequestError(error: AwsRequestError): ClassifiedReadError | und
   };
 }
 
+/** The Error_Category of each EC2 error code of an Operation (vm-operations design, Error Handling). */
+const OPERATION_CATEGORIES: ReadonlyMap<string, ErrorCategory> = new Map([
+  ["AuthFailure", "Authentication"],
+  ["ExpiredToken", "Authentication"],
+  ["RequestExpired", "Authentication"],
+  ["UnauthorizedOperation", "Authorization"],
+  ["InvalidInstanceID.NotFound", "Not_Found"],
+  ["InvalidInstanceID.Malformed", "Not_Found"],
+  ["IncorrectInstanceState", "Conflict"],
+  ["RequestLimitExceeded", "Rate_Limited"],
+  ["Throttling", "Rate_Limited"],
+] as const);
+
+const OPERATION_MESSAGES: Readonly<Record<ErrorCategory, string>> = {
+  Authentication: "AWS did not accept the credentials of your Cloud_Identity",
+  Authorization: "AWS refused the Operation for your Cloud_Identity",
+  Not_Found: "AWS does not report the instance",
+  Conflict: "AWS refused the Operation in the instance's current state",
+  Rate_Limited: "AWS limited the rate of requests",
+  Timeout: "AWS did not answer in time",
+  Provider_Error: "AWS answered the Operation with an error",
+};
+
+/**
+ * The Error_Category and message of an error of an AWS VM Operation, by the Error Handling table
+ * of vm-operations design.md (Req 7.6, 7.7, 7.10). The message names the AWS error code, never the
+ * SDK message, which could echo a request value.
+ */
+export function classifyAwsOperationError(error: unknown): ClassifiedOperationError {
+  if (error instanceof InvalidVmTargetError) {
+    return { category: "Not_Found", message: error.message };
+  }
+  if (error instanceof SuspendedPowerOffError) {
+    return { category: "Conflict", message: error.message };
+  }
+  if (error instanceof OperationCredentialsError) {
+    return { category: "Authentication", message: error.message };
+  }
+  const code = awsErrorCode(error);
+  if (code === undefined) {
+    return { category: "Provider_Error", message: "AWS did not answer the Operation request" };
+  }
+  const category = OPERATION_CATEGORIES.get(code) ?? "Provider_Error";
+  return { category, message: `${OPERATION_MESSAGES[category]} (${code})` };
+}
+
 // ---------------------------------------------------------------------------------------------
 // The client
 // ---------------------------------------------------------------------------------------------
@@ -689,6 +745,10 @@ export class AwsClient implements ProviderClient, AwsResourceReadClient {
       .sort()
       .map((region) => ({ region, problem: incomplete.get(region) ?? "" }));
     return { resources, incompleteRegions };
+  }
+
+  classifyOperationError(error: unknown): ClassifiedOperationError {
+    return classifyAwsOperationError(error);
   }
 
   classifyReadError(error: unknown): ClassifiedReadError | undefined {

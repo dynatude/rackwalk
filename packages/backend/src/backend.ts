@@ -42,8 +42,12 @@
 //    registered after the gate. The vault's listener turns an expiry into the
 //    `cloud-identity-expired` Audit_Entry and the `cloud-identities` push (Req 3.8, 4.2); the
 //    routes and the SessionStore write every other Cloud_Identity and Session entry. The
-//    problems of the AuditLog, the SessionStore, and the vault reach `onProblem`. The vault's
-//    `credentialsFor` is reachable through `Backend.vault` for later specs (vm-operations).
+//    problems of the AuditLog, the SessionStore, and the vault reach `onProblem`.
+//    The OperationService (vm-operations) comes after the vault and the State_Sync: it is the
+//    State_Sync's step listener (bound late, since the State_Sync is built first), the SessionStore
+//    ends its Session lists, the vault's `connected` notice clears its cached
+//    Operation_Permissions, the AdministrationService's delete fails a deleted Cloud_Connection's
+//    Operations, and its routes are registered after the admin routes.
 // 5. The State_Sync pipeline, whose `layoutDefinitions` source is the DefinitionStore, the
 //    HallDataService, the Search_Service, the update hub, the refresh scheduler, the
 //    AdministrationService, and the Fastify server, which does not listen yet; the admin routes
@@ -55,7 +59,8 @@
 //
 // start() adds every Cloud_Connection to the State_Sync with its initial WorldState, which carries
 // the applied Layout_Definitions of its Data_Halls (administration Req 3.14) and also
-// subscribes to its Change_Events, indexes the initial states in the Search_Service, listens on
+// subscribes to its Change_Events, indexes the initial states in the Search_Service, starts the
+// OperationService, which tracks the stored active Operations again (vm-operations Req 5.25), listens on
 // the configured host and port, and then starts the 1-second Session sweeper (design choice 5)
 // and the scheduler, whose `start` runs the first refresh of every Cloud_Connection at once
 // (Req 2.1). It resolves with the bound address. A
@@ -68,6 +73,7 @@
 //    at most `stopTimeoutMs`, since an attempt that hangs at the provider would hold the shutdown
 //    forever (`RefreshScheduler.stop`). A late result finds the State_Sync closed: the scheduler
 //    records an `apply-failed` problem and nothing is applied or stored.
+// 1a. the OperationService (`close`): every timer stops; the stored rows stay for the next start.
 // 2. the State_Sync (`close`): every Change_Event subscription ends, which stops the
 //    Simulated_Adapter's ticker, and every grouping window is dropped.
 // 3. the Sessions (access-and-audit design choice 20): the sweeper stops, and `endAll` ends every
@@ -157,6 +163,8 @@ import type { ExtensionRegistry } from "./extensions/registry.js";
 import { HallDataService } from "./hall-data/hall-data-service.js";
 import { type ConnectionRuntime, InventoryService } from "./inventory/inventory-service.js";
 import { resolveLayoutOptions } from "./layout/options.js";
+import { OperationService, type OperationServiceProblem } from "./operations/operation-service.js";
+import { registerOperationRoutes } from "./operations/routes.js";
 import { SearchService } from "./search/search-service.js";
 import { createServer, type ServerLogLevel, type ServerTls } from "./server/create-server.js";
 import { SqliteStorage } from "./storage/sqlite-storage.js";
@@ -263,6 +271,7 @@ export type BackendProblem =
   | AdministrationProblem
   | AuditLogProblem
   | SessionStoreProblem
+  | OperationServiceProblem
   | BackendOwnProblem;
 
 /** Listening on the configured address failed. The message names the address and the code only. */
@@ -379,6 +388,8 @@ export interface Backend {
   readonly audit: AuditLog;
   /** The Cloud_Identity credentials of each Session. */
   readonly vault: CloudIdentityVault;
+  /** The Operation_Service: Operation requests, tracking, and Operation_Permissions (vm-operations). */
+  readonly operations: OperationService;
   /** The Cloud_Connection management and the definitions of the admin routes (administration). */
   readonly administration: AdministrationService;
   /** The SQLite file in use, resolved, or `:memory:`. */
@@ -582,6 +593,7 @@ interface CloudIdentityNoticeParts {
   readonly sessionClients: Pick<SessionClients, "send">;
   readonly audit: Pick<AuditLog, "write">;
   readonly inventory: Pick<InventoryService, "connection">;
+  readonly operations: Pick<OperationService, "cloudIdentityConnected">;
   readonly onProblem: (problem: BackendProblem) => void;
 }
 
@@ -592,13 +604,14 @@ interface CloudIdentityNoticeParts {
  * the Session's User, Role, and most recent client IP address (design choice 13). The Cloud_Identity
  * routes write the entries of a connect and a disconnect and push their status, and the
  * SessionStore writes the entry of a Session end, so the `connected` and `removed` notices write
- * nothing here. A renewal failure leaves the Cloud_Identity connected until its expiry, so its
+ * nothing here. A `connected` notice clears the Operation_Service's cached Operation_Permissions
+ * of the pair (vm-operations Req 6.6). A renewal failure leaves the Cloud_Identity connected until its expiry, so its
  * status does not change and nothing is pushed.
  */
 function cloudIdentityNoticeHandler(
   parts: CloudIdentityNoticeParts,
 ): (notice: VaultNotice) => void {
-  const { vault, sessions, sessionClients, audit, inventory, onProblem } = parts;
+  const { vault, sessions, sessionClients, audit, inventory, operations, onProblem } = parts;
   const unrecorded = (notice: VaultNotice, why: string): void =>
     onProblem({
       kind: "cloud-identity-expiry-unrecorded",
@@ -606,6 +619,11 @@ function cloudIdentityNoticeHandler(
       problem: `The Audit_Entry of an expired Cloud_Identity was not written: ${why}.`,
     });
   return (notice) => {
+    if (notice.kind === "connected") {
+      // A newly connected Cloud_Identity has its Operation_Permissions determined anew (Req 6.6).
+      operations.cloudIdentityConnected(notice.key, notice.connectionId);
+      return;
+    }
     if (notice.kind !== "expired") return;
     sessionClients.send(notice.key, {
       type: CLOUD_IDENTITIES_MESSAGE_TYPE,
@@ -839,6 +857,9 @@ export async function createBackend(
       sink: (emission) => sink(emission),
       onProblem,
       layoutDefinitions: (connectionId) => definitions.layoutDefinitions(connectionId),
+      // Late-bound: the OperationService is built below, after the vault; no step runs before
+      // `start` adds the Cloud_Connections.
+      onStep: (connectionId, state) => operations.onStep(connectionId, state),
     });
     const hallData = new HallDataService({ source: sync, registry });
     const search = new SearchService(registry);
@@ -879,6 +900,20 @@ export async function createBackend(
       onNotice: (notice) => onVaultNotice(notice),
       onProblem: (problem) => onProblem(vaultProblemOf(problem)),
     });
+    // The Operation_Service (vm-operations design, "main.ts / backend.ts"): after the vault and the
+    // State_Sync, whose step listener it is. Its updates reach the submitting Session's sockets.
+    const operations = new OperationService({
+      clock,
+      timers: runtime.timers,
+      registry,
+      stateSync: sync,
+      storage,
+      vault,
+      adapterOf: (connectionId) => inventory.connection(connectionId)?.adapter,
+      sessionClients,
+      operationTimeoutMs: loaded.operationTimeout,
+      onProblem,
+    });
     const sessions = new SessionStore({
       limits: sessionLimitsOf(access),
       clock,
@@ -887,6 +922,7 @@ export async function createBackend(
       cloudIdentities: vault,
       sockets: sessionClients,
       pendingCloudSignIns,
+      operations,
       onProblem,
     });
     onVaultNotice = cloudIdentityNoticeHandler({
@@ -895,6 +931,7 @@ export async function createBackend(
       sessionClients,
       audit,
       inventory,
+      operations,
       onProblem,
     });
     // Administration (administration design.md, "What administration adds to the existing
@@ -923,6 +960,7 @@ export async function createBackend(
         ? { cloudSignInFlows: options.cloudSignInFlows }
         : {}),
       onProblem,
+      onConnectionRemoved: (id) => operations.removeConnection(id),
     });
     const server = await createServer({
       hub,
@@ -954,6 +992,8 @@ export async function createBackend(
         // The admin routes, each under its Permission_Matrix action (administration design
         // choice 9).
         await registerAdminRoutes(app, { administration });
+        // The Operation routes, under `use-cloud-identity` (vm-operations design choice 11).
+        registerOperationRoutes(app, { operations });
       },
       ...(tls !== undefined ? { tls } : { plainHttpForTests: true }),
       trustProxy: parsed.server.trustProxy,
@@ -998,6 +1038,7 @@ export async function createBackend(
         sessions,
         audit,
         vault,
+        operations,
         clock,
         scheme: tls === undefined ? "http" : "https",
         sqlitePath,
@@ -1048,6 +1089,7 @@ interface Parts {
   readonly sessions: SessionStore;
   readonly audit: AuditLog;
   readonly vault: CloudIdentityVault;
+  readonly operations: OperationService;
   readonly clock: Clock;
   readonly scheme: "http" | "https";
   readonly sqlitePath: string;
@@ -1080,6 +1122,9 @@ function wire(parts: Parts): Backend {
       sync.addConnection(initial, adapter);
       search.load(initial);
     }
+    // The stored active Operations, tracked again without a new submission (vm-operations
+    // Req 5.25), once their Cloud_Connections are in the State_Sync and before any request.
+    parts.operations.start();
     try {
       await server.listen({ host: parts.host, port: parts.port });
     } catch (error) {
@@ -1127,6 +1172,8 @@ function wire(parts: Parts): Backend {
         });
       }
     });
+    // The Operation_Service's timers and tracking stop; the stored rows stay for the next start.
+    await step(() => parts.operations.close());
     await step(() => sync.close());
     // Every open Session ends before the server closes (design choice 20): its `session-end`
     // Audit_Entry is written, its Cloud_Identities are deleted and revoked, and its sockets close
@@ -1166,6 +1213,7 @@ function wire(parts: Parts): Backend {
     sessions: parts.sessions,
     audit: parts.audit,
     vault: parts.vault,
+    operations: parts.operations,
     administration: parts.administration,
     sqlitePath: parts.sqlitePath,
     storedLayoutProblems: parts.stored.problems,

@@ -85,13 +85,17 @@ export type AdapterConstructor = (
 /** The constructor of each registered adapter type. */
 export type AdapterConstructors = Readonly<Partial<Record<CloudAdapterType, AdapterConstructor>>>;
 
-/** The Simulated_Adapter's constructor, with the runtime's clock and ticker. */
+/**
+ * The Simulated_Adapter's constructor, with the runtime's clock, ticker, and timers; the timers
+ * run the Operation_Delay (vm-operations design, "adapters/simulated/").
+ */
 export const simulatedAdapterConstructor: AdapterConstructor = (connection, context) =>
   new SimulatedAdapter({
     connection,
     registry: context.registry,
     clock: context.runtime.clock,
     ticker: context.runtime.ticker,
+    timers: context.runtime.timers,
     ...(context.chooseSeed !== undefined ? { chooseSeed: context.chooseSeed } : {}),
     ...(context.onSinkError !== undefined ? { onSinkError: context.onSinkError } : {}),
   });

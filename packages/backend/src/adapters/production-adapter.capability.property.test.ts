@@ -5,10 +5,10 @@
 // `pairAssociations.Hosting_Association` on any VM, and its Capability_Set excludes the `hosts`
 // feature, Change_Events, and every feature to which an enabled declaration assigns no kind and no
 // Operation and that the declaring Extension's Provider_Support for the adapter type does not list
-// in `features`: with the AWS and Azure Compute_Extension Provider_Supports, `host-maintenance`,
-// `Enter_Maintenance`, `Exit_Maintenance`, and, until vm-operations declares their Operations, the
-// six VM Operation features. An empty feature that the Provider_Support lists in `features` is
-// included, unless the Cloud_Connection removes it.
+// in `features`: with the AWS and Azure Compute_Extension Provider_Supports, `host-maintenance`.
+// It also excludes `Enter_Maintenance` and `Exit_Maintenance`, whose Host Operations no production
+// entry carries out. An empty feature that the Provider_Support lists in `features` is included,
+// unless the Cloud_Connection removes it.
 //
 // **Validates: Requirements 2.3, 2.4, 2.11**
 //
@@ -69,16 +69,12 @@ import { productionAdapterConstructor } from "./provider-support.js";
 const EMPTY_FEATURE = "fixture-empty" as FeatureId;
 
 /** The Compute_Extension's features with no kind and no Operation, which no Capability_Set holds. */
-const COMPUTE_EMPTY_FEATURES: readonly FeatureId[] = [
-  COMPUTE_FEATURES.hostMaintenance,
+const COMPUTE_EMPTY_FEATURES: readonly FeatureId[] = [COMPUTE_FEATURES.hostMaintenance];
+
+/** The features of the Host Operations, which no AWS or Azure Provider_Support carries out. */
+const COMPUTE_HOST_OPERATION_FEATURES: readonly FeatureId[] = [
   COMPUTE_FEATURES.enterMaintenance,
   COMPUTE_FEATURES.exitMaintenance,
-  COMPUTE_FEATURES.powerOn,
-  COMPUTE_FEATURES.powerOff,
-  COMPUTE_FEATURES.forcePowerOff,
-  COMPUTE_FEATURES.reboot,
-  COMPUTE_FEATURES.suspend,
-  COMPUTE_FEATURES.resume,
 ];
 
 /** A stub Provider_Support that reads no items and lists the empty feature or not. */
@@ -248,6 +244,10 @@ describe("Property 10: Production_Adapter reports no Host, no Hosting_Associatio
           const unlisted = unlistedEmptyFeatures(registry, adapterType);
           expect(unlisted).toEqual(expect.arrayContaining([...COMPUTE_EMPTY_FEATURES]));
           for (const feature of unlisted) {
+            expect(capabilitySet.has(feature)).toBe(false);
+          }
+          // No production entry carries out a Host Operation, so neither feature is covered.
+          for (const feature of COMPUTE_HOST_OPERATION_FEATURES) {
             expect(capabilitySet.has(feature)).toBe(false);
           }
           // The listed empty feature enters unless the Cloud_Connection removes it.

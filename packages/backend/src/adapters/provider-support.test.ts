@@ -45,6 +45,17 @@ function registryOf(withFixture: boolean): ExtensionRegistry {
 
 const NO_REMOVALS = { changeEvents: false, capabilityRemovals: [] };
 
+/** The Compute features that the AWS and Azure Provider_Supports cover: VMs and the VM Operations. */
+const COMPUTE_COVERED_FEATURES = [
+  COMPUTE_FEATURES.virtualMachines,
+  COMPUTE_FEATURES.powerOn,
+  COMPUTE_FEATURES.powerOff,
+  COMPUTE_FEATURES.forcePowerOff,
+  COMPUTE_FEATURES.reboot,
+  COMPUTE_FEATURES.suspend,
+  COMPUTE_FEATURES.resume,
+];
+
 function awsConnection(removals: readonly FeatureId[] = []): CloudConnection {
   return {
     id: "aws-1" as ConnectionId,
@@ -76,18 +87,18 @@ function adapterFor(
 describe("providerCapabilitySet", () => {
   it("includes exactly the features that the Extension's Provider_Support covers (Req 9.28)", () => {
     const registry = registryOf(true);
-    // The Compute_Extension's Provider_Supports read VMs only.
+    // The Compute_Extension's Provider_Supports read VMs only and carry out the VM Operations.
     expect(providerCapabilitySet(registry, "aws", NO_REMOVALS)).toEqual([
-      COMPUTE_FEATURES.virtualMachines,
+      ...COMPUTE_COVERED_FEATURES,
       ...FIXTURE_AWS_COVERED_FEATURES,
     ]);
     // The fixture has no Provider_Support for azure.
     expect(providerCapabilitySet(registry, "azure", NO_REMOVALS)).toEqual([
-      COMPUTE_FEATURES.virtualMachines,
+      ...COMPUTE_COVERED_FEATURES,
     ]);
     // A disabled Extension brings no feature.
     expect(providerCapabilitySet(registryOf(false), "aws", NO_REMOVALS)).toEqual([
-      COMPUTE_FEATURES.virtualMachines,
+      ...COMPUTE_COVERED_FEATURES,
     ]);
   });
 
@@ -100,7 +111,7 @@ describe("providerCapabilitySet", () => {
       }),
     ).toEqual([
       CHANGE_EVENTS_FEATURE,
-      COMPUTE_FEATURES.virtualMachines,
+      ...COMPUTE_COVERED_FEATURES,
       ...FIXTURE_AWS_COVERED_FEATURES.filter((id) => id !== FIXTURE_FEATURES.resources),
     ]);
   });
@@ -206,7 +217,7 @@ describe("productionAdapterConstructor", () => {
       throw new Error(result.fault.message);
     }
     expect(result.created.adapter.capabilitySet).toEqual([
-      COMPUTE_FEATURES.virtualMachines,
+      ...COMPUTE_COVERED_FEATURES,
       ...FIXTURE_AWS_COVERED_FEATURES,
     ]);
     expect(received?.providerSupports).toEqual(providerSupportsFor(registry, "aws"));

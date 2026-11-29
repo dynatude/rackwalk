@@ -24,6 +24,10 @@
 //   `get` serves `GET /api/session` (`access/session-info.ts`).
 // - A response that is not 2xx and declares JSON puts its parsed body on the `BackendHttpError`,
 //   from which the admin panels read the message (administration task 14.1).
+// - The `operation` and `operation-ended` changes of a `hall` part are checked for the fields
+//   that the reducer reads (vm-operations Req 5.17). An `OperationUpdateMessage` (Req 5.22) is
+//   copied field by field and reaches every `onOperationUpdate` listener of the client, from
+//   whichever socket the client opened; it is not passed to `SocketHandlers`.
 // - `createAdminRequests` holds the admin requests (administration design, "Admin routes"): an
 //   upload sends the file's text unchanged through `postText`, and an export reads the file as
 //   text with its download name through `getText`.
@@ -48,18 +52,25 @@ import {
   isCloudIdentitiesMessage,
   isCloudSignInResultMessage,
   isOpenDataHallsAck,
+  isOperationUpdateMessage,
   type LayoutAndState,
   layoutAndStatePath,
   OPEN_DATA_HALLS_ACK_TYPE,
   OPEN_DATA_HALLS_MESSAGE_TYPE,
+  OPERATION_UPDATE_MESSAGE_TYPE,
   type OpenDataHallsAck,
   type OpenDataHallsMessage,
+  type OperationId,
+  type OperationName,
+  type OperationTargetInfo,
+  type OperationUpdateMessage,
   SEARCH_CURSOR_PARAMETER,
   SEARCH_HALL_PARAMETER,
   SEARCH_QUERY_PARAMETER,
   SESSION_ENDED_CLOSE_CODE,
   type SearchCursor,
   type SearchResponse,
+  type SessionOperation,
   STATE_SYNC_PATH,
   type StateSyncServerMessage,
   type StateSyncUpdate,
@@ -218,6 +229,13 @@ export interface BackendClient {
    * Returns a function that removes the listener.
    */
   onSessionEnded(listener: () => void): () => void;
+  /**
+   * Calls `listener` with each `OperationUpdateMessage` that a socket of this client receives: a
+   * status change of one of the Session's Operations (vm-operations Req 5.22). Messages before the
+   * listener was added are not replayed; the store reads `GET /api/operations` for those
+   * (Req 5.23). Returns a function that removes the listener.
+   */
+  onOperationUpdate(listener: (message: OperationUpdateMessage) => void): () => void;
 }
 
 /** A response whose status is not 2xx. */
@@ -255,6 +273,146 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/** Whether the value has the fields of an `ActiveOperation` (vm-operations Req 5.17). */
+function isActiveOperation(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.id) &&
+    isNonEmptyString(value.operation) &&
+    isNonEmptyString(value.target) &&
+    typeof value.submittedBy === "string" &&
+    isFiniteNumber(value.startedAt)
+  );
+}
+
+/**
+ * Whether the value is a change of a `hall` part in shape: a record with a `change` kind. The
+ * `operation` and `operation-ended` kinds are also checked for the fields that the reducer reads.
+ */
+function isHallChangeShape(value: unknown): boolean {
+  if (!isRecord(value) || typeof value.change !== "string") {
+    return false;
+  }
+  switch (value.change) {
+    case "operation":
+      return isActiveOperation(value.operation);
+    case "operation-ended":
+      return isNonEmptyString(value.id);
+    default:
+      return true;
+  }
+}
+
+const OPERATION_STATUSES: ReadonlySet<string> = new Set([
+  "Submitted",
+  "In_Progress",
+  "Succeeded",
+  "Failed",
+  "Timed_Out",
+]);
+
+const ERROR_CATEGORIES: ReadonlySet<string> = new Set([
+  "Authentication",
+  "Authorization",
+  "Not_Found",
+  "Conflict",
+  "Rate_Limited",
+  "Timeout",
+  "Provider_Error",
+]);
+
+function parseTargetInfo(value: unknown): OperationTargetInfo | undefined {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.key) ||
+    !isNonEmptyString(value.kind) ||
+    typeof value.name !== "string" ||
+    !isNonEmptyString(value.connectionId) ||
+    !isNonEmptyString(value.dataHall)
+  ) {
+    return undefined;
+  }
+  if (value.entityName !== undefined && typeof value.entityName !== "string") {
+    return undefined;
+  }
+  const target: OperationTargetInfo = {
+    key: value.key as OperationTargetInfo["key"],
+    kind: value.kind as OperationTargetInfo["kind"],
+    name: value.name,
+    connectionId: value.connectionId as ConnectionId,
+    dataHall: value.dataHall as DataHallId,
+  };
+  if (value.entityName !== undefined) {
+    target.entityName = value.entityName;
+  }
+  return target;
+}
+
+/**
+ * A `SessionOperation` copied field by field (vm-operations Req 5.11), or undefined where the
+ * value is none. A field that the contract does not declare is not passed on.
+ */
+export function parseSessionOperation(value: unknown): SessionOperation | undefined {
+  if (!isRecord(value) || !isNonEmptyString(value.id) || !isNonEmptyString(value.operation)) {
+    return undefined;
+  }
+  const target = parseTargetInfo(value.target);
+  const { status, submittedAt, completedAt, errorCategory, message, requestId, completion } = value;
+  if (target === undefined || typeof status !== "string" || !OPERATION_STATUSES.has(status)) {
+    return undefined;
+  }
+  if (!isFiniteNumber(submittedAt)) {
+    return undefined;
+  }
+  if (completedAt !== undefined && !isFiniteNumber(completedAt)) {
+    return undefined;
+  }
+  if (
+    errorCategory !== undefined &&
+    (typeof errorCategory !== "string" || !ERROR_CATEGORIES.has(errorCategory))
+  ) {
+    return undefined;
+  }
+  if (message !== undefined && typeof message !== "string") {
+    return undefined;
+  }
+  if (requestId !== undefined && typeof requestId !== "string") {
+    return undefined;
+  }
+  if (completion !== undefined && completion !== "accepted" && completion !== "completed") {
+    return undefined;
+  }
+  const { latestState } = value;
+  if (
+    latestState !== undefined &&
+    typeof latestState !== "string" &&
+    !isFiniteNumber(latestState) &&
+    typeof latestState !== "boolean"
+  ) {
+    return undefined;
+  }
+  const operation: SessionOperation = {
+    id: value.id as OperationId,
+    operation: value.operation as OperationName,
+    target,
+    status: status as SessionOperation["status"],
+    submittedAt,
+  };
+  if (completedAt !== undefined) operation.completedAt = completedAt;
+  if (errorCategory !== undefined) {
+    operation.errorCategory = errorCategory as NonNullable<SessionOperation["errorCategory"]>;
+  }
+  if (message !== undefined) operation.message = message;
+  if (requestId !== undefined) operation.requestId = requestId;
+  if (completion !== undefined) operation.completion = completion;
+  if (latestState !== undefined) operation.latestState = latestState;
+  return operation;
+}
+
 function isPart(value: unknown): boolean {
   if (!isRecord(value)) {
     return false;
@@ -271,7 +429,7 @@ function isPart(value: unknown): boolean {
       return (
         isNonEmptyString(value.dataHall) &&
         Array.isArray(value.changes) &&
-        value.changes.every((change) => isRecord(change) && typeof change.change === "string") &&
+        value.changes.every(isHallChangeShape) &&
         isRecord(value.associations) &&
         Array.isArray(value.associations.added) &&
         Array.isArray(value.associations.removed)
@@ -366,6 +524,12 @@ function parseTypedMessage(value: Record<string, unknown>): StateSyncServerMessa
         message.reason = reason;
       }
       return message;
+    }
+    case OPERATION_UPDATE_MESSAGE_TYPE: {
+      const operation = parseSessionOperation(value.operation);
+      return operation === undefined
+        ? undefined
+        : { type: OPERATION_UPDATE_MESSAGE_TYPE, operation };
     }
     default:
       return undefined;
@@ -581,6 +745,17 @@ export function createBackendClient(deps: BackendClientDeps): BackendClient {
     };
   }
 
+  // --- Operation updates (vm-operations Req 5.22) ---------------------------------------------
+
+  const operationUpdateListeners = new Set<(message: OperationUpdateMessage) => void>();
+
+  function onOperationUpdate(listener: (message: OperationUpdateMessage) => void): () => void {
+    operationUpdateListeners.add(listener);
+    return () => {
+      operationUpdateListeners.delete(listener);
+    };
+  }
+
   /**
    * Throws a `BackendHttpError` for a status that is not 2xx, with the JSON body where the
    * response declares one; a 401 also ends the Session.
@@ -706,6 +881,10 @@ export function createBackendClient(deps: BackendClientDeps): BackendClient {
         handlers.onAck(message);
       } else if (isCloudIdentitiesMessage(message) || isCloudSignInResultMessage(message)) {
         handlers.onSessionMessage?.(message);
+      } else if (isOperationUpdateMessage(message)) {
+        for (const listener of [...operationUpdateListeners]) {
+          listener(message);
+        }
       } else {
         handlers.onUpdate(message);
       }
@@ -754,5 +933,6 @@ export function createBackendClient(deps: BackendClientDeps): BackendClient {
       send("PUT", path, body === undefined ? undefined : { json: body }, options),
     delete: (path, options) => send("DELETE", path, undefined, options),
     onSessionEnded,
+    onOperationUpdate,
   };
 }

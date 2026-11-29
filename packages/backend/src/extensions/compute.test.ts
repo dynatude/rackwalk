@@ -5,16 +5,23 @@ import {
   COMPUTE_KINDS,
   type FieldValue,
   type FieldValues,
+  FORCE_POWER_OFF,
   type HealthConditionInput,
   type HealthState,
+  HOST_OPERATIONS,
   type HostFields,
   type KindName,
+  type ProviderId,
   type RandomSource,
   STATUS_SIGNAL,
   type VmFields,
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
+import { AWS_VM_OPERATION_ENTRIES } from "../adapters/aws/compute-provider.js";
+import { AZURE_VM_OPERATION_ENTRIES } from "../adapters/azure/compute-provider.js";
 import { COMPUTE_EXTENSION_NAME, computeExtension } from "./compute.js";
+
+const VM_OPERATIONS = ["Power_On", "Power_Off", "Force_Power_Off", "Reboot", "Suspend", "Resume"];
 
 const { declaration } = computeExtension;
 
@@ -66,7 +73,6 @@ describe("the Compute_Extension module", () => {
     expect(declaration.fallbackKind).toBeUndefined();
     expect(declaration.viewLayer).toBeUndefined();
     expect(declaration.settings).toEqual([]);
-    expect(declaration.operations).toEqual([]);
     expect(declaration.topologyEntries).toEqual([]);
   });
 
@@ -155,13 +161,89 @@ describe("the Compute_Extension module", () => {
     expect(JSON.parse(JSON.stringify(declaration))).toEqual(declaration);
   });
 
-  it("has an AWS and an Azure Provider_Support that read VMs only, with no Operation and no claimed feature", () => {
+  it("has an AWS and an Azure Provider_Support that read VMs only and carry out the VM Operations, with no claimed feature", () => {
+    expect(computeExtension.providerSupports.aws?.operations).toEqual([
+      ...AWS_VM_OPERATION_ENTRIES,
+    ]);
+    expect(computeExtension.providerSupports.azure?.operations).toEqual([
+      ...AZURE_VM_OPERATION_ENTRIES,
+    ]);
     expect(Object.keys(computeExtension.providerSupports).sort()).toEqual(["aws", "azure"]);
     for (const support of Object.values(computeExtension.providerSupports)) {
       expect(support?.readers.map((reader) => reader.kinds)).toEqual([[COMPUTE_KINDS.vm]]);
-      expect(support?.operations).toEqual([]);
+      expect(support?.operations.map((entry) => entry.operation)).toEqual(VM_OPERATIONS);
       expect(support?.features).toBeUndefined();
     }
+  });
+});
+
+describe("the Operations of the Compute_Extension (vm-operations Req 3.1 to 3.3, 3.11, 3.26, 4.1, 4.5)", () => {
+  const byName = (name: string) => {
+    const found = declaration.operations.find((operation) => operation.name === name);
+    if (found === undefined) throw new Error(`No Operation named ${name}`);
+    return found;
+  };
+
+  it("declares the Operation_Validity_Table of the design", () => {
+    expect(
+      declaration.operations.map((o) => [
+        o.name,
+        o.targetKind,
+        o.validity.stateField,
+        o.validity.validFrom,
+        o.validity.expectedResult,
+        o.pendingValue,
+        o.disruptive,
+        o.requiresTypedName,
+      ]),
+    ).toEqual([
+      ["Power_On", "VM", "powerState", ["Stopped"], "Running", "Pending", false, undefined],
+      ["Power_Off", "VM", "powerState", ["Running"], "Stopped", "Pending", true, false],
+      [
+        "Force_Power_Off",
+        "VM",
+        "powerState",
+        ["Running", "Suspended", "Pending"],
+        "Stopped",
+        "Pending",
+        true,
+        true,
+      ],
+      ["Reboot", "VM", "powerState", ["Running"], "Running", "Pending", true, false],
+      ["Suspend", "VM", "powerState", ["Running"], "Suspended", "Pending", true, false],
+      ["Resume", "VM", "powerState", ["Suspended"], "Running", "Pending", false, undefined],
+      ["Enter_Maintenance", "Host", "maintenanceMode", [false], true, undefined, true, true],
+      ["Exit_Maintenance", "Host", "maintenanceMode", [true], false, undefined, false, undefined],
+    ]);
+    expect(byName(FORCE_POWER_OFF).requiresTypedName).toBe(true);
+    for (const name of HOST_OPERATIONS) {
+      expect(byName(name).targetKind).toBe(COMPUTE_KINDS.host);
+      expect("pendingValue" in byName(name)).toBe(false);
+    }
+  });
+
+  it("assigns each Operation to the feature of its name, which lists it", () => {
+    for (const operation of declaration.operations) {
+      expect(operation.feature as string).toBe(operation.name);
+      expect(
+        declaration.capabilityFeatures.find((feature) => feature.id === operation.feature)
+          ?.operations,
+      ).toEqual([operation.name]);
+    }
+  });
+
+  it("gives each Disruptive_Operation a fixed impact statement and no other Operation one", () => {
+    for (const operation of declaration.operations) {
+      if (operation.disruptive) {
+        expect(operation.impactStatement).not.toBe("");
+        expect(operation.impactStatement).not.toMatch(/[{}]/);
+      } else {
+        expect(operation.impactStatement).toBeUndefined();
+      }
+    }
+    expect(byName("Enter_Maintenance").impactStatement).toBe(
+      "The provider stops placing new VMs on the Host.",
+    );
   });
 });
 
@@ -187,9 +269,11 @@ describe("the Capability_Set features of the Compute_Extension", () => {
     expect(featuresWithHost).toEqual([COMPUTE_FEATURES.hosts]);
   });
 
-  it("lists no Operation and no other kind until vm-operations declares the Operations", () => {
+  it("lists only the kinds of virtual-machines and hosts and no Operation outside its own feature", () => {
     for (const feature of declaration.capabilityFeatures) {
-      expect(feature.operations).toEqual([]);
+      expect(feature.operations).toEqual(
+        declaration.operations.filter((o) => o.feature === feature.id).map((o) => o.name),
+      );
       if (
         feature.id !== COMPUTE_FEATURES.virtualMachines &&
         feature.id !== COMPUTE_FEATURES.hosts
@@ -295,6 +379,31 @@ describe("the simulation definition of the Compute_Extension", () => {
       random,
     });
     expect(items).toEqual({});
-    expect(computeExtension.simulation?.operationChanges).toEqual([]);
+  });
+
+  it("changes the target of each Operation to the expected result", () => {
+    const changes = computeExtension.simulation?.operationChanges ?? [];
+    expect(changes.map((change) => change.operation)).toEqual(
+      declaration.operations.map((operation) => operation.name),
+    );
+    const before = Date.now();
+    for (const change of changes) {
+      const operation = declaration.operations.find((o) => o.name === change.operation);
+      const isVm = operation?.targetKind === COMPUTE_KINDS.vm;
+      const result = change.apply({
+        providerId: "p-1" as ProviderId,
+        kind: isVm ? COMPUTE_KINDS.vm : COMPUTE_KINDS.host,
+        fields: isVm ? { powerState: "Running", lastPowerChange: 0 } : { maintenanceMode: false },
+        healthSignals: [],
+      });
+      const stateField = operation?.validity.stateField ?? "";
+      expect(result.fields?.[stateField]).toBe(operation?.validity.expectedResult);
+      if (isVm) {
+        expect(result.fields?.lastPowerChange).toBeGreaterThanOrEqual(before);
+      } else {
+        expect(Object.keys(result.fields ?? {})).toEqual(["maintenanceMode"]);
+      }
+      expect(result.healthSignals).toBeUndefined();
+    }
   });
 });

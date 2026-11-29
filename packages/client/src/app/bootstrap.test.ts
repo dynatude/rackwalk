@@ -22,6 +22,7 @@ import {
   HALL_DATA_ROUTES,
   layoutAndStatePath,
   OPEN_DATA_HALLS_ACK_TYPE,
+  OPERATION_ROUTES,
   SESSION_ENDED_CLOSE_CODE,
   type SessionInfo,
   STATE_SYNC_PATH,
@@ -231,8 +232,10 @@ describe("bootstrap", () => {
       socket?.fireMessage(ack([]));
       await flush();
     });
+    // The connection also reads the Session's Operations (vm-operations Req 5.23).
     expect(h.hallRequests().filter((url) => url !== SETTINGS_PUT)).toEqual([
       `${BASE_URL}${HALL_DATA_ROUTES.dataHallList}`,
+      `${BASE_URL}${OPERATION_ROUTES.operations}`,
     ]);
     expect(client.store.dataHallList.value?.dataHalls.size).toBe(3);
     expect([...client.store.layersOn.value]).toEqual(["Power"]);

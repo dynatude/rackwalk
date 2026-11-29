@@ -96,6 +96,10 @@ function stubClient(readOne?: ProviderClient["readOne"]): StubClient {
       }
       return undefined;
     },
+    classifyOperationError: (error) =>
+      error instanceof Refused
+        ? { category: "Authorization", message: "Refused" }
+        : { category: "Provider_Error", message: "Failed" },
   };
 }
 

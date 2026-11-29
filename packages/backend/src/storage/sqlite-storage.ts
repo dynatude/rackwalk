@@ -23,12 +23,19 @@
 // row is read as a layout row is: a schema version this build does not read, JSON that does not
 // parse, or JSON that the caller's `decode` rejects reads as not found with a
 // `stored-...-unreadable` problem. `saved_credential` holds ciphertexts only (design choice 1).
+//
+// vm-operations adds `active_operations` (vm-operations design, Data Models, "Storage"), also with
+// `CREATE TABLE IF NOT EXISTS`: one row per Submitted or In_Progress Operation, holding its
+// OperationRecord as JSON, which carries no credential (Req 5.24). A row whose JSON does not parse,
+// is not an object, or names another identifier than the row is left out by
+// `loadActiveOperations`.
 import {
   type ConnectionId,
   type DataHall,
   type DataHallId,
   type EntityKey,
   type KindName,
+  type OperationId,
   type RackId,
   type RackwalkSettings,
   type RowId,
@@ -42,6 +49,7 @@ import type {
   AppliedDefinitionRecord,
   CredentialScope,
   DecodeStored,
+  OperationRecord,
   SavedConnectionRecord,
   SavedCredential,
   Storage,
@@ -156,6 +164,37 @@ CREATE TABLE IF NOT EXISTS applied_topology_definition (
   definition_json TEXT NOT NULL,
   schema_version INTEGER NOT NULL
 )`;
+
+// vm-operations' table (vm-operations design, Data Models, "Storage").
+const CREATE_ACTIVE_OPERATIONS = `
+CREATE TABLE IF NOT EXISTS active_operations (
+  id TEXT PRIMARY KEY,
+  connection_id TEXT NOT NULL,
+  record_json TEXT NOT NULL
+)`;
+
+/** One `active_operations` row, as `loadActiveOperations` selects it. */
+export interface ActiveOperationRow {
+  id: string;
+  connection_id: string;
+  record_json: string;
+}
+
+/**
+ * Reads one `active_operations` row: its record, or `undefined` where the JSON does not parse, is
+ * not an object, or names another identifier than the row. Pure; exported for the tests.
+ */
+export function readActiveOperationRow(row: ActiveOperationRow): OperationRecord | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(row.record_json);
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+  const record = parsed as OperationRecord;
+  return record.id === row.id ? record : undefined;
+}
 
 /** The table of each applied definition kind; fixed names, never from input. */
 const DEFINITION_TABLE: Readonly<Record<AppliedDefinitionKind, string>> = {
@@ -461,12 +500,16 @@ export class SqliteStorage implements Storage {
       }
     >
   >;
+  readonly #selectActiveOperations: Database.Statement<[], ActiveOperationRow>;
+  readonly #upsertActiveOperation: Database.Statement<[ActiveOperationRow], Database.RunResult>;
+  readonly #deleteActiveOperation: Database.Statement<[string], Database.RunResult>;
   readonly #deleteConnection: (id: string) => void;
   readonly #recordUsedIds: (ids: readonly string[]) => void;
 
   /**
-   * Opens the storage over an open database and creates the `stored_layout`, `user_settings`, and
-   * administration tables where the database does not hold them; existing rows stay as they are.
+   * Opens the storage over an open database and creates the `stored_layout`, `user_settings`,
+   * administration, and `active_operations` tables where the database does not hold them;
+   * existing rows stay as they are.
    * The storage owns the database from then on and closes it on `close`.
    */
   constructor(db: Database.Database) {
@@ -474,6 +517,7 @@ export class SqliteStorage implements Storage {
     db.exec(CREATE_STORED_LAYOUT);
     db.exec(CREATE_USER_SETTINGS);
     db.exec(CREATE_ADMINISTRATION_TABLES);
+    db.exec(CREATE_ACTIVE_OPERATIONS);
     this.#select = db.prepare<[], StoredLayoutRow>(SELECT_STORED_LAYOUTS);
     this.#upsert = db.prepare<[StoredLayoutParams], Database.RunResult>(UPSERT_STORED_LAYOUT);
     this.#selectSettings = db.prepare<[string], StoredSettingsRow>(SELECT_USER_SETTINGS);
@@ -540,6 +584,19 @@ export class SqliteStorage implements Storage {
       layout: definitionStatements(DEFINITION_TABLE.layout),
       topology: definitionStatements(DEFINITION_TABLE.topology),
     };
+
+    this.#selectActiveOperations = db.prepare<[], ActiveOperationRow>(
+      "SELECT id, connection_id, record_json FROM active_operations ORDER BY id",
+    );
+    this.#upsertActiveOperation = db.prepare<[ActiveOperationRow], Database.RunResult>(`
+      INSERT INTO active_operations (id, connection_id, record_json)
+      VALUES (@id, @connection_id, @record_json)
+      ON CONFLICT (id) DO UPDATE SET
+        connection_id = excluded.connection_id,
+        record_json = excluded.record_json`);
+    this.#deleteActiveOperation = db.prepare<[string], Database.RunResult>(
+      "DELETE FROM active_operations WHERE id = ?",
+    );
 
     this.#deleteConnection = db.transaction((id: string) => {
       this.#deleteCredentialsOf.run(id);
@@ -706,6 +763,27 @@ export class SqliteStorage implements Storage {
 
   deleteAppliedDefinition(kind: AppliedDefinitionKind, dataHallId: DataHallId): void {
     this.#definitions[kind].remove.run(dataHallId);
+  }
+
+  saveActiveOperation(record: OperationRecord): void {
+    this.#upsertActiveOperation.run({
+      id: record.id,
+      connection_id: record.target.connectionId,
+      record_json: JSON.stringify(record),
+    });
+  }
+
+  deleteActiveOperation(id: OperationId): void {
+    this.#deleteActiveOperation.run(id);
+  }
+
+  loadActiveOperations(): OperationRecord[] {
+    const records: OperationRecord[] = [];
+    for (const row of this.#selectActiveOperations.all()) {
+      const record = readActiveOperationRow(row);
+      if (record !== undefined) records.push(record);
+    }
+    return records;
   }
 
   close(): void {

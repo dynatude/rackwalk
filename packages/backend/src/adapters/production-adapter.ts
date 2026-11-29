@@ -34,8 +34,22 @@
 //
 // Change_Events. The class exposes no `subscribeChangeEvents`: neither Production_Adapter emits
 // Change_Events, and the full refreshes keep the Inventory current (Req 2.11; design choice 13).
+//
+// Operations (vm-operations design.md, "adapters/production-adapter.ts"; vm-operations Req 5.13,
+// 5.19, 6.1, 6.4, 6.7, 7.1, 7.6, 7.7, 7.9, 7.10). `operations` holds the `operations` entries of the
+// enabled Provider_Supports, by Operation name, for the Operations in the Capability_Set, and is
+// present exactly where there is one and the registration gives `operationClientFor`. Each
+// submission and permission check builds its provider client from the requesting User's
+// Cloud_Identity through `operationClientFor`, never from the Cloud_Connection's credentials
+// (Req 6.1). `submit` resolves when the entry calls `accepted` or `run` settles, whichever comes
+// first, and `completion` settles when `run` does; a rejection is classified by
+// `ProviderClient.classifyOperationError` and never retried (Req 7.1). `checkPermissions` answers
+// Unknown where an entry has no check, the check rejects, or no client can be built. Operations do
+// not pass the `ReadGate`'s pause (Req 7.9): they call the entries directly.
 import {
   type AdapterFailure,
+  type AdapterOperationRequest,
+  type AdapterOperations,
   type AdapterResult,
   type AuthResult,
   type AvailabilityZone,
@@ -44,14 +58,21 @@ import {
   type CloudConnection,
   type CloudSignInDescriptor,
   COMPUTE_KINDS,
+  type CompletionReport,
   type ComputeEntity,
   type ComputeItems,
+  type ErrorCategory,
   type IncompleteRead,
   type ItemKey,
   type KindName,
+  type OpaqueCredentials,
+  type OperationName,
   type OperationPermission,
+  type OperationTarget,
   type ProviderId,
   type ProviderKindReader,
+  type ProviderOperationResult,
+  type ProviderOperationSupport,
   type ProviderOrder,
   type RawComponent,
   type RawComputeRelationships,
@@ -64,11 +85,13 @@ import {
   type RawLink,
   type ReadResult,
   type Region,
+  type SubmitResult,
 } from "@rackwalk/contract";
 import { entityKey } from "../core/keys.js";
-import { COMPUTE_EXTENSION_NAME } from "../extensions/compute.js";
+import { COMPUTE_EXTENSION_NAME } from "../extensions/compute-name.js";
 import { classifyFallbackResources } from "./fallback-classifier.js";
 import type { ProductionAdapterContext } from "./provider-support.js";
+import { capabilitySetOperations } from "./simulated/capabilities.js";
 
 // ---------------------------------------------------------------------------------------------
 // The provider client
@@ -106,6 +129,18 @@ export interface ProviderClient {
    * is none the client recognizes; the adapter then reports a provider error without its message.
    */
   classifyReadError(error: unknown): ClassifiedReadError | undefined;
+  /**
+   * Classifies an error that a Provider_Support Operation threw, by the Error Handling table of
+   * vm-operations design.md (Req 7.6, 7.7, 7.10). The message holds no credential and no text of
+   * the provider's message.
+   */
+  classifyOperationError(error: unknown): ClassifiedOperationError;
+}
+
+/** An Operation failure as the client classifies it. */
+export interface ClassifiedOperationError {
+  readonly category: ErrorCategory;
+  readonly message: string;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -268,12 +303,24 @@ export interface ProductionAdapterInput {
    * design.md, design choice 10).
    */
   readonly providerIdComparison?: "exact" | "case-insensitive";
+  /**
+   * Builds the provider client of one Operation or permission check from the credentials of the
+   * requesting User's Cloud_Identity (vm-operations Req 6.1); throws where they are no credentials
+   * of this provider. The AWS and Azure registrations give it; without it the adapter offers no
+   * Operations, as in tests that only read.
+   */
+  readonly operationClientFor?: (credentials: OpaqueCredentials) => unknown;
 }
+
+/** The Operation entries of an adapter, by Operation name. */
+type OperationEntries = ReadonlyMap<OperationName, ProviderOperationSupport<unknown>>;
 
 /** The Cloud_Adapter of one AWS or Azure Cloud_Connection. */
 export class ProductionAdapter implements CloudAdapter {
   readonly capabilitySet: CapabilitySet;
   readonly cloudSignIn: CloudSignInDescriptor | null;
+  /** Absent, not undefined, where the adapter offers no Operation (`declare` defines no field). */
+  declare readonly operations?: AdapterOperations;
   readonly #connection: ProductionAdapterInput["connection"];
   readonly #context: ProductionAdapterContext;
   readonly #client: ProviderClient;
@@ -296,6 +343,133 @@ export class ProductionAdapter implements CloudAdapter {
     this.capabilitySet = input.context.capabilitySet;
     this.cloudSignIn = input.cloudSignIn;
     this.#keyPrefix = entityKey(input.connection.id, "" as ProviderId);
+    const clientFor = input.operationClientFor;
+    const entries = this.#operationEntries();
+    if (clientFor !== undefined && entries.size > 0) {
+      this.operations = Object.freeze({
+        submit: (request: AdapterOperationRequest) => this.#submit(entries, clientFor, request),
+        checkPermissions: (
+          target: OperationTarget,
+          operations: readonly OperationName[],
+          credentials: OpaqueCredentials,
+        ) => this.#checkPermissions(entries, clientFor, target, operations, credentials),
+      });
+    }
+  }
+
+  /**
+   * The first entry of each Operation in the Capability_Set among the enabled Provider_Supports'
+   * `operations`, in declaration order.
+   */
+  #operationEntries(): OperationEntries {
+    const offered = new Set(
+      capabilitySetOperations(this.#context.registry, this.#context.capabilitySet),
+    );
+    const entries = new Map<OperationName, ProviderOperationSupport<unknown>>();
+    for (const { support } of this.#context.providerSupports) {
+      for (const entry of support.operations) {
+        if (offered.has(entry.operation) && !entries.has(entry.operation)) {
+          entries.set(entry.operation, entry);
+        }
+      }
+    }
+    return entries;
+  }
+
+  /** The client's classification of an Operation error; Provider_Error where it throws. */
+  #classifyOperation(error: unknown): ClassifiedOperationError {
+    try {
+      return this.#client.classifyOperationError(error);
+    } catch {
+      return { category: "Provider_Error", message: "The provider request failed" };
+    }
+  }
+
+  async #submit(
+    entries: OperationEntries,
+    clientFor: (credentials: OpaqueCredentials) => unknown,
+    request: AdapterOperationRequest,
+  ): Promise<SubmitResult> {
+    const entry = entries.get(request.operation);
+    if (entry === undefined) {
+      return {
+        outcome: "failed",
+        category: "Provider_Error",
+        message: `The provider does not carry out ${request.operation}`,
+      };
+    }
+    let client: unknown;
+    try {
+      client = clientFor(request.credentials);
+    } catch (error) {
+      return { outcome: "failed", ...this.#classifyOperation(error) };
+    }
+    return new Promise<SubmitResult>((resolve) => {
+      let acknowledged = false;
+      let settle: (report: CompletionReport) => void = () => {};
+      const completion = new Promise<CompletionReport>((resolveCompletion) => {
+        settle = resolveCompletion;
+      });
+      const acknowledge = (requestId: string | undefined): void => {
+        if (acknowledged) return;
+        acknowledged = true;
+        resolve({
+          outcome: "accepted",
+          ...(requestId !== undefined && requestId !== "" ? { requestId } : {}),
+          completion,
+        });
+      };
+      let running: Promise<ProviderOperationResult>;
+      try {
+        running = entry.run({ client, target: request.target, accepted: acknowledge });
+      } catch (error) {
+        running = Promise.reject(error);
+      }
+      running.then(
+        (result) => {
+          acknowledge(result.requestId);
+          settle({ outcome: result.completion === "completed" ? "completed" : "accepted" });
+        },
+        (error: unknown) => {
+          const failure = this.#classifyOperation(error);
+          if (acknowledged) {
+            settle({ outcome: "failed", ...failure });
+          } else {
+            acknowledged = true;
+            resolve({ outcome: "failed", ...failure });
+          }
+        },
+      );
+    });
+  }
+
+  async #checkPermissions(
+    entries: OperationEntries,
+    clientFor: (credentials: OpaqueCredentials) => unknown,
+    target: OperationTarget,
+    operations: readonly OperationName[],
+    credentials: OpaqueCredentials,
+  ): Promise<ReadonlyMap<OperationName, OperationPermission>> {
+    let client: { value: unknown } | undefined;
+    try {
+      client = { value: clientFor(credentials) };
+    } catch {
+      client = undefined;
+    }
+    const answers = await Promise.all(
+      operations.map(async (operation): Promise<[OperationName, OperationPermission]> => {
+        const entry = entries.get(operation);
+        if (client === undefined || entry?.checkPermission === undefined) {
+          return [operation, "Unknown"];
+        }
+        try {
+          return [operation, await entry.checkPermission({ client: client.value, target })];
+        } catch {
+          return [operation, "Unknown"];
+        }
+      }),
+    );
+    return new Map(answers);
   }
 
   async authenticate(): Promise<AuthResult> {

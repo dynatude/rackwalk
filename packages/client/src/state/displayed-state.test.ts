@@ -194,6 +194,7 @@ function response(): LayoutAndState {
       items: { [host]: { state: "Healthy" } },
     },
     capabilitySet: ["hosts" as FeatureId],
+    operations: [],
     connectionStatus: {
       lastSuccessfulRefresh: 1_000,
       refreshInterval: 30_000,

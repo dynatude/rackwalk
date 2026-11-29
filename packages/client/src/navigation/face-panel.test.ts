@@ -137,6 +137,7 @@ function response(): LayoutAndState {
       items: {},
     },
     capabilitySet: [],
+    operations: [],
     connectionStatus: {
       lastSuccessfulRefresh: 1_000,
       refreshInterval: 30_000,

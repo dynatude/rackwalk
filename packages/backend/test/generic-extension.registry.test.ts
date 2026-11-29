@@ -181,6 +181,16 @@ describe("Generic simulation counts (Req 6.1)", () => {
 
 describe("AWS and Azure Capability_Sets (Req 1.3, 4.1, 4.5)", () => {
   const registrations = [AWS_ADAPTER_REGISTRATION, AZURE_ADAPTER_REGISTRATION];
+  // The Compute features that the AWS and Azure Provider_Supports cover: VMs and the VM Operations.
+  const COMPUTE_COVERED = [
+    COMPUTE_FEATURES.virtualMachines,
+    COMPUTE_FEATURES.powerOn,
+    COMPUTE_FEATURES.powerOff,
+    COMPUTE_FEATURES.forcePowerOff,
+    COMPUTE_FEATURES.reboot,
+    COMPUTE_FEATURES.suspend,
+    COMPUTE_FEATURES.resume,
+  ];
   const capabilitySetOf = (
     registry: ExtensionRegistry,
     registration: (typeof registrations)[number],
@@ -197,7 +207,7 @@ describe("AWS and Azure Capability_Sets (Req 1.3, 4.1, 4.5)", () => {
       const registry = registryOf(buildExtensionRegistry({}));
 
       expect(capabilitySetOf(registry, registration)).toEqual([
-        COMPUTE_FEATURES.virtualMachines,
+        ...COMPUTE_COVERED,
         GENERIC_FEATURE,
       ]);
     },
@@ -208,7 +218,7 @@ describe("AWS and Azure Capability_Sets (Req 1.3, 4.1, 4.5)", () => {
     (registration) => {
       const registry = registryOf(buildExtensionRegistry(DISABLE_GENERIC));
 
-      expect(capabilitySetOf(registry, registration)).toEqual([COMPUTE_FEATURES.virtualMachines]);
+      expect(capabilitySetOf(registry, registration)).toEqual(COMPUTE_COVERED);
     },
   );
 });

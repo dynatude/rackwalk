@@ -24,6 +24,9 @@
 //   that gives one (Req 2.12) and reports the Operation `completed`, so Reboot is reported
 //   completed when the restart request completes (Req 2.18). A refused or failed request rejects
 //   with ARM's error unchanged.
+// - When ARM accepts the first request (its 202), `run` calls `context.accepted` with that
+//   request's async operation id, so the Operation_Service moves to In_Progress before the
+//   completion (vm-operations Req 5.13, design choice 3). Later requests do not call it.
 // - Force_Power_Off (power off without guest shutdown, then deallocate) and Suspend (deallocate
 //   with hibernation) mark the VM in the pending-transition set from before their first request
 //   until their last request ends, successful or not, so the VM reports Pending in between
@@ -124,11 +127,13 @@ export interface AzureOperationClient {
   /**
    * Sends one action on the virtual machine and resolves when ARM reports the request completed,
    * with the Azure async operation id where ARM gives one; rejects with ARM's error where ARM
-   * refuses the request or the request fails.
+   * refuses the request or the request fails. Calls `onAccepted` once when ARM accepts the
+   * request (its 202), with the Azure async operation id where ARM gives one.
    */
   runVmAction(
     vmId: ProviderId,
     action: AzureVmAction,
+    onAccepted?: (operationId: string | undefined) => void,
   ): Promise<{ readonly operationId?: string | undefined }>;
   /** `Permissions - List For Resource` at the scope of the virtual machine. */
   permissionsForResource(vmId: ProviderId): Promise<readonly AzurePermission[]>;
@@ -188,7 +193,7 @@ function azureEntry(
   const requests = AZURE_REQUESTS[operation];
   return {
     operation: PRODUCTION_VM_OPERATIONS[operation],
-    async run({ client, target }: ProviderOperationContext<AzureOperationClient>) {
+    async run({ client, target, accepted }: ProviderOperationContext<AzureOperationClient>) {
       if (parseVmResourceId(target.providerId) === undefined) {
         throw new InvalidVmTargetError("Azure");
       }
@@ -201,8 +206,18 @@ function azureEntry(
       }
       let requestId: string | undefined;
       try {
-        for (const request of requests) {
-          const { operationId } = await client.runVmAction(target.providerId, request);
+        for (const [index, request] of requests.entries()) {
+          // Only the 202 of the first request is the acknowledgement (design choice 3).
+          let acknowledged = false;
+          const onAccepted =
+            index === 0 && accepted !== undefined
+              ? (id: string | undefined) => {
+                  if (acknowledged) return;
+                  acknowledged = true;
+                  accepted(id === "" ? undefined : id);
+                }
+              : undefined;
+          const { operationId } = await client.runVmAction(target.providerId, request, onAccepted);
           if (requestId === undefined && operationId !== undefined && operationId !== "") {
             requestId = operationId;
           }

@@ -39,6 +39,11 @@
 //   `announce` first empties the WorldState's Inventory and Layout in one step, so the update
 //   removes every Data_Hall of the Cloud_Connection from the Data_Hall list of every client
 //   (hall-model Req 8.9), and then drops the Cloud_Connection.
+// - `operations`: the Operation_Service adds, replaces, or removes active Operations
+//   (`applyOperations`; vm-operations Req 5.8, 5.15, 5.17, design choice 4). Only the WorldState's
+//   `operations` change; the step's update comes from the reducer (`apply-operations.ts`).
+// After every step that applied, the `onStep` listener receives the WorldState, after the sink
+// (vm-operations design choice 5).
 // A step whose reducer returns the WorldState unchanged, for example a window of Change_Events
 // that are all not newer than the displayed state (Req 5.3), stores nothing and sends nothing. A
 // step whose update has no part, because nothing that the clients receive changed, sends nothing.
@@ -114,6 +119,7 @@ import type { Clock, Timers } from "../adapters/runtime.js";
 import { entityKey } from "../core/keys.js";
 import type { Storage } from "../storage/storage.js";
 import { applyReadResult, type ReductionDraft, reduceChangeEvent } from "./apply-event.js";
+import { applyOperations, type OperationsChange } from "./apply-operations.js";
 import { applyRefresh, type FullRefresh } from "./apply-refresh.js";
 import { diff } from "./diff.js";
 import {
@@ -143,7 +149,8 @@ export type StepKind =
   | "recompute"
   | "definitions"
   | "rename"
-  | "removal";
+  | "removal"
+  | "operations";
 
 /**
  * The applied Layout_Definitions of a Cloud_Connection, at most one per Data_Hall, which the
@@ -213,7 +220,16 @@ export interface StateSyncOptions {
    * an applied Layout_Definition, as in hall-model.
    */
   readonly layoutDefinitions?: LayoutDefinitionSource;
+  /**
+   * Called after every step that applied, after the sink, with the WorldState after the step, so
+   * the Operation_Service can compare the provider-reported state of each tracked target with the
+   * expected result (vm-operations Req 5.4; design choice 5). It may start a step of its own.
+   */
+  readonly onStep?: StepListener;
 }
+
+/** The listener of `StateSyncOptions.onStep`. */
+export type StepListener = (connectionId: ConnectionId, state: WorldState) => void;
 
 /** A new Cloud_Connection_Status, which the refresh scheduler gives (Req 8.7). */
 export interface ConnectionStatusChange {
@@ -314,6 +330,7 @@ export class StateSync {
   readonly #sink: UpdateSink;
   readonly #onProblem: ((problem: StateSyncProblem) => void) | undefined;
   readonly #layoutDefinitions: LayoutDefinitionSource;
+  readonly #onStep: StepListener | undefined;
   readonly #entries = new Map<ConnectionId, Entry>();
 
   constructor(options: StateSyncOptions) {
@@ -323,6 +340,7 @@ export class StateSync {
     this.#sink = options.sink;
     this.#onProblem = options.onProblem;
     this.#layoutDefinitions = options.layoutDefinitions ?? (() => []);
+    this.#onStep = options.onStep;
   }
 
   /** The identifiers of the Cloud_Connections that the pipeline holds, in the order added. */
@@ -501,6 +519,34 @@ export class StateSync {
   }
 
   /**
+   * Adds or replaces active Operations and removes ended ones as one `operations` step
+   * (vm-operations Req 5.8, 5.15, 5.17; design choice 4). The Inventory, the Layout, and the
+   * Health_States stay as they are; the update carries the active Operations and the records whose
+   * pending overlay changed. The Operation_Service calls it. Returns the update, or undefined where
+   * nothing was sent.
+   *
+   * @throws RangeError for a Cloud_Connection that the pipeline does not hold.
+   */
+  applyOperations(
+    connectionId: ConnectionId,
+    change: OperationsChange,
+  ): StateSyncUpdate | undefined {
+    const entry = this.#entry(connectionId);
+    let update: StateSyncUpdate | undefined;
+    const outcome = this.#step(
+      entry,
+      "operations",
+      (state) => {
+        const result = applyOperations(state, change);
+        update = result.update;
+        return result.state;
+      },
+      (prev, next) => update ?? diff(prev, next),
+    );
+    return outcome.ok ? outcome.update : undefined;
+  }
+
+  /**
    * Reads the current state of one entity, Component, or Link from its Cloud_Adapter (Req 8.16,
    * 8.17) and applies the result as one step (Req 8.18; file header). vm-operations calls it.
    *
@@ -609,11 +655,15 @@ export class StateSync {
     );
   }
 
-  /** One step (file header): reduce, keep, store the changed Layouts, diff, and send. */
+  /**
+   * One step (file header): reduce, keep, store the changed Layouts, diff, send, and call the step
+   * listener. `updateOf` gives the update of the step; `diff` unless the reducer computed it.
+   */
   #step(
     entry: Entry,
     step: StepKind,
     reduce: (state: WorldState, now: number) => WorldState,
+    updateOf: (prev: WorldState, next: WorldState) => StateSyncUpdate = diff,
   ): StepOutcome {
     const prev = entry.state;
     let next: WorldState;
@@ -629,25 +679,47 @@ export class StateSync {
       return { ok: false };
     }
     if (next === prev) {
+      this.#notifyStep(entry, step);
       return { ok: true };
     }
     entry.state = next;
     this.#storeChangedLayouts(entry);
-    const update = diff(prev, next);
-    if (update.parts.length === 0) {
-      return { ok: true };
+    const update = updateOf(prev, next);
+    if (update.parts.length > 0) {
+      try {
+        this.#sink({ step, update, state: next });
+      } catch (error) {
+        this.#problem({
+          kind: "sink-failed",
+          connectionId: entry.connectionId,
+          step,
+          problem: `The update sink failed for a ${step} step (${describe(error)}).`,
+        });
+      }
+    }
+    this.#notifyStep(entry, step);
+    return update.parts.length > 0 ? { ok: true, update } : { ok: true };
+  }
+
+  /**
+   * Calls the step listener with the current WorldState (vm-operations design choice 5), also
+   * after a step that changed nothing, so a read that repeats the expected result is still seen.
+   * A listener that throws is recorded as `sink-failed`; the step stays applied.
+   */
+  #notifyStep(entry: Entry, step: StepKind): void {
+    if (this.#onStep === undefined || this.#entries.get(entry.connectionId) !== entry) {
+      return;
     }
     try {
-      this.#sink({ step, update, state: next });
+      this.#onStep(entry.connectionId, entry.state);
     } catch (error) {
       this.#problem({
         kind: "sink-failed",
         connectionId: entry.connectionId,
         step,
-        problem: `The update sink failed for a ${step} step (${describe(error)}).`,
+        problem: `The step listener failed for a ${step} step (${describe(error)}).`,
       });
     }
-    return { ok: true, update };
   }
 
   /**

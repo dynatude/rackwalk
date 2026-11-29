@@ -4,8 +4,8 @@
 // The State_Sync socket route (`../server/state-sync-socket.ts`) adds each socket of a signed-in
 // User under the key of the User's Session and removes it when it closes. `SessionClients` uses
 // them for two things:
-//   - `send` pushes a session message, the `cloud-identities` status or a `cloud-sign-in-result`,
-//     to every socket of one Session (Req 3.9, 3.11). The message is serialized once. A socket
+//   - `send` pushes a session message, the `cloud-identities` status, a `cloud-sign-in-result`, or
+//     an `operation-update` (vm-operations Req 5.22), to every socket of one Session (Req 3.9, 3.11). The message is serialized once. A socket
 //     whose `send` throws is left to the hub and to its own close handler; the other sockets still
 //     receive the message.
 //   - `closeAll` is the `SessionSockets` step of the SessionStore's Session end (Req 1.13): it
@@ -21,6 +21,7 @@
 import {
   type CloudIdentitiesMessage,
   type CloudSignInResultMessage,
+  type OperationUpdateMessage,
   SESSION_ENDED_CLOSE_CODE,
 } from "@rackwalk/contract";
 import { SYSTEM_TIMERS, type Timers } from "../adapters/runtime.js";
@@ -43,8 +44,14 @@ export interface SessionSocket extends HubClient {
   once(event: "close", listener: () => void): unknown;
 }
 
-/** A session message that `send` pushes to the sockets of a Session. */
-export type SessionMessage = CloudIdentitiesMessage | CloudSignInResultMessage;
+/**
+ * A session message that `send` pushes to the sockets of a Session: the Cloud_Identity status, a
+ * Cloud_Sign_In result, or a change of one of the Session's Operations (vm-operations Req 5.22).
+ */
+export type SessionMessage =
+  | CloudIdentitiesMessage
+  | CloudSignInResultMessage
+  | OperationUpdateMessage;
 
 export interface SessionClientsOptions {
   /** The update hub, from which `closeAll` unregisters each socket before closing it. */

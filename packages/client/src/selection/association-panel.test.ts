@@ -156,6 +156,7 @@ function hall(): DisplayedState {
       items: { [net]: { state: "Healthy" }, [nic]: { state: "Healthy" } },
     },
     capabilitySet: [],
+    operations: [],
     connectionStatus: {
       lastSuccessfulRefresh: 1_000,
       refreshInterval: 30_000,

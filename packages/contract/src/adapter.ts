@@ -13,6 +13,8 @@
 import type { CapabilitySet } from "./capability.js";
 import type {
   ComputeEntity,
+  OperationPermission,
+  OperationTarget,
   RawComponent,
   RawEntity,
   RawFallbackResource,
@@ -27,7 +29,8 @@ import type {
   VmKind,
 } from "./inventory.js";
 import type { ExpectTrue, IsJson } from "./json.js";
-import type { ItemKey, KindName, ProviderId } from "./keys.js";
+import type { ItemKey, KindName, OperationName, ProviderId } from "./keys.js";
+import type { ErrorCategory } from "./operations.js";
 
 // ---------------------------------------------------------------------------------------------
 // Provider order
@@ -307,6 +310,55 @@ export interface CloudSignInDescriptor {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Operations (vm-operations design, "adapter.ts")
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The credentials of one User's Cloud_Identity, opaque to the Operation_Service. `CloudCredentials`
+ * fits structurally.
+ */
+export interface OpaqueCredentials {
+  reveal(): unknown;
+}
+
+/** One Operation that the Operation_Service submits to the provider. */
+export interface AdapterOperationRequest {
+  operation: OperationName;
+  /** The provider-reported fields of the target, not overlaid with pending values. */
+  target: OperationTarget;
+  /** The requesting User's Cloud_Identity only, never the Cloud_Connection's (vm-operations Req 6.1). */
+  credentials: OpaqueCredentials;
+}
+
+/**
+ * How a submitted Operation ended at the provider: `completed` where the provider reported
+ * completion, `accepted` where it reported only acceptance (vm-operations Req 5.19).
+ */
+export type CompletionReport =
+  | { outcome: "completed" | "accepted" }
+  | { outcome: "failed"; category: ErrorCategory; message: string };
+
+/** The provider's answer to one submission; `completion` settles when the Operation ends. */
+export type SubmitResult =
+  | { outcome: "accepted"; requestId?: string; completion: Promise<CompletionReport> }
+  | { outcome: "failed"; category: ErrorCategory; message: string };
+
+/**
+ * The Operations of one Cloud_Adapter. Neither method rejects: a failure resolves with its
+ * category. Operations do not pass through the read pause after a rate-limit response
+ * (vm-operations Req 7.9).
+ */
+export interface AdapterOperations {
+  submit(request: AdapterOperationRequest): Promise<SubmitResult>;
+  /** One answer per Operation; changes no resource at the provider (vm-operations Req 6.4, 6.7). */
+  checkPermissions(
+    target: OperationTarget,
+    operations: readonly OperationName[],
+    credentials: OpaqueCredentials,
+  ): Promise<ReadonlyMap<OperationName, OperationPermission>>;
+}
+
+// ---------------------------------------------------------------------------------------------
 // The Cloud_Adapter
 // ---------------------------------------------------------------------------------------------
 
@@ -345,6 +397,8 @@ export interface CloudAdapter {
    * offers the simulated one.
    */
   readonly cloudSignIn: CloudSignInDescriptor | null;
+  /** Present exactly where the Capability_Set holds an Operation (vm-operations design). */
+  readonly operations?: AdapterOperations;
 }
 
 // ---------------------------------------------------------------------------------------------

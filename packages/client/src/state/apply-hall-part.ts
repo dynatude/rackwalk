@@ -10,12 +10,14 @@
 //
 // Rules, from the contract (`HallChange` in `@rackwalk/contract` wire.ts):
 // - The changes apply in the contract's fixed order: additions and replacements of Rows, Racks,
-//   entities, placements, Components, and Links; removals of Links, Components, placements,
-//   entities, Racks, and Rows; then Health_States, the Cloud_Connection_Status, and the
-//   Capability_Set. The reducer buckets the changes by that order, keeping the part's order
+//   entities, placements, Components, and Links; the active Operations added, replaced, or ended
+//   (vm-operations Req 5.17); removals of Links, Components, placements, entities, Racks, and
+//   Rows; then Health_States, the Cloud_Connection_Status, and the Capability_Set. The reducer buckets the changes by that order, keeping the part's order
 //   within each bucket, so a part listed in another order applies as if listed in it.
 // - A change without `-removed` replaces the keyed record whole; a `-removed` change removes only
-//   the named record and its Health_State. Nothing is removed implicitly. Removing an absent
+//   the named record and its Health_State. An `operation` change replaces the active Operation
+//   whole and `operation-ended` removes it; the change set names the targets in
+//   `operationTargets`. Nothing is removed implicitly. Removing an absent
 //   record does nothing, and adding a present relationship again does nothing, so a part that the
 //   state already holds applies again without effect (the ack-time replay).
 // - A Rack carries no placements on the wire, so replacing a Rack keeps the placements it holds.
@@ -31,6 +33,7 @@
 // A part for another Data_Hall changes nothing and returns an empty change set. `version` counts
 // each part applied to the state.
 import type {
+  ActiveOperation,
   AssociationRel,
   CapabilitySet,
   CloudConnectionStatus,
@@ -43,6 +46,7 @@ import type {
   ItemKey,
   Link,
   LinkKey,
+  OperationId,
   Rack,
   RackId,
   Row,
@@ -112,22 +116,24 @@ const RANK: Record<HallChange["change"], number> = {
   placement: 3,
   component: 4,
   link: 5,
-  "link-removed": 6,
-  "component-removed": 7,
-  "placement-removed": 8,
-  "entity-removed": 9,
-  "rack-removed": 10,
-  "row-removed": 11,
-  "data-hall-health": 12,
-  "row-health": 12,
-  "rack-health": 12,
-  "equipment-health": 12,
-  "item-health": 12,
-  "connection-status": 13,
-  "capability-set": 14,
+  operation: 6,
+  "operation-ended": 6,
+  "link-removed": 7,
+  "component-removed": 8,
+  "placement-removed": 9,
+  "entity-removed": 10,
+  "rack-removed": 11,
+  "row-removed": 12,
+  "data-hall-health": 13,
+  "row-health": 13,
+  "rack-health": 13,
+  "equipment-health": 13,
+  "item-health": 13,
+  "connection-status": 14,
+  "capability-set": 15,
 };
 
-const RANK_COUNT = 15;
+const RANK_COUNT = 16;
 
 /** The changes in buckets of the fixed order, each in the part's order. Unknown kinds are left out. */
 function inFixedOrder(changes: readonly HallChange[]): HallChange[][] {
@@ -238,7 +244,42 @@ function applyChange(ctx: Context, change: HallChange): void {
       ctx.state.capabilitySet = copyCapabilities(change.capabilitySet);
       ctx.changes.hall = true;
       return;
+    case "operation":
+      upsertOperation(ctx, change.operation);
+      return;
+    case "operation-ended":
+      endOperation(ctx, change.id);
+      return;
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Active Operations (vm-operations Req 5.2, 5.17)
+// ---------------------------------------------------------------------------------------------
+
+/** Adds or replaces the active Operation whole and names its target, and the old one if it moved. */
+function upsertOperation(ctx: Context, operation: ActiveOperation): void {
+  const { state, changes } = ctx;
+  const old = state.operations.get(operation.id);
+  if (old !== undefined) {
+    removeFromSetIndex(state.operationsByTarget, old.target, old.id);
+    changes.operationTargets.add(old.target);
+  }
+  state.operations.set(operation.id, operation);
+  addToSetIndex(state.operationsByTarget, operation.target, operation.id);
+  changes.operationTargets.add(operation.target);
+}
+
+/** Removes the active Operation that reached a terminal status; an absent one is no change. */
+function endOperation(ctx: Context, id: OperationId): void {
+  const { state, changes } = ctx;
+  const old = state.operations.get(id);
+  if (old === undefined) {
+    return;
+  }
+  state.operations.delete(id);
+  removeFromSetIndex(state.operationsByTarget, old.target, id);
+  changes.operationTargets.add(old.target);
 }
 
 // ---------------------------------------------------------------------------------------------

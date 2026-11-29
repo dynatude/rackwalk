@@ -147,6 +147,20 @@ export const ADMIN_ROUTES = Object.freeze({
 } as const);
 
 /**
+ * The Operation routes of the vm-operations spec, under `/api/operations` (vm-operations design,
+ * "routes.ts"). The shapes that they send and read are in `operations.ts`.
+ */
+export const OPERATION_ROUTES = Object.freeze({
+  /**
+   * POST: request one Operation; 202 with the `SessionOperation`, 409 with an `OperationRejection`.
+   * GET: the Session's Operations as a `SessionOperationsResponse` (Req 5.23).
+   */
+  operations: "/api/operations",
+  /** POST: the Operation_Permissions of up to 200 targets as a `PermissionsResponse` (Req 6.4). */
+  permissions: "/api/operations/permissions",
+} as const);
+
+/**
  * The close code with which the Rackwalk_Backend closes a State_Sync socket whose Session has ended
  * or that has no Session. The Rackwalk_Client treats it like an HTTP 401 (Req 1.10, 1.11, 1.13).
  */

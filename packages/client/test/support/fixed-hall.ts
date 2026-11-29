@@ -121,6 +121,7 @@ export function fixedHallResponse(
     associations: [],
     health: { dataHall: { state: "Healthy" }, rows: {}, racks: {}, equipment: {}, items: {} },
     capabilitySet: [],
+    operations: [],
     connectionStatus: {
       lastSuccessfulRefresh: 1_000,
       refreshInterval: 30_000,

@@ -210,7 +210,7 @@ export function hostOfVm(state: DisplayedState, vmKey: EntityKey): VmHostRef {
 }
 
 /** The VMs in the Host's Hosting_Associations, each once, with the Host at the other end. */
-function vmsOfHost(state: DisplayedState, hostKey: EntityKey): EntityKey[] {
+export function vmsOfHost(state: DisplayedState, hostKey: EntityKey): EntityKey[] {
   const vms = new Set<EntityKey>();
   for (const entry of state.pairsByItem.get(hostKey) ?? []) {
     if (entry.kind !== COMPUTE_KINDS.hostingAssociation) continue;

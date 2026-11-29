@@ -62,6 +62,7 @@ describe("validateConfig on a valid configuration", () => {
     const result = validateConfig(
       config({
         refreshIntervalSeconds: 45,
+        operationTimeoutSeconds: 120,
         cloudConnections: [
           simulated({
             endpoint: "sim://lab",
@@ -90,6 +91,7 @@ describe("validateConfig on a valid configuration", () => {
       return;
     }
     expect(result.config.refreshInterval).toBe(45_000);
+    expect(result.config.operationTimeout).toBe(120_000);
     expect(result.config.cloudConnections).toEqual([
       {
         id: "lab",
@@ -134,6 +136,7 @@ describe("validateConfig on a valid configuration", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.config.refreshInterval).toBe(30_000);
+      expect(result.config.operationTimeout).toBe(300_000);
       expect(result.config.cloudConnections).toEqual([]);
     }
   });

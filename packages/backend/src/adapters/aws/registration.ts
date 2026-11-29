@@ -16,6 +16,7 @@ import {
   productionAdapterConstructor,
 } from "../provider-support.js";
 import { AwsClient } from "./client.js";
+import { awsOperationClient } from "./operation-client.js";
 import { AWS_CLOUD_SIGN_IN } from "./sign-in-flow.js";
 
 /** A credential source that holds no value. */
@@ -34,6 +35,8 @@ export const AWS_ADAPTER_REGISTRATION: ProductionAdapterRegistration = Object.fr
         clock: context.runtime.clock,
       }),
       cloudSignIn: AWS_CLOUD_SIGN_IN,
+      // Operations sign with the User's Cloud_Identity (vm-operations Req 6.1).
+      operationClientFor: (credentials) => awsOperationClient(credentials),
     }),
 });
 

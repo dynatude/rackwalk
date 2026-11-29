@@ -41,6 +41,12 @@ import type {
   RowId,
 } from "./keys.js";
 import type { DataHall, EquipmentPlacement, Rack, Row } from "./layout.js";
+import {
+  type ActiveOperation,
+  OPERATION_UPDATE_MESSAGE_TYPE,
+  type OperationId,
+  type OperationUpdateMessage,
+} from "./operations.js";
 
 // ---------------------------------------------------------------------------------------------
 // Routes
@@ -233,6 +239,8 @@ export interface LayoutAndState {
   capabilitySet: CapabilitySet;
   /** The Cloud_Connection_Status of the Data_Hall's Cloud_Connection (Req 8.6, 8.7). */
   connectionStatus: CloudConnectionStatus;
+  /** The Submitted and In_Progress Operations whose targets are in the Data_Hall (vm-operations Req 5.17). */
+  operations: ActiveOperation[];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -250,9 +258,10 @@ export interface LayoutAndState {
  *
  * The State_Sync lists the changes of one part so that applying them in order never leaves a
  * reference unresolved: additions and replacements of Rows, Racks, entities, placements,
- * Components, and Links, in that order; then removals of Links, Components, placements, entities,
- * Racks, and Rows, in that order; then Health_States, the Cloud_Connection_Status, and the
- * Capability_Set.
+ * Components, and Links, in that order; then the active Operations that started or changed and
+ * those that ended (vm-operations Req 5.17); then removals of Links, Components, placements,
+ * entities, Racks, and Rows, in that order; then Health_States, the Cloud_Connection_Status, and
+ * the Capability_Set.
  */
 export type HallChange =
   | { change: "row"; row: WireRow }
@@ -268,6 +277,10 @@ export type HallChange =
   | { change: "component-removed"; key: ComponentKey }
   | { change: "link"; link: Link }
   | { change: "link-removed"; key: LinkKey }
+  /** A Submitted or In_Progress Operation on a target in the Data_Hall, added or replaced. */
+  | { change: "operation"; operation: ActiveOperation }
+  /** The removal of an active Operation that reached a terminal Operation_Status. */
+  | { change: "operation-ended"; id: OperationId }
   | { change: "data-hall-health"; health: HealthEntry }
   | { change: "row-health"; id: RowId; health: HealthEntry }
   | { change: "rack-health"; id: RackId; health: HealthEntry }
@@ -535,13 +548,16 @@ export interface OpenDataHallsAck {
  * `type` property, which tells it from the other messages, each of which has one: the
  * acknowledgement (`isOpenDataHallsAck`) and the session messages of access-and-audit, which carry
  * the Cloud_Identity status of the Session (`isCloudIdentitiesMessage`, access-and-audit Req 3.9)
- * and the result of a Cloud_Sign_In (`isCloudSignInResultMessage`, access-and-audit Req 3.11).
+ * and the result of a Cloud_Sign_In (`isCloudSignInResultMessage`, access-and-audit Req 3.11),
+ * and the status change of one of the Session's Operations (`isOperationUpdateMessage`,
+ * vm-operations Req 5.22).
  */
 export type StateSyncServerMessage =
   | StateSyncUpdate
   | OpenDataHallsAck
   | CloudIdentitiesMessage
-  | CloudSignInResultMessage;
+  | CloudSignInResultMessage
+  | OperationUpdateMessage;
 
 /** Whether a server message is the acknowledgement of an `OpenDataHallsMessage`. */
 export function isOpenDataHallsAck(message: StateSyncServerMessage): message is OpenDataHallsAck {
@@ -560,6 +576,13 @@ export function isCloudSignInResultMessage(
   message: StateSyncServerMessage,
 ): message is CloudSignInResultMessage {
   return "type" in message && message.type === CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE;
+}
+
+/** Whether a server message carries the status change of one Operation (vm-operations Req 5.22). */
+export function isOperationUpdateMessage(
+  message: StateSyncServerMessage,
+): message is OperationUpdateMessage {
+  return "type" in message && message.type === OPERATION_UPDATE_MESSAGE_TYPE;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -591,13 +614,20 @@ type ServerMessageTypesDiffer = ExpectTrue<
     OpenDataHallsAck["type"],
     CloudIdentitiesMessage["type"],
     CloudSignInResultMessage["type"],
+    OperationUpdateMessage["type"],
   ] extends [
     Exclude<
       OpenDataHallsAck["type"],
-      CloudIdentitiesMessage["type"] | CloudSignInResultMessage["type"]
+      | CloudIdentitiesMessage["type"]
+      | CloudSignInResultMessage["type"]
+      | OperationUpdateMessage["type"]
     >,
-    Exclude<CloudIdentitiesMessage["type"], CloudSignInResultMessage["type"]>,
-    CloudSignInResultMessage["type"],
+    Exclude<
+      CloudIdentitiesMessage["type"],
+      CloudSignInResultMessage["type"] | OperationUpdateMessage["type"]
+    >,
+    Exclude<CloudSignInResultMessage["type"], OperationUpdateMessage["type"]>,
+    OperationUpdateMessage["type"],
   ]
     ? true
     : false

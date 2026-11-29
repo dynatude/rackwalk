@@ -49,6 +49,12 @@
 //   actions, over `createAdminApi(backend)`, and they announce through the same `announce` as the
 //   Hall_View (administration task 14.5; Req 1.16).
 // - The Reduced_Detail_Mode offer is made once per `sessionTag` (hall-view design choice 17).
+//
+// Operations (vm-operations tasks.md, task 9.12): one `OperationsController` holds the Session's
+// Operations, the Operation_Permissions, the Pending overlay, and the open Confirmation_Dialog.
+// It reads `GET /api/operations` on the first State_Sync connection and on each reconnect
+// (Req 5.23), takes every `operation-update` message of the BackendClient (Req 5.22), and leaves
+// for the sign-in when an Operation route answers 401.
 import { effect, signal } from "@preact/signals";
 import type {
   EntityKey,
@@ -76,6 +82,10 @@ import {
 } from "../input/input-controller.js";
 import { isFocusSwitchKey } from "../input/key-map.js";
 import { type NavigationClock, NavigationController } from "../navigation/navigation-controller.js";
+import {
+  createOperationsController,
+  type OperationsController,
+} from "../operations/operations-controller.js";
 import { type AccountController, createAccountController } from "../overlays/account-controller.js";
 import { OVERLAY_STYLESHEET } from "../overlays/styles.js";
 import type { TooltipTarget } from "../overlays/Tooltip.js";
@@ -236,6 +246,8 @@ export interface RackwalkClient {
   /** The Session as `GET /api/session` gave it: the Role and its permitted actions (Req 2.5). */
   readonly sessionInfo: SessionInfo;
   readonly account: AccountController;
+  /** The Operation flow: offers, the Confirmation_Dialog, the Session's Operations (vm-operations). */
+  readonly operations: OperationsController;
   readonly store: AppStore;
   readonly settings: Settings;
   readonly session: HallSession;
@@ -377,6 +389,7 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
       // An ended Session shows no Disconnected_Banner (access-and-audit design choice 17).
       onConnectionStatus: (status) => {
         if (status !== "session-ended") store.setConnected(status === "connected");
+        operations.connectionChanged(status === "connected");
       },
       onDataHallList: (list) => store.setDataHallList(list),
       onHallLoaded: (state) => {
@@ -473,6 +486,17 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
     navigate: (url) => deps.navigate(url),
     announce,
     onSessionEnded: leaveForSignIn,
+  });
+  // ---- Operations (vm-operations task 9.12) ----
+  const operations = createOperationsController({
+    store,
+    identities: account.identities,
+    backend,
+    api: { baseUrl: deps.baseUrl, fetch: deps.fetch },
+    announce,
+    onSessionEnded: leaveForSignIn,
+    logger: deps.logger,
+    timers: deps.timers,
   });
   const activity = startActivityReporter({
     target: document,
@@ -606,6 +630,7 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
       api: createAdminApi(backend),
       permitted: new Set(sessionInfo.permittedActions),
     },
+    operations,
     announce,
     actions: {
       openDataHall: (id) => {
@@ -661,6 +686,7 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
   const client: RackwalkClient = {
     sessionInfo,
     account,
+    operations,
     store,
     settings,
     session,
@@ -672,6 +698,7 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
       disposed = true;
       unended();
       activity.stop();
+      operations.dispose();
       account.dispose();
       settings.dispose();
       session.dispose();

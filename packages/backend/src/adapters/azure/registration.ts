@@ -17,6 +17,7 @@ import {
   productionAdapterConstructor,
 } from "../provider-support.js";
 import { AzureClient } from "./client.js";
+import { azureOperationClient } from "./operation-client.js";
 
 /**
  * The Cloud_Sign_In of the Azure Production_Adapter (design choice 11). The adapter factory
@@ -46,6 +47,13 @@ export const AZURE_ADAPTER_REGISTRATION: ProductionAdapterRegistration = Object.
       cloudSignIn: AZURE_CLOUD_SIGN_IN,
       // Azure resource ids are case-insensitive (generic-resources design.md, design choice 10).
       providerIdComparison: "case-insensitive",
+      // Operations use the User's Cloud_Identity token (vm-operations Req 6.1).
+      operationClientFor: (credentials) =>
+        azureOperationClient(credentials, {
+          endpoint: connection.endpoint,
+          clock: context.runtime.clock,
+          timers: context.runtime.timers,
+        }),
     }),
 });
 

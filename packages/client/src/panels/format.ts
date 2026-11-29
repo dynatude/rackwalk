@@ -38,6 +38,17 @@ export function timeText(epochMs: number | undefined): string {
   return `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 }
 
+/** An elapsed time in whole seconds: "45 s", "2 min 5 s", "1 h 3 min" (vm-operations Req 5.2). */
+export function elapsedText(ms: number): string {
+  const total = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0;
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  if (hours > 0) return `${hours} h ${minutes} min`;
+  if (minutes > 0) return `${minutes} min ${seconds} s`;
+  return `${seconds} s`;
+}
+
 /** A utilization percentage from 0 to 100. */
 export function percentText(value: number | undefined): string {
   return value === undefined || !Number.isFinite(value) ? NOT_REPORTED_TEXT : `${value}%`;

@@ -17,22 +17,58 @@
 // 4. With a Component of this Equipment item as the Selected_Item: the Component's details (4.15)
 //    and one control per Group_Entity of the Component (5.30).
 // 5. The control that takes the panel out of Interactive_Mode.
-import type {
-  ComponentKey,
-  EntityKey,
-  ExtensionDeclarationPublic,
-  Link,
-  LinkKey,
-  PanelFace,
+//
+// Operations (vm-operations tasks.md, task 9.9; Requirement 2; Requirement 5, criterion 2;
+// Requirement 7, criterion 8). Given an `OperationContext` (the Session's Cloud_Identities, the
+// known Operation_Permissions, the Cloud_Connections whose latest Operation failed with
+// Authentication, and the pending overlay), the model lists for each target the Operations that
+// `offerOperation` returns as `offered` or `not-permitted`, in declaration order:
+// - on the Front_Panel, the Operations of the Equipment item's entity, after the face's Components
+//   and before View_Details (2.1, 2.2, 2.4);
+// - with each Component of the face, after the Component and its Links (2.5; the tab order of
+//   `componentOperations`, Req 8.2);
+// - in the details of a selected Component that the face does not show, after its Group_Entity
+//   controls (2.6).
+// `access` holds the Cloud_Identity name while an Operation is offered (2.8) and the Cloud_Sign_In
+// control where no Operation is offered for want of a Cloud_Identity (2.7) or after an
+// Authentication failure (7.8); the control follows the Operations of the entity in the tab order.
+// The active Operations of the entity and of the Components (5.2) need no context.
+import {
+  type ActiveOperation,
+  type CloudIdentityStatus,
+  type ComponentKey,
+  type ConnectionId,
+  type EntityKey,
+  type ExtensionDeclarationPublic,
+  type FeatureId,
+  type FieldValues,
+  type KindName,
+  type Link,
+  type LinkKey,
+  type OfferInput,
+  type OperationName,
+  type OperationPermission,
+  offerOperation,
+  type PanelFace,
+  type SessionOperation,
 } from "@rackwalk/contract";
 import {
+  componentOperationControlId,
   type PanelEntry,
   type PanelEntryFocus,
   type PanelTabSource,
   panelTabOrder,
 } from "../a11y/focus-order.js";
+import { type PendingOverlay, pendingFieldsOf } from "../operations/operations-api.js";
+import { operationLabel } from "../operations/operations-store.js";
+import { ACCOUNT_PANEL_TEXTS, connectLabel } from "../overlays/account-panel-model.js";
 import type { Selection } from "../selection/types.js";
-import type { DisplayedState } from "../state/displayed-state.js";
+import {
+  activeOperationsOn,
+  type DisplayedState,
+  type OperationTargetKey,
+} from "../state/displayed-state.js";
+import { elapsedText } from "./format.js";
 import {
   type ComponentDetails,
   componentDetails,
@@ -48,6 +84,8 @@ import {
 export const PANEL_CONTROLS = {
   viewDetails: "view-details",
   rearPanel: "rear-panel",
+  /** The Cloud_Sign_In control (vm-operations Req 2.7, 7.8). */
+  cloudSignIn: "cloud-sign-in",
   close: "close",
 } as const;
 
@@ -88,6 +126,12 @@ export interface InteractivePanelModel {
   componentDetails: ComponentDetails | undefined;
   /** The Components of the details list that take a place in the tab order. */
   detailsTabComponents: ReadonlySet<ComponentKey>;
+  /** The Operations of the panel; undefined without an `OperationContext`. */
+  operations: PanelOperations | undefined;
+  /** The active Operations on the entity, for the details (vm-operations Req 5.2). */
+  entityActive: readonly ActiveOperation[];
+  /** The active Operations on each Component of the face and on `selectedComponent` (Req 5.2). */
+  componentActive: ReadonlyMap<ComponentKey, readonly ActiveOperation[]>;
   /** The panel's Components and controls in display order (see the file header). */
   tabSource: PanelTabSource;
 }
@@ -95,15 +139,19 @@ export interface InteractivePanelModel {
 /**
  * The model of the panel in Interactive_Mode, or undefined when no panel is in Interactive_Mode or
  * the displayed state does not hold its entity. `detailsOpen` applies to a Front_Panel only.
+ * Without `operations` the panel shows no Operations, as before vm-operations.
  */
 export function interactivePanelModel(
-  state: DisplayedState,
+  hallState: DisplayedState,
   panel: InteractivePanelRef | null,
   selection: Selection,
   detailsOpen: boolean,
   decls: readonly ExtensionDeclarationPublic[],
+  operations?: OperationContext,
 ): InteractivePanelModel | undefined {
   if (panel === null) return undefined;
+  // The panel shows the optimistic Pending state of accepted Operations (vm-operations Req 5.1).
+  const state = withPendingOverlay(hallState, operations?.pending);
   const { equipment, face } = panel;
   let faceContent: FaceContent;
   if (face === "front") {
@@ -123,6 +171,40 @@ export function interactivePanelModel(
     entries.push({ kind: "component", key: component.key });
   }
 
+  const selectedComponent = selectedComponentOf(state, selection, equipment);
+  const componentActive = new Map<ComponentKey, readonly ActiveOperation[]>();
+  for (const key of onFace) componentActive.set(key, activeOperationsOn(state, key));
+  if (selectedComponent !== undefined) {
+    componentActive.set(selectedComponent, activeOperationsOn(state, selectedComponent));
+  }
+
+  let ops: PanelOperations | undefined;
+  if (operations !== undefined) {
+    const faceTargets: OperationTargetKey[] = [...onFace];
+    const entityTargets: OperationTargetKey[] = face === "front" ? [equipment] : [];
+    const selectedTargets: OperationTargetKey[] =
+      selectedComponent !== undefined && !onFace.has(selectedComponent) ? [selectedComponent] : [];
+    const lists = new Map<OperationTargetKey, TargetOperations>();
+    for (const target of [...entityTargets, ...faceTargets, ...selectedTargets]) {
+      lists.set(target, targetOperations(state, target, decls, operations));
+    }
+    const components = new Map<ComponentKey, readonly OperationEntry[]>();
+    for (const key of onFace) components.set(key, lists.get(key)?.entries ?? []);
+    const selectedEntries =
+      selectedTargets[0] === undefined ? [] : (lists.get(selectedTargets[0])?.entries ?? []);
+    ops = {
+      entity: entityTargets[0] === undefined ? [] : (lists.get(entityTargets[0])?.entries ?? []),
+      components,
+      selectedComponent: selectedEntries,
+      access: operationAccess(state, operations, [...lists.values()]),
+      targets: [...lists.keys()],
+    };
+    for (const entry of ops.entity) entries.push({ kind: "control", id: entry.controlId });
+    if (ops.access.signIn !== undefined) {
+      entries.push({ kind: "control", id: PANEL_CONTROLS.cloudSignIn });
+    }
+  }
+
   let details: EquipmentDetails | undefined;
   const detailsTabComponents = new Set<ComponentKey>();
   if (face === "front") {
@@ -138,13 +220,29 @@ export function interactivePanelModel(
     if (details.rearPanelControl) entries.push({ kind: "control", id: PANEL_CONTROLS.rearPanel });
   }
 
-  const selectedComponent = selectedComponentOf(state, selection, equipment);
   const selectedDetails =
     selectedComponent === undefined ? undefined : componentDetails(state, selectedComponent, decls);
   for (const group of selectedDetails?.groupEntities ?? []) {
     entries.push({ kind: "control", id: groupControlId(group.key) });
   }
+  if (selectedDetails !== undefined) {
+    for (const entry of ops?.selectedComponent ?? []) {
+      entries.push({ kind: "control", id: entry.controlId });
+    }
+  }
   entries.push({ kind: "control", id: PANEL_CONTROLS.close });
+
+  const tabSource: PanelTabSource =
+    ops === undefined
+      ? { entityKey: equipment, face, entries }
+      : {
+          entityKey: equipment,
+          face,
+          entries,
+          componentOperations: new Map(
+            [...ops.components].map(([key, list]) => [key, list.map((e) => e.operation)]),
+          ),
+        };
 
   return {
     entityKey: equipment,
@@ -154,8 +252,286 @@ export function interactivePanelModel(
     selectedComponent,
     componentDetails: selectedDetails,
     detailsTabComponents,
-    tabSource: { entityKey: equipment, face, entries },
+    operations: ops,
+    entityActive: activeOperationsOn(state, equipment),
+    componentActive,
+    tabSource,
   };
+}
+
+// ---- Operations (vm-operations Req 2, 5.2, 7.8) ----------------------------------------------
+
+/** The fixed texts of the Operation entries. */
+export const OPERATION_TEXTS = Object.freeze({
+  heading: "Operations",
+  notPermitted: "Not permitted by the provider",
+  signInAgain: ACCOUNT_PANEL_TEXTS.reconnect,
+  activeHeading: "Operations in progress",
+});
+
+/** The text that names the Cloud_Identity with which the Operations are submitted (Req 2.8). */
+export function runsAsText(identityName: string): string {
+  return `Operations run as ${identityName}`;
+}
+
+/** What the panel and the details read to offer Operations; built by the caller, read purely. */
+export interface OperationContext {
+  /** The Session's Cloud_Identity status of each Cloud_Connection. */
+  readonly identities: readonly CloudIdentityStatus[];
+  /**
+   * The known Operation_Permission, or undefined while it is not determined; `offerOperation`
+   * offers no Operation whose permission is undetermined.
+   */
+  permission(target: OperationTargetKey, operation: OperationName): OperationPermission | undefined;
+  /** The Cloud_Connections whose latest ended Operation failed with Authentication (Req 7.8). */
+  readonly authenticationFailed: ReadonlySet<ConnectionId>;
+  /** The optimistic Pending states of accepted Operations; default none. */
+  readonly pending?: PendingOverlay;
+}
+
+/** One Operation entry: a control when offered, a disabled entry when not permitted (Req 2.9). */
+export interface OperationEntry {
+  readonly target: OperationTargetKey;
+  readonly operation: OperationName;
+  /** The Operation name as shown. */
+  readonly label: string;
+  readonly status: "offered" | "not-permitted";
+  readonly disruptive: boolean;
+  /** The control id in the panel's tab order (`operationControlId`). */
+  readonly controlId: string;
+}
+
+/** The Operation entries of one target, and whether a Cloud_Identity would offer any. */
+export interface TargetOperations {
+  readonly entries: readonly OperationEntry[];
+  /** True where the Session holds no usable Cloud_Identity and one would offer an Operation. */
+  readonly needsCloudIdentity: boolean;
+}
+
+/** The control that starts the Cloud_Sign_In of the Data_Hall's Cloud_Connection. */
+export interface CloudSignInControl {
+  readonly connectionId: ConnectionId;
+  readonly label: string;
+  readonly reason: "no-identity" | "authentication-failed";
+}
+
+/** The Cloud_Identity parts that a panel or details show with their Operations. */
+export interface OperationAccess {
+  /** The Cloud_Identity name, while an Operation is offered (Req 2.8). */
+  readonly identityName: string | undefined;
+  /** The Cloud_Sign_In control (Req 2.7, 7.8). */
+  readonly signIn: CloudSignInControl | undefined;
+}
+
+/** The Operations of a panel in Interactive_Mode. */
+export interface PanelOperations {
+  /** The entity's Operations, on a Front_Panel; empty on a Rear_Panel. */
+  readonly entity: readonly OperationEntry[];
+  /** The Operations of each Component of the face. */
+  readonly components: ReadonlyMap<ComponentKey, readonly OperationEntry[]>;
+  /** The Operations of the selected Component where the face does not show it. */
+  readonly selectedComponent: readonly OperationEntry[];
+  readonly access: OperationAccess;
+  /** The targets whose Operation_Permissions the panel shows, for the permission requests. */
+  readonly targets: readonly OperationTargetKey[];
+}
+
+/** The control id of an Operation entry; for a Component, `componentOperationControlId`. */
+export function operationControlId(target: OperationTargetKey, operation: OperationName): string {
+  return componentOperationControlId(target as ComponentKey, operation);
+}
+
+/**
+ * The offered and not-permitted Operations of one target, in declaration order (Req 2.3, 2.9),
+ * read from the hall data with the pending overlay applied. Empty where the state lacks the target.
+ */
+export function targetOperations(
+  state: DisplayedState,
+  target: OperationTargetKey,
+  decls: readonly ExtensionDeclarationPublic[],
+  context: OperationContext,
+): TargetOperations {
+  const component = state.components.get(target as ComponentKey);
+  const item = component ?? state.entities.get(target as EntityKey);
+  if (item === undefined) return { entries: [], needsCloudIdentity: false };
+  const targetKindFeatures = kindFeatures(decls, item.kind, component !== undefined);
+  const targetFields = overlaid(item.fields, context.pending, target);
+  const entity = component === undefined ? undefined : state.entities.get(component.entityKey);
+  const hasCloudIdentity = identityOf(state, context)?.state === "connected";
+
+  const entries: OperationEntry[] = [];
+  let needsCloudIdentity = false;
+  for (const decl of decls.flatMap((d) => d.operations)) {
+    if (decl.targetKind !== item.kind) continue;
+    const permission = hasCloudIdentity ? context.permission(target, decl.name) : undefined;
+    const input: OfferInput = {
+      decl,
+      targetFields,
+      capabilitySet: state.capabilitySet,
+      targetKindFeatures,
+      hasCloudIdentity,
+      ...(entity === undefined
+        ? {}
+        : { entityFields: overlaid(entity.fields, context.pending, entity.key) }),
+      ...(permission === undefined ? {} : { permission }),
+    };
+    const status = offerOperation(input);
+    if (status !== "hidden") {
+      entries.push({
+        target,
+        operation: decl.name,
+        label: operationLabel(decl.name),
+        status,
+        disruptive: decl.disruptive,
+        controlId: operationControlId(target, decl.name),
+      });
+    } else if (!hasCloudIdentity) {
+      // `offerOperation` offers nothing before the Operation_Permission is determined.
+      const withIdentity = offerOperation({
+        ...input,
+        hasCloudIdentity: true,
+        permission: "Unknown",
+      });
+      if (withIdentity === "offered") needsCloudIdentity = true;
+    }
+  }
+  return { entries, needsCloudIdentity };
+}
+
+/**
+ * The Cloud_Identity name and the Cloud_Sign_In control of a panel or details that show the
+ * Operations of `lists`: the name while an Operation is offered (Req 2.8); the control while none is
+ * offered for want of a Cloud_Identity (Req 2.7), or after an Authentication failure on the
+ * Cloud_Connection where the panel has Operations (Req 7.8). No control where the Cloud_Adapter
+ * offers no Cloud_Sign_In.
+ */
+export function operationAccess(
+  state: DisplayedState,
+  context: OperationContext,
+  lists: readonly TargetOperations[],
+): OperationAccess {
+  const status = identityOf(state, context);
+  const connected = status?.state === "connected";
+  const offered = lists.some((list) => list.entries.some((e) => e.status === "offered"));
+  const identityName = connected && offered ? status?.identityName : undefined;
+  let signIn: CloudSignInControl | undefined;
+  if (status?.signIn != null) {
+    const needs = !connected && lists.some((list) => list.needsCloudIdentity);
+    const hasOperations = lists.some((list) => list.entries.length > 0 || list.needsCloudIdentity);
+    if (needs) {
+      signIn = {
+        connectionId: status.connectionId,
+        label:
+          status.state === "expired"
+            ? OPERATION_TEXTS.signInAgain
+            : connectLabel(status.signIn.displayName),
+        reason: "no-identity",
+      };
+    } else if (hasOperations && context.authenticationFailed.has(status.connectionId)) {
+      signIn = {
+        connectionId: status.connectionId,
+        label: OPERATION_TEXTS.signInAgain,
+        reason: "authentication-failed",
+      };
+    }
+  }
+  return { identityName, signIn };
+}
+
+/**
+ * The Cloud_Connections whose latest ended Operation in the Session's list failed with the
+ * Authentication Error_Category (Req 7.8). `operations` is in submission order, as the
+ * OperationsStore keeps it; a later ended Operation on the Cloud_Connection clears the mark.
+ */
+export function authenticationFailedConnections(
+  operations: readonly SessionOperation[],
+): Set<ConnectionId> {
+  const latest = new Map<ConnectionId, boolean>();
+  for (const op of operations) {
+    if (op.status === "Submitted" || op.status === "In_Progress") continue;
+    latest.set(op.target.connectionId, op.errorCategory === "Authentication");
+  }
+  return new Set([...latest].filter(([, failed]) => failed).map(([id]) => id));
+}
+
+/** One active Operation as shown: its name and elapsed time (Req 5.2). */
+export interface ActiveOperationText {
+  readonly id: ActiveOperation["id"];
+  readonly label: string;
+  readonly elapsed: string;
+}
+
+/** The name and elapsed time of each active Operation at `now` (epoch milliseconds). */
+export function activeOperationTexts(
+  active: readonly ActiveOperation[],
+  now: number,
+): ActiveOperationText[] {
+  return active.map((op) => ({
+    id: op.id,
+    label: operationLabel(op.operation),
+    elapsed: elapsedText(now - op.startedAt),
+  }));
+}
+
+function identityOf(
+  state: DisplayedState,
+  context: OperationContext,
+): CloudIdentityStatus | undefined {
+  const id = state.layout.connectionId;
+  return context.identities.find((status) => status.connectionId === id);
+}
+
+function kindFeatures(
+  decls: readonly ExtensionDeclarationPublic[],
+  kind: KindName,
+  isComponent: boolean,
+): FeatureId[] {
+  for (const decl of decls) {
+    const found = isComponent
+      ? decl.componentKinds.find((k) => k.name === kind)
+      : decl.entityKinds.find((k) => k.name === kind);
+    if (found !== undefined) return found.features;
+  }
+  return [];
+}
+
+/**
+ * The state with the pending overlay applied to the fields of the entities and Components that it
+ * names, so the Power_Indicator and the Component fields show the pending value (Req 5.1). The
+ * same state where the overlay names no target in it. Pure: the hall data is not changed.
+ */
+function withPendingOverlay(
+  state: DisplayedState,
+  pending: PendingOverlay | undefined,
+): DisplayedState {
+  if (pending === undefined || pending.size === 0) return state;
+  let entities = state.entities;
+  let components = state.components;
+  for (const { target } of pending.values()) {
+    const component = state.components.get(target as ComponentKey);
+    const entity = component === undefined ? state.entities.get(target as EntityKey) : undefined;
+    if (component !== undefined) {
+      if (components === state.components) components = new Map(components);
+      components.set(component.key, {
+        ...component,
+        fields: overlaid(component.fields, pending, target),
+      });
+    } else if (entity !== undefined) {
+      if (entities === state.entities) entities = new Map(entities);
+      entities.set(entity.key, { ...entity, fields: overlaid(entity.fields, pending, target) });
+    }
+  }
+  if (entities === state.entities && components === state.components) return state;
+  return { ...state, entities, components };
+}
+
+function overlaid(
+  fields: FieldValues,
+  pending: PendingOverlay | undefined,
+  target: OperationTargetKey,
+): FieldValues {
+  const extra = pending === undefined ? undefined : pendingFieldsOf(pending, target);
+  return extra === undefined ? fields : { ...fields, ...extra };
 }
 
 /**

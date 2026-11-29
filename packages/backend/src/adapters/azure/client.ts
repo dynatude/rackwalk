@@ -59,8 +59,17 @@ import {
 } from "@rackwalk/contract";
 import type { SecretValue } from "../../config/secrets.js";
 import type { CredentialSource } from "../factory.js";
-import type { ClassifiedReadError, ProviderClient } from "../production-adapter.js";
+import type {
+  ClassifiedOperationError,
+  ClassifiedReadError,
+  ProviderClient,
+} from "../production-adapter.js";
 import { type Clock, SYSTEM_CLOCK } from "../runtime.js";
+import {
+  InvalidVmTargetError,
+  OperationCredentialsError,
+  SuspendedPowerOffError,
+} from "../vm-operation-support.js";
 import { AZURE_PENDING_TRANSITIONS, type AzurePendingTransitions } from "./pending-transitions.js";
 import { azureInstanceViewState, azurePowerState } from "./power-state.js";
 import { type AzureStatusInput, azureStatus } from "./status.js";
@@ -577,6 +586,70 @@ export function classifyAzureError(error: unknown): ClassifiedReadError | undefi
   };
 }
 
+/**
+ * The Error_Category and message of an error of an Azure VM Operation, by the Error Handling table
+ * of vm-operations design.md (Req 7.6, 7.7, 7.10). The message names the HTTP status and the ARM
+ * error code only, never the error's message.
+ */
+export function classifyAzureOperationError(error: unknown): ClassifiedOperationError {
+  if (error instanceof InvalidVmTargetError) {
+    return { category: "Not_Found", message: error.message };
+  }
+  if (error instanceof SuspendedPowerOffError) {
+    return { category: "Conflict", message: error.message };
+  }
+  if (error instanceof OperationCredentialsError) {
+    return { category: "Authentication", message: error.message };
+  }
+  const parts = restErrorParts(error);
+  if (parts === undefined) {
+    return {
+      category: "Provider_Error",
+      message: "Azure Resource Manager did not answer the Operation request",
+    };
+  }
+  const { statusCode, code } = parts;
+  const answer = describeAnswer(statusCode, code);
+  if (
+    statusCode === 401 ||
+    code === "ExpiredAuthenticationToken" ||
+    code === "InvalidAuthenticationToken"
+  ) {
+    return {
+      category: "Authentication",
+      message: `Azure Resource Manager did not accept the sign-in of your Cloud_Identity (${answer})`,
+    };
+  }
+  if (statusCode === 403 || code === "AuthorizationFailed") {
+    return {
+      category: "Authorization",
+      message: `Azure Resource Manager refused the Operation for your Cloud_Identity (${answer})`,
+    };
+  }
+  if (statusCode === 404 || code === "ResourceNotFound") {
+    return {
+      category: "Not_Found",
+      message: `Azure Resource Manager does not report the virtual machine (${answer})`,
+    };
+  }
+  if (statusCode === 409 || code === "Conflict" || code === "OperationNotAllowed") {
+    return {
+      category: "Conflict",
+      message: `Azure Resource Manager refused the Operation in the virtual machine's current state (${answer})`,
+    };
+  }
+  if (statusCode === 429) {
+    return {
+      category: "Rate_Limited",
+      message: `Azure Resource Manager limited the rate of requests (${answer})`,
+    };
+  }
+  return {
+    category: "Provider_Error",
+    message: `Azure Resource Manager answered the Operation with ${answer}`,
+  };
+}
+
 function isNotFound(error: unknown): boolean {
   const parts = restErrorParts(error);
   return (
@@ -818,6 +891,10 @@ export class AzureClient implements ProviderClient, AzureResourceReadClient {
 
   classifyReadError(error: unknown): ClassifiedReadError | undefined {
     return classifyAzureError(error);
+  }
+
+  classifyOperationError(error: unknown): ClassifiedOperationError {
+    return classifyAzureOperationError(error);
   }
 
   /**

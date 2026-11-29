@@ -13,14 +13,25 @@
 // Req 1.15, 1.16): `loadSettings` returns what `saveSettings` stored last for the User, and a
 // stored value that this build cannot use reads as not found, with a problem for the caller to
 // record, so the User starts from the defaults and the next save replaces it.
+//
+// vm-operations adds the active Operations (vm-operations design, Data Models, "Storage"; design
+// choice 8; Req 5.24): one row per Submitted or In_Progress Operation with its OperationRecord as
+// JSON, so that the Operation_Service continues tracking after a restart (Req 5.25). The record
+// holds no credential: tracking after a restart needs only reads, which use the Cloud_Connection's
+// credentials.
 import type {
   ConnectionId,
   DataHall,
   DataHallId,
+  ExpectTrue,
+  FieldScalar,
+  IsJson,
   Layout,
+  OperationId,
   RackwalkSettings,
+  SessionOperation,
 } from "@rackwalk/contract";
-import type { UserId } from "../auth/session-store.js";
+import type { SessionKey, UserId } from "../auth/session-store.js";
 
 /**
  * Why a stored row was not used as a Previous_Layout.
@@ -182,6 +193,32 @@ export interface StoredDefinitions<T> {
   readonly problems: readonly StoredDefinitionProblem[];
 }
 
+// ---------------------------------------------------------------------------------------------
+// vm-operations (vm-operations design, Data Models, "Backend records" and "Storage").
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The Operation_Service's record of one Operation; the SessionOperation is its projection. A JSON
+ * type without any credential, so it is stored as it is (Req 5.24).
+ */
+export interface OperationRecord extends SessionOperation {
+  sessionKey: SessionKey;
+  userId: UserId;
+  /** The submitting User's displayed name. */
+  submittedBy: string;
+  /** The expected resulting state: `validity.expectedResult`. */
+  expected: FieldScalar;
+  /** `isSelfLoop(decl)` of the Operation (Req 5.18). */
+  selfLoop: boolean;
+  /** Epoch ms at which the Operation entered In_Progress: the start of the Operation_Timeout. */
+  inProgressSince?: number;
+}
+
+// The record is JSON data, so it holds no `SecretValue`, `SecretText`, or `CloudCredentials`,
+// which all have methods.
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type OperationRecordIsJson = ExpectTrue<IsJson<OperationRecord>>;
+
 export interface Storage {
   /** Loads the stored Layout of every Data_Hall. Never throws for the content of a row. */
   loadLayouts(): StoredLayouts;
@@ -249,6 +286,19 @@ export interface Storage {
   ): void;
   /** Removes the applied definition of `kind` of one Data_Hall, if any. */
   deleteAppliedDefinition(kind: AppliedDefinitionKind, dataHallId: DataHallId): void;
+
+  /**
+   * Stores the record of one active Operation, replacing the one stored for its identifier before
+   * (Req 5.24). The caller keeps a row exactly while the Operation is Submitted or In_Progress.
+   */
+  saveActiveOperation(record: OperationRecord): void;
+  /** Removes the record of one Operation, if stored. */
+  deleteActiveOperation(id: OperationId): void;
+  /**
+   * Loads every stored active Operation, ordered by identifier (Req 5.25). Never throws for the
+   * content of a row: a row whose JSON does not parse or names another Operation is left out.
+   */
+  loadActiveOperations(): OperationRecord[];
 
   /** Closes the storage. Further loads and saves throw; a second close does nothing. */
   close(): void;

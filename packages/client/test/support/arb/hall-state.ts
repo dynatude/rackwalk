@@ -777,6 +777,7 @@ export function buildLayoutAndState(set: PublicDeclarationSet, model: HallModel)
     health,
     capabilitySet: [...model.capabilitySet],
     connectionStatus: { ...model.connectionStatus },
+    operations: [],
   };
 }
 

@@ -29,10 +29,15 @@
 // ticker built on a real timer, such as `setInterval` with a period of one second, and a clock of
 // `Date.now`. Tests pass a fake clock and either a fake ticker or call `tick()` directly.
 //
+// Operations (vm-operations Req 1.1, 1.2). `operations` is present exactly where the Capability_Set
+// holds an Operation; `simulated-operations.ts` implements it over this adapter's world, and a
+// successful Operation's change reaches the subscribers as one Change_Event.
+//
 // A sink that throws does not stop the delivery to other sinks or the call that advanced the
 // adapter: the error goes to `onSinkError`, which by default throws it again in a microtask so that
 // it is not lost.
 import {
+  type AdapterOperations,
   type AdapterResult,
   type AuthResult,
   type CapabilitySet,
@@ -43,10 +48,13 @@ import {
   type CloudConnection,
   type CloudSignInDescriptor,
   type ItemKey,
+  type OperationTarget,
   type ProviderId,
   type RawEntity,
   type RawInventory,
   type ReadResult,
+  type SimulatedItemChange,
+  type SimulatedOperationTarget,
   type Unsubscribe,
 } from "@rackwalk/contract";
 import { entityKey } from "../../core/keys.js";
@@ -65,6 +73,16 @@ import {
   type SimCollection,
 } from "./schedule.js";
 import { chooseSimulationSeed, resolveSimulationSeed } from "./seed.js";
+import { SIMULATED_CLOUD_SIGN_IN } from "./sign-in.js";
+import {
+  applyItemChange,
+  createSimulatedOperations,
+  type OperableCollection,
+  type OperablePosition,
+  type SimulationTimers,
+} from "./simulated-operations.js";
+
+export { SIMULATED_CLOUD_SIGN_IN };
 
 /** Gives the current time in epoch milliseconds. Production passes `Date.now`. */
 export interface SimulationClock {
@@ -99,13 +117,16 @@ export interface SimulatedAdapterOptions {
   readonly ticker?: SimulationTicker;
   /** Receives the error of a sink that throws; by default it is thrown again in a microtask. */
   readonly onSinkError?: (error: unknown) => void;
+  /** Starts the Operation_Delay timers of simulated Operations; the global `setTimeout` by default. */
+  readonly timers?: SimulationTimers;
 }
 
-/** The Cloud_Sign_In of the Simulated_Adapter: a simulated Cloud_Identity for each User. */
-export const SIMULATED_CLOUD_SIGN_IN: CloudSignInDescriptor = Object.freeze({
-  method: "simulated",
-  displayName: "Simulated sign-in",
-});
+const OPERABLE: ReadonlySet<SimCollection> = new Set<OperableCollection>([
+  "hosts",
+  "vms",
+  "entities",
+  "components",
+]);
 
 /** The lists of the world in the order in which a read on request looks for a provider identifier. */
 const LOOKUP_ORDER: readonly SimCollection[] = [
@@ -141,6 +162,8 @@ export class SimulatedAdapter implements CloudAdapter {
   readonly subscribeChangeEvents?: (sink: ChangeEventSink) => Unsubscribe;
   /** The seed of the world: the configured one or the one chosen at construction (Req 1.6). */
   readonly seed: number;
+  /** Present exactly where the Capability_Set holds an Operation (vm-operations Req 1.1). */
+  readonly operations?: AdapterOperations;
 
   readonly #connectionId: SimulatedConnection["id"];
   readonly #clock: SimulationClock;
@@ -177,6 +200,24 @@ export class SimulatedAdapter implements CloudAdapter {
     this.#state = createSchedule(world, settings, registry.declarations, connection.id);
     if (this.capabilitySet.includes(CHANGE_EVENTS_FEATURE)) {
       this.subscribeChangeEvents = (sink) => this.#subscribe(sink);
+    }
+    const capabilities = new Set(this.capabilitySet);
+    const hasOperation = registry.declarations.some((resolved) =>
+      resolved.declaration.operations.some((operation) => capabilities.has(operation.feature)),
+    );
+    if (hasOperation) {
+      this.operations = createSimulatedOperations({
+        settings,
+        seed: this.seed,
+        changes: registry.declarations.flatMap(
+          (resolved) => resolved.module.simulation?.operationChanges ?? [],
+        ),
+        world: {
+          targetOf: (target) => this.#operationTarget(target),
+          apply: (target, change) => this.#applyOperationChange(target, change),
+        },
+        ...(options.timers === undefined ? {} : { timers: options.timers }),
+      });
     }
   }
 
@@ -292,13 +333,71 @@ export class SimulatedAdapter implements CloudAdapter {
     };
   }
 
+  /** Where the world holds the Operation target, or undefined where it does not report it. */
+  #operablePosition(target: OperationTarget): OperablePosition | undefined {
+    this.#advance();
+    const position = this.#position(target.providerId);
+    if (position === undefined || !OPERABLE.has(position.collection)) {
+      return undefined;
+    }
+    const list: readonly SimWorld[OperableCollection][number][] =
+      this.#state.world[position.collection as OperableCollection];
+    const item = list[position.index];
+    if (item === undefined || item.kind !== target.kind) {
+      return undefined;
+    }
+    if (
+      target.entityProviderId !== undefined &&
+      "entityProviderId" in item &&
+      item.entityProviderId !== target.entityProviderId
+    ) {
+      return undefined;
+    }
+    return { collection: position.collection as OperableCollection, index: position.index };
+  }
+
+  #operationTarget(target: OperationTarget): SimulatedOperationTarget | undefined {
+    const position = this.#operablePosition(target);
+    if (position === undefined) {
+      return undefined;
+    }
+    const list: readonly SimWorld[OperableCollection][number][] =
+      this.#state.world[position.collection];
+    const item = list[position.index];
+    return item === undefined
+      ? undefined
+      : {
+          providerId: item.providerId,
+          kind: item.kind,
+          fields: { ...item.fields },
+          healthSignals: [...item.healthSignals],
+        };
+  }
+
+  #applyOperationChange(target: OperationTarget, change: SimulatedItemChange): boolean {
+    const position = this.#operablePosition(target);
+    if (position === undefined) {
+      return false;
+    }
+    const { state, event } = applyItemChange(this.#state, position, change);
+    this.#state = state;
+    if (this.subscribeChangeEvents !== undefined) {
+      this.#deliver([event]);
+    }
+    return true;
+  }
+
   /** Where the world holds the item of `key`, or undefined where it does not report the item. */
   #find(key: ItemKey): Position | undefined {
     const prefix = entityKey(this.#connectionId, "" as ProviderId);
     if (!key.startsWith(prefix)) {
       return undefined;
     }
-    const providerId = key.slice(prefix.length) as ProviderId;
+    return this.#position(key.slice(prefix.length) as ProviderId);
+  }
+
+  /** Where the world holds the item with the provider identifier, or undefined. */
+  #position(providerId: ProviderId): Position | undefined {
     const { world } = this.#state;
     const position = this.#index(false).get(providerId);
     if (position !== undefined && itemAt(world, position)?.providerId === providerId) {

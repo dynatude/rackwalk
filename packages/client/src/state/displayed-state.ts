@@ -29,7 +29,14 @@
 //
 // A reference that does not resolve is kept, never thrown on: the `is...Resolved` predicates below
 // tell the draw set and the panels which records to leave out until the record they name arrives.
+//
+// The active Operations of the Data_Hall (`LayoutAndState.operations`, vm-operations Req 5.17) are
+// held by identifier in `operations` and indexed by target in `operationsByTarget`, from which the
+// panels show the name and elapsed time of each active Operation on a target (Req 5.2). An active
+// Operation whose target the state does not hold is kept all the same; it is shown once the target
+// arrives.
 import type {
+  ActiveOperation,
   AssociationRel,
   Brand,
   CapabilitySet,
@@ -45,6 +52,7 @@ import type {
   LayoutAndState,
   Link,
   LinkKey,
+  OperationId,
   Rack,
   RackId,
   Row,
@@ -53,6 +61,9 @@ import type {
   WireEntity,
   WirePlacement,
 } from "@rackwalk/contract";
+
+/** The target of an Operation: an entity or a Component. */
+export type OperationTargetKey = ActiveOperation["target"];
 
 /**
  * The key of one pair relationship in `DisplayedState.pairs`: its Association_Kind and both item
@@ -81,7 +92,11 @@ export interface DisplayedState {
   health: HallHealth;
   capabilitySet: CapabilitySet;
   connectionStatus: CloudConnectionStatus;
+  /** The Submitted and In_Progress Operations on targets in the Data_Hall (vm-operations Req 5.17). */
+  operations: Map<OperationId, ActiveOperation>;
   // Incrementally maintained indices:
+  /** The active Operations of each target (vm-operations Req 5.2). */
+  operationsByTarget: Map<OperationTargetKey, Set<OperationId>>;
   /** The Components of each entity, by the Component's `entityKey`. */
   componentsByEntity: Map<EntityKey, Set<ComponentKey>>;
   /** The Links that end at each Component. */
@@ -131,6 +146,11 @@ export interface HallChangeSet {
   memberships: Set<ItemKey>;
   /** Whether the Data_Hall's Health_State, Cloud_Connection_Status, or Capability_Set changed. */
   hall: boolean;
+  /**
+   * The targets whose active Operations changed: an Operation added, replaced, or ended
+   * (vm-operations Req 5.2, 5.17). A replacement that moves an Operation names both targets.
+   */
+  operationTargets: Set<OperationTargetKey>;
   /** The touched records that the state holds but whose references do not resolve yet. */
   unresolved: UnresolvedReport;
 }
@@ -161,6 +181,7 @@ export function emptyChangeSet(): HallChangeSet {
     associations: false,
     memberships: new Set(),
     hall: false,
+    operationTargets: new Set(),
     unresolved: {
       racks: new Set(),
       equipment: new Set(),
@@ -219,6 +240,24 @@ export function isPairResolved(state: DisplayedState, rel: AssociationRel): bool
   return holdsItem(state, rel.keys[0]) && holdsItem(state, rel.keys[1]);
 }
 
+/**
+ * The active Operations on the target, oldest first by `startedAt`, ties by identifier
+ * (vm-operations Req 5.2). Empty where the target has none.
+ */
+export function activeOperationsOn(
+  state: DisplayedState,
+  target: OperationTargetKey,
+): ActiveOperation[] {
+  const result: ActiveOperation[] = [];
+  for (const id of state.operationsByTarget.get(target) ?? []) {
+    const operation = state.operations.get(id);
+    if (operation !== undefined) {
+      result.push(operation);
+    }
+  }
+  return result.sort((a, b) => a.startedAt - b.startedAt || compareText(a.id, b.id));
+}
+
 /** The key of a pair relationship in `DisplayedState.pairs`. */
 export function pairKey(rel: AssociationRel): PairKey {
   return JSON.stringify([rel.associationKind, rel.keys[0], rel.keys[1]]) as PairKey;
@@ -271,6 +310,8 @@ export function fromLayoutAndState(response: LayoutAndState): DisplayedState {
     health: copyHealth(response.health),
     capabilitySet: [...response.capabilitySet],
     connectionStatus: { ...response.connectionStatus },
+    operations: new Map(),
+    operationsByTarget: new Map(),
     componentsByEntity: new Map(),
     linksByComponent: new Map(),
     pairsByItem: new Map(),
@@ -292,6 +333,14 @@ export function fromLayoutAndState(response: LayoutAndState): DisplayedState {
   }
   for (const entity of entities.values()) {
     addMemberships(state, entity.key, entity.groupEntities);
+  }
+  for (const operation of response.operations) {
+    const previous = state.operations.get(operation.id);
+    if (previous !== undefined) {
+      removeFromSetIndex(state.operationsByTarget, previous.target, previous.id);
+    }
+    state.operations.set(operation.id, operation);
+    addToSetIndex(state.operationsByTarget, operation.target, operation.id);
   }
   for (const rel of pairs.values()) {
     const [holder, other] = rel.keys;
