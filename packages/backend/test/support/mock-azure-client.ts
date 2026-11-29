@@ -17,6 +17,13 @@
 // - record every request, with the API and the arguments, in `requests`, and every `createApis`
 //   input in `built`.
 //
+// - list the subscription's resources (`resources.list`; generic-resources tasks.md, task 4.2): by
+//   default the served virtual machines under `Microsoft.Compute/virtualMachines`, with the
+//   resource group segment of each id in another casing; and answer the Resource Graph zones
+//   query (`resourceGraph.resources`) from `zoneRows`, by default none, paged by the request's
+//   `top` with the row offset as the skip token. `refuse` and `fail` make Resource Graph refuse
+//   or fail as for any other request.
+//
 // A listing records its request when it is called and fails when it is first iterated, as the SDK's
 // paged iterators do. The error messages carry `AZURE_MOCK_SECRET`, so a test can check that no SDK
 // message reaches a problem text.
@@ -24,6 +31,8 @@ import type {
   AzureApiInput,
   AzureApis,
   AzureAvailabilityStatus,
+  AzureGenericResource,
+  AzureResourceGraphQuery,
   AzureVirtualMachine,
   AzureVirtualMachineSize,
 } from "../../src/adapters/azure/client.js";
@@ -41,7 +50,15 @@ export type AzureMockApi =
   | "virtualMachines.get"
   | "virtualMachineSizes.list"
   | "availabilityStatuses.listBySubscriptionId"
-  | "availabilityStatuses.getByResource";
+  | "availabilityStatuses.getByResource"
+  | "resources.list"
+  | "resourceGraph.resources";
+
+/** One row of the Resource Graph zones query. */
+export interface AzureMockZoneRow {
+  readonly id: string;
+  readonly zones: readonly string[];
+}
 
 /** One request that the fake received. */
 export interface AzureMockRequest {
@@ -56,6 +73,10 @@ export interface AzureMockWorld {
   statuses?: readonly AzureAvailabilityStatus[];
   /** The sizes of each location; derived from the machines' `vmSize` where a location is absent. */
   sizes?: Readonly<Record<string, readonly AzureVirtualMachineSize[]>>;
+  /** The resources of `resources.list`; by default the served virtual machines (`defaultResources`). */
+  resources?: readonly AzureGenericResource[];
+  /** The rows of the Resource Graph zones query; by default none. */
+  zoneRows?: readonly AzureMockZoneRow[];
   /** Refuses the request for lack of permission where it answers true. */
   refuse?: (request: AzureMockRequest) => boolean;
   /** While true, every request fails authentication. */
@@ -115,6 +136,34 @@ export function azureVmId(
 /** The Resource Health availability status identifier of a resource. */
 export function azureAvailabilityId(resourceId: string): string {
   return `${resourceId}/providers/Microsoft.ResourceHealth/availabilityStatuses/current`;
+}
+
+/** The resource type of a virtual machine in the Resource Manager list. */
+export const AZURE_VM_RESOURCE_TYPE = "Microsoft.Compute/virtualMachines";
+
+/** The id with its resource group segment in another casing, as ARM may list it. */
+export function recasedResourceGroup(id: string): string {
+  return id.replace(/(\/resourceGroups\/)([^/]+)/i, (_match, prefix: string, group: string) => {
+    const upper = group.toUpperCase();
+    return `${prefix}${upper === group ? group.toLowerCase() : upper}`;
+  });
+}
+
+/** The default Resource Manager list: the served virtual machines, with recased resource groups. */
+export function defaultResources(vms: readonly AzureVirtualMachine[]): AzureGenericResource[] {
+  return vms.flatMap((vm) =>
+    vm.id === undefined
+      ? []
+      : [
+          {
+            id: recasedResourceGroup(vm.id),
+            name: vm.name,
+            type: AZURE_VM_RESOURCE_TYPE,
+            location: vm.location,
+            tags: {},
+          },
+        ],
+  );
 }
 
 const DEFAULT_SIZE = { numberOfCores: 2, memoryInMB: 2048 } as const;
@@ -230,6 +279,24 @@ export function mockAzureApis(world: AzureMockWorld = { vms: [] }): MockAzureApi
               return status;
             }),
         },
+      },
+      resources: {
+        resources: {
+          list: () =>
+            list("resources.list", [], () => world.resources ?? defaultResources(world.vms)),
+        },
+      },
+      resourceGraph: {
+        resources: (query: AzureResourceGraphQuery) =>
+          call("resourceGraph.resources", [query], () => {
+            const rows = world.zoneRows ?? [];
+            const offset = Number(query.options.skipToken ?? "0");
+            const end = offset + query.options.top;
+            return {
+              data: rows.slice(offset, end).map((row) => ({ id: row.id, zones: [...row.zones] })),
+              ...(end < rows.length ? { skipToken: String(end) } : {}),
+            };
+          }),
       },
     };
   };

@@ -13,7 +13,12 @@
 // Extension at `FIXTURE_SCALE_COUNTS`, one Data_Hall at the scale target, Migration_Rate and
 // Fault_Rate 0, and a Refresh_Interval of 300 seconds, serving the built Rackwalk_Client at `/`.
 // The fixture kinds have no client appearances, so they draw in the plain fallback appearances,
-// the heaviest text case (design choice 26).
+// the heaviest text case (design choice 26). That is the `fixture` profile, the default;
+// `RACKWALK_BENCH_PROFILE=generic` runs the walks against the `generic` profile (generic-resources
+// design choice 16): the Compute_Extension and the Generic_Extension with 20,000 Generic_Resources
+// in at least 502 Generic_Racks, and an update of 500 VMs and 500 Generic_Resources. The scale
+// hall checks the profile's counts before anything is measured, and the report names the profile
+// and the Generic_Rack count. The bounds are the same.
 //
 // The browser. One browser for the whole run, chosen by `RACKWALK_BENCH_BROWSER`: `chromium` (the
 // default; Playwright's Chromium in its full build, the `chromium` channel), `msedge` (the installed
@@ -51,7 +56,12 @@ import { performance } from "node:perf_hooks";
 import { type Browser, chromium, firefox, type Page, webkit } from "playwright";
 import { describe, expect, it } from "vitest";
 import { SESSION_COOKIE_NAME } from "../../src/auth/gate.js";
-import { CHANGED_ITEMS, type StartedScaleHall, startScaleHall } from "../support/scale-hall.js";
+import {
+  benchProfile,
+  CHANGED_ITEMS,
+  type StartedScaleHall,
+  startScaleHall,
+} from "../support/scale-hall.js";
 
 // ---------------------------------------------------------------------------------------------
 // The bounds and the setup
@@ -517,7 +527,15 @@ describe("hall-view Requirement 8: client rendering performance at the scale tar
     let hall: StartedScaleHall | undefined;
     let browser: Browser | undefined;
     try {
-      hall = await startScaleHall({ onProgress: progress });
+      // `startScaleHall` checks the profile's counts in the served state before anything is
+      // measured, and throws where the Data_Hall does not hold them.
+      hall = await startScaleHall({ onProgress: progress, profile: benchProfile() });
+      const { scale } = hall;
+      notes.push(
+        `Profile: ${hall.profile}; ${scale.hosts} Hosts, ${scale.vms} VMs, ` +
+          `${scale.genericResources} Generic_Resources, ${scale.racks} Racks ` +
+          `(${scale.genericRacks} Generic_Racks), ${scale.rows} Rows`,
+      );
       progress(`launching ${choice}${headless ? " headless" : ""}`);
       browser = await launch(choice, headless);
       browserLine = `${choice} ${browser.version()}`;

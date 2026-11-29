@@ -18,6 +18,13 @@
 // so no full refresh or interval recompute falls inside a measurement once the first refresh is
 // applied; the benchmark checks that each measured update is the only one published.
 //
+// The profile. The above is the `fixture` profile, the default. `RACKWALK_BENCH_PROFILE=generic`
+// runs the same measurements against the `generic` profile of the scale hall (generic-resources
+// design choice 16): the Compute_Extension and the Generic_Extension, 2,000 Hosts, 20,000 VMs, and
+// 20,000 Generic_Resources in at least 502 Generic_Racks, which the benchmark checks before it
+// measures, and rounds of 500 VMs to fault and 500 Generic_Resources to warning. The report names
+// the profile and the Generic_Rack count. The bounds are the same.
+//
 // 7.1 ("WHEN the Rackwalk_Client requests the Layout and state of a Data_Hall within the scale
 // target ... THE Rackwalk_Backend SHALL respond within 8 seconds"). Measured over real HTTP, with
 // `Accept-Encoding: gzip` as every supported browser sends it, from the moment the request is
@@ -81,7 +88,6 @@ import { promisify } from "node:util";
 import { gunzipSync, gzip } from "node:zlib";
 import {
   type ChangeEvent,
-  COMPUTE_KINDS,
   type DataHallId,
   type ItemKey,
   type LayoutAndState,
@@ -96,16 +102,19 @@ import WebSocket, { type RawData } from "ws";
 import { layoutAndStateOf } from "../src/hall-data/hall-data-service.js";
 import { computeHealth } from "../src/health/compute-health.js";
 import { mapLayout } from "../src/layout/map-layout.js";
-import { diff, hallContentsOf } from "../src/sync/diff.js";
+import { diff } from "../src/sync/diff.js";
 import { applyChangeEventWindow, CHANGE_EVENT_WINDOW_MS } from "../src/sync/state-sync.js";
 import type { WorldState } from "../src/sync/world-state.js";
-import { SCALE_TARGET } from "../test/support/fixture-extension.js";
 import {
+  benchProfile,
   CHANGED_ITEMS,
   CONNECTION,
   createScaleHall,
   ScaleChanges,
   type ScaleHall,
+  scaleExpectation,
+  scaleMismatches,
+  scaleOf,
   WAIT_LIMIT_MS,
   waitFor,
   waitForFirstRefresh,
@@ -192,54 +201,6 @@ function textOf(data: RawData): string {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The scale check
-// ---------------------------------------------------------------------------------------------
-
-interface HallScale {
-  readonly hosts: number;
-  readonly vms: number;
-  readonly extensionEquipment: number;
-  readonly entitiesWithoutEquipment: number;
-  readonly components: number;
-  readonly links: number;
-  readonly memberships: number;
-  readonly racks: number;
-  readonly rows: number;
-}
-
-function scaleOf(state: WorldState, id: DataHallId): HallScale {
-  const contents = hallContentsOf(state, id);
-  if (contents === undefined) {
-    throw new Error(`expected the Data_Hall ${id}`);
-  }
-  let hosts = 0;
-  let vms = 0;
-  let memberships = 0;
-  for (const entity of contents.entities.values()) {
-    if (entity.kind === COMPUTE_KINDS.host) {
-      hosts += 1;
-    } else if (entity.kind === COMPUTE_KINDS.vm) {
-      vms += 1;
-    }
-    memberships += entity.groupEntities?.length ?? 0;
-  }
-  for (const item of [...contents.components.values(), ...contents.links.values()]) {
-    memberships += item.groupEntities?.length ?? 0;
-  }
-  return {
-    hosts,
-    vms,
-    extensionEquipment: contents.placements.size - hosts - vms,
-    entitiesWithoutEquipment: contents.entities.size - contents.placements.size,
-    components: contents.components.size,
-    links: contents.links.size,
-    memberships,
-    racks: contents.racks.size,
-    rows: contents.rows.size,
-  };
-}
-
-// ---------------------------------------------------------------------------------------------
 // The report
 // ---------------------------------------------------------------------------------------------
 
@@ -312,8 +273,9 @@ describe("Requirement 7: backend performance at the scale target", () => {
     };
 
     try {
-      progress("creating the backend (the Simulated_Adapter generates the world)");
-      hall = await createScaleHall();
+      const profile = benchProfile();
+      progress(`creating the ${profile} backend (the Simulated_Adapter generates the world)`);
+      hall = await createScaleHall({ profile });
       const { backend, probe, problems } = hall;
       const { hub, hallData, sync } = backend;
 
@@ -361,22 +323,19 @@ describe("Requirement 7: backend performance at the scale target", () => {
       const hallId = list.dataHalls[0]?.id as DataHallId;
       const startState = sync.state(CONNECTION) as WorldState;
       const scale = scaleOf(startState, hallId);
-      expect(scale).toMatchObject({
-        hosts: SCALE_TARGET.hosts,
-        vms: SCALE_TARGET.vms,
-        extensionEquipment: SCALE_TARGET.extensionEquipment,
-        entitiesWithoutEquipment: SCALE_TARGET.entitiesWithoutEquipment,
-        components: SCALE_TARGET.components,
-        links: SCALE_TARGET.links,
-        memberships: SCALE_TARGET.memberships,
-      });
+      expect(
+        scaleMismatches(scale, scaleExpectation(profile)),
+        `the ${profile} profile's counts`,
+      ).toEqual([]);
       notes.push(
+        `Profile: ${profile}`,
         `Data_Hall ${hallId}: ${integer.format(scale.hosts)} Hosts, ${integer.format(scale.vms)} VMs, ` +
-          `${integer.format(scale.extensionEquipment)} Extension Equipment items, ` +
+          `${integer.format(scale.extensionEquipment)} Extension Equipment items ` +
+          `(${integer.format(scale.genericResources)} Generic_Resources), ` +
           `${integer.format(scale.entitiesWithoutEquipment)} Extension entities without Equipment, ` +
           `${integer.format(scale.components)} Components, ${integer.format(scale.links)} Links, ` +
           `${integer.format(scale.memberships)} memberships, in ${integer.format(scale.racks)} Racks ` +
-          `and ${integer.format(scale.rows)} Rows`,
+          `(${integer.format(scale.genericRacks)} Generic_Racks) and ${integer.format(scale.rows)} Rows`,
         `Startup: the first full refresh was applied ${integer.format(refreshMs)} ms after start (not bounded by Requirement 7)`,
       );
 
@@ -399,11 +358,11 @@ describe("Requirement 7: backend performance at the scale target", () => {
       checkResponse(memoized, "memoized request");
       expect(memoized.body.equals(first.body), "the memoized copy is the first build").toBe(true);
       expect(firstParsed.entities.length + firstParsed.components.length).toBe(
-        SCALE_TARGET.hosts +
-          SCALE_TARGET.vms +
-          SCALE_TARGET.extensionEquipment +
-          SCALE_TARGET.entitiesWithoutEquipment +
-          SCALE_TARGET.components,
+        scale.hosts +
+          scale.vms +
+          scale.extensionEquipment +
+          scale.entitiesWithoutEquipment +
+          scale.components,
       );
 
       // The parts of the first request, in-process on the same WorldState.
@@ -468,7 +427,7 @@ describe("Requirement 7: backend performance at the scale target", () => {
       expect(hub.clientCount).toBe(CLIENTS);
       expect(probe.subscribers).toBe(1);
 
-      const changes = new ScaleChanges(raw);
+      const changes = new ScaleChanges(raw, profile);
 
       /**
        * Delivers the Change_Events at once and measures the update end to end (file header, 7.2):

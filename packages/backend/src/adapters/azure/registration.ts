@@ -44,6 +44,8 @@ export const AZURE_ADAPTER_REGISTRATION: ProductionAdapterRegistration = Object.
         clock: context.runtime.clock,
       }),
       cloudSignIn: AZURE_CLOUD_SIGN_IN,
+      // Azure resource ids are case-insensitive (generic-resources design.md, design choice 10).
+      providerIdComparison: "case-insensitive",
     }),
 });
 

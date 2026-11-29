@@ -37,14 +37,31 @@ import type {
 /** Both Panel_Faces, front first. */
 export const BOTH_FACES: readonly PanelFace[] = ["front", "rear"];
 
-/** Static text drawn on the named faces of each Equipment item. */
+/** The longest field value, in code points, that a face label draws uncut (generic-resources design choice 12). */
+export const DEFAULT_LABEL_MAX_LENGTH = 24;
+
+/**
+ * Text drawn on the named faces of each Equipment item: static `text`, or the value of a `field`
+ * of the represented entity where the entity has a usable value of it (generic-resources design
+ * choice 12). A field value longer than `maxLength` code points is cut, keeping the `keep` end.
+ */
 export interface FaceLabel {
+  /** The text drawn, or, with `field`, the text drawn where the field has no usable value. */
   readonly text: string;
+  /** A declared field of the represented entity whose value the label draws. */
+  readonly field?: string;
+  /** The longest value drawn uncut, in code points; `DEFAULT_LABEL_MAX_LENGTH` when absent. */
+  readonly maxLength?: number;
+  /** Which end of a cut value stays; `start` when absent. */
+  readonly keep?: "start" | "end";
   readonly faces: readonly PanelFace[];
 }
 
-/** The pattern of a face marker. */
-export type MarkerPattern = "diagonal-hatch-band";
+/**
+ * The pattern of a face marker: the VM_Marker's diagonal hatch band, or a band filled with a
+ * square grid of round dots inside a thin outline (generic-resources design choice 12).
+ */
+export type MarkerPattern = "diagonal-hatch-band" | "dot-grid-band";
 
 /**
  * A shape-and-text cue drawn across the named faces of each Equipment item, readable without

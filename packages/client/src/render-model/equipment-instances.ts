@@ -36,6 +36,8 @@ import {
   type EntityKey,
   type EquipmentKindPublic,
   type ExtensionDeclarationPublic,
+  type FieldValue,
+  type FieldValues,
   type HealthState,
   type KindName,
   type PanelFace,
@@ -51,6 +53,7 @@ import type { TextLabel } from "../renderer/glyph-layout.js";
 import { type DisplayedState, isEquipmentResolved } from "../state/displayed-state.js";
 import {
   type AppearanceRegistry,
+  DEFAULT_LABEL_MAX_LENGTH,
   type FaceLabel,
   type FaceMarker,
   type MarkerPattern,
@@ -88,6 +91,14 @@ export const LABEL_MAX_HEIGHT = 0.025;
 export const TEXT_HEIGHT_SHARE = 0.6;
 /** Where a face label is centred, as a share of the face width right of the face centre. */
 export const LABEL_CENTRE_SHARE = 0.1;
+/**
+ * The most code points that a face label draws at its full em height; a longer label is drawn at
+ * `LABEL_FULL_SIZE_LENGTH / length` of it, so it takes the same width (generic-resources design
+ * choice 12).
+ */
+export const LABEL_FULL_SIZE_LENGTH = 16;
+/** What a cut field value shows on the side that it drops: three ASCII dots, which the atlas holds. */
+export const LABEL_ELLIPSIS = "...";
 /** The margin between the face's side edges and the indicators, in metres. */
 const EDGE_MARGIN = 0.012;
 /** The space between neighbouring indicators, in metres. */
@@ -276,12 +287,55 @@ function faceText(
   };
 }
 
+/** The text of a field value for a face label; empty where the value is absent or empty. */
+function labelValueText(value: FieldValue | undefined): string {
+  if (value === undefined) return "";
+  return Array.isArray(value) ? value.map(String).join(", ") : String(value);
+}
+
+/** Cuts `text` to `maxLength` code points, with `LABEL_ELLIPSIS` on the side that `keep` drops. */
+function cutLabel(text: string, maxLength: number, keep: "start" | "end"): string {
+  const points = Array.from(text);
+  if (points.length <= maxLength) return text;
+  const kept = Math.max(0, maxLength - LABEL_ELLIPSIS.length);
+  return keep === "end"
+    ? LABEL_ELLIPSIS + points.slice(points.length - kept).join("")
+    : points.slice(0, kept).join("") + LABEL_ELLIPSIS;
+}
+
+/**
+ * The text that a face label draws for an item with the given field values: the label's static
+ * `text`, or, for a label with a `field`, the field's value (a list joined with ", ") cut to the
+ * label's `maxLength` code points, and `text` where the value is absent or empty
+ * (generic-resources design choice 12).
+ */
+export function faceLabelText(label: FaceLabel, fields: FieldValues | undefined): string {
+  if (label.field === undefined) return label.text;
+  const value =
+    fields !== undefined && Object.hasOwn(fields, label.field) ? fields[label.field] : undefined;
+  const text = labelValueText(value);
+  if (text === "") return label.text;
+  return cutLabel(text, label.maxLength ?? DEFAULT_LABEL_MAX_LENGTH, label.keep ?? "start");
+}
+
+/** The em height of a face label of `text` whose full em height is `height`. */
+export function faceLabelHeight(text: string, height: number): number {
+  const length = Array.from(text).length;
+  return length > LABEL_FULL_SIZE_LENGTH ? (height * LABEL_FULL_SIZE_LENGTH) / length : height;
+}
+
+/** A face label resolved for one item: the text it draws and the faces it is drawn on. */
+interface ItemLabel {
+  text: string;
+  faces: readonly PanelFace[];
+}
+
 interface FaceContent {
   health: HealthState;
   style: string;
   plateColour: string;
   marker: FaceMarker | undefined;
-  label: FaceLabel | undefined;
+  label: ItemLabel | undefined;
   /** The Power_State shown on this face, or undefined for no Power_Indicator. */
   power: PowerState | undefined;
 }
@@ -347,7 +401,7 @@ function faceInstances(face: PanelFace, rect: PlaneRect, content: FaceContent): 
         rect,
         w * LABEL_CENTRE_SHARE,
         content.label.text,
-        textHeight(LABEL_MAX_HEIGHT),
+        faceLabelHeight(content.label.text, textHeight(LABEL_MAX_HEIGHT)),
         "center",
       ),
     );
@@ -402,10 +456,16 @@ export function equipmentInstance(
   // Every VM_Server carries the VM_Marker, even where its appearance is missing, and no
   // Host_Server does (Requirement 1, criterion 4).
   const marker = vmServer ? VM_MARKER : hostServer ? undefined : fromAppearance?.marker;
-  const label =
+  const faceLabel =
     appearance.source === "appearance" ? appearance.appearance.label : appearance.plain.label;
   const health = equipmentHealthState(state, entityKey);
   const entity = state.entities.get(entityKey);
+  // A field label reads the entity's current value, so a rebuild after a change of the entity
+  // draws the new value (generic-resources design choice 12).
+  const label: ItemLabel | undefined =
+    faceLabel === undefined
+      ? undefined
+      : { text: faceLabelText(faceLabel, entity?.fields), faces: faceLabel.faces };
   const base = {
     health,
     style: fromAppearance?.faceStyle ?? PLAIN_FACE_STYLE,

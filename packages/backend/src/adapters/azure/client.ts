@@ -20,6 +20,11 @@
 // - `readOne` reads one virtual machine, its availability status, and its size, and maps them
 //   through `azureRawVm`, with the Pending Power_State while an Azure VM Operation is between its
 //   requests (`isTransitionPending`, Req 2.17).
+// - `listResources` lists every resource of the subscription with Resource Manager `Resources -
+//   List`, then reads the zones of the zonal resources from Azure Resource Graph, keyed by the
+//   lower-cased resource id (generic-resources design.md, design choice 9; generic-resources Req
+//   4.1, 4.3, 4.5, 4.7). A refused Resource Graph query leaves every resource without zones and
+//   sets `zonesUnavailable`; every other error rejects.
 //
 // Authentication acquires an ARM token with the service principal (Req 1.4, 2.2).
 //
@@ -33,23 +38,28 @@
 // the read calls it makes, so tests pass fakes and no test reaches Azure. `createAzureSdkApis`
 // builds the real ones.
 import { ComputeManagementClient } from "@azure/arm-compute";
+import { ResourceGraphClient } from "@azure/arm-resourcegraph";
 import { MicrosoftResourceHealth } from "@azure/arm-resourcehealth";
+import { ResourceManagementClient } from "@azure/arm-resources";
 import { ClientSecretCredential } from "@azure/identity";
 import {
   type AdapterResult,
   type AuthResult,
+  type AzureResourceList,
+  type AzureResourceReadClient,
   COMPUTE_KINDS,
   type ItemKey,
   type ProviderId,
+  type ProviderResource,
   type RawVm,
   type ReadResult,
   STATUS_SIGNAL,
   type VmFields,
+  zoneOrRegion,
 } from "@rackwalk/contract";
 import type { SecretValue } from "../../config/secrets.js";
 import type { CredentialSource } from "../factory.js";
 import type { ClassifiedReadError, ProviderClient } from "../production-adapter.js";
-import { zoneOrRegion } from "../production-adapter.js";
 import { type Clock, SYSTEM_CLOCK } from "../runtime.js";
 import { AZURE_PENDING_TRANSITIONS, type AzurePendingTransitions } from "./pending-transitions.js";
 import { azureInstanceViewState, azurePowerState } from "./power-state.js";
@@ -109,10 +119,38 @@ export interface AzureAccessToken {
   readonly token: string;
 }
 
+/** The fields of a Resource Manager `GenericResourceExpanded` that the client reads. */
+export interface AzureGenericResource {
+  readonly id?: string | undefined;
+  readonly name?: string | undefined;
+  readonly type?: string | undefined;
+  readonly location?: string | undefined;
+  readonly tags?: Readonly<Record<string, string>> | undefined;
+}
+
+/** A Resource Graph query request, as `@azure/arm-resourcegraph` takes it. */
+export interface AzureResourceGraphQuery {
+  readonly subscriptions: string[];
+  readonly query: string;
+  readonly options: {
+    readonly top: number;
+    readonly skipToken?: string;
+    readonly resultFormat: "objectArray";
+  };
+}
+
+/** The fields of a Resource Graph query answer that the client reads. */
+export interface AzureResourceGraphResponse {
+  /** The token of the next page, where there is one. */
+  readonly skipToken?: string | undefined;
+  /** The rows of the page: with `objectArray`, one object per row. */
+  readonly data: unknown;
+}
+
 /**
  * The read calls of the ARM SDK clients and the credential, in the shapes of `@azure/identity`,
- * `@azure/arm-compute`, and `@azure/arm-resourcehealth`. Only reads: the client makes no other
- * call (Req 2.7).
+ * `@azure/arm-compute`, `@azure/arm-resourcehealth`, `@azure/arm-resources`, and
+ * `@azure/arm-resourcegraph`. Only reads: the client makes no other call (Req 2.7).
  */
 export interface AzureApis {
   readonly credential: {
@@ -136,6 +174,16 @@ export interface AzureApis {
       listBySubscriptionId(): AsyncIterable<AzureAvailabilityStatus>;
       getByResource(resourceUri: string): Promise<AzureAvailabilityStatus>;
     };
+  };
+  /** Resource Manager `Resources - List`, which pages through `nextLink`. */
+  readonly resources: {
+    readonly resources: {
+      list(): AsyncIterable<AzureGenericResource>;
+    };
+  };
+  /** Azure Resource Graph, which queries the resources that Resource Manager manages. */
+  readonly resourceGraph: {
+    resources(query: AzureResourceGraphQuery): Promise<AzureResourceGraphResponse>;
   };
 }
 
@@ -166,7 +214,54 @@ export function createAzureSdkApis(input: AzureApiInput): AzureApis {
     credential,
     compute: new ComputeManagementClient(credential, input.subscriptionId, options),
     resourceHealth: new MicrosoftResourceHealth(credential, input.subscriptionId, options),
+    resources: new ResourceManagementClient(credential, input.subscriptionId, options),
+    resourceGraph: new ResourceGraphClient(credential, input.subscriptionId, options),
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Resources
+// ---------------------------------------------------------------------------------------------
+
+/** The Resource Graph query for the zones of the zonal resources (design choice 9). */
+export const AZURE_ZONES_QUERY =
+  "resources | where isnotnull(zones) and array_length(zones) > 0 | project id, zones";
+
+/** The rows of each Resource Graph page (design choice 9). */
+export const AZURE_ZONES_PAGE_SIZE = 1000;
+
+/**
+ * The `ProviderResource` of a Resource Manager resource, with the zones of its id, or undefined
+ * where it lacks an id or a type (generic-resources Req 4.3).
+ */
+export function azureProviderResource(
+  resource: AzureGenericResource,
+  zones: readonly string[] | undefined,
+): ProviderResource | undefined {
+  if (!nonEmpty(resource.id) || !nonEmpty(resource.type)) {
+    return undefined;
+  }
+  return {
+    id: resource.id as ProviderId,
+    providerType: resource.type,
+    ...(resource.location !== undefined ? { region: resource.location } : {}),
+    ...(zones !== undefined ? { zones: [...zones] } : {}),
+    ...(resource.name !== undefined ? { name: resource.name } : {}),
+    tags: { ...(resource.tags ?? {}) },
+  };
+}
+
+/** The lower-cased id and the non-empty zones of one Resource Graph row, where it has both. */
+function zoneRow(row: unknown): { id: string; zones: string[] } | undefined {
+  if (typeof row !== "object" || row === null) {
+    return undefined;
+  }
+  const { id, zones } = row as { id?: unknown; zones?: unknown };
+  if (typeof id !== "string" || id === "" || !Array.isArray(zones)) {
+    return undefined;
+  }
+  const named = zones.filter((zone): zone is string => typeof zone === "string" && zone !== "");
+  return named.length === 0 ? undefined : { id: id.toLowerCase(), zones: named };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -514,14 +609,16 @@ export interface AzureClientInput {
 }
 
 /** The ARM read client of one Azure Cloud_Connection. */
-export class AzureClient implements ProviderClient {
+export class AzureClient implements ProviderClient, AzureResourceReadClient {
   readonly #credentials: CredentialSource;
   readonly #endpoint: ReturnType<typeof azureEndpoint>;
   readonly #clock: Clock;
   readonly #createApis: (input: AzureApiInput) => AzureApis;
   readonly #pending: AzurePendingTransitions;
-  /** The APIs of the credential values they were built from. */
-  #built: { values: Readonly<Record<string, SecretValue>>; apis: AzureApis } | undefined;
+  /** The APIs of the credential values they were built from, and the subscription they read. */
+  #built:
+    | { values: Readonly<Record<string, SecretValue>>; apis: AzureApis; subscriptionId: string }
+    | undefined;
   /** The sizes of each location that answered. */
   readonly #sizes = new Map<string, ReadonlyMap<string, AzureVmSize>>();
 
@@ -682,6 +779,43 @@ export class AzureClient implements ProviderClient {
     };
   }
 
+  /**
+   * Every resource of the subscription, from Resource Manager `Resources - List`, with the zones
+   * that Resource Graph gives for its id (design choice 9; generic-resources Req 4.1, 4.3, 4.5,
+   * 4.7). A refused list rejects before Resource Graph is asked. A Resource Graph query that
+   * `classifyAzureError` classifies as refused gives every resource without zones and
+   * `zonesUnavailable: true`; any other Resource Graph error rejects.
+   */
+  async listResources(): Promise<AzureResourceList> {
+    const apis = this.#apis();
+    const subscriptionId = this.#subscriptionId();
+    const listed: AzureGenericResource[] = [];
+    for await (const resource of apis.resources.resources.list()) {
+      listed.push(resource);
+    }
+    let zones: ReadonlyMap<string, string[]> = new Map();
+    let zonesUnavailable = false;
+    try {
+      zones = await this.#zonesById(apis, subscriptionId);
+    } catch (error) {
+      if (classifyAzureError(error)?.outcome !== "refused") {
+        throw error;
+      }
+      zonesUnavailable = true;
+    }
+    const resources: ProviderResource[] = [];
+    for (const resource of listed) {
+      const record = azureProviderResource(
+        resource,
+        resource.id === undefined ? undefined : zones.get(resource.id.toLowerCase()),
+      );
+      if (record !== undefined) {
+        resources.push(record);
+      }
+    }
+    return { resources, zonesUnavailable };
+  }
+
   classifyReadError(error: unknown): ClassifiedReadError | undefined {
     return classifyAzureError(error);
   }
@@ -701,16 +835,54 @@ export class AzureClient implements ProviderClient {
     }
     const reveal = (setting: (typeof CREDENTIAL_SETTINGS)[number]): string =>
       (values[setting] as SecretValue).reveal();
+    const subscriptionId = reveal("subscriptionId");
     const apis = this.#createApis({
       tenantId: reveal("tenantId"),
       clientId: reveal("clientId"),
       clientSecret: reveal("clientSecret"),
-      subscriptionId: reveal("subscriptionId"),
+      subscriptionId,
       ...this.#endpoint,
     });
-    this.#built = { values, apis };
+    this.#built = { values, apis, subscriptionId };
     this.#sizes.clear();
     return apis;
+  }
+
+  /** The subscription of the current APIs. Call after `#apis()`. */
+  #subscriptionId(): string {
+    if (this.#built === undefined) {
+      throw new AzureCredentialsMissingError("subscriptionId");
+    }
+    return this.#built.subscriptionId;
+  }
+
+  /**
+   * The zones of the subscription's zonal resources from Resource Graph, keyed by the lower-cased
+   * resource id, read 1,000 rows a page through the skip token (design choice 9). Throws what
+   * Resource Graph throws.
+   */
+  async #zonesById(apis: AzureApis, subscriptionId: string): Promise<Map<string, string[]>> {
+    const zones = new Map<string, string[]>();
+    let skipToken: string | undefined;
+    do {
+      const page = await apis.resourceGraph.resources({
+        subscriptions: [subscriptionId],
+        query: AZURE_ZONES_QUERY,
+        options: {
+          top: AZURE_ZONES_PAGE_SIZE,
+          resultFormat: "objectArray",
+          ...(skipToken !== undefined ? { skipToken } : {}),
+        },
+      });
+      for (const row of Array.isArray(page.data) ? (page.data as unknown[]) : []) {
+        const parsed = zoneRow(row);
+        if (parsed !== undefined) {
+          zones.set(parsed.id, parsed.zones);
+        }
+      }
+      skipToken = nonEmpty(page.skipToken) ? page.skipToken : undefined;
+    } while (skipToken !== undefined);
+    return zones;
   }
 }
 

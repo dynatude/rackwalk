@@ -13,6 +13,7 @@ export * from "./keys.js";
 export * from "./layout.js";
 export * from "./layout-definition-file.js";
 export * from "./memberships.js";
+export * from "./provider-resource.js";
 export * from "./records.js";
 export * from "./schemas/backend-config.js";
 export * from "./settings.js";

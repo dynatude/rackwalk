@@ -30,8 +30,12 @@
 // Faults (Req 1.8, 1.9; design choices 11 and 12). The fault pool holds every item of a kind for
 // which an enabled Extension's simulation definition declares fault values, the Hosts and VMs of the
 // Compute_Extension among them, and the fallback-kind resources where the fallback kind declares
-// fault values. A fault slot draws one item uniformly from the pool's items that have no fault at
-// that moment. That is the draw of a kind weighted by the count of its items without a fault,
+// fault values, where the item reports at least one of the Health_Signals that the kind's
+// `degraded` or `critical` values name. An item that reports none of them, such as a fallback
+// resource without a status or a port without a cable, stays out of the pool, so that no fault adds
+// a signal to an item that reports no health (generic-resources design.md, design choice 6, which
+// amends design choice 12). A fault slot draws one item uniformly from the pool's items that have
+// no fault at that moment. That is the draw of a kind weighted by the count of its items without a fault,
 // followed by a uniform draw of an item of that kind. Where every item has a fault, the slot passes
 // without a change. A fault is Critical with probability 0.3 and Degraded otherwise; a kind that
 // declares only one of the two takes that one. The fault sets the declared Health_Signal values,
@@ -638,13 +642,28 @@ class Run {
 
   // --- the fault pool ---
 
+  /**
+   * The pool of faultable items: each item of a kind with fault values that reports at least one
+   * Health_Signal that the kind's `degraded` or `critical` values name. Items that report none of
+   * them stay out, so that a fault never gives health to an item that reports none; the weighting
+   * by kind counts the items in the pool (generic-resources design.md, design choice 6, amending
+   * hall-model design choice 12).
+   */
   #faultPool(): FaultPool {
     if (this.#pool !== undefined) {
       return this.#pool;
     }
     const typeOf = new Map<KindName, SimFaultType>();
+    const signalsOf = new Map<KindName, ReadonlySet<string>>();
     for (const faultType of this.#config.faultTypes) {
       typeOf.set(faultType.kind, faultType);
+      signalsOf.set(
+        faultType.kind,
+        new Set([
+          ...Object.keys(faultType.degraded ?? {}),
+          ...Object.keys(faultType.critical ?? {}),
+        ]),
+      );
     }
     const byKind = new Map<KindName, PoolEntry[]>();
     for (const collection of COLLECTIONS) {
@@ -653,6 +672,10 @@ class Run {
         const kind = this.#kindOf(collection, item);
         const faultType = kind === null ? undefined : typeOf.get(kind);
         if (kind === null || faultType === undefined) {
+          continue;
+        }
+        const named = signalsOf.get(kind);
+        if (!item.healthSignals.some((signal) => named?.has(signal.name) === true)) {
           continue;
         }
         let entries = byKind.get(kind);

@@ -5,8 +5,9 @@
 // `readAwsVms` lists the account's enabled Regions and reads the instances of each Region through
 // the read client of the Cloud_Connection (Req 2.7). Each instance that is no terminated instance
 // becomes one `RawVm` through `awsInstanceVm`: its Region, its Availability_Zone through
-// `zoneOrRegion`, its Power_State and status through the mappings of `power-state.ts` and
-// `status.ts`, `canSuspend` exactly when hibernation is enabled, and no Hosting_Association.
+// `zoneOrRegion` of `@rackwalk/contract`, its Power_State and status through the mappings of
+// `power-state.ts` and `status.ts`, `canSuspend` exactly when hibernation is enabled, and no
+// Hosting_Association.
 //
 // A failed request rejects the read with the client's `AwsRequestError`, which names the Region
 // that it reads, and the Production_Adapter classifies it, a refused read included (Req 2.25).

@@ -43,6 +43,7 @@ import {
   type StateSyncServerMessage,
   type StateSyncUpdate,
 } from "@rackwalk/contract";
+import { GENERIC_KINDS } from "@rackwalk/extension-generic";
 import { afterAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { callbackQuery, FakeIdentityProvider } from "../test/support/fake-identity-provider.js";
@@ -300,8 +301,12 @@ describe("smoke test of the example Backend_Configuration", () => {
         expect(body.health.dataHall.state).toBe(summary.health);
 
         const rows = body.dataHall.rows;
-        // Two Availability_Zones per Region, each in a Row of its own.
-        expect(new Set(rows.map(({ availabilityZone }) => availabilityZone)).size).toBe(2);
+        // Two Availability_Zones per Region, each in a Row of its own, and the Row without an
+        // Availability_Zone that holds the Generic_Resources of no single zone (generic-resources
+        // Req 2.2).
+        const zones = new Set(rows.map(({ availabilityZone }) => availabilityZone));
+        expect(zones.size).toBe(3);
+        expect(zones.has(null)).toBe(true);
         const racks = rows.flatMap((row) => row.racks);
         const placements = racks.flatMap((rack) => rack.placements);
         expect(placements.length, summary.id).toBeGreaterThan(0);
@@ -316,12 +321,14 @@ describe("smoke test of the example Backend_Configuration", () => {
         );
         expect(kinds.has(COMPUTE_KINDS.vm)).toBe(true);
         if (summary.connectionId === PRIVATE) {
-          expect(rackKinds).toEqual(new Set([COMPUTE_KINDS.hostRack, COMPUTE_KINDS.vmRack]));
+          expect(rackKinds).toEqual(
+            new Set([COMPUTE_KINDS.hostRack, COMPUTE_KINDS.vmRack, GENERIC_KINDS.rack]),
+          );
           expect(kinds.has(COMPUTE_KINDS.host)).toBe(true);
           expect(hosting.length).toBeGreaterThan(0);
         } else {
           // The hide-Hosts setting: VM_Racks only, and no Hosting_Association (Req 1.14).
-          expect(rackKinds).toEqual(new Set([COMPUTE_KINDS.vmRack]));
+          expect(rackKinds).toEqual(new Set([COMPUTE_KINDS.vmRack, GENERIC_KINDS.rack]));
           expect(kinds.has(COMPUTE_KINDS.host)).toBe(false);
           expect(hosting).toEqual([]);
         }

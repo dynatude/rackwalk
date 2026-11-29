@@ -29,15 +29,20 @@
 // The VM's provider identifier is the instance ARN, the identifier under which the account's
 // resource list names the same instance, so the fallback-kind classifier leaves the instance out
 // of the Generic_Resources (hall-model Req 9.29).
+// - `listResources` lists every resource of the account through AWS Resource Explorer
+//   (generic-resources design.md, design choice 7; generic-resources Req 4.1, 4.3, 4.5, 4.6). Its
+//   sender type admits `ListIndexes` and `ListResources` only, both read requests (Req 2.7).
 //
-// Errors. A request error is rethrown wrapped in an `AwsRequestError` that names the EC2 operation
-// and, where the request reads one Region, that Region, and holds the SDK error as its `cause`.
-// `classifyReadError` turns it into the adapter's categories: `UnauthorizedOperation` is a refused
-// read (Req 2.25); a rejected credential is an authentication error; a throttling code is a
-// rate-limit response; any other error code from AWS is a provider error. A problem text holds the
-// operation, the Region, and the AWS error code only, never the SDK message, which could echo a
-// request value. An error without an AWS answer, such as a network failure, is left unclassified,
-// and the adapter reports a provider error without its message.
+// Errors. A request error is rethrown wrapped in an `AwsRequestError` that names the service, the
+// operation, and, where the request reads one Region, that Region, and holds the SDK error as its
+// `cause`. `classifyReadError` turns it into the adapter's categories: a refused read is
+// `UnauthorizedOperation` for EC2 (Req 2.25) and `AccessDeniedException` or
+// `UnauthorizedException` for Resource Explorer (generic-resources design choice 8); a rejected
+// credential is an authentication error; a throttling code is a rate-limit response; any other
+// error code from AWS is a provider error. A problem text holds the service, the operation, the
+// Region, and the AWS error code only, never the SDK message, which could echo a request value.
+// An error without an AWS answer, such as a network failure, is left unclassified, and the
+// adapter reports a provider error without its message.
 import {
   type _InstanceType,
   DescribeInstanceStatusCommand,
@@ -49,23 +54,30 @@ import {
   type InstanceStatus,
   type InstanceTypeInfo,
 } from "@aws-sdk/client-ec2";
+import {
+  ListIndexesCommand,
+  ListResourcesCommand,
+  type Resource,
+  ResourceExplorer2Client,
+} from "@aws-sdk/client-resource-explorer-2";
 import { AssumeRoleCommand, STSClient } from "@aws-sdk/client-sts";
 import {
   type AdapterResult,
   type AuthResult,
+  type AwsResourceList,
+  type AwsResourceReadClient,
   COMPUTE_KINDS,
+  type IncompleteResourceRegion,
   type ItemKey,
   type ProviderId,
+  type ProviderResource,
   type RawVm,
   type ReadResult,
   STATUS_SIGNAL,
+  zoneOrRegion,
 } from "@rackwalk/contract";
 import type { CredentialSource } from "../factory.js";
-import {
-  type ClassifiedReadError,
-  type ProviderClient,
-  zoneOrRegion,
-} from "../production-adapter.js";
+import type { ClassifiedReadError, ProviderClient } from "../production-adapter.js";
 import { type Clock, SYSTEM_CLOCK } from "../runtime.js";
 import { awsInstanceIsVm, awsPowerState } from "./power-state.js";
 import { type AwsStatusInput, awsStatus } from "./status.js";
@@ -87,6 +99,15 @@ export interface AwsEc2ReadSender {
   destroy?(): void;
 }
 
+/** The Resource Explorer commands that the read client sends: read requests only (Req 2.7). */
+export type AwsResourceExplorerReadCommand = ListIndexesCommand | ListResourcesCommand;
+
+/** The part of a Resource Explorer client that `AwsClient` uses; a test passes a fake. */
+export interface AwsResourceExplorerReadSender {
+  send(command: AwsResourceExplorerReadCommand): Promise<object>;
+  destroy?(): void;
+}
+
 /** The part of an STS client that `AwsClient` uses to assume the Cloud_Connection's role. */
 export interface AwsStsSender {
   send(command: AssumeRoleCommand): Promise<object>;
@@ -105,6 +126,8 @@ export interface AwsCredentials {
 export interface AwsSdk {
   /** The EC2 client of one Region, signing with the given credentials. */
   ec2(region: string, credentials: AwsCredentials): AwsEc2ReadSender;
+  /** The Resource Explorer client of one Region, signing with the given credentials. */
+  resourceExplorer(region: string, credentials: AwsCredentials): AwsResourceExplorerReadSender;
   /** The STS client of one Region, signing through the SDK's default credential chain. */
   sts(region: string): AwsStsSender;
 }
@@ -112,6 +135,8 @@ export interface AwsSdk {
 /** The SDK clients of the AWS SDK v3. */
 export const AWS_SDK: AwsSdk = Object.freeze({
   ec2: (region: string, credentials: AwsCredentials) => new EC2Client({ region, credentials }),
+  resourceExplorer: (region: string, credentials: AwsCredentials) =>
+    new ResourceExplorer2Client({ region, credentials }),
   sts: (region: string) => new STSClient({ region }),
 });
 
@@ -290,14 +315,28 @@ function instanceOf(
 // Errors
 // ---------------------------------------------------------------------------------------------
 
-/** A failed EC2 request, with the operation and, where it reads one Region, the Region. */
+/** The AWS services that the read client sends requests to. */
+export type AwsService = "EC2" | "Resource Explorer";
+
+/**
+ * A failed read request, with the service, the operation, and, where it reads one Region, the
+ * Region (generic-resources design choice 8).
+ */
 export class AwsRequestError extends Error {
+  readonly service: AwsService;
   readonly operation: string;
   readonly region: string | undefined;
 
-  constructor(operation: string, region: string | undefined, cause: unknown) {
-    super(`The EC2 request ${operation} failed`, { cause });
+  constructor(
+    operation: string,
+    region: string | undefined,
+    cause: unknown,
+    service: AwsService = "EC2",
+  ) {
+    const where = region === undefined ? "" : ` in ${region}`;
+    super(`The ${service} request ${operation}${where} failed`, { cause });
     this.name = "AwsRequestError";
+    this.service = service;
     this.operation = operation;
     this.region = region;
   }
@@ -339,8 +378,19 @@ const RATE_LIMIT_CODES: ReadonlySet<string> = new Set([
   "TooManyRequestsException",
 ]);
 
-/** The code of a refused request (Req 2.25). */
+/** The code of a refused EC2 request (Req 2.25). */
 const REFUSED_CODE = "UnauthorizedOperation";
+
+/**
+ * The codes of a refused request per service (generic-resources design choice 8). For Resource
+ * Explorer, `AccessDeniedException` (HTTP 403) means that the credentials lack the permission and
+ * `UnauthorizedException` (HTTP 401) that the Region has no default view or that the caller may
+ * not use it; Resource Explorer answers both to valid credentials.
+ */
+const REFUSED_CODES: Readonly<Record<AwsService, ReadonlySet<string>>> = {
+  EC2: new Set([REFUSED_CODE]),
+  "Resource Explorer": new Set(["AccessDeniedException", "UnauthorizedException"]),
+};
 
 /** The SDK names an error by its AWS error code; only a code of this shape enters a message. */
 const ERROR_CODE = /^[A-Za-z][A-Za-z0-9.]{0,99}$/;
@@ -399,28 +449,29 @@ function classifyRequestError(error: AwsRequestError): ClassifiedReadError | und
   if (code === undefined) {
     return undefined;
   }
-  if (code === REFUSED_CODE) {
+  const request = `the ${error.service} request ${error.operation}${where}`;
+  if (REFUSED_CODES[error.service].has(code)) {
     return {
       outcome: "refused",
       ...(error.region !== undefined ? { region: error.region } : {}),
-      problem: `AWS refused the EC2 request ${error.operation}${where} for lack of permission`,
+      problem: `AWS refused ${request} for lack of permission`,
     };
   }
   if (AUTHENTICATION_CODES.has(code)) {
     return {
       outcome: "authentication-error",
-      problem: `AWS rejected the credentials of the Cloud_Connection (${code})`,
+      problem: `AWS rejected the credentials of the Cloud_Connection in ${request} (${code})`,
     };
   }
   if (RATE_LIMIT_CODES.has(code)) {
     return {
       outcome: "rate-limited",
-      problem: `AWS throttled the EC2 request ${error.operation}${where} (${code})`,
+      problem: `AWS throttled ${request} (${code})`,
     };
   }
   return {
     outcome: "provider-error",
-    problem: `AWS answered the EC2 request ${error.operation}${where} with ${code}`,
+    problem: `AWS answered ${request} with ${code}`,
   };
 }
 
@@ -463,8 +514,17 @@ interface ResolvedCredentials {
   readonly renewAt?: number;
 }
 
+/** The most indexes per `ListIndexes` page: the maximum that the API allows. */
+const INDEXES_PER_PAGE = 100;
+
+/**
+ * The most resources per `ListResources` page. The API gives no `NextToken` at its maximum of
+ * 1,000, which would stop the list after one page (generic-resources design choice 7, step 5).
+ */
+const RESOURCES_PER_PAGE = 500;
+
 /** The read client of one AWS Cloud_Connection. */
-export class AwsClient implements ProviderClient {
+export class AwsClient implements ProviderClient, AwsResourceReadClient {
   readonly #source: CredentialSource;
   readonly #sdk: AwsSdk;
   readonly #clock: Clock;
@@ -473,6 +533,8 @@ export class AwsClient implements ProviderClient {
   #pending: { values: CredentialValues; promise: Promise<ResolvedCredentials> } | undefined;
   /** The EC2 client of each Region, for the credentials in `#resolved`. */
   #clients = new Map<string, AwsEc2ReadSender>();
+  /** The Resource Explorer client of each Region, for the credentials in `#resolved`. */
+  #explorers = new Map<string, AwsResourceExplorerReadSender>();
   /** What `DescribeInstanceTypes` gave per instance type; the types do not change. */
   readonly #types = new Map<string, TypeInfo>();
 
@@ -549,6 +611,86 @@ export class AwsClient implements ProviderClient {
     };
   }
 
+  /**
+   * Every resource of the account through AWS Resource Explorer, and the Regions whose list may be
+   * incomplete (generic-resources design choice 7; Req 4.1, 4.3, 4.5, 4.6). A refused
+   * `ListIndexes` or `DescribeRegions` rejects; a refused `ListResources` never does.
+   */
+  async listResources(): Promise<AwsResourceList> {
+    // Step 1: the indexes of every Region of the account, from the home Region.
+    const indexes = new Map<string, string | undefined>();
+    await this.#pages(async (token) => {
+      const output = (await this.#sendExplorer(
+        this.#homeRegion,
+        undefined,
+        new ListIndexesCommand({
+          MaxResults: INDEXES_PER_PAGE,
+          ...(token !== undefined ? { NextToken: token } : {}),
+        }),
+      )) as { Indexes?: { Region?: string; Type?: string }[]; NextToken?: string };
+      for (const index of output.Indexes ?? []) {
+        if (index.Region !== undefined && index.Region !== "") {
+          indexes.set(index.Region, index.Type);
+        }
+      }
+      return output.NextToken;
+    });
+    // Step 2: the enabled Regions.
+    const enabled = await this.regions();
+    const indexed = [...indexes.keys()].sort();
+
+    // Step 3: the aggregator Region's default view covers every Region with an index.
+    let resources: ProviderResource[] | undefined;
+    const aggregator = indexed.find((region) => indexes.get(region) === "AGGREGATOR");
+    if (aggregator !== undefined) {
+      try {
+        resources = await this.#listRegionResources(aggregator);
+      } catch (error) {
+        if (!this.#isRefused(error)) {
+          throw error;
+        }
+      }
+    }
+
+    // Step 4: without an aggregator, or after its refusal, each indexed Region's default view.
+    const refused = new Map<string, string>();
+    if (resources === undefined) {
+      const lists = await Promise.all(
+        indexed.map(async (region) => {
+          try {
+            return await this.#listRegionResources(region);
+          } catch (error) {
+            const classified = this.classifyReadError(error);
+            if (classified?.outcome !== "refused") {
+              throw error;
+            }
+            refused.set(region, classified.problem);
+            return [];
+          }
+        }),
+      );
+      resources = lists.flat();
+    }
+
+    // Step 6: the Regions without an index of their own, and those refused in step 4.
+    const incomplete = new Map<string, string>();
+    for (const region of enabled) {
+      if (!indexes.has(region)) {
+        incomplete.set(
+          region,
+          `The account has no AWS Resource Explorer index in ${region}, so the list of its resources may be incomplete`,
+        );
+      }
+    }
+    for (const [region, problem] of refused) {
+      incomplete.set(region, problem);
+    }
+    const incompleteRegions: IncompleteResourceRegion[] = [...incomplete.keys()]
+      .sort()
+      .map((region) => ({ region, problem: incomplete.get(region) ?? "" }));
+    return { resources, incompleteRegions };
+  }
+
   classifyReadError(error: unknown): ClassifiedReadError | undefined {
     if (error instanceof AwsCredentialError) {
       return classifyCredentialError(error);
@@ -557,6 +699,37 @@ export class AwsClient implements ProviderClient {
       return classifyRequestError(error);
     }
     return undefined;
+  }
+
+  /** Whether the error is a read that AWS refused for lack of permission. */
+  #isRefused(error: unknown): boolean {
+    return this.classifyReadError(error)?.outcome === "refused";
+  }
+
+  /**
+   * The resources of the default view of one Region, without a `ViewArn`, paged with
+   * `MaxResults: 500` (generic-resources design choice 7, steps 3 to 5 and 7).
+   */
+  async #listRegionResources(region: string): Promise<ProviderResource[]> {
+    const resources: ProviderResource[] = [];
+    await this.#pages(async (token) => {
+      const output = (await this.#sendExplorer(
+        region,
+        region,
+        new ListResourcesCommand({
+          MaxResults: RESOURCES_PER_PAGE,
+          ...(token !== undefined ? { NextToken: token } : {}),
+        }),
+      )) as { Resources?: Resource[]; NextToken?: string };
+      for (const resource of output.Resources ?? []) {
+        const mapped = providerResourceOf(resource);
+        if (mapped !== undefined) {
+          resources.push(mapped);
+        }
+      }
+      return output.NextToken;
+    });
+    return resources;
   }
 
   /** Reads the instances of one Region, or the named ones, with their status and type data. */
@@ -696,16 +869,46 @@ export class AwsClient implements ProviderClient {
     }
   }
 
-  /** The EC2 client of one Region for the current credentials. */
-  async #client(region: string): Promise<AwsEc2ReadSender> {
+  /** As `#send`, for a Resource Explorer request. */
+  async #sendExplorer(
+    clientRegion: string,
+    readRegion: string | undefined,
+    command: AwsResourceExplorerReadCommand,
+  ): Promise<object> {
+    const resolved = await this.#current();
+    let client = this.#explorers.get(clientRegion);
+    if (client === undefined) {
+      client = this.#sdk.resourceExplorer(clientRegion, resolved.credentials);
+      this.#explorers.set(clientRegion, client);
+    }
+    try {
+      return await client.send(command);
+    } catch (error) {
+      const operation = command instanceof ListIndexesCommand ? "ListIndexes" : "ListResources";
+      throw new AwsRequestError(operation, readRegion, error, "Resource Explorer");
+    }
+  }
+
+  /**
+   * The current credentials. Where they changed, the EC2 and Resource Explorer clients built for
+   * the earlier ones are destroyed and dropped.
+   */
+  async #current(): Promise<ResolvedCredentials> {
     const resolved = await this.#credentials();
     if (this.#resolved !== resolved) {
-      for (const client of this.#clients.values()) {
+      for (const client of [...this.#clients.values(), ...this.#explorers.values()]) {
         client.destroy?.();
       }
       this.#clients = new Map();
+      this.#explorers = new Map();
       this.#resolved = resolved;
     }
+    return resolved;
+  }
+
+  /** The EC2 client of one Region for the current credentials. */
+  async #client(region: string): Promise<AwsEc2ReadSender> {
+    const resolved = await this.#current();
     let client = this.#clients.get(region);
     if (client === undefined) {
       client = this.#sdk.ec2(region, resolved.credentials);
@@ -804,6 +1007,45 @@ interface AssumedCredentials {
   SecretAccessKey?: string;
   SessionToken?: string;
   Expiration?: Date;
+}
+
+/**
+ * The `ProviderResource` of a Resource Explorer `Resource` (generic-resources design choice 7,
+ * step 7): `id = Arn`, `providerType = ResourceType`, the Region where it is not empty, no zones,
+ * no name, and the tags of the `tags` property where the view includes it. A resource without an
+ * ARN or a type is left out, since nothing could identify or label it.
+ */
+export function providerResourceOf(resource: Resource): ProviderResource | undefined {
+  const { Arn: arn, ResourceType: type, Region: region } = resource;
+  if (arn === undefined || arn === "" || type === undefined || type === "") {
+    return undefined;
+  }
+  return {
+    id: arn,
+    providerType: type,
+    ...(region !== undefined && region !== "" ? { region } : {}),
+    tags: resourceTags(resource),
+  };
+}
+
+/** The tags of the `tags` property, whose `Data` is a list of `{ Key, Value }`; `{}` without it. */
+function resourceTags(resource: Resource): Record<string, string> {
+  const data: unknown = resource.Properties?.find((property) => property.Name === "tags")?.Data;
+  if (!Array.isArray(data)) {
+    return {};
+  }
+  // A Map and `Object.fromEntries`, so that a tag named `__proto__` stays an own property.
+  const tags = new Map<string, string>();
+  for (const entry of data as unknown[]) {
+    if (typeof entry !== "object" || entry === null) {
+      continue;
+    }
+    const { Key: key, Value: value } = entry as { Key?: unknown; Value?: unknown };
+    if (typeof key === "string" && key !== "") {
+      tags.set(key, typeof value === "string" ? value : "");
+    }
+  }
+  return Object.fromEntries(tags);
 }
 
 /** The EC2 operation of a read command, for problem texts. */

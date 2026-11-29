@@ -19,6 +19,7 @@ import {
   type KindName,
   type RackKindDecl,
 } from "@rackwalk/contract";
+import { GENERIC_EXTENSION_NAME, GENERIC_KINDS } from "@rackwalk/extension-generic";
 import { describe, expect, it } from "vitest";
 import {
   FIXTURE_EXTENSION_NAME,
@@ -402,7 +403,10 @@ describe("buildExtensionRegistry", () => {
   it("enables the Compute_Extension of the compiled modules when the configuration is empty", () => {
     const registry = registryOf(buildExtensionRegistry({}));
 
-    expect(registry.declarations.map(({ name }) => name)).toEqual([COMPUTE_EXTENSION_NAME]);
+    expect(registry.declarations.map(({ name }) => name)).toEqual([
+      COMPUTE_EXTENSION_NAME,
+      GENERIC_EXTENSION_NAME,
+    ]);
     expect(registry.kind(COMPUTE_KINDS.host)).toMatchObject({
       category: "entity",
       extension: COMPUTE_EXTENSION_NAME,
@@ -415,12 +419,12 @@ describe("buildExtensionRegistry", () => {
       COMPUTE_KINDS.host,
       COMPUTE_KINDS.hostingAssociation,
     ]);
-    expect(registry.fallbackKind()).toBeUndefined();
+    expect(registry.fallbackKind()).toBe(GENERIC_KINDS.resource);
     expect(registry.healthRulesFor(COMPUTE_KINDS.vm).map(({ id }) => id)).toEqual(
       computeExtension.declaration.healthRules.map(({ id }) => id),
     );
     const parts = registry.publicParts();
-    expect(parts.map(({ name }) => name)).toEqual([COMPUTE_EXTENSION_NAME]);
+    expect(parts.map(({ name }) => name)).toEqual([COMPUTE_EXTENSION_NAME, GENERIC_EXTENSION_NAME]);
     expect(JSON.parse(JSON.stringify(parts))).toEqual(parts);
   });
 
@@ -595,7 +599,14 @@ describe("Extension_Registry: enabled Extensions", () => {
     expect(registry.rackKindSlots(STANDALONE_KINDS.rack)).toBe(10);
 
     // With no Extension enabled, the registry holds nothing.
-    const empty = registryOf(buildExtensionRegistry(config));
+    const empty = registryOf(
+      buildExtensionRegistry({
+        extensions: {
+          [COMPUTE_EXTENSION_NAME]: { enabled: false },
+          [GENERIC_EXTENSION_NAME]: { enabled: false },
+        },
+      }),
+    );
     expect(empty.declarations).toEqual([]);
     expect(empty.features).toEqual([]);
     expect(empty.publicParts()).toEqual([]);

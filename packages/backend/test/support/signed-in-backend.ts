@@ -9,7 +9,8 @@
 // MemoryAuditOutput in place of the configured audit output. The configuration gets the test
 // `access` and `audit` sections where it gives none of its own (`withAccessAndAudit`). A startup
 // fault throws with the secret-free `startupFaultReport`; a test of startup faults calls
-// `createBackend` itself.
+// `createBackend` itself. A `listen.port` of 0 becomes a free port that `fetch` accepts
+// (`fetchable-port.ts`), because the system can pick a port that `fetch` refuses.
 //
 // `signIn(role)` on the started backend signs a new User in as a browser would, through the gate:
 // `GET /auth/sign-in`, which answers a 302 to the fake issuer and sets the sign-in cookie, then
@@ -37,6 +38,7 @@ import {
 import { startupFaultReport } from "../../src/config/validate-config.js";
 import { TEST_ACCESS_CONFIG, withAccessAndAudit } from "./access-config.js";
 import { callbackQuery, FakeIdentityProvider, type FakeUser } from "./fake-identity-provider.js";
+import { fetchablePort } from "./fetchable-port.js";
 import { MemoryAuditOutput } from "./memory-audit-output.js";
 
 /** The options of `createBackend` that the helper sets itself. */
@@ -99,8 +101,14 @@ export async function createSignedInBackend(
 ): Promise<SignedInBackend> {
   const identityProvider = new FakeIdentityProvider();
   const auditOutput = new MemoryAuditOutput();
+  // Port 0 becomes a free port that `fetch` accepts (`fetchable-port.ts`).
+  const listen =
+    options.listen?.port === 0
+      ? { ...options.listen, port: await fetchablePort(options.listen.host ?? "127.0.0.1") }
+      : options.listen;
   const result = await createBackend(withAccessAndAudit(config), modules, clock, {
     ...options,
+    ...(listen === undefined ? {} : { listen }),
     plainHttpForTests: true,
     identityProvider,
     auditOutput,

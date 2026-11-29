@@ -4,10 +4,15 @@ import { SecretValue } from "../../config/secrets.js";
 import type { CredentialSource } from "../factory.js";
 import {
   AZURE_PUBLIC_ARM_ENDPOINT,
+  AZURE_ZONES_PAGE_SIZE,
+  AZURE_ZONES_QUERY,
   type AzureApiInput,
   type AzureApis,
   type AzureAvailabilityStatus,
   AzureClient,
+  type AzureGenericResource,
+  type AzureResourceGraphQuery,
+  type AzureResourceGraphResponse,
   type AzureVirtualMachine,
   type AzureVirtualMachineSize,
   azureEndpoint,
@@ -63,11 +68,18 @@ interface FakeOptions {
   token?: () => Promise<{ token: string } | null>;
   get?: () => Promise<AzureVirtualMachine>;
   getStatus?: () => Promise<AzureAvailabilityStatus>;
+  resources?: () => AsyncIterable<AzureGenericResource>;
+  graph?: (query: AzureResourceGraphQuery) => Promise<AzureResourceGraphResponse>;
 }
 
 function fakeApis(options: FakeOptions = {}) {
-  const calls: { built: AzureApiInput[]; scopes: unknown[]; listAll: unknown[]; health: string[] } =
-    { built: [], scopes: [], listAll: [], health: [] };
+  const calls: {
+    built: AzureApiInput[];
+    scopes: unknown[];
+    listAll: unknown[];
+    health: string[];
+    graph: AzureResourceGraphQuery[];
+  } = { built: [], scopes: [], listAll: [], health: [], graph: [] };
   const createApis = (input: AzureApiInput): AzureApis => {
     calls.built.push(input);
     return {
@@ -94,6 +106,13 @@ function fakeApis(options: FakeOptions = {}) {
             calls.health.push(uri);
             return options.getStatus?.() ?? Promise.reject(restError(404, "NotFound"));
           },
+        },
+      },
+      resources: { resources: { list: () => options.resources?.() ?? iterate([]) } },
+      resourceGraph: {
+        resources: (query) => {
+          calls.graph.push(query);
+          return options.graph?.(query) ?? Promise.resolve({ data: [] });
         },
       },
     };
@@ -352,5 +371,125 @@ describe("AzureClient.classifyReadError", () => {
 
   it("leaves an error that is no ARM answer unclassified", () => {
     expect(client.classifyReadError(new Error("socket hang up"))).toBeUndefined();
+  });
+});
+
+describe("AzureClient.listResources", () => {
+  const DISK_ID = `/subscriptions/${SUB}/resourceGroups/RG1/providers/Microsoft.Compute/disks/data-1`;
+  const VAULT_ID = `/subscriptions/${SUB}/resourceGroups/rg1/providers/Microsoft.KeyVault/vaults/kv`;
+  const listed: readonly AzureGenericResource[] = [
+    {
+      id: DISK_ID,
+      name: "data-1",
+      type: "Microsoft.Compute/disks",
+      location: "westeurope",
+      tags: { env: "prod" },
+    },
+    { id: VAULT_ID, name: "kv", type: "Microsoft.KeyVault/vaults", location: "westeurope" },
+  ];
+
+  function client(options: FakeOptions) {
+    const fake = fakeApis({ resources: () => iterate(listed), ...options });
+    return {
+      fake,
+      client: new AzureClient({ credentials: source().credentials, createApis: fake.createApis }),
+    };
+  }
+
+  it("takes the zones from Resource Graph by lower-cased id, paging on the skip token", async () => {
+    const { fake, client: azure } = client({
+      graph: (query) =>
+        Promise.resolve(
+          query.options.skipToken === undefined
+            ? { data: [{ id: DISK_ID.toLowerCase(), zones: ["2"] }], skipToken: "page-2" }
+            : { data: [{ id: "/subscriptions/other/x", zones: ["1"] }] },
+        ),
+    });
+    const answer = await azure.listResources();
+    expect(answer).toEqual({
+      zonesUnavailable: false,
+      resources: [
+        {
+          id: DISK_ID,
+          providerType: "Microsoft.Compute/disks",
+          region: "westeurope",
+          zones: ["2"],
+          name: "data-1",
+          tags: { env: "prod" },
+        },
+        {
+          id: VAULT_ID,
+          providerType: "Microsoft.KeyVault/vaults",
+          region: "westeurope",
+          name: "kv",
+          tags: {},
+        },
+      ],
+    });
+    expect(fake.calls.graph).toEqual([
+      {
+        subscriptions: [SUB],
+        query: AZURE_ZONES_QUERY,
+        options: { top: AZURE_ZONES_PAGE_SIZE, resultFormat: "objectArray" },
+      },
+      {
+        subscriptions: [SUB],
+        query: AZURE_ZONES_QUERY,
+        options: { top: AZURE_ZONES_PAGE_SIZE, resultFormat: "objectArray", skipToken: "page-2" },
+      },
+    ]);
+  });
+
+  it("gives every resource without zones when Resource Graph refuses the query", async () => {
+    const { client: azure } = client({
+      graph: () => Promise.reject(restError(403, "AuthorizationFailed")),
+    });
+    const answer = await azure.listResources();
+    expect(answer.zonesUnavailable).toBe(true);
+    expect(answer.resources.map((resource) => resource.id)).toEqual([DISK_ID, VAULT_ID]);
+    expect(answer.resources.every((resource) => resource.zones === undefined)).toBe(true);
+  });
+
+  it("rejects on a Resource Graph 401 or 429 as an authentication error or a rate limit", async () => {
+    const outcomes: (string | undefined)[] = [];
+    for (const error of [
+      restError(401, "InvalidAuthenticationToken"),
+      restError(429, "TooManyRequests", { "retry-after": "10" }),
+    ]) {
+      const { client: azure } = client({ graph: () => Promise.reject(error) });
+      const rejection = await azure.listResources().then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+      expect(rejection).toBe(error);
+      outcomes.push(azure.classifyReadError(rejection)?.outcome);
+    }
+    expect(outcomes).toEqual(["authentication-error", "rate-limited"]);
+  });
+
+  it("rejects a refused Resource Manager list as a refused read without asking Resource Graph", async () => {
+    const refusal = restError(403, "AuthorizationFailed");
+    const { fake, client: azure } = client({
+      // biome-ignore lint/correctness/useYield: the list fails before its first resource
+      resources: async function* () {
+        throw refusal;
+      },
+    });
+    const rejection = await azure.listResources().then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    expect(rejection).toBe(refusal);
+    expect(azure.classifyReadError(rejection)?.outcome).toBe("refused");
+    expect(fake.calls.graph).toEqual([]);
+  });
+
+  it("skips an entry without an id or a type", async () => {
+    const { client: azure } = client({
+      resources: () =>
+        iterate([{ name: "no-id", type: "Microsoft.Web/sites" }, { id: VAULT_ID }, ...listed]),
+    });
+    const answer = await azure.listResources();
+    expect(answer.resources.map((resource) => resource.id)).toEqual([DISK_ID, VAULT_ID]);
   });
 });

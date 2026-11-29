@@ -12,6 +12,8 @@ import {
   type ProviderId,
   type ProviderSupport,
   type RawEntity,
+  type RawExtensionItems,
+  type RawFallbackResource,
   type ReadResult,
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
@@ -24,7 +26,6 @@ import {
   type ClassifiedReadError,
   ProductionAdapter,
   type ProviderClient,
-  zoneOrRegion,
 } from "./production-adapter.js";
 import type { ExtensionProviderSupport } from "./provider-support.js";
 
@@ -102,6 +103,7 @@ function adapterOf(
   supports: readonly ExtensionProviderSupport[],
   client: ProviderClient = stubClient(),
   excludedResourceTypes: string[] = [],
+  providerIdComparison?: "exact" | "case-insensitive",
 ): ProductionAdapter {
   const built = buildExtensionRegistry({}, [computeExtension]);
   if (!built.ok) {
@@ -118,7 +120,28 @@ function adapterOf(
     },
     client,
     cloudSignIn: { method: "provider", displayName: "Test sign-in" },
+    ...(providerIdComparison !== undefined ? { providerIdComparison } : {}),
   });
+}
+
+/** A fallback-kind resource listing as a generic reader reports it. */
+function listed(id: string, providerType = "Microsoft.Compute/disks"): RawFallbackResource {
+  return {
+    providerId: id as ProviderId,
+    providerType,
+    name: id,
+    region: "eu-west-1",
+    healthSignals: [],
+    fields: {},
+  };
+}
+
+/** A Provider_Support of one GROUP reader that gives the reader's current items. */
+function genericSupport(read: () => RawExtensionItems): ExtensionProviderSupport {
+  return {
+    extension: "Generic",
+    support: { readers: [{ kinds: [GROUP], read: () => Promise.resolve(read()) }], operations: [] },
+  };
 }
 
 function computeSupport(read: () => Promise<RawEntity[]>): ExtensionProviderSupport {
@@ -137,15 +160,6 @@ function okValue<T>(result: AdapterResult<T>): T {
   }
   return result.value;
 }
-
-describe("zoneOrRegion", () => {
-  it("gives the provider's zone, or one zone named after the Region (Req 2.5)", () => {
-    expect(zoneOrRegion("eu-west-1", "eu-west-1a")).toBe("eu-west-1a");
-    expect(zoneOrRegion("westeurope", undefined)).toBe("westeurope");
-    expect(zoneOrRegion("westeurope", null)).toBe("westeurope");
-    expect(zoneOrRegion("westeurope", "")).toBe("westeurope");
-  });
-});
 
 describe("aggregatePermission", () => {
   it("is Permitted only when every request is permitted (Req 2.10, 2.23)", () => {
@@ -328,6 +342,112 @@ describe("ProductionAdapter.retrieveInventory", () => {
     const adapter: CloudAdapter = adapterOf([]);
     expect(adapter.subscribeChangeEvents).toBeUndefined();
   });
+
+  describe("a reader's incompleteReads (generic-resources design choice 4; Req 4.6, 4.7)", () => {
+    const problem = "The list is partial";
+
+    it("keeps one record per Region, so two Regions give two records", async () => {
+      const adapter = adapterOf([
+        genericSupport(() => ({
+          fallbackResources: [listed("disk-1")],
+          incompleteReads: [
+            { kind: GROUP, region: "eu-west-1", problem },
+            { kind: GROUP, region: "us-east-1", problem },
+            { kind: GROUP, region: "eu-west-1", problem },
+          ],
+        })),
+      ]);
+      const inventory = okValue(await adapter.retrieveInventory());
+      expect(inventory.fallbackResources.map((resource) => resource.providerId)).toEqual([
+        "disk-1",
+      ]);
+      expect(inventory.incompleteReads).toEqual([
+        { kind: GROUP, region: "eu-west-1", problem },
+        { kind: GROUP, region: "us-east-1", problem },
+      ]);
+    });
+
+    it("keeps a record without a Region beside one with a Region of the same kind", async () => {
+      const adapter = adapterOf([
+        genericSupport(() => ({
+          incompleteReads: [
+            { kind: GROUP, problem },
+            { kind: GROUP, region: "eu-west-1", problem },
+            { kind: GROUP, problem },
+          ],
+        })),
+      ]);
+      const inventory = okValue(await adapter.retrieveInventory());
+      expect(inventory.incompleteReads).toEqual([
+        { kind: GROUP, problem },
+        { kind: GROUP, region: "eu-west-1", problem },
+      ]);
+    });
+
+    it("combines a refused reader's record, one per kind, with a successful reader's records", async () => {
+      const network: ProviderSupport = {
+        readers: [
+          { kinds: [PORT], read: () => Promise.reject(new Refused("eu-west-1")) },
+          {
+            kinds: [GROUP],
+            read: () =>
+              Promise.resolve({
+                incompleteReads: [
+                  { kind: PORT, region: "eu-west-1", problem },
+                  { kind: PORT, region: "us-east-1", problem },
+                  { kind: GROUP, problem },
+                ],
+              }),
+          },
+        ],
+        operations: [],
+      };
+      const adapter = adapterOf([
+        computeSupport(() => Promise.resolve([vm("i-1", "eu-west-1", "eu-west-1a")])),
+        { extension: "Network", support: network },
+      ]);
+      const inventory = okValue(await adapter.retrieveInventory());
+      // The refused record comes first in reader order; the successful reader's record of the same
+      // kind and Region is left out, and its records of another Region or kind are added.
+      expect(inventory.incompleteReads).toEqual([
+        { kind: PORT, region: "eu-west-1", problem: "The provider refused the read" },
+        { kind: PORT, region: "us-east-1", problem },
+        { kind: GROUP, problem },
+      ]);
+    });
+  });
+
+  describe("providerIdComparison (generic-resources design choice 10; Req 4.2)", () => {
+    const vmId =
+      "/subscriptions/s1/resourceGroups/RG-A/providers/Microsoft.Compute/virtualMachines/vm-1";
+    const listedVm = listed(vmId.replace("RG-A", "rg-a"), "microsoft.compute/virtualmachines");
+
+    function supports(): ExtensionProviderSupport[] {
+      return [
+        computeSupport(() => Promise.resolve([vm(vmId, "eu-west-1", "eu-west-1a")])),
+        genericSupport(() => ({ fallbackResources: [listedVm, listed("disk-1")] })),
+      ];
+    }
+
+    it("drops a fallback listing that matches a reported VM in another casing", async () => {
+      const adapter = adapterOf(supports(), stubClient(), [], "case-insensitive");
+      const inventory = okValue(await adapter.retrieveInventory());
+      expect(inventory.fallbackResources.map((resource) => resource.providerId)).toEqual([
+        "disk-1",
+      ]);
+    });
+
+    it("keeps that listing where the comparison is exact, the default", async () => {
+      for (const comparison of [undefined, "exact"] as const) {
+        const adapter = adapterOf(supports(), stubClient(), [], comparison);
+        const inventory = okValue(await adapter.retrieveInventory());
+        expect(inventory.fallbackResources.map((resource) => resource.providerId)).toEqual([
+          listedVm.providerId,
+          "disk-1",
+        ]);
+      }
+    });
+  });
 });
 
 describe("ProductionAdapter.readOne", () => {
@@ -413,6 +533,32 @@ describe("ProductionAdapter.readOne", () => {
     expect(read).toMatchObject({
       result: "found",
       item: { category: "component", providerId: "nic-1", fields: { state: "down" } },
+    });
+  });
+
+  it("reads a kept fallback resource by running its reader again (design choices 14, 15)", async () => {
+    let calls = 0;
+    let name = "before";
+    const client = stubClient();
+    const adapter = adapterOf(
+      [
+        computeSupport(() => Promise.resolve([vm("i-1", "eu-west-1", "eu-west-1a")])),
+        genericSupport(() => {
+          calls += 1;
+          return { fallbackResources: [listed("i-1"), { ...listed("disk-1"), name }] };
+        }),
+      ],
+      client,
+    );
+    const inventory = okValue(await adapter.retrieveInventory());
+    expect(inventory.fallbackResources.map((resource) => resource.providerId)).toEqual(["disk-1"]);
+    name = "after";
+    const read = okValue(await adapter.readOne(entityKey(CONNECTION_ID, "disk-1" as ProviderId)));
+    expect(calls).toBe(2);
+    expect(client.reads).toEqual([]);
+    expect(read).toMatchObject({
+      result: "found",
+      item: { category: "fallback-resource", providerId: "disk-1", name: "after" },
     });
   });
 

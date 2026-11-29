@@ -9,7 +9,7 @@
 // Raw shapes use provider identifiers where the normalized Inventory uses keys, and carry no
 // receipt times. The Inventory_Service keys them, stamps each Health_Signal with its receipt time,
 // and validates their structure. The raw Extension item shapes come from extension.ts, which
-// imports nothing from this file.
+// imports only the type `IncompleteRead` from this file (generic-resources design choice 4).
 import type { CapabilitySet } from "./capability.js";
 import type {
   ComputeEntity,
@@ -73,13 +73,19 @@ export interface RawVm extends RawEntity<VmFields> {
  * A record that a Cloud_Adapter makes for Administrators: data that a full read gives is or may be
  * incomplete (administration Req 1.18; design choice 17). A Production_Adapter makes one where the
  * provider refuses a read for lack of permission (administration Req 2.25) or the provider's list
- * of resources is incomplete (generic-resources Req 4.6). Such a read does not fail the retrieval,
- * so the record travels with the report and not as an `AdapterFailure`.
+ * of resources is incomplete or lacks values, such as zones, that the provider could not give
+ * (generic-resources Requirement 4, criteria 6 and 7). Such a read does not fail the retrieval, so
+ * the record travels with the report and not as an `AdapterFailure`. A Provider_Support reader
+ * reports such records in `RawExtensionItems.incompleteReads` (generic-resources design choice 4).
  */
 export interface IncompleteRead {
   /** The kind whose items may be incomplete. Absent where the record names no kind. */
   kind?: KindName;
-  /** The Region whose items may be incomplete. Absent where the read covers no single Region. */
+  /**
+   * The Region whose items may be incomplete. Absent where the record covers the whole
+   * Cloud_Connection, as for the zones that a whole subscription lacks (generic-resources
+   * Requirement 4, criterion 7), and not one Region (criterion 6).
+   */
   region?: string;
   /** What is or may be missing and why, for Administrators, without any credential value. */
   problem: string;

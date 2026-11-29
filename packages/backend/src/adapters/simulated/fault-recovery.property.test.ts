@@ -582,6 +582,9 @@ describe("Feature: hall-model, Property 4: Fault recovery is a round trip", () =
   // Regression: the counterexample of fc.assert seed -30397076 (path
   // "320:0:0:0:0:0:0:0:0:1:3:5:5:5:5:5:5:5:0:0:2:0:2:0:2:1:1"). One Region and Availability_Zone with
   // two Hosts and one VM, one segment whose members are the Hosts' ports and the VM's interface.
+  // The world seed was 0 until the fault pool left out the items that report none of their fault's
+  // signals (generic-resources design.md, design choice 6); that changed the item that the fault
+  // slot draws, and seed 16 gives the same scenario again with the same settings.
   // The fault at 60 s hits port 0 of Host 0; at 60.984 s the VM, which ran on Host 0, migrates to
   // Host 1; the port recovers at 61 s. The other members of a group entity are no inputs of a
   // Component (Req 9.37), so the port's inputs hold the VM's interface neither before nor after
@@ -595,7 +598,7 @@ describe("Feature: hall-model, Property 4: Fault recovery is a round trip", () =
         base: {
           registry: FIXTURE_REGISTRY,
           connectionConfig: { id: "sim-1" as ConnectionId },
-          seed: 0,
+          seed: 16,
           loadedAt: Date.UTC(2020, 0, 1),
           capabilityRemovals: [],
         },

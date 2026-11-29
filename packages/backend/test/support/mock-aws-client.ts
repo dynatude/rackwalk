@@ -21,6 +21,14 @@
 // `InvalidInstanceID.NotFound`. The answers are SDK-shaped objects, so `AwsClient` reads them as it
 // reads the real SDK's. The error messages carry `AWS_MOCK_SECRET`, so a test can check that no
 // SDK message reaches a problem text.
+//
+// Resource Explorer (generic-resources tasks.md, task 4.1): `ListIndexes` gives `indexes` (by
+// default a `LOCAL` index in every served Region) and `ListResources` gives the resources that
+// the Region's index lists, or, in the Region of an `AGGREGATOR` index, those of every Region with
+// an index. Both page on `NextToken` with at most `MaxResults` (and `pageSize`) items per page;
+// each request's input, `MaxResults` included, is in `requests`. By default the resources are the
+// served instances under `ec2:instance`, with their ARN and tags. A refused Resource Explorer
+// request rejects with `AccessDeniedException`, or with the code that `refuse` returns.
 import {
   DescribeInstanceStatusCommand,
   DescribeInstancesCommand,
@@ -29,8 +37,19 @@ import {
   type Instance,
   type InstanceStatus,
 } from "@aws-sdk/client-ec2";
+import {
+  ListIndexesCommand,
+  type Resource,
+  ResourceExplorer2ServiceException,
+} from "@aws-sdk/client-resource-explorer-2";
 import { STSServiceException } from "@aws-sdk/client-sts";
-import type { AwsCredentials, AwsEc2ReadCommand, AwsSdk } from "../../src/adapters/aws/client.js";
+import {
+  type AwsCredentials,
+  type AwsEc2ReadCommand,
+  type AwsResourceExplorerReadCommand,
+  type AwsSdk,
+  awsInstanceArn,
+} from "../../src/adapters/aws/client.js";
 
 /** A value that every error message of the fake carries, and no problem text may. */
 export const AWS_MOCK_SECRET = "aws-mock-secret-wJalrXUtnFEMI";
@@ -44,11 +63,13 @@ export type AwsMockOperation =
   | "DescribeInstances"
   | "DescribeInstanceStatus"
   | "DescribeInstanceTypes"
+  | "ListIndexes"
+  | "ListResources"
   | "AssumeRole";
 
 /** One request that the fake received. */
 export interface AwsMockRequest {
-  readonly service: "ec2" | "sts";
+  readonly service: "ec2" | "resource-explorer" | "sts";
   /** The Region that the client was built for. */
   readonly region: string;
   readonly operation: AwsMockOperation;
@@ -67,6 +88,22 @@ export interface AwsMockInstance {
   readonly accountId?: string;
 }
 
+/** One Resource Explorer index that the fake serves. */
+export interface AwsMockIndex {
+  readonly region: string;
+  readonly type: "LOCAL" | "AGGREGATOR";
+}
+
+/** One resource that the fake's Resource Explorer serves. */
+export interface AwsMockResource {
+  /** The Region whose index lists the resource. */
+  readonly region: string;
+  readonly resource: Resource;
+}
+
+/** The codes with which a refused Resource Explorer request rejects. */
+export type AwsMockExplorerRefusal = "AccessDeniedException" | "UnauthorizedException";
+
 /** The memory and vCPU count of one instance type. */
 export interface AwsMockInstanceType {
   readonly memoryMiB: number;
@@ -79,10 +116,23 @@ export interface AwsMockWorld {
   /** The enabled Regions; the distinct Regions of `instances`, sorted, where absent. */
   regions?: readonly string[];
   instanceTypes?: Readonly<Record<string, AwsMockInstanceType>>;
-  /** The most instances or status records per page; all on one page where absent. */
+  /**
+   * The Resource Explorer indexes; a `LOCAL` index in each Region of `regions` (or of the
+   * instances) where absent.
+   */
+  indexes?: readonly AwsMockIndex[];
+  /** The Resource Explorer resources; the instances under `ec2:instance` where absent. */
+  resources?: readonly AwsMockResource[];
+  /**
+   * The most instances, status records, indexes, or resources per page; all on one page where
+   * absent. A Resource Explorer page also holds at most the request's `MaxResults`.
+   */
   pageSize?: number;
-  /** Refuses the request for lack of permission where it answers true. */
-  refuse?: (request: AwsMockRequest) => boolean;
+  /**
+   * Refuses the request for lack of permission where it answers true or a code. A refused
+   * Resource Explorer request rejects with the code, `AccessDeniedException` for true.
+   */
+  refuse?: (request: AwsMockRequest) => boolean | AwsMockExplorerRefusal;
   /** While true, every request fails authentication. */
   failAuthentication?: boolean;
   /** Answers the request with this error instead, where it returns one. */
@@ -108,6 +158,18 @@ export function ec2Error(code: string): EC2ServiceException {
     $fault: "client",
     $metadata: { httpStatusCode: 400 },
     message: `EC2 answered ${code} to a request carrying ${AWS_MOCK_SECRET}`,
+  });
+}
+
+/** A Resource Explorer error as the SDK throws it, with the given AWS error code. */
+export function resourceExplorerError(code: string): ResourceExplorer2ServiceException {
+  const status =
+    code === "AccessDeniedException" ? 403 : code === "UnauthorizedException" ? 401 : 400;
+  return new ResourceExplorer2ServiceException({
+    name: code,
+    $fault: "client",
+    $metadata: { httpStatusCode: status },
+    message: `Resource Explorer answered ${code} to a request carrying ${AWS_MOCK_SECRET}`,
   });
 }
 
@@ -175,9 +237,7 @@ function answerEc2(
   );
   switch (operation) {
     case "DescribeRegions": {
-      const regions =
-        world.regions ?? [...new Set(world.instances.map((entry) => entry.region))].sort();
-      return { Regions: regions.map((RegionName) => ({ RegionName })) };
+      return { Regions: servedRegions(world).map((RegionName) => ({ RegionName })) };
     }
     case "DescribeInstances": {
       if (ids !== undefined && inRegion.length === 0) {
@@ -218,10 +278,121 @@ function answerEc2(
   }
 }
 
+/** The served Regions: `regions`, or the distinct Regions of the instances, sorted. */
+function servedRegions(world: AwsMockWorld): readonly string[] {
+  return world.regions ?? [...new Set(world.instances.map((entry) => entry.region))].sort();
+}
+
+/** Whether `refuse` refuses the request. */
+function refused(world: AwsMockWorld, request: AwsMockRequest): boolean {
+  const answer = world.refuse?.(request);
+  return answer !== undefined && answer !== false;
+}
+
+/** The served instances as Resource Explorer lists them, under `ec2:instance`. */
+function instanceResources(world: AwsMockWorld): AwsMockResource[] {
+  return world.instances.flatMap((entry) => {
+    const instanceId = entry.instance.InstanceId;
+    if (instanceId === undefined || instanceId === "") {
+      return [];
+    }
+    const tags = (entry.instance.Tags ?? []).flatMap((tag) =>
+      tag.Key === undefined ? [] : [{ Key: tag.Key, Value: tag.Value ?? "" }],
+    );
+    const resource: Resource = {
+      Arn: awsInstanceArn(entry.region, entry.accountId ?? AWS_MOCK_ACCOUNT, instanceId),
+      OwningAccountId: entry.accountId ?? AWS_MOCK_ACCOUNT,
+      Region: entry.region,
+      ResourceType: "ec2:instance",
+      Service: "ec2",
+      Properties: [{ Name: "tags", Data: tags }],
+    };
+    return [{ region: entry.region, resource }];
+  });
+}
+
+/** Answers one Resource Explorer read request from the world. */
+function answerExplorer(
+  world: AwsMockWorld,
+  region: string,
+  operation: AwsMockOperation,
+  input: Readonly<Record<string, unknown>>,
+): object {
+  const maxResults = typeof input.MaxResults === "number" ? input.MaxResults : undefined;
+  const pageSize =
+    maxResults === undefined
+      ? world.pageSize
+      : Math.min(maxResults, world.pageSize ?? Number.POSITIVE_INFINITY);
+  const indexes =
+    world.indexes ??
+    servedRegions(world).map(
+      (indexRegion): AwsMockIndex => ({ region: indexRegion, type: "LOCAL" }),
+    );
+  if (operation === "ListIndexes") {
+    const { items, NextToken } = page(indexes, input.NextToken, pageSize);
+    return {
+      Indexes: items.map((index) => ({
+        Region: index.region,
+        Type: index.type,
+        Arn: `arn:aws:resource-explorer-2:${index.region}:${AWS_MOCK_ACCOUNT}:index/mock`,
+      })),
+      ...(NextToken !== undefined ? { NextToken } : {}),
+    };
+  }
+  const own = indexes.find((index) => index.region === region);
+  if (own === undefined) {
+    // Without an index, the Region has no default view.
+    throw resourceExplorerError("UnauthorizedException");
+  }
+  const indexed = new Set(indexes.map((index) => index.region));
+  const listed = (world.resources ?? instanceResources(world)).filter((entry) =>
+    own.type === "AGGREGATOR" ? indexed.has(entry.region) : entry.region === region,
+  );
+  const { items, NextToken } = page(listed, input.NextToken, pageSize);
+  return {
+    Resources: items.map((entry) => entry.resource),
+    ...(NextToken !== undefined ? { NextToken } : {}),
+  };
+}
+
+function explorerOperationOf(command: AwsResourceExplorerReadCommand): AwsMockOperation {
+  return command instanceof ListIndexesCommand ? "ListIndexes" : "ListResources";
+}
+
 /** A fake `AwsSdk` over the given world. */
 export function mockAwsSdk(world: AwsMockWorld = { instances: [] }): MockAwsSdk {
   const requests: AwsMockRequest[] = [];
   const sdk: AwsSdk = {
+    resourceExplorer: (region, credentials) => ({
+      send(command) {
+        const operation = explorerOperationOf(command);
+        const input = { ...(command.input as Record<string, unknown>) };
+        const request: AwsMockRequest = {
+          service: "resource-explorer",
+          region,
+          operation,
+          input,
+          credentials,
+        };
+        requests.push(request);
+        try {
+          if (world.failAuthentication === true) {
+            throw resourceExplorerError("UnrecognizedClientException");
+          }
+          const refusal = world.refuse?.(request);
+          if (refusal !== undefined && refusal !== false) {
+            throw resourceExplorerError(refusal === true ? "AccessDeniedException" : refusal);
+          }
+          const failure = world.fail?.(request);
+          if (failure !== undefined) {
+            throw failure;
+          }
+          return Promise.resolve(answerExplorer(world, region, operation, input));
+        } catch (error) {
+          return Promise.reject(error);
+        }
+      },
+    }),
     ec2: (region, credentials) => ({
       send(command) {
         const operation = operationOf(command);
@@ -232,7 +403,7 @@ export function mockAwsSdk(world: AwsMockWorld = { instances: [] }): MockAwsSdk 
           if (world.failAuthentication === true) {
             throw ec2Error("AuthFailure");
           }
-          if (world.refuse?.(request) === true) {
+          if (refused(world, request)) {
             throw ec2Error("UnauthorizedOperation");
           }
           const failure = world.fail?.(request);
@@ -253,7 +424,7 @@ export function mockAwsSdk(world: AwsMockWorld = { instances: [] }): MockAwsSdk 
         if (world.failAuthentication === true) {
           return Promise.reject(stsError("InvalidClientTokenId"));
         }
-        if (world.refuse?.(request) === true) {
+        if (refused(world, request)) {
           return Promise.reject(stsError("AccessDenied"));
         }
         const failure = world.fail?.(request);

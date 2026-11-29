@@ -36,6 +36,17 @@
 // Fixture_Resources to warning, and 50 Fixture_Cables to a 10 dB loss), and each round takes other
 // Hall_Items. The State_Sync groups a round into one update (hall-model Req 8.11), the 1,000-change
 // update of hall-view Requirement 8, criterion 3.
+//
+// The profiles (generic-resources design choice 16). Everything above describes the `fixture`
+// profile, the default. The `generic` profile enables the Compute_Extension and the
+// Generic_Extension instead, since the fixture Extension declares a fallback kind too and at most
+// one may be enabled (hall-model Req 9.30): one Region of 4 Availability_Zones with 500 Hosts and
+// 5,000 VMs each, and the Generic counts 4,500 per zone, 2,000 without a zone, and 0 percent
+// without a status, so 20,000 Generic_Resources in at least 502 Generic_Racks. Its rounds turn 500
+// VMs to fault and 500 Generic_Resources to warning, with strides of 40. A profile gives the
+// module list, the `extensions` section, the Simulated_Adapter counts, the counts that a benchmark
+// checks before it measures (`ScaleExpectation`), and the change mix of a round. Both benchmarks
+// read the profile from `RACKWALK_BENCH_PROFILE` (`benchProfile`).
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { type AddressInfo, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -50,6 +61,7 @@ import {
   CORE_SETTING_RANGES,
   type ConnectionId,
   type DataHallId,
+  type ExtensionModule,
   type FieldValue,
   type ProviderOrder,
   type RawComponent,
@@ -63,12 +75,21 @@ import {
   STATUS_SIGNAL,
 } from "@rackwalk/contract";
 import {
+  GENERIC_COUNTS,
+  GENERIC_EXTENSION_NAME,
+  GENERIC_KINDS,
+  genericExtension,
+  PROVIDER_TYPES,
+} from "@rackwalk/extension-generic";
+import {
   type AdapterConstructor,
   simulatedAdapterConstructor,
 } from "../../src/adapters/factory.js";
 import type { Backend, BackendAddress, BackendProblem } from "../../src/backend.js";
 import { computeExtension } from "../../src/extensions/compute.js";
 import { keyOfRawItem } from "../../src/inventory/normalize.js";
+import { hallContentsOf } from "../../src/sync/diff.js";
+import type { WorldState } from "../../src/sync/world-state.js";
 import { TEST_ACCESS_CONFIG, TEST_AUDIT_CONFIG } from "../../test/support/access-config.js";
 import { FakeTicker } from "../../test/support/fake-runtime.js";
 import {
@@ -104,14 +125,268 @@ export const CLIENT_ASSETS_DIR = fileURLToPath(
   new URL("../../../client/dist/app", import.meta.url),
 );
 
+// ---------------------------------------------------------------------------------------------
+// The profiles
+// ---------------------------------------------------------------------------------------------
+
+/** What the scale hall enables and generates (file header, "The profiles"). */
+export type ScaleHallProfile = "fixture" | "generic";
+
+export const SCALE_HALL_PROFILES: readonly ScaleHallProfile[] = ["fixture", "generic"];
+
+/** The environment variable from which both benchmarks read the profile. */
+export const BENCH_PROFILE_VARIABLE = "RACKWALK_BENCH_PROFILE";
+
+/** The profile that `RACKWALK_BENCH_PROFILE` names; `fixture` where it is unset or empty. */
+export function benchProfile(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): ScaleHallProfile {
+  const value = (env[BENCH_PROFILE_VARIABLE] ?? "").trim().toLowerCase();
+  if (value === "") {
+    return "fixture";
+  }
+  const profile = SCALE_HALL_PROFILES.find((name) => name === value);
+  if (profile === undefined) {
+    throw new Error(
+      `${BENCH_PROFILE_VARIABLE} is "${value}"; expected one of ${SCALE_HALL_PROFILES.join(", ")}`,
+    );
+  }
+  return profile;
+}
+
+/** The counts of one Data_Hall in the served state. */
+export interface HallScale {
+  readonly hosts: number;
+  readonly vms: number;
+  readonly extensionEquipment: number;
+  readonly entitiesWithoutEquipment: number;
+  readonly components: number;
+  readonly links: number;
+  readonly memberships: number;
+  readonly genericResources: number;
+  readonly genericRacks: number;
+  readonly racks: number;
+  readonly rows: number;
+}
+
+/** The counts that a benchmark checks before it measures: exact values and lower bounds. */
+export interface ScaleExpectation {
+  readonly exact: Partial<Record<keyof HallScale, number>>;
+  readonly atLeast: Partial<Record<keyof HallScale, number>>;
+}
+
+/** The Generic counts of the `generic` profile (generic-resources design choice 16). */
+const GENERIC_SCALE_COUNTS = {
+  [GENERIC_COUNTS.resourcesPerAvailabilityZone]: 4_500,
+  [GENERIC_COUNTS.resourcesPerDataHallWithoutZone]: 2_000,
+  [GENERIC_COUNTS.percentWithoutStatus]: 0,
+} as const;
+
+/** 4,500 × 4 zones + 2,000 without a zone. */
+const GENERIC_SCALE_RESOURCES = 20_000;
+/** 113 per zone for 4,500 at 40 Rack_Slots, and 50 for the 2,000 without a zone. */
+const GENERIC_SCALE_MIN_RACKS = 502;
+
+/** One part of a round: `count` items of the candidates, each with one Health_Signal set. */
+interface ChangeGroup {
+  readonly count: number;
+  readonly candidates: readonly RawItem[];
+  readonly signal: string;
+  readonly value: FieldValue;
+}
+
+interface ProfileSetup {
+  readonly modules: readonly ExtensionModule[];
+  readonly extensions: Readonly<Record<string, { readonly enabled: boolean }>>;
+  readonly extensionCounts: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  readonly expected: ScaleExpectation;
+  /** The change mix of a round, from the full read; the counts add up to CHANGED_ITEMS. */
+  readonly groups: (raw: RawInventory) => readonly ChangeGroup[];
+}
+
+const vmsOf = (raw: RawInventory): RawEntity[] =>
+  raw.entities.filter(({ kind }) => kind === COMPUTE_KINDS.vm);
+
+const asEntities = (items: readonly RawEntity[]): RawItem[] =>
+  items.map((item) => ({ ...item, category: "entity" }));
+const asComponents = (items: readonly RawComponent[]): RawItem[] =>
+  items.map((item) => ({ ...item, category: "component" }));
+const asResources = (items: readonly RawFallbackResource[]): RawItem[] =>
+  items.map((item) => ({ ...item, category: "fallback-resource" }));
+const asLinks = (items: readonly RawLink[]): RawItem[] =>
+  items.map((item) => ({ ...item, category: "link" }));
+
+/** Each profile's setup (file header, "The profiles"). */
+const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
+  fixture: {
+    modules: [computeExtension, fixtureExtension],
+    extensions: { [FIXTURE_EXTENSION_NAME]: { enabled: true } },
+    extensionCounts: { [FIXTURE_EXTENSION_NAME]: FIXTURE_SCALE_COUNTS },
+    expected: { exact: { ...SCALE_TARGET }, atLeast: {} },
+    groups: (raw) => {
+      const resourceTypes = new Set<string>(FIXTURE_RESOURCE_TYPES);
+      const components = (kind: string) => raw.components.filter((item) => item.kind === kind);
+      return [
+        {
+          count: 400,
+          candidates: asEntities(vmsOf(raw)),
+          signal: STATUS_SIGNAL,
+          value: "fault",
+        },
+        {
+          count: 250,
+          candidates: asComponents(components(FIXTURE_KINDS.port)),
+          signal: FIXTURE_SIGNALS.errorRate,
+          value: 100,
+        },
+        {
+          count: 200,
+          candidates: asComponents(components(FIXTURE_KINDS.interface)),
+          signal: FIXTURE_SIGNALS.status,
+          value: "warning",
+        },
+        {
+          count: 100,
+          candidates: asResources(
+            raw.fallbackResources.filter(({ providerType }) => resourceTypes.has(providerType)),
+          ),
+          signal: FIXTURE_SIGNALS.status,
+          value: "warning",
+        },
+        {
+          count: 50,
+          candidates: asLinks(raw.links.filter(({ kind }) => kind === FIXTURE_KINDS.cable)),
+          signal: FIXTURE_SIGNALS.signalLoss,
+          value: 10,
+        },
+      ];
+    },
+  },
+  generic: {
+    modules: [computeExtension, genericExtension],
+    extensions: { [GENERIC_EXTENSION_NAME]: { enabled: true } },
+    extensionCounts: { [GENERIC_EXTENSION_NAME]: GENERIC_SCALE_COUNTS },
+    expected: {
+      exact: {
+        hosts: SCALE_TARGET.hosts,
+        vms: SCALE_TARGET.vms,
+        genericResources: GENERIC_SCALE_RESOURCES,
+      },
+      atLeast: { genericRacks: GENERIC_SCALE_MIN_RACKS },
+    },
+    groups: (raw) => {
+      const resourceTypes = new Set<string>(PROVIDER_TYPES);
+      return [
+        {
+          count: 500,
+          candidates: asEntities(vmsOf(raw)),
+          signal: STATUS_SIGNAL,
+          value: "fault",
+        },
+        {
+          count: 500,
+          candidates: asResources(
+            raw.fallbackResources.filter(({ providerType }) => resourceTypes.has(providerType)),
+          ),
+          signal: STATUS_SIGNAL,
+          value: "warning",
+        },
+      ];
+    },
+  },
+};
+
+/** The Extension modules that the profile enables, in the order `createBackend` takes them. */
+export function scaleHallModules(
+  profile: ScaleHallProfile = "fixture",
+): readonly ExtensionModule[] {
+  return PROFILES[profile].modules;
+}
+
+/** The counts that a benchmark checks in the served state of the profile before it measures. */
+export function scaleExpectation(profile: ScaleHallProfile = "fixture"): ScaleExpectation {
+  return PROFILES[profile].expected;
+}
+
+/** The counts of the Data_Hall in the WorldState. */
+export function scaleOf(state: WorldState, id: DataHallId): HallScale {
+  const contents = hallContentsOf(state, id);
+  if (contents === undefined) {
+    throw new Error(`expected the Data_Hall ${id}`);
+  }
+  let hosts = 0;
+  let vms = 0;
+  let genericResources = 0;
+  let memberships = 0;
+  for (const entity of contents.entities.values()) {
+    if (entity.kind === COMPUTE_KINDS.host) {
+      hosts += 1;
+    } else if (entity.kind === COMPUTE_KINDS.vm) {
+      vms += 1;
+    } else if (entity.kind === GENERIC_KINDS.resource) {
+      genericResources += 1;
+    }
+    memberships += entity.groupEntities?.length ?? 0;
+  }
+  for (const item of [...contents.components.values(), ...contents.links.values()]) {
+    memberships += item.groupEntities?.length ?? 0;
+  }
+  let genericRacks = 0;
+  for (const rack of contents.racks.values()) {
+    if (rack.rackKind === GENERIC_KINDS.rack) {
+      genericRacks += 1;
+    }
+  }
+  return {
+    hosts,
+    vms,
+    extensionEquipment: contents.placements.size - hosts - vms,
+    entitiesWithoutEquipment: contents.entities.size - contents.placements.size,
+    components: contents.components.size,
+    links: contents.links.size,
+    memberships,
+    genericResources,
+    genericRacks,
+    racks: contents.racks.size,
+    rows: contents.rows.size,
+  };
+}
+
+/** Where the scale differs from the expectation, one line each; empty where it meets it. */
+export function scaleMismatches(scale: HallScale, expected: ScaleExpectation): string[] {
+  const mismatches: string[] = [];
+  for (const [name, value] of Object.entries(expected.exact)) {
+    const actual = scale[name as keyof HallScale];
+    if (actual !== value) {
+      mismatches.push(`${name}: expected ${value}, found ${actual}`);
+    }
+  }
+  for (const [name, value] of Object.entries(expected.atLeast)) {
+    const actual = scale[name as keyof HallScale];
+    if (value !== undefined && actual < value) {
+      mismatches.push(`${name}: expected at least ${value}, found ${actual}`);
+    }
+  }
+  return mismatches;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Backend_Configuration
+// ---------------------------------------------------------------------------------------------
+
 /**
- * The Backend_Configuration of the scale hall; with `clientAssetsDir`, it serves that client, and
- * `publicUrl` is the origin that the access gate expects of state-changing requests and socket
- * upgrades (access-and-audit design choice 4).
+ * The Backend_Configuration of the scale hall for the profile (`fixture` by default); with
+ * `clientAssetsDir`, it serves that client, and `publicUrl` is the origin that the access gate
+ * expects of state-changing requests and socket upgrades (access-and-audit design choice 4).
  */
 export function scaleHallConfig(
-  options: { readonly clientAssetsDir?: string; readonly publicUrl?: string } = {},
+  options: {
+    readonly clientAssetsDir?: string;
+    readonly publicUrl?: string;
+    readonly profile?: ScaleHallProfile;
+  } = {},
 ) {
+  const setup = PROFILES[options.profile ?? "fixture"];
   return {
     // The sections that every startup needs since access-and-audit; plain HTTP, the fake
     // Identity_Provider, and the in-memory audit output come from `createSignedInBackend`. The
@@ -130,7 +405,7 @@ export function scaleHallConfig(
         ? { clientAssetsDir: options.clientAssetsDir }
         : {}),
     },
-    extensions: { [FIXTURE_EXTENSION_NAME]: { enabled: true } },
+    extensions: setup.extensions,
     cloudConnections: [
       {
         id: CONNECTION,
@@ -144,7 +419,7 @@ export function scaleHallConfig(
           vmsPerAvailabilityZone: SCALE_TARGET.vms / ZONES,
           migrationRate: 0,
           faultRate: 0,
-          extensionCounts: { [FIXTURE_EXTENSION_NAME]: FIXTURE_SCALE_COUNTS },
+          extensionCounts: setup.extensionCounts,
         },
       },
     ],
@@ -228,29 +503,6 @@ export function probingConstructor(probe: AdapterProbe): AdapterConstructor {
 // The Change_Events
 // ---------------------------------------------------------------------------------------------
 
-/** The reported items from which the rounds draw, by what they change. */
-export interface Candidates {
-  readonly vms: readonly RawEntity[];
-  readonly ports: readonly RawComponent[];
-  readonly interfaces: readonly RawComponent[];
-  readonly resources: readonly RawFallbackResource[];
-  readonly cables: readonly RawLink[];
-}
-
-/** How many Hall_Items of each kind one round changes; the counts add up to CHANGED_ITEMS. */
-const MIX = { vms: 400, ports: 250, interfaces: 200, resources: 100, cables: 50 } as const;
-
-function candidatesOf(raw: RawInventory): Candidates {
-  const resourceTypes = new Set<string>(FIXTURE_RESOURCE_TYPES);
-  return {
-    vms: raw.entities.filter(({ kind }) => kind === COMPUTE_KINDS.vm),
-    ports: raw.components.filter(({ kind }) => kind === FIXTURE_KINDS.port),
-    interfaces: raw.components.filter(({ kind }) => kind === FIXTURE_KINDS.interface),
-    resources: raw.fallbackResources.filter(({ providerType }) => resourceTypes.has(providerType)),
-    cables: raw.links.filter(({ kind }) => kind === FIXTURE_KINDS.cable),
-  };
-}
-
 /** `count` items spread evenly over the list, offset by the round, so rounds take other items. */
 function spread<T>(items: readonly T[], count: number, round: number): T[] {
   const stride = Math.floor(items.length / count);
@@ -282,13 +534,21 @@ function withSignal(
  * so that the State_Sync applies each of them.
  */
 export class ScaleChanges {
-  readonly candidates: Candidates;
+  /** The reported VMs, from which `singleVmFault` takes the last. */
+  readonly vms: readonly RawEntity[];
+  /** The profile's change mix of a round, from the full read. */
+  readonly groups: readonly ChangeGroup[];
   readonly #raw: RawInventory;
   #order: number;
 
-  constructor(raw: RawInventory) {
+  constructor(raw: RawInventory, profile: ScaleHallProfile = "fixture") {
     this.#raw = raw;
-    this.candidates = candidatesOf(raw);
+    this.vms = vmsOf(raw);
+    this.groups = PROFILES[profile].groups(raw);
+    const total = this.groups.reduce((sum, { count }) => sum + count, 0);
+    if (total !== CHANGED_ITEMS) {
+      throw new Error(`the ${profile} change mix holds ${total} items, not ${CHANGED_ITEMS}`);
+    }
     this.#order = raw.order.value;
   }
 
@@ -299,7 +559,7 @@ export class ScaleChanges {
 
   /** One Change_Event that turns the last VM to fault. */
   singleVmFault(): ChangeEvent {
-    const lastVm = this.candidates.vms[this.candidates.vms.length - 1];
+    const lastVm = this.vms[this.vms.length - 1];
     if (lastVm === undefined) {
       throw new Error("expected VMs among the candidates");
     }
@@ -317,44 +577,14 @@ export class ScaleChanges {
 
   /** The CHANGED_ITEMS Change_Events of one round, each giving new values of one distinct item. */
   round(round: number): ChangeEvent[] {
-    const { candidates } = this;
-    const items: RawItem[] = [
-      ...spread(candidates.vms, MIX.vms, round).map(
-        (vm): RawItem => ({
-          ...vm,
-          healthSignals: withSignal(vm.healthSignals, STATUS_SIGNAL, "fault"),
-          category: "entity",
+    const items: RawItem[] = this.groups.flatMap(({ count, candidates, signal, value }) =>
+      spread(candidates, count, round).map(
+        (item): RawItem => ({
+          ...item,
+          healthSignals: withSignal(item.healthSignals, signal, value),
         }),
       ),
-      ...spread(candidates.ports, MIX.ports, round).map(
-        (port): RawItem => ({
-          ...port,
-          healthSignals: withSignal(port.healthSignals, FIXTURE_SIGNALS.errorRate, 100),
-          category: "component",
-        }),
-      ),
-      ...spread(candidates.interfaces, MIX.interfaces, round).map(
-        (vif): RawItem => ({
-          ...vif,
-          healthSignals: withSignal(vif.healthSignals, FIXTURE_SIGNALS.status, "warning"),
-          category: "component",
-        }),
-      ),
-      ...spread(candidates.resources, MIX.resources, round).map(
-        (resource): RawItem => ({
-          ...resource,
-          healthSignals: withSignal(resource.healthSignals, FIXTURE_SIGNALS.status, "warning"),
-          category: "fallback-resource",
-        }),
-      ),
-      ...spread(candidates.cables, MIX.cables, round).map(
-        (cable): RawItem => ({
-          ...cable,
-          healthSignals: withSignal(cable.healthSignals, FIXTURE_SIGNALS.signalLoss, 10),
-          category: "link",
-        }),
-      ),
-    ];
+    );
     return items.map((item) => ({
       key: keyOfRawItem(CONNECTION, item),
       order: this.nextOrder(),
@@ -415,6 +645,8 @@ export function waitForFirstRefresh(backend: Backend): Promise<void> {
 
 /** The created backend of the scale hall, not yet started. */
 export interface ScaleHall {
+  /** The profile that the scale hall was created with. */
+  readonly profile: ScaleHallProfile;
   readonly backend: Backend;
   readonly probe: AdapterProbe;
   /**
@@ -435,6 +667,8 @@ export interface ScaleHall {
 export interface ScaleHallOptions {
   /** Serve the built Rackwalk_Client at `/` from CLIENT_ASSETS_DIR. */
   readonly serveClient?: boolean;
+  /** What the scale hall enables and generates; `fixture` by default. */
+  readonly profile?: ScaleHallProfile;
 }
 
 /**
@@ -449,12 +683,14 @@ export async function createScaleHall(options: ScaleHallOptions = {}): Promise<S
     // The port is chosen before the backend is created, so that `server.publicUrl` names the
     // origin that a browser sends in its `Origin` header (access-and-audit design choice 4).
     const port = await freePort();
+    const profile = options.profile ?? "fixture";
     const signedIn = await createSignedInBackend(
       scaleHallConfig({
         publicUrl: `http://${HOST}:${port}`,
+        profile,
         ...(options.serveClient === true ? { clientAssetsDir: CLIENT_ASSETS_DIR } : {}),
       }),
-      [computeExtension, fixtureExtension],
+      PROFILES[profile].modules,
       { now: () => Date.now() },
       {
         baseDirectory: directory,
@@ -469,6 +705,7 @@ export async function createScaleHall(options: ScaleHallOptions = {}): Promise<S
     const { backend } = signedIn;
     let disposed: Promise<void> | undefined;
     return {
+      profile,
       backend,
       probe,
       signIn: (role) => signedIn.signIn(role),
@@ -494,6 +731,8 @@ export interface StartedScaleHall extends ScaleHall {
   readonly user: SignedInUser;
   /** The one Data_Hall of the scale hall. */
   readonly hallId: DataHallId;
+  /** The counts of the Data_Hall after the first full refresh, checked against the profile's. */
+  readonly scale: HallScale;
   /** The Change_Events built from the first full read. */
   readonly changes: ScaleChanges;
   /**
@@ -510,7 +749,8 @@ export interface StartedScaleHall extends ScaleHall {
 /**
  * Creates and starts the scale hall, serving the built client unless `serveClient` is false, and
  * waits for the first full refresh. Throws, with nothing left running, where the client is not
- * built, the backend does not start, or the scale hall does not hold exactly one Data_Hall.
+ * built, the backend does not start, the scale hall does not hold exactly one Data_Hall, or the
+ * Data_Hall does not hold the profile's counts (`scaleExpectation`).
  */
 export async function startScaleHall(
   options: ScaleHallOptions & { readonly onProgress?: (step: string) => void } = {},
@@ -523,7 +763,8 @@ export async function startScaleHall(
   }
   const progress = options.onProgress ?? (() => {});
   progress("creating the backend (the Simulated_Adapter generates the world)");
-  const hall = await createScaleHall({ serveClient });
+  const profile = options.profile ?? "fixture";
+  const hall = await createScaleHall({ serveClient, profile });
   try {
     progress("starting the backend; waiting for the first full refresh");
     const address = await hall.backend.start();
@@ -537,14 +778,28 @@ export async function startScaleHall(
     if (dataHalls.length !== 1 || hallId === undefined) {
       throw new Error(`expected one Data_Hall, found ${dataHalls.length}`);
     }
-    const changes = new ScaleChanges(raw);
+    const state = hall.backend.sync.state(CONNECTION);
+    if (state === undefined) {
+      throw new Error("expected the WorldState of the scale Cloud_Connection");
+    }
+    const scale = scaleOf(state, hallId);
+    const mismatches = scaleMismatches(scale, scaleExpectation(profile));
+    if (mismatches.length > 0) {
+      throw new Error(
+        `the ${profile} scale hall does not hold the profile's counts: ${mismatches.join("; ")}`,
+      );
+    }
+    const changes = new ScaleChanges(raw, profile);
     const user = await hall.signIn("Administrator");
-    progress(`the scale hall ${hallId} is served at ${address.url}`);
+    progress(
+      `the ${profile} scale hall ${hallId} (${scale.racks} Racks, ${scale.genericRacks} Generic_Racks) is served at ${address.url}`,
+    );
     return {
       ...hall,
       address,
       user,
       hallId,
+      scale,
       changes,
       deliverChangedItems: (round) => {
         const events = changes.round(round);

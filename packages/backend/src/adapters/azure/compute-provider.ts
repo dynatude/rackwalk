@@ -6,9 +6,9 @@
 // subscription's virtual machines in one `Virtual Machines - List All` call, grouped by location,
 // the Resource Health availability statuses, and the sizes of each location that holds a machine.
 // Each machine becomes one `RawVm` through `azureRawVm`: its Region is its location, its
-// Availability_Zone its zone or one named after the Region (`zoneOrRegion`), its Power_State and
-// status come from `power-state.ts` and `status.ts`, `canSuspend` holds exactly when hibernation
-// is enabled, and it has no Hosting_Association. A machine that an Azure VM Operation is moving
+// Availability_Zone its zone or one named after the Region (`zoneOrRegion` of
+// `@rackwalk/contract`), its Power_State and status come from `power-state.ts` and `status.ts`,
+// `canSuspend` holds exactly when hibernation is enabled, and it has no Hosting_Association. A machine that an Azure VM Operation is moving
 // through its requests reports Pending (Req 2.17).
 //
 // A failed request rejects the read, and the Production_Adapter classifies the error, a refused

@@ -20,7 +20,10 @@
 // items only, completes the retrieval, and adds one `IncompleteRead` per kind of the reader, with
 // the Region where the refused request reads one Region (Req 2.25). An authentication error, a
 // provider error, and a rate-limit response fail the request as the contract `AdapterFailure`s.
-// An error that the client does not classify, such as a thrown SDK error, becomes a
+// A successful reader can also report non-failing `incompleteReads`; the adapter keeps one record
+// per kind and Region of them (generic-resources design.md, design choice 4; generic-resources
+// Req 4.6, 4.7). Fallback-kind resources compare provider identifiers exactly, or without case
+// where the registration sets `providerIdComparison` (design choice 10; Req 4.2). An error that the client does not classify, such as a thrown SDK error, becomes a
 // `ProviderFailure` whose problem text does not include the error's message, so that no provider
 // detail, which might echo a credential, reaches a record. No method rejects.
 //
@@ -108,14 +111,6 @@ export interface ProviderClient {
 // ---------------------------------------------------------------------------------------------
 // Pure helpers
 // ---------------------------------------------------------------------------------------------
-
-/**
- * The Availability_Zone of a resource: the provider's zone, or, where the provider reports none,
- * one Availability_Zone named after the Region (Req 2.5).
- */
-export function zoneOrRegion(regionName: string, zone: string | null | undefined): string {
-  return zone !== undefined && zone !== null && zone !== "" ? zone : regionName;
-}
 
 /**
  * The Operation_Permission of an Operation from the answers of the provider's permission check,
@@ -266,6 +261,13 @@ export interface ProductionAdapterInput {
   readonly client: ProviderClient;
   /** The provider's Cloud_Sign_In; the adapter factory overrides it with the flow's descriptor. */
   readonly cloudSignIn: CloudSignInDescriptor;
+  /**
+   * How `#assemble` compares the provider identifiers of fallback resources with the reported
+   * items and with each other: `exact` (default) or `case-insensitive`, which the Azure
+   * registration sets because Azure resource ids are case-insensitive (generic-resources
+   * design.md, design choice 10).
+   */
+  readonly providerIdComparison?: "exact" | "case-insensitive";
 }
 
 /** The Cloud_Adapter of one AWS or Azure Cloud_Connection. */
@@ -275,6 +277,8 @@ export class ProductionAdapter implements CloudAdapter {
   readonly #connection: ProductionAdapterInput["connection"];
   readonly #context: ProductionAdapterContext;
   readonly #client: ProviderClient;
+  /** Whether fallback resources compare provider identifiers without case (design choice 10). */
+  readonly #caseInsensitiveProviderIds: boolean;
   /** The provider identifier prefix of this Cloud_Connection's keys. */
   readonly #keyPrefix: string;
   /** The sources of the items of the last full read. */
@@ -288,6 +292,7 @@ export class ProductionAdapter implements CloudAdapter {
     this.#connection = input.connection;
     this.#context = input.context;
     this.#client = input.client;
+    this.#caseInsensitiveProviderIds = input.providerIdComparison === "case-insensitive";
     this.capabilitySet = input.context.capabilitySet;
     this.cloudSignIn = input.cloudSignIn;
     this.#keyPrefix = entityKey(input.connection.id, "" as ProviderId);
@@ -400,7 +405,9 @@ export class ProductionAdapter implements CloudAdapter {
 
   /**
    * Runs the readers of one stage at once. Gives their items in reader order, or the first
-   * failure in reader order; adds the records of each refused read to `incompleteReads`.
+   * failure in reader order; adds the records of each refused read to `incompleteReads`, one per
+   * kind, and the `incompleteReads` that each successful reader reports, one per kind and Region,
+   * where an absent Region is a value of its own (generic-resources design.md, design choice 4).
    */
   async #runStage(
     readers: readonly StageReader[],
@@ -418,6 +425,15 @@ export class ProductionAdapter implements CloudAdapter {
       }
       if (outcome.outcome === "ok") {
         items.push({ support: reader.support, reader: reader.reader, items: outcome.items });
+        for (const record of outcome.items.incompleteReads ?? []) {
+          if (
+            !incompleteReads.some(
+              (existing) => existing.kind === record.kind && existing.region === record.region,
+            )
+          ) {
+            incompleteReads.push(record);
+          }
+        }
       } else if (outcome.outcome === "refused") {
         for (const record of outcome.records) {
           if (!incompleteReads.some((existing) => existing.kind === record.kind)) {
@@ -486,6 +502,9 @@ export class ProductionAdapter implements CloudAdapter {
     const components: RawComponent[] = [];
     const links: RawLink[] = [];
     const candidates: RawFallbackResource[] = [];
+    // The first source of each candidate's provider identifier, so that each kept fallback
+    // resource finds its reader in constant time (design choice 15).
+    const candidateSources = new Map<ProviderId, ItemSource>();
     const relationships = new Map<ProviderId, Relationships>();
     for (const { support, reader, items } of stages) {
       for (const entity of items.entities ?? []) {
@@ -502,6 +521,13 @@ export class ProductionAdapter implements CloudAdapter {
       }
       for (const resource of items.fallbackResources ?? []) {
         candidates.push(resource);
+        if (!candidateSources.has(resource.providerId)) {
+          candidateSources.set(resource.providerId, {
+            category: "fallback-resource",
+            support,
+            reader,
+          });
+        }
       }
       for (const extra of items.computeRelationships ?? []) {
         const into = relationships.get(extra.providerId) ?? {};
@@ -526,19 +552,12 @@ export class ProductionAdapter implements CloudAdapter {
       resources: candidates,
       reportedProviderIds: reported,
       excludedResourceTypes: this.#connection.excludedResourceTypes,
+      caseInsensitiveProviderIds: this.#caseInsensitiveProviderIds,
     });
     for (const resource of fallbackResources) {
-      const stage = stages.find((entry) =>
-        (entry.items.fallbackResources ?? []).some(
-          (candidate) => candidate.providerId === resource.providerId,
-        ),
-      );
-      if (stage !== undefined) {
-        note(resource.providerId, {
-          category: "fallback-resource",
-          support: stage.support,
-          reader: stage.reader,
-        });
+      const source = candidateSources.get(resource.providerId);
+      if (source !== undefined) {
+        note(resource.providerId, source);
       }
     }
 

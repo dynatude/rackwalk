@@ -2,6 +2,7 @@
   "files": [],
   "references": [
     { "path": "./packages/contract" },
+    { "path": "./packages/extension-generic" },
     { "path": "./packages/backend" },
     { "path": "./packages/client" }
   ]

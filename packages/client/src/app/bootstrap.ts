@@ -66,6 +66,7 @@ import { fetchSessionInfo } from "../access/session-info.js";
 import { type LocationParts, signInUrl } from "../access/sign-in-redirect.js";
 import { createAdminApi } from "../admin/admin-api.js";
 import { COMPUTE_CLIENT_PART } from "../extensions/compute/appearances.js";
+import { GENERIC_CLIENT_PART } from "../extensions/generic/appearances.js";
 import type { HallGeometry, Pose } from "../geometry/place-hall.js";
 import {
   cameraViewProjection,
@@ -396,7 +397,10 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
     timers: deps.timers,
     serverNow: () => session.serverNow(),
   });
-  const { registry, conflicts } = buildAppearanceRegistry([COMPUTE_CLIENT_PART]);
+  const { registry, conflicts } = buildAppearanceRegistry([
+    COMPUTE_CLIENT_PART,
+    GENERIC_CLIENT_PART,
+  ]);
   for (const conflict of conflicts) {
     deps.logger.warn("An appearance registration was left out.", { ...conflict });
   }

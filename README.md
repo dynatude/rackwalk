@@ -1,12 +1,14 @@
 # Rackwalk demo: Cognito sign-in, AWS and Azure
 
 ## Prerequisites
+
 - Node.js 26, then from the repository root: `npm ci`, then `npm run build`.
 - A localhost TLS certificate in `packages/backend/var/tls/localhost.crt` and `localhost.key`.
   See the header of `packages/backend/config/example.simulated.json` for mkcert and OpenSSL commands.
 - Copy `example.simulated.json` to `packages/backend/config/demo.json` and edit the copy as below.
 
 ## 1. Amazon Cognito as the Identity_Provider
+
 1. Create a Cognito user pool, and give it a domain so the managed sign-in pages work.
 2. Create two groups, `rackwalk-admins` and `rackwalk-users`. Add your users to them.
 3. Create an app client with a client secret:
@@ -14,6 +16,7 @@
    - Callback URL: `https://localhost:8081/auth/callback`
    - Sign-out URL: `https://localhost:8081/auth/signed-out`
 4. In `demo.json`, set the `access` section:
+
    ```jsonc
    "access": {
      "identityProvider": {
@@ -25,19 +28,25 @@
      "roleGroups": { "Member": ["rackwalk-users"], "Administrator": ["rackwalk-admins"] }
    }
    ```
+
    Cognito puts groups in the `cognito:groups` claim, not in `groups`.
 
 ## 2. AWS connection (read access)
+
 1. Create an IAM user, or a role for Rackwalk to assume, with this policy:
+
    ```json
    { "Version": "2012-10-17", "Statement": [{ "Effect": "Allow", "Resource": "*",
      "Action": ["ec2:DescribeRegions", "ec2:DescribeInstances",
-                "ec2:DescribeInstanceStatus", "ec2:DescribeInstanceTypes"] }] }
+                "ec2:DescribeInstanceStatus", "ec2:DescribeInstanceTypes",
+                "resource-explorer-2:ListIndexes","resource-explorer-2:Search"] }] }
    ```
+
    If you use a role, the backend's own AWS identity also needs `sts:AssumeRole` on it.
 2. Optional, for User sign-in to AWS: in IAM Identity Center, assign users a permission set on the account.
    Note the instance's issuer URL and the account ID.
 3. Add the connection to `cloudConnections`:
+
    ```jsonc
    {
      "id": "aws-demo", "name": "AWS demo", "adapterType": "aws",
@@ -55,12 +64,14 @@
    ```
 
 ## 3. Azure connection (read access)
+
 1. Create a service principal with Reader access:
    `az ad sp create-for-rbac --name rackwalk-reader --role Reader --scopes /subscriptions/<subscriptionId>`
 2. Optional, for User sign-in to Azure: register an Entra app.
    - Web redirect URI: `https://localhost:8081/auth/cloud/callback`
    - Delegated permission: Azure Service Management, `user_impersonation`.
 3. Add the connection:
+
    ```jsonc
    {
      "id": "azure-demo", "name": "Azure demo", "adapterType": "azure",
@@ -94,6 +105,7 @@ $env:AZ_SUBSCRIPTION_ID = "<subscription id>"
 ```
 
 ## 5. Run
+
 Set the environment variables named above (`RACKWALK_OIDC_CLIENT_SECRET`, the AWS and Azure ones, and optionally `RACKWALK_CREDENTIAL_KEY`). Then:
 
 ```

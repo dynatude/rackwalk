@@ -117,6 +117,9 @@ function fakeSdk(world: World) {
         }
       },
     }),
+    resourceExplorer: () => ({
+      send: () => Promise.reject(new Error("no Resource Explorer request in this test")),
+    }),
     sts: () => ({
       send(command: AssumeRoleCommand) {
         assumed.push(command.input.RoleArn ?? "");

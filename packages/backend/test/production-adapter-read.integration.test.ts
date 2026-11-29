@@ -28,6 +28,7 @@ import {
   type PowerState,
   STATUS_SIGNAL,
 } from "@rackwalk/contract";
+import { GENERIC_KINDS } from "@rackwalk/extension-generic";
 import { afterEach, describe, expect, it } from "vitest";
 import { AwsClient } from "../src/adapters/aws/client.js";
 import { AWS_ADAPTER_REGISTRATION } from "../src/adapters/aws/registration.js";
@@ -449,7 +450,11 @@ describe.each([AWS, AZURE])(
       // The readable Cloud_Connection: every VM of the provider, with its Region, zone, status,
       // and Power_State as the table gives (Req 2.2, 2.5, 2.6, 2.19, 2.20).
       const readable = inventoryOf(run, READABLE);
-      const { entities } = readable.inventory;
+      // The Generic_Extension of the default modules adds the provider's other resources as
+      // Generic_Resources; this test checks the VMs (generic-resources tests cover the rest).
+      const entities = readable.inventory.entities.filter(
+        ({ kind }) => kind !== GENERIC_KINDS.resource,
+      );
       const expected = MACHINES.flatMap((entry) => {
         const vm = provider.expectedOf(entry);
         return vm === undefined ? [] : [{ name: provider.nameOf(entry.instance), ...vm }];
@@ -477,9 +482,22 @@ describe.each([AWS, AZURE])(
       // No Host (Req 2.4).
       expect(entities.filter(({ kind }) => kind === COMPUTE_KINDS.host)).toEqual([]);
 
-      // Exactly the Regions and zones of the VMs, which are the Data_Halls (Req 2.24).
-      const regions = [...new Set(expected.map(({ region }) => region))].sort();
-      const zones = [...new Set(expected.map(({ region, zone }) => `${region}/${zone}`))].sort();
+      // Exactly the Regions and zones of the VMs and of the Generic_Resources, which are the
+      // Data_Halls (Req 2.24).
+      const located = [
+        ...expected,
+        ...readable.inventory.entities
+          .filter(({ kind }) => kind === GENERIC_KINDS.resource)
+          .map(({ region, availabilityZone }) => ({ region, zone: availabilityZone })),
+      ];
+      const regions = [...new Set(located.map(({ region }) => region))].sort();
+      const zones = [
+        ...new Set(
+          located
+            .filter(({ zone }) => zone !== undefined && zone !== "none")
+            .map(({ region, zone }) => `${region}/${zone}`),
+        ),
+      ].sort();
       expect(readable.inventory.regions.map(({ name }) => name).sort()).toEqual(regions);
       expect(
         readable.inventory.availabilityZones.map(({ region, name }) => `${region}/${name}`).sort(),

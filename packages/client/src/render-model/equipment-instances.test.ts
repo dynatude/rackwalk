@@ -2,6 +2,7 @@ import {
   COMPUTE_KINDS,
   type EntityKey,
   type ExtensionDeclarationPublic,
+  type FieldValues,
   type HealthState,
   type KindName,
   SEVERITY_ORDER,
@@ -10,11 +11,25 @@ import { describe, expect, it } from "vitest";
 import { cameraAt } from "../../test/support/arb/geometry.js";
 import { fixedHallResponse } from "../../test/support/fixed-hall.js";
 import { COMPUTE_CLIENT_PART, VM_MARKER } from "../extensions/compute/appearances.js";
-import { placeHall } from "../geometry/place-hall.js";
-import { vec3 } from "../geometry/vec.js";
+import { placeHall, RACK_WIDTH } from "../geometry/place-hall.js";
+import { dot3, type PlaneRect, sub3, vec3 } from "../geometry/vec.js";
 import { HEALTH_COLOURS } from "../overlays/palette.js";
+import {
+  ATLAS_CHARSET,
+  assembleAtlas,
+  FALLBACK_GLYPH,
+  layoutText,
+  type SdfGlyph,
+  type TextLabel,
+} from "../renderer/glyph-layout.js";
 import { fromLayoutAndState } from "../state/displayed-state.js";
-import { buildAppearanceRegistry, EMPTY_APPEARANCE_REGISTRY } from "./appearances.js";
+import {
+  buildAppearanceRegistry,
+  type ClientExtensionPart,
+  DEFAULT_LABEL_MAX_LENGTH,
+  EMPTY_APPEARANCE_REGISTRY,
+  type FaceLabel,
+} from "./appearances.js";
 import { type FaceIndicator, faceIndicators } from "./draw-set.js";
 import {
   buildEquipmentInstances,
@@ -22,7 +37,13 @@ import {
   criticalLedLit,
   type EquipmentInstanceInput,
   equipmentFrameBatches,
+  faceLabelHeight,
+  faceLabelText,
+  LABEL_ELLIPSIS,
+  LABEL_FULL_SIZE_LENGTH,
+  LABEL_MAX_HEIGHT,
   PLAIN_FACE_STYLE,
+  PLATE_SIDE_INSET,
   POWER_SYMBOL,
   rebuildEquipmentInstances,
   sameFaceIndicators,
@@ -319,5 +340,212 @@ describe("sameFaceIndicators", () => {
     expect(sameFaceIndicators(a, [{ ...a[0] } as FaceIndicator])).toBe(true);
     expect(sameFaceIndicators(a, [{ ...a[0], statusLed: false } as FaceIndicator])).toBe(false);
     expect(sameFaceIndicators(a, [])).toBe(false);
+  });
+});
+
+// ---- Field labels (generic-resources design choice 12; Requirement 5, criterion 2) ----------
+
+const TYPE_LABEL: FaceLabel = {
+  text: "Resource",
+  field: "providerType",
+  keep: "end",
+  faces: ["front"],
+};
+
+/** A client part that draws the Switch kind with a field label and a dot-grid marker. */
+const FIELD_LABEL_PART: ClientExtensionPart = {
+  extension: "Network",
+  appearances: {
+    equipment: [
+      {
+        id: "network-switch",
+        faceStyle: "generic",
+        statusLed: true,
+        label: TYPE_LABEL,
+        marker: {
+          pattern: "dot-grid-band",
+          weight: "regular",
+          text: "RES",
+          faces: ["front", "rear"],
+        },
+      },
+    ],
+  },
+};
+const FIELD_LABEL_REGISTRY = buildAppearanceRegistry([
+  COMPUTE_CLIENT_PART,
+  FIELD_LABEL_PART,
+]).registry;
+
+/** Sets the fields of the Switch entity of `input`. */
+function setSwitchFields(input: EquipmentInstanceInput, fields: FieldValues): void {
+  const entity = input.state.entities.get(sw);
+  if (entity === undefined) throw new Error("no switch entity");
+  input.state.entities.set(sw, { ...entity, fields });
+}
+
+function switchHall(fields: FieldValues): EquipmentInstanceInput {
+  const input = hall({}, "Stopped", FIELD_LABEL_REGISTRY);
+  setSwitchFields(input, fields);
+  return input;
+}
+
+const LONG_TYPE = "Microsoft.Network/networkSecurityGroups"; // 39 code points
+
+describe("faceLabelText", () => {
+  it("draws static text for a label without a field", () => {
+    expect(faceLabelText({ text: "Static", faces: ["front"] }, { providerType: "x" })).toBe(
+      "Static",
+    );
+  });
+
+  it("draws a string as it is, a number or boolean through String, and a list joined with ', '", () => {
+    expect(faceLabelText(TYPE_LABEL, { providerType: "ec2:volume" })).toBe("ec2:volume");
+    expect(faceLabelText(TYPE_LABEL, { providerType: 42 })).toBe("42");
+    expect(faceLabelText(TYPE_LABEL, { providerType: true })).toBe("true");
+    expect(faceLabelText(TYPE_LABEL, { providerType: ["a", "b", 3] })).toBe("a, b, 3");
+  });
+
+  it("falls back to the static text where the value is absent or empty", () => {
+    expect(faceLabelText(TYPE_LABEL, undefined)).toBe("Resource");
+    expect(faceLabelText(TYPE_LABEL, {})).toBe("Resource");
+    expect(faceLabelText(TYPE_LABEL, { providerType: "" })).toBe("Resource");
+    expect(faceLabelText(TYPE_LABEL, { providerType: [] })).toBe("Resource");
+  });
+
+  it("cuts a value longer than maxLength, with the ellipsis on the side that keep drops", () => {
+    const max = DEFAULT_LABEL_MAX_LENGTH;
+    const kept = max - LABEL_ELLIPSIS.length;
+    const start = faceLabelText({ ...TYPE_LABEL, keep: "start" }, { providerType: LONG_TYPE });
+    expect(start).toBe(LONG_TYPE.slice(0, kept) + LABEL_ELLIPSIS);
+    const end = faceLabelText(TYPE_LABEL, { providerType: LONG_TYPE });
+    expect(end).toBe("...networkSecurityGroups");
+    expect(end).toBe(LABEL_ELLIPSIS + LONG_TYPE.slice(LONG_TYPE.length - kept));
+    expect(Array.from(start)).toHaveLength(max);
+    expect(Array.from(end)).toHaveLength(max);
+    // keep defaults to start; a value of exactly maxLength is not cut.
+    const { keep: _keep, ...noKeep } = TYPE_LABEL;
+    expect(faceLabelText(noKeep, { providerType: LONG_TYPE })).toBe(start);
+    const exact = "x".repeat(max);
+    expect(faceLabelText(TYPE_LABEL, { providerType: exact })).toBe(exact);
+    expect(faceLabelText({ ...TYPE_LABEL, maxLength: 8 }, { providerType: "abcdefghij" })).toBe(
+      "...fghij",
+    );
+  });
+
+  it("counts code points, not UTF-16 units, when it cuts", () => {
+    const astral = "😀".repeat(30);
+    const cut = faceLabelText({ ...TYPE_LABEL, keep: "start" }, { providerType: astral });
+    expect(cut).toBe("😀".repeat(DEFAULT_LABEL_MAX_LENGTH - 3) + LABEL_ELLIPSIS);
+  });
+});
+
+describe("faceLabelHeight", () => {
+  it("keeps the em height up to 16 code points and scales it by 16 / length above", () => {
+    expect(faceLabelHeight("x".repeat(LABEL_FULL_SIZE_LENGTH), 0.02)).toBe(0.02);
+    expect(faceLabelHeight("short", 0.02)).toBe(0.02);
+    expect(faceLabelHeight("x".repeat(24), 0.024)).toBeCloseTo((0.024 * 16) / 24, 12);
+    expect(faceLabelHeight("😀".repeat(32), 0.02)).toBeCloseTo(0.01, 12);
+  });
+});
+
+/** An atlas of every ATLAS_CHARSET character, each advancing about 0.55 em (design choice 12). */
+const FONT_SIZE = 32;
+const ADVANCE = Math.round(0.55 * FONT_SIZE);
+function charsetAtlas() {
+  const glyph = (fill: number): SdfGlyph => ({
+    data: new Uint8ClampedArray(18 * 18).fill(fill),
+    width: 18,
+    height: 18,
+    glyphWidth: 12,
+    glyphHeight: 12,
+    glyphTop: 12,
+    glyphLeft: 1,
+    glyphAdvance: ADVANCE,
+  });
+  return assembleAtlas(
+    Array.from(ATLAS_CHARSET, (char, i) => ({ char, glyph: glyph(i % 255) })),
+    FONT_SIZE,
+    3,
+  ).layout;
+}
+
+/** The label's offset right of the face centre along the face's `right`. */
+function labelU(face: PlaneRect, label: TextLabel): number {
+  return dot3(sub3(label.frame.center, face.center), face.right);
+}
+
+describe("field labels on Equipment instances", () => {
+  it("draws the entity's field value on the faces that the label names", () => {
+    const instance = buildEquipmentInstances(switchHall({ providerType: "ec2:volume" })).get(sw);
+    expect(instance?.front.plate.style).toBe("generic");
+    expect(instance?.front.labels.map((l) => l.text)).toEqual(["ec2:volume"]);
+    expect(instance?.rear.labels).toEqual([]);
+    expect(instance?.front.marker).toMatchObject({
+      pattern: "dot-grid-band",
+      text: { text: "RES" },
+    });
+  });
+
+  it("draws the static text where the entity has no usable value", () => {
+    const instance = buildEquipmentInstances(switchHall({ providerType: "" })).get(sw);
+    expect(instance?.front.labels.map((l) => l.text)).toEqual(["Resource"]);
+  });
+
+  it("draws a label above 16 code points at 16 / length of the normal em height", () => {
+    const short = buildEquipmentInstances(switchHall({ providerType: "ec2:volume" })).get(sw);
+    const long = buildEquipmentInstances(switchHall({ providerType: LONG_TYPE })).get(sw);
+    const normal = short?.front.labels[0]?.height ?? 0;
+    expect(normal).toBeGreaterThan(0);
+    expect(normal).toBeLessThanOrEqual(LABEL_MAX_HEIGHT);
+    expect(long?.front.labels[0]?.text).toHaveLength(24);
+    expect(long?.front.labels[0]?.height).toBeCloseTo((normal * 16) / 24, 12);
+  });
+
+  it("draws a character outside ATLAS_CHARSET as FALLBACK_GLYPH", () => {
+    const atlas = charsetAtlas();
+    const label = buildEquipmentInstances(switchHall({ providerType: "db→日" })).get(sw)?.front
+      .labels[0];
+    expect(label?.text).toBe("db→日");
+    expect(ATLAS_CHARSET.includes("→")).toBe(false);
+    const drawn = layoutText(atlas, label?.text ?? "", label?.height ?? 0);
+    const asFallback = layoutText(
+      atlas,
+      `db${FALLBACK_GLYPH}${FALLBACK_GLYPH}`,
+      label?.height ?? 0,
+    );
+    expect(drawn).toEqual(asFallback);
+  });
+
+  it("reads the new value when the item is rebuilt after a change of its entity", () => {
+    const input = switchHall({ providerType: "ec2:volume" });
+    const instances = buildEquipmentInstances(input);
+    const before = instances.get(host);
+    setSwitchFields(input, { providerType: "rds:db" });
+    expect(rebuildEquipmentInstances(instances, input, [sw])).toEqual([sw]);
+    expect(instances.get(sw)?.front.labels.map((l) => l.text)).toEqual(["rds:db"]);
+    expect(instances.get(host)).toBe(before);
+  });
+
+  it("fits a 24-code-point label between the marker text and the right edge of the face", () => {
+    const atlas = charsetAtlas();
+    const input = switchHall({ providerType: LONG_TYPE });
+    const face = input.geometry.equipment.get(sw)?.frontFace;
+    const front = buildEquipmentInstances(input).get(sw)?.front;
+    const label = front?.labels[0];
+    const marker = front?.marker?.text;
+    if (face === undefined || label === undefined || marker === undefined) {
+      throw new Error("missing face, label, or marker text");
+    }
+    expect(face.width).toBeCloseTo(RACK_WIDTH, 9);
+    expect(Array.from(label.text)).toHaveLength(DEFAULT_LABEL_MAX_LENGTH);
+
+    const labelWidth = layoutText(atlas, label.text, label.height).width;
+    const markerWidth = layoutText(atlas, marker.text, marker.height, "start").width;
+    const markerRight = labelU(face, marker) + markerWidth; // marker text is start-aligned
+    const labelLeft = labelU(face, label) - labelWidth / 2; // the label is centred
+    const labelRight = labelU(face, label) + labelWidth / 2;
+    expect(labelLeft).toBeGreaterThan(markerRight);
+    expect(labelRight).toBeLessThan(face.width / 2 - PLATE_SIDE_INSET);
   });
 });

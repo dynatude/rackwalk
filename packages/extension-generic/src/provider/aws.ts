@@ -1,0 +1,68 @@
+// The AWS Provider_Support of the Generic_Extension (design.md, "The Provider_Supports").
+//
+// One reader reports Generic_Resource, the only kind of the `generic-resources` feature. It lists
+// the resources of the account through the backend's AWS client and maps each record by the
+// Requirement 4 table. The fallback-kind classifier of the backend later drops the resources that
+// another kind reports and those of excluded types. No credential reaches this module.
+import type {
+  AwsResourceReadClient,
+  IncompleteRead,
+  ProviderResource,
+  ProviderSupport,
+  RawFallbackResource,
+} from "@rackwalk/contract";
+import { GENERIC_FIELDS, GENERIC_KINDS } from "../declaration.js";
+import { regionOrGlobal, tagEntries } from "./shared.js";
+
+/** The tag whose non-empty value names an AWS resource. */
+const NAME_TAG = "Name";
+
+/** The value of the `Name` tag where non-empty, else the ARN's part after its final `/` or `:`. */
+function awsName(record: ProviderResource): string {
+  const tagged = record.tags[NAME_TAG];
+  if (tagged !== undefined && tagged !== "") {
+    return tagged;
+  }
+  const arn = record.id;
+  const cut = Math.max(arn.lastIndexOf("/"), arn.lastIndexOf(":"));
+  const last = arn.slice(cut + 1);
+  return last === "" ? arn : last;
+}
+
+/** Maps one listed record to a fallback resource by the Requirement 4 table. */
+function toFallbackResource(record: ProviderResource): RawFallbackResource {
+  return {
+    providerId: record.id,
+    providerType: record.providerType,
+    name: awsName(record),
+    region: regionOrGlobal(record.region),
+    availabilityZone: "none",
+    healthSignals: [],
+    fields: {
+      [GENERIC_FIELDS.providerType]: record.providerType,
+      [GENERIC_FIELDS.tags]: tagEntries(record.tags),
+    },
+  };
+}
+
+/** The AWS Provider_Support: it covers `generic-resources` through its reader's kind. */
+export const AWS_GENERIC_SUPPORT: ProviderSupport<AwsResourceReadClient> = {
+  readers: [
+    {
+      kinds: [GENERIC_KINDS.resource],
+      async read({ client }) {
+        const { resources, incompleteRegions } = await client.listResources();
+        const incompleteReads: IncompleteRead[] = incompleteRegions.map(({ region, problem }) => ({
+          kind: GENERIC_KINDS.resource,
+          region,
+          problem,
+        }));
+        return {
+          fallbackResources: resources.map(toFallbackResource),
+          ...(incompleteReads.length > 0 ? { incompleteReads } : {}),
+        };
+      },
+    },
+  ],
+  operations: [],
+};

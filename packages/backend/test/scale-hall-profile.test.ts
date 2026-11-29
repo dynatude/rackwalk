@@ -1,0 +1,191 @@
+// The profiles of the scale hall (generic-resources tasks.md, task 9.2; design choice 16). These
+// tests check the configuration that each profile gives; they start no backend and run no
+// benchmark.
+//
+// **Validates: Requirements 7.1, 7.2, 7.3**
+import { CORE_SETTING_RANGES } from "@rackwalk/contract";
+import { GENERIC_COUNTS, GENERIC_EXTENSION_NAME, GENERIC_KINDS } from "@rackwalk/extension-generic";
+import { describe, expect, it } from "vitest";
+import {
+  BENCH_PROFILE_VARIABLE,
+  benchProfile,
+  CONNECTION,
+  type HallScale,
+  SCALE_HALL_PROFILES,
+  scaleExpectation,
+  scaleHallConfig,
+  scaleHallModules,
+  scaleMismatches,
+} from "../bench/support/scale-hall.js";
+import { COMPUTE_EXTENSION_NAME, computeExtension } from "../src/extensions/compute.js";
+import { buildExtensionRegistry } from "../src/extensions/registry.js";
+import { TEST_ACCESS_CONFIG, TEST_AUDIT_CONFIG } from "./support/access-config.js";
+import {
+  FIXTURE_EXTENSION_NAME,
+  FIXTURE_SCALE_COUNTS,
+  fixtureExtension,
+  SCALE_TARGET,
+} from "./support/fixture-extension.js";
+
+/** The names of the Extensions that the profile's configuration enables with its modules. */
+function enabledExtensions(profile: (typeof SCALE_HALL_PROFILES)[number]) {
+  const result = buildExtensionRegistry(scaleHallConfig({ profile }), scaleHallModules(profile));
+  if (!result.ok) {
+    throw new Error(`registry faults: ${JSON.stringify(result.faults)}`);
+  }
+  return result.registry;
+}
+
+const simulatedOf = (config: ReturnType<typeof scaleHallConfig>) => {
+  const [connection] = config.cloudConnections;
+  if (connection === undefined) {
+    throw new Error("expected one Cloud_Connection");
+  }
+  return connection.simulated;
+};
+
+describe("the generic profile", () => {
+  const config = scaleHallConfig({ profile: "generic" });
+
+  it("enables exactly the Compute_Extension and the Generic_Extension", () => {
+    expect(config.extensions).toEqual({ [GENERIC_EXTENSION_NAME]: { enabled: true } });
+    expect(scaleHallModules("generic").map(({ declaration }) => declaration.name)).toEqual([
+      COMPUTE_EXTENSION_NAME,
+      GENERIC_EXTENSION_NAME,
+    ]);
+    const registry = enabledExtensions("generic");
+    expect(registry.declarations.map(({ name }) => name)).toEqual([
+      COMPUTE_EXTENSION_NAME,
+      GENERIC_EXTENSION_NAME,
+    ]);
+  });
+
+  it("generates one Region of 4 zones with 500 Hosts, 5,000 VMs, and the Generic counts", () => {
+    expect(config.cloudConnections).toHaveLength(1);
+    expect(simulatedOf(config)).toEqual({
+      seed: 170_301,
+      regionCount: 1,
+      availabilityZonesPerRegion: 4,
+      hostsPerAvailabilityZone: 500,
+      vmsPerAvailabilityZone: 5_000,
+      migrationRate: 0,
+      faultRate: 0,
+      extensionCounts: {
+        [GENERIC_EXTENSION_NAME]: {
+          [GENERIC_COUNTS.resourcesPerAvailabilityZone]: 4_500,
+          [GENERIC_COUNTS.resourcesPerDataHallWithoutZone]: 2_000,
+          [GENERIC_COUNTS.percentWithoutStatus]: 0,
+        },
+      },
+    });
+  });
+
+  it("expects 2,000 Hosts, 20,000 VMs, 20,000 Generic_Resources, and at least 502 Generic_Racks", () => {
+    expect(scaleExpectation("generic")).toEqual({
+      exact: { hosts: 2_000, vms: 20_000, genericResources: 20_000 },
+      atLeast: { genericRacks: 502 },
+    });
+    // The lower bound follows from the Generic_Rack's Rack_Slots: one zone's resources never
+    // share a Generic_Rack with another zone's or with the resources without a zone.
+    const rack = enabledExtensions("generic").kind(GENERIC_KINDS.rack);
+    expect(rack?.category).toBe("rack");
+    const slots = rack?.category === "rack" ? rack.slotCount : Number.NaN;
+    expect(4 * Math.ceil(4_500 / slots) + Math.ceil(2_000 / slots)).toBe(502);
+  });
+});
+
+describe("the fixture profile", () => {
+  it("is the default and gives the configuration that the benchmarks used before", () => {
+    const options = { publicUrl: "http://127.0.0.1:4000", clientAssetsDir: "/client" };
+    const before = {
+      access: {
+        ...TEST_ACCESS_CONFIG,
+        sessionIdleTimeoutMinutes: CORE_SETTING_RANGES.sessionIdleTimeout.max,
+        sessionMaxLifetimeHours: CORE_SETTING_RANGES.sessionMaxLifetime.max,
+      },
+      audit: TEST_AUDIT_CONFIG,
+      refreshIntervalSeconds: 300,
+      server: options,
+      extensions: { [FIXTURE_EXTENSION_NAME]: { enabled: true } },
+      cloudConnections: [
+        {
+          id: CONNECTION,
+          name: "Scale target",
+          adapterType: "simulated",
+          simulated: {
+            seed: 170_301,
+            regionCount: 1,
+            availabilityZonesPerRegion: 4,
+            hostsPerAvailabilityZone: SCALE_TARGET.hosts / 4,
+            vmsPerAvailabilityZone: SCALE_TARGET.vms / 4,
+            migrationRate: 0,
+            faultRate: 0,
+            extensionCounts: { [FIXTURE_EXTENSION_NAME]: FIXTURE_SCALE_COUNTS },
+          },
+        },
+      ],
+    };
+    expect(scaleHallConfig({ ...options, profile: "fixture" })).toEqual(before);
+    expect(scaleHallConfig(options)).toEqual(before);
+    expect(scaleHallConfig()).toEqual({ ...before, server: {} });
+  });
+
+  it("enables the Compute_Extension and the fixture Extension and expects the scale target", () => {
+    expect(scaleHallModules()).toEqual([computeExtension, fixtureExtension]);
+    expect(enabledExtensions("fixture").declarations.map(({ name }) => name)).toEqual([
+      COMPUTE_EXTENSION_NAME,
+      FIXTURE_EXTENSION_NAME,
+    ]);
+    expect(scaleExpectation()).toEqual({ exact: { ...SCALE_TARGET }, atLeast: {} });
+  });
+});
+
+describe("benchProfile", () => {
+  it("is fixture where the variable is unset or empty", () => {
+    expect(benchProfile({})).toBe("fixture");
+    expect(benchProfile({ [BENCH_PROFILE_VARIABLE]: "" })).toBe("fixture");
+    expect(benchProfile({ [BENCH_PROFILE_VARIABLE]: "  " })).toBe("fixture");
+  });
+
+  it("names each profile, ignoring case and surrounding spaces", () => {
+    for (const profile of SCALE_HALL_PROFILES) {
+      expect(benchProfile({ [BENCH_PROFILE_VARIABLE]: profile })).toBe(profile);
+    }
+    expect(benchProfile({ [BENCH_PROFILE_VARIABLE]: " Generic " })).toBe("generic");
+  });
+
+  it("throws on an unknown profile", () => {
+    expect(() => benchProfile({ [BENCH_PROFILE_VARIABLE]: "network" })).toThrow(
+      BENCH_PROFILE_VARIABLE,
+    );
+  });
+});
+
+describe("scaleMismatches", () => {
+  const scale: HallScale = {
+    hosts: 2_000,
+    vms: 20_000,
+    extensionEquipment: 20_000,
+    entitiesWithoutEquipment: 0,
+    components: 0,
+    links: 0,
+    memberships: 0,
+    genericResources: 20_000,
+    genericRacks: 502,
+    racks: 1_102,
+    rows: 56,
+  };
+
+  it("is empty where the scale meets the generic expectation", () => {
+    expect(scaleMismatches(scale, scaleExpectation("generic"))).toEqual([]);
+  });
+
+  it("names each exact count and lower bound that the scale misses", () => {
+    expect(
+      scaleMismatches({ ...scale, vms: 19_999, genericRacks: 501 }, scaleExpectation("generic")),
+    ).toEqual([
+      "vms: expected 20000, found 19999",
+      "genericRacks: expected at least 502, found 501",
+    ]);
+  });
+});

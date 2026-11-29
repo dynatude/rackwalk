@@ -6,6 +6,7 @@
 // store's displayed state; each layer reads the frame's state, geometry, and settings through the
 // context.
 import { COMPUTE_THREE_PART } from "../extensions/compute/three-appearances.js";
+import { GENERIC_THREE_PART } from "../extensions/generic/three-appearances.js";
 import { ComponentLayer, type HallDrawSource } from "../renderer/component-layer.js";
 import { EquipmentLayer } from "../renderer/equipment-layer.js";
 import { HallRenderer } from "../renderer/hall-renderer.js";
@@ -45,7 +46,7 @@ export const createThreeRenderer: RendererFactory = (
     scene: renderer.scene,
     glyphs: renderer.glyphs,
     registry,
-    threeParts: [COMPUTE_THREE_PART],
+    threeParts: [COMPUTE_THREE_PART, GENERIC_THREE_PART],
     reducedMotion: context.reducedMotion,
     cullSettings: context.renderSettings,
   });

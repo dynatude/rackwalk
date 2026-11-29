@@ -11,7 +11,7 @@ import {
 } from "@rackwalk/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMPUTE_REGISTRY, FIXTURE_REGISTRY } from "../../../test/support/arb/inventory.js";
-import { FIXTURE_KINDS } from "../../../test/support/fixture-extension.js";
+import { FIXTURE_KINDS, FIXTURE_SIGNALS } from "../../../test/support/fixture-extension.js";
 import { componentKey, entityKey, linkKey } from "../../core/keys.js";
 import type { ExtensionRegistry } from "../../extensions/registry.js";
 import { generateWorld, type SimWorld } from "./generate.js";
@@ -184,14 +184,11 @@ describe("advance: faults and recoveries (Req 1.8, 1.9)", () => {
       const status = fault.after.find((signal) => signal.name === STATUS_SIGNAL)?.value;
       expect(status).toBe(fault.fault.severity === "Critical" ? "fault" : "warning");
     }
-    // Each kind's share of the faults follows its share of the faultable items.
-    const world = state.world;
-    const counts = new Map<string, number>();
-    for (const item of [...world.hosts, ...world.vms, ...world.entities, ...world.components]) {
-      counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
-    }
+    // Each kind's share of the faults follows its share of the items in the fault pool.
+    const counts = pooledCounts(state);
+    const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
     for (const kind of [COMPUTE_KINDS.vm, FIXTURE_KINDS.port]) {
-      const expected = (counts.get(kind) ?? 0) / faultableCount(state);
+      const expected = (counts.get(kind) ?? 0) / total;
       const actual = faults.filter((fault) => fault.fault.kind === kind).length / faults.length;
       expect(Math.abs(actual - expected)).toBeLessThan(0.05);
     }
@@ -232,17 +229,126 @@ describe("advance: faults and recoveries (Req 1.8, 1.9)", () => {
   });
 });
 
-/** The count of items of the world of a kind with fault values. */
-function faultableCount(state: ScheduleState): number {
-  const kinds = new Set(state.config.faultTypes.map((type) => type.kind));
+describe("advance: the fault pool (generic-resources Req 6.4, 6.5; design choice 6)", () => {
+  it("faults only the items that report one of their fault's signals", () => {
+    const state = scheduleOf({ faultRate: 1_000, regionCount: 1, availabilityZonesPerRegion: 1 });
+    const { world } = state;
+    const silentResources = world.fallbackResources.filter(
+      (item) => item.healthSignals.length === 0,
+    );
+    const reportingResources = world.fallbackResources.filter(
+      (item) => item.healthSignals.length > 0,
+    );
+    const ports = world.components.filter((item) => item.kind === FIXTURE_KINDS.port);
+    const uncabledPorts = ports.filter((item) => item.healthSignals.length === 0);
+    expect(silentResources.length).toBeGreaterThan(0);
+    expect(reportingResources.length).toBeGreaterThan(0);
+    expect(uncabledPorts.length).toBeGreaterThan(0);
+    expect(uncabledPorts.length).toBeLessThan(ports.length);
+
+    // 2,000 slots without recoveries fault every item of the pool and then pass.
+    const { state: after, changes } = advance(state, START + 2 * MINUTE);
+    const faulted = new Set(ofType(changes, "fault").map((change) => change.fault.providerId));
+    const poolSize = [...pooledCounts(state).values()].reduce((sum, count) => sum + count, 0);
+    expect(after.faultSlots).toBe(2_000);
+    expect(faulted.size).toBe(poolSize);
+    expect(after.activeFaults).toHaveLength(poolSize);
+    for (const item of [...silentResources, ...uncabledPorts]) {
+      expect(faulted.has(item.providerId)).toBe(false);
+    }
+    for (const item of reportingResources) {
+      expect(faulted.has(item.providerId)).toBe(true);
+    }
+    const silentIds = new Set(
+      [...silentResources, ...uncabledPorts].map((item) => item.providerId),
+    );
+    expect(
+      after.world.fallbackResources
+        .filter((item) => silentIds.has(item.providerId))
+        .every((item) => item.healthSignals.length === 0),
+    ).toBe(true);
+    expect(
+      after.world.components
+        .filter((item) => silentIds.has(item.providerId))
+        .every((item) => item.healthSignals.length === 0),
+    ).toBe(true);
+  });
+
+  it("adds a fault signal that the item does not report and removes it at recovery", () => {
+    const base = scheduleOf({ faultRate: 1_000, faultDuration: 1_000 });
+    // Every cabled Fixture_Port reports `linkState` only, one of its kind's two fault signals.
+    const components = base.world.components.map((item) =>
+      item.kind === FIXTURE_KINDS.port && item.healthSignals.length > 0
+        ? {
+            ...item,
+            healthSignals: item.healthSignals.filter(
+              (signal) => signal.name !== FIXTURE_SIGNALS.errorRate,
+            ),
+          }
+        : item,
+    );
+    const state: ScheduleState = { ...base, world: { ...base.world, components } };
+    const { changes } = advance(state, START + 3 * MINUTE);
+    const portFaults = ofType(changes, "fault").filter(
+      (change) => change.fault.kind === FIXTURE_KINDS.port,
+    );
+    const degraded = portFaults.filter((change) => change.fault.severity === "Degraded");
+    expect(degraded.length).toBeGreaterThan(0);
+    const recoveries = new Map(
+      ofType(changes, "recovery").map((change) => [change.fault.slot, change] as const),
+    );
+    for (const fault of degraded) {
+      expect(fault.before.map((signal) => signal.name)).toEqual([FIXTURE_SIGNALS.linkState]);
+      expect(fault.fault.prior).toEqual([{ name: FIXTURE_SIGNALS.errorRate, absent: true }]);
+      expect(fault.after).toEqual([
+        ...fault.before,
+        { name: FIXTURE_SIGNALS.errorRate, value: 100 },
+      ]);
+      const recovery = recoveries.get(fault.fault.slot);
+      if (recovery === undefined) {
+        continue;
+      }
+      expect(recovery.before).toEqual(fault.after);
+      expect(recovery.after).toEqual(fault.before);
+      const item = recovery.event.item;
+      expect(item.healthSignals).toEqual(fault.before);
+    }
+    expect(degraded.some((fault) => recoveries.has(fault.fault.slot))).toBe(true);
+  });
+});
+
+/**
+ * The count, by kind, of the items in the fault pool: the items of a kind with fault values that
+ * report at least one Health_Signal that the kind's fault values name (design choice 6).
+ */
+function pooledCounts(state: ScheduleState): Map<string, number> {
+  const named = new Map<string, Set<string>>();
+  for (const type of state.config.faultTypes) {
+    named.set(
+      type.kind,
+      new Set([...Object.keys(type.degraded ?? {}), ...Object.keys(type.critical ?? {})]),
+    );
+  }
   const { world } = state;
-  const items = [...world.hosts, ...world.vms, ...world.entities, ...world.components];
-  const linkCount = world.links.filter((link) => kinds.has(link.kind)).length;
-  const fallback =
-    state.config.fallbackKind !== null && kinds.has(state.config.fallbackKind)
-      ? world.fallbackResources.length
-      : 0;
-  return items.filter((item) => kinds.has(item.kind)).length + linkCount + fallback;
+  const fallbackKind = state.config.fallbackKind;
+  const items: { readonly kind: string; readonly healthSignals: readonly { name: string }[] }[] = [
+    ...world.hosts,
+    ...world.vms,
+    ...world.entities,
+    ...world.components,
+    ...world.links,
+    ...(fallbackKind === null
+      ? []
+      : world.fallbackResources.map((resource) => ({ ...resource, kind: fallbackKind }))),
+  ];
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const signals = named.get(item.kind);
+    if (signals !== undefined && item.healthSignals.some((signal) => signals.has(signal.name))) {
+      counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
+    }
+  }
+  return counts;
 }
 
 describe("advance: Change_Events (Req 1.13)", () => {

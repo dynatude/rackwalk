@@ -11,6 +11,7 @@
 //
 // Kind names are unique across all kinds of all categories (Req 9.3). A declaration may name the
 // kinds of other enabled Extensions, such as the kinds of the Compute_Extension (Req 9.4).
+import type { IncompleteRead } from "./adapter.js";
 import type { HealthState } from "./health.js";
 import type {
   AvailabilityZone,
@@ -650,6 +651,12 @@ export interface RawExtensionItems {
   links?: RawLink[];
   fallbackResources?: RawFallbackResource[];
   computeRelationships?: RawComputeRelationships[];
+  /**
+   * Records that the reported items are a partial list, or lack values such as zones that the
+   * provider could not give, where neither fails the read (generic-resources Req 4.6, 4.7; design
+   * choice 4). A reader that throws reports nothing here. Absent where the read is complete.
+   */
+  incompleteReads?: IncompleteRead[];
 }
 
 /**
@@ -672,6 +679,15 @@ export interface ComputeItems {
   availabilityZones: readonly AvailabilityZone[];
   /** The Hosts and VMs, told apart by their kind (`COMPUTE_KINDS`). */
   entities: readonly ComputeEntity[];
+}
+
+/**
+ * The Availability_Zone of a resource: the provider's zone, or, where the provider reports none,
+ * one Availability_Zone named after the Region (administration Req 2.5). Every reader of every
+ * Extension uses this one rule (generic-resources design choice 11).
+ */
+export function zoneOrRegion(regionName: string, zone: string | null | undefined): string {
+  return zone !== undefined && zone !== null && zone !== "" ? zone : regionName;
 }
 
 // ---------------------------------------------------------------------------------------------

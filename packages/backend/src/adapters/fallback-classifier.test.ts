@@ -137,4 +137,54 @@ describe("classifyFallbackResources", () => {
     });
     expect({ resources, reported: [...reported], excluded }).toEqual(before);
   });
+
+  describe("caseInsensitiveProviderIds (generic-resources design choice 10; Req 4.2)", () => {
+    const vmId =
+      "/subscriptions/s1/resourceGroups/RG-A/providers/Microsoft.Compute/virtualMachines/vm-1";
+    const vmListed = vmId.replace("RG-A", "rg-a");
+    const diskUpper = "/subscriptions/s1/resourceGroups/RG-A/providers/Microsoft.Compute/disks/d1";
+    const diskLower = diskUpper.toLowerCase();
+
+    it("drops a listing whose identifier differs from a reported VM's only in case", () => {
+      const kept = classifyFallbackResources({
+        resources: [
+          resource(vmListed, "microsoft.compute/virtualmachines"),
+          resource(diskUpper, DISK),
+        ],
+        reportedProviderIds: [vmId],
+        excludedResourceTypes: [],
+        caseInsensitiveProviderIds: true,
+      });
+      expect(idsOf(kept)).toEqual([diskUpper]);
+    });
+
+    it("gives one entity, with the first listing's identifier, for two listings that differ only in case", () => {
+      const first = resource(diskLower, DISK, "first");
+      const second = resource(diskUpper, DISK, "second");
+      const kept = classifyFallbackResources({
+        resources: [first, second],
+        reportedProviderIds: [],
+        excludedResourceTypes: [],
+        caseInsensitiveProviderIds: true,
+      });
+      expect(kept).toEqual([first]);
+      expect(kept[0]?.providerId).toBe(diskLower);
+    });
+
+    it("keeps both cases apart without the option, as before", () => {
+      for (const caseInsensitiveProviderIds of [undefined, false]) {
+        const kept = classifyFallbackResources({
+          resources: [
+            resource(vmListed, "microsoft.compute/virtualmachines"),
+            resource(diskLower, DISK),
+            resource(diskUpper, DISK),
+          ],
+          reportedProviderIds: [vmId],
+          excludedResourceTypes: [],
+          ...(caseInsensitiveProviderIds === undefined ? {} : { caseInsensitiveProviderIds }),
+        });
+        expect(idsOf(kept)).toEqual([diskUpper, vmListed, diskLower].sort());
+      }
+    });
+  });
 });

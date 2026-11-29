@@ -6,7 +6,9 @@ import {
   type ExtensionDeclarationPublic,
   type ExtensionModule,
   RACK_POSITIONS,
+  type RawExtensionItems,
   ROW_PLACEMENTS,
+  zoneOrRegion,
 } from "./extension.js";
 import type { FeatureId, HealthRuleId, KindName, OperationName } from "./keys.js";
 
@@ -282,6 +284,15 @@ function holdsFunction(value: unknown): boolean {
   return false;
 }
 
+describe("zoneOrRegion", () => {
+  it("gives the provider's zone, or one zone named after the Region (administration Req 2.5)", () => {
+    expect(zoneOrRegion("eu-west-1", "eu-west-1a")).toBe("eu-west-1a");
+    expect(zoneOrRegion("westeurope", undefined)).toBe("westeurope");
+    expect(zoneOrRegion("westeurope", null)).toBe("westeurope");
+    expect(zoneOrRegion("westeurope", "")).toBe("westeurope");
+  });
+});
+
 describe("Rack positions and row placements", () => {
   it("allow only first, middle, and last, with last as the default", () => {
     expect(RACK_POSITIONS).toEqual(["first", "middle", "last"]);
@@ -318,5 +329,38 @@ describe("ExtensionDeclarationPublic", () => {
   it("holds no function and survives a JSON round trip unchanged", () => {
     expect(holdsFunction(publicParts)).toBe(false);
     expect(JSON.parse(JSON.stringify(publicParts))).toEqual(publicParts);
+  });
+});
+
+describe("RawExtensionItems.incompleteReads", () => {
+  it("holds records with and without a Region and serializes as JSON (generic-resources Req 4.6, 4.7)", () => {
+    const items: RawExtensionItems = {
+      fallbackResources: [
+        {
+          providerId: "arn:aws:s3:::logs",
+          providerType: "s3:bucket",
+          name: "logs",
+          region: "eu-west-1",
+          healthSignals: [],
+          fields: {},
+        },
+      ],
+      incompleteReads: [
+        {
+          kind: kind("Generic_Resource"),
+          region: "eu-west-1",
+          problem: "The resource list of eu-west-1 is incomplete: the provider refused a page.",
+        },
+        {
+          kind: kind("Generic_Resource"),
+          problem: "The provider gave no zones for the resources of this subscription.",
+        },
+      ],
+    };
+
+    const roundTripped = JSON.parse(JSON.stringify(items)) as RawExtensionItems;
+    expect(roundTripped).toEqual(items);
+    expect(roundTripped.incompleteReads?.[0]?.region).toBe("eu-west-1");
+    expect(roundTripped.incompleteReads?.[1]).not.toHaveProperty("region");
   });
 });

@@ -5,7 +5,7 @@
 // `zoneOrRegion` directly.
 //
 // **Validates: Requirements 2.5**
-import type { ComputeItems, RawEntity, RawVm } from "@rackwalk/contract";
+import { type ComputeItems, type RawEntity, type RawVm, zoneOrRegion } from "@rackwalk/contract";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { AwsClient } from "../src/adapters/aws/client.js";
@@ -14,7 +14,6 @@ import { awsInstanceIsVm } from "../src/adapters/aws/power-state.js";
 import { AzureClient } from "../src/adapters/azure/client.js";
 import { readAzureVms } from "../src/adapters/azure/compute-provider.js";
 import type { CredentialSource } from "../src/adapters/factory.js";
-import { zoneOrRegion } from "../src/adapters/production-adapter.js";
 import { SecretValue } from "../src/config/secrets.js";
 import {
   arbProviderInstances,

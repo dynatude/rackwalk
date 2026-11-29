@@ -20,6 +20,11 @@
 //   listing of the identifier is reported as something else or has an excluded type, the
 //   identifier gives none, so a conflicting second type never shows a resource whose other listing
 //   the Cloud_Connection leaves out (Req 9.31). Otherwise the first listing in input order is kept.
+// - Provider identifiers compare exactly unless `caseInsensitiveProviderIds` is true (generic-resources
+//   design choice 10, for Azure, whose resource ids are case-insensitive and whose APIs can give
+//   different casing). Where it is true, reported identifiers and listings match, and listings
+//   de-duplicate, by their `toLowerCase()` form, which covers the ASCII characters that ARM ids use.
+//   The kept listing keeps its own identifier, unchanged in case.
 // - The result is ordered by provider identifier in UTF-16 code unit order, which does not depend
 //   on the locale or on the order of the provider's list.
 // The inputs are not changed; the result holds the kept input objects.
@@ -36,6 +41,11 @@ export interface FallbackClassifierInput {
   readonly reportedProviderIds: Iterable<ProviderId>;
   /** The Cloud_Connection's `excludedResourceTypes`: provider types to leave out (Req 9.31). */
   readonly excludedResourceTypes: readonly string[];
+  /**
+   * Whether provider identifiers compare by their lower-cased form (generic-resources design
+   * choice 10). Absent or false compares them exactly.
+   */
+  readonly caseInsensitiveProviderIds?: boolean;
 }
 
 function byProviderId(a: RawFallbackResource, b: RawFallbackResource): number {
@@ -51,12 +61,17 @@ function byProviderId(a: RawFallbackResource, b: RawFallbackResource): number {
  * provider identifier (Req 9.29, 9.31).
  */
 export function classifyFallbackResources(input: FallbackClassifierInput): RawFallbackResource[] {
-  const reported = new Set(input.reportedProviderIds);
+  const compareKey: (id: ProviderId) => string =
+    input.caseInsensitiveProviderIds === true ? (id) => id.toLowerCase() : (id) => id;
+  const reported = new Set<string>();
+  for (const id of input.reportedProviderIds) {
+    reported.add(compareKey(id));
+  }
   const excludedTypes = new Set(input.excludedResourceTypes);
-  const kept = new Map<ProviderId, RawFallbackResource>();
-  const dropped = new Set<ProviderId>();
+  const kept = new Map<string, RawFallbackResource>();
+  const dropped = new Set<string>();
   for (const resource of input.resources) {
-    const id = resource.providerId;
+    const id = compareKey(resource.providerId);
     if (dropped.has(id)) {
       continue;
     }

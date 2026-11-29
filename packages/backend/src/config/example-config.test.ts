@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { GENERIC_EXTENSION_NAME } from "@rackwalk/extension-generic";
 import { describe, expect, it } from "vitest";
 import { COMPUTE_EXTENSION_NAME } from "../extensions/compute.js";
 import { loadConfig } from "./load-config.js";
@@ -60,7 +61,10 @@ describe("the example Backend_Configuration", () => {
     expect(resolve(PACKAGE_DIRECTORY, "config", clientAssetsDir ?? "")).toBe(
       join(PACKAGE_DIRECTORY, "..", "client", "dist", "app"),
     );
-    expect(registry.declarations.map(({ name }) => name)).toEqual([COMPUTE_EXTENSION_NAME]);
+    expect(registry.declarations.map(({ name }) => name)).toEqual([
+      COMPUTE_EXTENSION_NAME,
+      GENERIC_EXTENSION_NAME,
+    ]);
 
     expect(cloudConnections).toHaveLength(2);
     const settings = cloudConnections.map(({ simSettings }) => simSettings);

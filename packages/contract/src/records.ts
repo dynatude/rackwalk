@@ -157,7 +157,7 @@ export interface CloudConnectionError extends RecordedProblemBase {
 
 /**
  * Data of a Cloud_Connection that is or may be incomplete, as the Cloud_Adapter recorded it with
- * the most recent full read (administration Req 1.18, 2.25; generic-resources Req 4.6; design
+ * the most recent full read (administration Req 1.18, 2.25; generic-resources Req 4.6, 4.7; design
  * choice 17). The record stands until a full read no longer carries it.
  */
 export interface IncompleteData extends RecordedProblemBase {
