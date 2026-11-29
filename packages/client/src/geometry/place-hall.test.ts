@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import {
   BEACON_BASE_HEIGHT,
   clampToWalkable,
+  DEFAULT_AISLE_WIDTH,
   EYE_HEIGHT,
   isWalkable,
   placeHall,
@@ -69,8 +70,13 @@ function expectVec(actual: Vec3 | undefined, expected: [number, number, number])
   expect([v.x, v.y, v.z].map((n) => Number(n.toFixed(9)))).toEqual(expected);
 }
 
+// The arrangement tests below use the minimum aisle width of 1.2 m, so that their hand-computed
+// numbers stay small; "with the default options" pins the 3.0 m default (bugfix
+// `low-equipment-not-visible`).
+const NARROW = { aisleWidth: 1.2 } as const;
+
 describe("placeHall", () => {
-  const g = placeHall(hall);
+  const g = placeHall(hall, NARROW);
 
   it("lays the Rows out in two columns around one cross aisle", () => {
     // Near column 1.8 m wide, cross aisle 2.4 m, far column 0.6 m, end aisles 1.2 m.
@@ -157,14 +163,41 @@ describe("placeHall", () => {
   });
 
   it("is deterministic and raises aisle widths below 1.2 m", () => {
-    expect(placeHall(hall)).toEqual(g);
+    expect(placeHall(hall, NARROW)).toEqual(g);
+    expect(placeHall(hall)).toEqual(placeHall(hall));
     const narrow = placeHall(hall, { aisleWidth: 0.5, crossAisleWidth: 0.1 });
     expect(narrow.options).toEqual({ aisleWidth: 1.2, crossAisleWidth: 1.2 });
   });
 });
 
-describe("clampToWalkable", () => {
+describe("placeHall with the default options", () => {
   const g = placeHall(hall);
+
+  it("uses 3.0 m aisles, the end aisles included, and the 2.4 m cross aisle", () => {
+    expect(g.options).toEqual({ aisleWidth: DEFAULT_AISLE_WIDTH, crossAisleWidth: 2.4 });
+    expect(DEFAULT_AISLE_WIDTH).toBe(3);
+    // End aisles 3.0 m, near column 1.8 m, cross aisle 2.4 m, far column 0.6 m; two Rows of
+    // 1.2 m in the near column between three 3.0 m aisles.
+    expectRect(g.bounds, [0, 0, 10.8, 11.4]);
+    expectRect(g.crossAisle, [4.8, 0, 7.2, 11.4]);
+    expectRect(g.rows.get("row-1" as RowId)?.footprint, [3.6, 3, 4.8, 4.2]);
+    expectRect(g.rows.get("row-2" as RowId)?.footprint, [3, 7.2, 4.8, 8.4]);
+    expectRect(g.rows.get("row-3" as RowId)?.footprint, [7.2, 3, 7.8, 4.2]);
+    for (const aisle of g.aisles) {
+      expect(aisle.rect.maxZ - aisle.rect.minZ).toBeCloseTo(3, 9);
+    }
+  });
+
+  it("puts the Hall_Entrance on the cross aisle, half an aisle from the near wall, level", () => {
+    expectVec(g.entrance.position, [6, EYE_HEIGHT, 1.5]);
+    expect(g.entrance.heading).toBe(0);
+    expect(g.entrance.pitch).toBe(0);
+    expect(isWalkable(g, { x: g.entrance.position.x, z: g.entrance.position.z })).toBe(true);
+  });
+});
+
+describe("clampToWalkable", () => {
+  const g = placeHall(hall, NARROW);
 
   it("returns a walkable point unchanged", () => {
     const p = { x: 0.5, z: 0.5 };

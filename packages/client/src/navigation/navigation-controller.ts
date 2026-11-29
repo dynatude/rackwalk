@@ -3,9 +3,13 @@
 // Hall_View:
 // - walking at the Rackwalk_Settings walking speed while movement keys are held, kept inside the
 //   Walkable_Area by `clampToWalkable` (Requirement 2, criteria 1 and 3);
-// - the hold-to-look Pointer_Look_Mode: between `beginLook` and `endLook` pointer movement turns
-//   the camera. It never uses the Pointer Lock API, so Escape stays free (Requirement 2,
-//   criterion 2; design choice 12);
+// - the hold-to-look Pointer_Look_Mode: between `beginLook` and `endLook` horizontal pointer
+//   movement turns the camera and vertical pointer movement tilts it within ±PITCH_LIMIT. It never
+//   uses the Pointer Lock API, so Escape stays free (Requirement 2, criterion 2; design choice 12);
+// - the held look keys (`pressLook`, `releaseLook`), which tilt the view at
+//   LOOK_KEY_RADIANS_PER_SECOND, and `levelView`, a camera move back to pitch 0 (user decision,
+//   bugfix `low-equipment-not-visible`, Requirement 2.3). Walking, the Overview_Map move, and the
+//   clamp keep the pitch; the Hall_Entrance and the initial pose are level;
 // - camera moves that animate over MOVE_DURATION_MS, at most 1 second, or jump when the operating
 //   system or the Rackwalk_Settings ask for reduced motion (Requirement 2, criterion 5;
 //   Requirement 9, criterion 5);
@@ -17,7 +21,7 @@
 //   Data_Hall arrives through `setGeometry`;
 // - the clamp into the new Walkable_Area after a Layout change (Requirement 6, criterion 9).
 //
-// The step functions (`walkStep`, `lookStep`, `clampPose`, `movePose`) are pure. The class is the
+// The step functions (`walkStep`, `lookStep`, `pitchStep`, `clampPose`, `movePose`) are pure. The class is the
 // impure shell: the clock and the animation frame are injected (`NavigationClock`), so tests drive
 // it with a fake clock. It changes no selection and no Interactive_Mode; callers do that, for a
 // search result through `onArrive`.
@@ -31,6 +35,7 @@ import type {
   SearchRecord,
 } from "@rackwalk/contract";
 import {
+  clampPitch,
   clampToWalkable,
   EYE_HEIGHT,
   type HallGeometry,
@@ -48,8 +53,16 @@ import type { NextIssueTarget } from "./next-issue.js";
 
 /** The length of an animated camera move, in milliseconds; at most 1 second (Req 2.5). */
 export const MOVE_DURATION_MS = 600;
-/** The camera turn per pixel of pointer movement in Pointer_Look_Mode, in radians. */
+/**
+ * The camera turn per pixel of pointer movement in Pointer_Look_Mode, in radians, for the heading
+ * and for the pitch alike.
+ */
 export const LOOK_RADIANS_PER_PIXEL = 0.003;
+/**
+ * The tilt of the view per second while a look key is held, in radians: 45 degrees per second
+ * (user decision, bugfix `low-equipment-not-visible`).
+ */
+export const LOOK_KEY_RADIANS_PER_SECOND = Math.PI / 4;
 /**
  * The longest time that one walking frame advances, in seconds, so a stalled frame does not throw
  * the camera across the hall.
@@ -60,6 +73,9 @@ export const MAX_WALK_SECONDS = 0.25;
  * narrowest Row footprint (one 0.6 m Rack), so a step never comes out on the far side of a Row.
  */
 export const MAX_WALK_SUBSTEP = 0.25;
+
+/** The direction of a held look key: up tilts the view up, down tilts it down. */
+export type LookDirection = "up" | "down";
 
 // ---- Pure steps ---------------------------------------------------------------------------------
 
@@ -88,7 +104,11 @@ export function clampPose(geometry: HallGeometry, pose: Pose): Pose {
   const floor = vec2(pose.position.x, pose.position.z);
   const clamped = clampToWalkable(geometry, floor);
   if (clamped.x === floor.x && clamped.z === floor.z) return pose;
-  return { position: vec3(clamped.x, pose.position.y, clamped.z), heading: pose.heading };
+  return {
+    position: vec3(clamped.x, pose.position.y, clamped.z),
+    heading: pose.heading,
+    pitch: pose.pitch,
+  };
 }
 
 /**
@@ -117,16 +137,46 @@ export function walkStep(
     );
   }
   if (floor.x === pose.position.x && floor.z === pose.position.z) return pose;
-  return { position: vec3(floor.x, pose.position.y, floor.z), heading: pose.heading };
+  return {
+    position: vec3(floor.x, pose.position.y, floor.z),
+    heading: pose.heading,
+    pitch: pose.pitch,
+  };
 }
 
 /**
- * The pose after a pointer movement of `dx` pixels in Pointer_Look_Mode: moving the pointer right
- * turns the camera right (Req 2.2).
+ * The pose after a pointer movement of `dx` by `dy` pixels in Pointer_Look_Mode: moving the
+ * pointer right turns the camera right (Req 2.2), and moving it up (negative `dy`, as screen y
+ * grows downward) tilts the view up, held within ±PITCH_LIMIT. A non-finite movement counts as 0.
+ * Returns `pose` itself when it does not change.
  */
-export function lookStep(pose: Pose, dx: number, radiansPerPixel = LOOK_RADIANS_PER_PIXEL): Pose {
-  if (dx === 0 || !Number.isFinite(dx)) return pose;
-  return { position: pose.position, heading: wrapAngle(pose.heading - dx * radiansPerPixel) };
+export function lookStep(
+  pose: Pose,
+  dx: number,
+  dy = 0,
+  radiansPerPixel = LOOK_RADIANS_PER_PIXEL,
+): Pose {
+  const x = Number.isFinite(dx) ? dx : 0;
+  const y = Number.isFinite(dy) ? dy : 0;
+  if (x === 0 && y === 0) return pose;
+  const heading = x === 0 ? pose.heading : wrapAngle(pose.heading - x * radiansPerPixel);
+  const pitch = y === 0 ? pose.pitch : clampPitch(pose.pitch - y * radiansPerPixel);
+  if (heading === pose.heading && pitch === pose.pitch) return pose;
+  return { position: pose.position, heading, pitch };
+}
+
+/**
+ * The pose after holding the look keys `held` for `seconds` (capped at MAX_WALK_SECONDS): the
+ * pitch changes by LOOK_KEY_RADIANS_PER_SECOND per second, up for "up" and down for "down", held
+ * within ±PITCH_LIMIT. Both keys together cancel out. Returns `pose` itself when it does not change.
+ */
+export function pitchStep(pose: Pose, held: ReadonlySet<LookDirection>, seconds: number): Pose {
+  const direction = (held.has("up") ? 1 : 0) - (held.has("down") ? 1 : 0);
+  const time = Math.min(Math.max(Number.isFinite(seconds) ? seconds : 0, 0), MAX_WALK_SECONDS);
+  if (direction === 0 || time === 0) return pose;
+  const pitch = clampPitch(pose.pitch + direction * LOOK_KEY_RADIANS_PER_SECOND * time);
+  if (pitch === pose.pitch) return pose;
+  return { position: pose.position, heading: pose.heading, pitch };
 }
 
 /** An animated camera move from `from` to `to`, starting at `start` (clock milliseconds). */
@@ -138,7 +188,9 @@ export interface CameraMove {
 }
 
 /**
- * The pose of the move at `now`, eased, along the shorter turn, and clamped into the Walkable_Area;
+ * The pose of the move at `now`, eased, along the shorter turn, with the pitch on the same easing
+ * as the position (both ends lie within ±PITCH_LIMIT, so every pitch between them does too), and
+ * clamped into the Walkable_Area;
  * `done` once the move has lasted its duration, when the pose is exactly `to`.
  */
 export function movePose(
@@ -158,6 +210,7 @@ export function movePose(
       from.position.z + (to.position.z - from.position.z) * e,
     ),
     heading: wrapAngle(from.heading + wrapAngle(to.heading - from.heading) * e),
+    pitch: from.pitch + (to.pitch - from.pitch) * e,
   };
   return { pose: geometry === null ? pose : clampPose(geometry, pose), done: false };
 }
@@ -208,10 +261,11 @@ export class NavigationController {
   readonly #deps: NavigationControllerDeps;
   readonly #listeners = new Set<PoseListener>();
   readonly #held = new Set<Movement>();
+  readonly #lookHeld = new Set<LookDirection>();
   #geometry: HallGeometry | null = null;
   /** The Data_Hall that the camera stands in; kept while its geometry is briefly absent. */
   #hallId: DataHallId | null = null;
-  #pose: Pose = { position: vec3(0, EYE_HEIGHT, 0), heading: 0 };
+  #pose: Pose = { position: vec3(0, EYE_HEIGHT, 0), heading: 0, pitch: 0 };
   #move: CameraMove | null = null;
   #pending: PendingMove | null = null;
   #lastStep = 0;
@@ -292,7 +346,7 @@ export class NavigationController {
   /** A movement key went down (Req 2.1). Walking takes over from an animated move. */
   press(movement: Movement): void {
     if (this.#held.has(movement)) return;
-    if (this.#held.size === 0) this.#lastStep = this.#deps.clock.now();
+    if (this.#idle()) this.#lastStep = this.#deps.clock.now();
     this.#held.add(movement);
     this.#move = null;
     this.#schedule();
@@ -303,9 +357,31 @@ export class NavigationController {
     this.#held.delete(movement);
   }
 
-  /** Every movement key counts as released, as when the Hall_View loses keyboard focus. */
+  /**
+   * A look key went down: while it is held, each frame tilts the view by
+   * LOOK_KEY_RADIANS_PER_SECOND times the frame time, up to ±PITCH_LIMIT. Like walking, it takes
+   * over from an animated move.
+   */
+  pressLook(direction: LookDirection): void {
+    if (this.#lookHeld.has(direction)) return;
+    if (this.#idle()) this.#lastStep = this.#deps.clock.now();
+    this.#lookHeld.add(direction);
+    this.#move = null;
+    this.#schedule();
+  }
+
+  /** A look key went up. */
+  releaseLook(direction: LookDirection): void {
+    this.#lookHeld.delete(direction);
+  }
+
+  /**
+   * Every movement key and look key counts as released, as when the Hall_View loses keyboard
+   * focus.
+   */
   releaseAll(): void {
     this.#held.clear();
+    this.#lookHeld.clear();
   }
 
   /** Enters Pointer_Look_Mode, while the right pointer button or the look key is held. */
@@ -318,11 +394,25 @@ export class NavigationController {
     this.#looking = false;
   }
 
-  /** A pointer movement of `dx` pixels; turns the camera only in Pointer_Look_Mode (Req 2.2). */
-  look(dx: number): void {
+  /**
+   * A pointer movement of `dx` by `dy` pixels; turns and tilts the camera only in
+   * Pointer_Look_Mode (Req 2.2; bugfix `low-equipment-not-visible`, Requirement 2.3).
+   */
+  look(dx: number, dy = 0): void {
     if (!this.#looking) return;
     this.#move = null;
-    this.#setPose(lookStep(this.#pose, dx));
+    this.#setPose(lookStep(this.#pose, dx, dy));
+  }
+
+  /**
+   * Levels the view: a camera move to pitch 0 that keeps the position and the heading, animated
+   * over the move duration or at once under reduced motion (Req 9.5). An animated move that is
+   * running ends where it stands. Does nothing when the view is already level and still.
+   */
+  levelView(): void {
+    const pose = this.#pose;
+    if (pose.pitch === 0 && this.#move === null) return;
+    this.#moveTo({ position: pose.position, heading: pose.heading, pitch: 0 });
   }
 
   // ---- Camera moves -----------------------------------------------------------------------------
@@ -335,7 +425,11 @@ export class NavigationController {
     const geometry = this.#geometry;
     if (geometry === null) return false;
     const floor = clampToWalkable(geometry, point);
-    this.#moveTo({ position: vec3(floor.x, EYE_HEIGHT, floor.z), heading: this.#pose.heading });
+    this.#moveTo({
+      position: vec3(floor.x, EYE_HEIGHT, floor.z),
+      heading: this.#pose.heading,
+      pitch: this.#pose.pitch,
+    });
     return true;
   }
 
@@ -417,6 +511,7 @@ export class NavigationController {
   dispose(): void {
     this.#disposed = true;
     this.#held.clear();
+    this.#lookHeld.clear();
     this.#move = null;
     this.#pending = null;
     this.#listeners.clear();
@@ -478,9 +573,14 @@ export class NavigationController {
     for (const listener of [...this.#listeners]) listener(pose);
   }
 
+  /** Whether no movement key and no look key is held. */
+  #idle(): boolean {
+    return this.#held.size === 0 && this.#lookHeld.size === 0;
+  }
+
   #schedule(): void {
     if (this.#disposed || this.#frame !== null) return;
-    if (this.#move === null && this.#held.size === 0) return;
+    if (this.#move === null && this.#idle()) return;
     this.#frame = this.#deps.clock.requestFrame(this.#tick);
   }
 
@@ -494,14 +594,16 @@ export class NavigationController {
       if (step.done) this.#move = null;
       this.#lastStep = now;
       this.#setPose(step.pose);
-    } else if (this.#held.size > 0) {
+    } else if (!this.#idle()) {
       const seconds = (now - this.#lastStep) / 1000;
       this.#lastStep = now;
+      let pose = this.#pose;
       const geometry = this.#geometry;
-      if (geometry !== null) {
+      if (geometry !== null && this.#held.size > 0) {
         const speed = this.#deps.settings.get().walkingSpeed;
-        this.#setPose(walkStep(geometry, this.#pose, this.#held, speed, seconds));
+        pose = walkStep(geometry, pose, this.#held, speed, seconds);
       }
+      this.#setPose(pitchStep(pose, this.#lookHeld, seconds));
     }
     this.#schedule();
   };

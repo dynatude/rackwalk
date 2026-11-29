@@ -1,0 +1,151 @@
+# Implementation Plan
+
+- [x] 1. Write bug condition exploration test
+  - **Property 1: Bug Condition** - AWS-shaped VM_Servers are drawn
+  - **CRITICAL**: This test MUST FAIL on unfixed code - failure confirms the bug exists
+  - **DO NOT attempt to fix the test or the code when it fails**
+  - **NOTE**: This test encodes the expected behavior - it will validate the fix when it passes after implementation
+  - **GOAL**: Find the first step of the draw path where the VM_Servers drop out
+  - **Scoped PBT Approach**: Scope to the reported case first (2 VMs, one VM_Rack, one Row), then generate 1 to 40 VMs and both update orders
+  - Add an AWS-shaped `LayoutAndState` fixture and arbitrary in `packages/client/test/support/`: VM_Racks only, no Host_Racks, no Hosting_Associations, ARN entity keys, `vcpuCount` and `memoryBytes` absent
+  - Put the test in `packages/client/test/aws-vm-servers-drawn.property.test.ts`, using a real `HallRenderer`, `EquipmentLayer`, and `Scene`, with the camera in the front aisle facing the VM_Rack
+  - Assert in order: `isEquipmentResolved` and `geometry.equipment` hold both keys, boxes in view; `EquipmentLayer.instances` holds both keys, after `setHall` and after a load without entities followed by an update that adds them; `faceIndicators` has `statusLed` true on the front; `equipmentFrameBatches` holds 2 plates, LEDs, marker bands, and power symbols; each mesh is in the scene graph, `visible`, `count` 2, `geometry.drawRange.count` unlimited, `instanceColor` not null, matrices equal the batch, update ranges and `needsUpdate` set
+  - If every Node assertion passes, check the GPU step (hypothesis 1): render the fixture in Chromium through the bench client harness, or a Simulated_Adapter connection with 0 Hosts and 2 VMs if its settings allow, and compare `renderer.info.render` and pixels with a run that forces one mesh growth
+  - Run on UNFIXED code with `npm run build` then `npm run test --workspace=@rackwalk/client`
+  - **EXPECTED OUTCOME**: Test FAILS (this is correct - it proves the bug exists)
+  - Record the failing step and counterexample in this task, and name the confirmed hypothesis of design.md
+  - **Result (run on unfixed code)**: the test fails at step 1 (view), before the draw path starts. No hypothesis of design.md is confirmed
+    - Failing step: the VM_Servers' boxes and Front_Panels are not in the camera's view. The Layout_Mapper fills a new VM_Rack from Rack_Slot 1 up, so the 2 VMs sit 0 to 0.10 m above the floor. The camera has no pitch, an eye height of 1.6 m, and a 60 degree vertical field of view, so the lowest height it sees on the Rack face is 1.6 − d × tan 30°: 1.25 m from the aisle centre (d = 0.6 m) and 0.91 m from the wall (d = 1.2 m). In a 40-slot VM_Rack, Rack_Slots 1 to 18 are never in view from the 1.2 m front or rear aisle. A hall therefore needs at least 19 VMs before any VM_Server shows from an aisle. Simulated halls fill their VM_Racks, so their upper VM_Servers show
+    - Counterexample (reported case, all three update orders): `aws-demo:arn:aws:ec2:us-east-1:123456789012:instance/i-0abc1234def567890` in Rack_Slot 1 (0.000 to 0.050 m) is not in the view of the camera 0.6 m in front of the VM_Rack, or at the wall
+    - Counterexample (property, shrunk): one Running, Healthy VM in Rack_Slot 1, `first-response`, camera 0.1 m from the wall (1.1 m from the face)
+    - Hypotheses 2 and 3 refuted in Node: with the same AWS-shaped hall raised to Rack_Slots 30 and 31, and in the property over the VM_Servers whose Front_Panel is in view (VMs from any Rack_Slot), steps 2 to 4 pass in every update order, with ARN keys and without `vcpuCount` and `memoryBytes`
+    - Hypothesis 1 not checked on the GPU. The browser check was not run, because a Node step failed. Hypothesis 1 cannot explain the reported case: `faceIndicators` culls the VM_Servers, so no instance reaches any mesh. The plate mesh of a 2-VM hall is also created on its first non-empty write, so it never draws empty first
+    - The fix options of design.md do not apply. The design's Bug_Condition assumes the box is in view, which does not hold here. Choosing a fix needs a user decision: for example, letting the camera look down, or placing Equipment from the top Rack_Slot down (a Layout_Mapper change, which 3.4 rules out unless it is revised)
+  - _Requirements: 1.1, 1.3, 2.2, 2.5_
+
+- [x] 2. Rewrite the exploration test for both parts of Property 1
+  - **Property 1: Bug Condition** - Every Rack_Slot can be brought into view
+  - **CRITICAL**: This test MUST FAIL on unfixed code - failure confirms the bug exists
+  - **DO NOT attempt to fix the test or the code when it fails**
+  - **NOTE**: This test encodes the expected behavior - it will validate the fix when it passes after implementation
+  - **GOAL**: Show that no reachable level pose and no panel-facing move shows Equipment in low Rack_Slots, for any Rack_Kind
+  - **Scoped PBT Approach**: The reported case first (2 VM_Servers in Rack_Slots 1 and 2 of one VM_Rack in one Row), then low-equipment halls of every Rack_Kind and Rack_Slot count, then generated halls with default and explicit aisle widths
+  - Rename `packages/client/test/aws-vm-servers-drawn.property.test.ts` to `packages/client/test/low-equipment-visible.property.test.ts` with `git mv`, and rewrite its header to name `Feature: low-equipment-not-visible, Property 1: Bug Condition - Every Rack_Slot can be brought into view` and **Validates: Requirements 2.1, 2.2, 2.3, 2.4, 2.5, 2.6**
+  - Provider-neutral support, extending existing files (design.md, Exploratory Bug Condition Checking):
+    - `test/support/fixed-hall.ts`: optional `rackKind`, `equipmentKind`, `entityKind`, and per-entity `fields` on `FixedRack`, defaulting to today's values so existing callers are unchanged; the reported case as a fixed example with `COMPUTE_KINDS` kinds, `powerState` fields, and Healthy Health_States
+    - `test/support/arb/geometry.ts`: `DataHallLayoutOptions.maxStartHeight` (absent: generation unchanged), `arbLowEquipmentHall()` over `GEOMETRY_RACK_KINDS` with every item starting below 0.9 m, and `standaloneLayoutAndState(hall)` built on `fixedHallResponse`
+    - The reference camera of `test/support/arb/geometry.ts` (`cameraBasis`, and through it `isPointInView`, `isBoxInView`, `canShowFace`) reads the pitch through a helper `pitchOf(pose)` that treats an absent pitch as 0, with forward `(sin h cos p, sin p, cos h cos p)` and up `(−sin h sin p, cos p, −cos h sin p)`; at pitch 0 it is unchanged, so existing tests keep passing. `cameraAt` gains an optional pitch argument, default 0. `arbCamera` stays level until task 4.7
+    - Remove every import of `test/support/aws-hall.ts`, then delete the file; no AWS-specific fixture remains (the ARN keys, absent fields, and update orders tested hypotheses 2 and 3, which task 1 refuted)
+  - Part (a), farthest walkable pose: compute `dMax` from the geometry under test (largest `d ≤ INTERACTION_DISTANCE` with `face.center + d × face.normal` walkable and in that face's `AisleSegment`), never hard-coded; place the level pose there for the front and the rear face; assert `dMax ≥ 2.8`, `EYE_HEIGHT − dMax × tan(HALL_FOV_Y / 2) ≤ 0`, the face's bottom and top centre points (0 m and 2.0 m) in view, and `isBoxInView`, `canShowFace`, and `faceIndicators` (`statusLed`, and `vmMarker` on VM_Servers) for every Equipment item
+  - Part (b), `facePanel`: for every Equipment item and both faces, assert the floor point is walkable, `distanceToPlaneRect(pose.position, panel) ≤ INTERACTION_DISTANCE`, `|pitchOf(pose)| ≤ π / 3` (a constant of the test), `panelInView` (panel centre in view and `canShowFace`), and `faceIndicators` shows the Status_LED on that face
+  - Keep steps 2 to 4 of the task-1 test (instances, `faceIndicators` and `equipmentFrameBatches`, meshes through `HallSync` and a real `EquipmentLayer`) for the reported case, run from the (a) pose and from the (b) pose, front and rear; keep the "raised into the view" case (Rack_Slots 30 and 31, level pose at the aisle centre) as a guard of the draw path; drop the update orders
+  - Cases: the reported case, (a) and (b); `arbLowEquipmentHall()`, (a) and (b); `arbDataHallLayout()` with default options, `dMax ≥ 2.8` for every Rack face; and (b) over `arbDataHallLayout()` with `arbGeometryOptions()`; at least 100 runs each property
+  - Run on UNFIXED code with `npm run build` then `npm run test --workspace=@rackwalk/client`
+  - **EXPECTED OUTCOME**: Test FAILS with `dMax ≈ 1.2 m` in part (a) and a level `facePanel` pose 0.6 m from the face whose panel lies below the view in part (b) (this is correct - it proves the bug exists)
+  - Record the failing assertions and the counterexamples under this task; `npm run typecheck` must pass for the test file (it reads the pitch only through `pitchOf`)
+  - **Result (run on unfixed code)**: the test fails as expected. 12 tests fail and 2 pass. Both parts of Property 1 fail, and the failures confirm both limits of the root cause in design.md
+    - Part (a), reported case: `(a) dMax of the front face of rack-1 is 1.200 m, below 2.8 m` (measured 1.1999999999999997). The draw path from that pose fails at step 1, front and rear: `the box and front panel of c1:vm-web-1 in Rack_Slot 1 (0.000 m to 0.050 m) lie in the view of the camera 1.200 m from the face, 1.6 m high, pitch 0.0000 (lowest height in view 0.907 m)`
+    - Part (b), reported case: `facePanel for c1:vm-web-1 (front, Rack_Slot 1, panel 0.000 m to 0.050 m) stands 0.600 m from the face with pitch 0.0000 (lowest height in view 1.254 m; aisle width 1.2 m): the panel lies in the view` is false. The draw path from each VM_Server's `facePanel` pose fails at step 1 for both VM_Servers, front and rear (c1:vm-web-2: panel 0.050 m to 0.100 m, same pose)
+    - Property (a), low-equipment halls, shrunk: one Row, one Host_Rack of 1 Rack_Slot holding one Host_Server in Rack_Slot 1, where `dMax` of the front face is 1.200 m
+    - Property (b), low-equipment halls, shrunk: the same one-slot Host_Rack. `facePanel` stands 0.600 m from the face, level, and the panel centre (1.0 m) lies below the lowest height in view (1.254 m)
+    - Property (a), generated halls with the default options, shrunk: one VM_Rack of 1 Rack_Slot from `arbLayoutAndState`, where `dMax` of the front face is 1.200 m
+    - Property (b), generated halls with `arbGeometryOptions()`, shrunk: one Rack holding a Host_Server in Rack_Slot 1, options `{}` (1.2 m aisle). `facePanel` stands 0.600 m from the face, level, and the panel is not in view. The seeds are random, so another run can shrink to another Rack_Slot count
+    - Passing guard: the reported hall with its VM_Servers raised to Rack_Slots 30 and 31 is drawn through steps 1 to 4, level from the aisle centre (0.600 m), front and rear
+    - `npm run build` and `npm run typecheck` pass. The rest of the client suite passes, with 126 test files and 967 tests unchanged by the fixture changes. `biome check` is clean on the changed files, and the one remaining lint error of the workspace is the formatting of the untracked `packages/backend/config/demo.json`, which this task did not change
+    - `git mv` was not possible because the task-1 test and `aws-hall.ts` were never tracked, so the test was moved on disk and `aws-hall.ts` was deleted
+  - _Requirements: 1.1, 1.2, 1.3, 1.4, 1.5, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6_
+
+- [x] 3. Write preservation property tests (BEFORE implementing fix)
+  - **Property 2: Preservation** - Rack-local drawing, level views, and hall invariants are unchanged
+  - **IMPORTANT**: Follow observation-first methodology
+  - Write `packages/client/test/low-equipment-visible.preservation.property.test.ts` with fast-check, at least 100 runs per property, header naming `Feature: low-equipment-not-visible, Property 2: Preservation`
+  - Observe on UNFIXED code, for generated simulated halls (Host_Racks, VM_Racks, Hosting_Associations) and halls with Switch_Equipment or Generic_Equipment: Rack boxes, Rack_Slot heights, Equipment boxes and faces in Rack-local coordinates, Rack order, Row facing, cross aisle width, `placeHall` output for explicit `aisleWidth` values (including values below 1.2 m), and, for level cameras, `drawnEquipment`, `faceIndicators`, `visibleComponents`, `visibleLinks`, `pointerRay`, `cameraViewProjection`, and `threeCameraParams`
+  - Rack-local comparison: the default geometry against `placeHall(layout, { aisleWidth: 1.2 })` after mapping each Rack into its own coordinates: Rack-local geometry equal; for level cameras at the same Rack-relative pose within 1.2 m of a face, that Rack's `faceIndicators` and `equipmentFrameBatches` instances in Rack-local coordinates equal; unresolved and out-of-view Equipment has no instance
+  - Recorded baseline (design.md, Preservation Checking): explicit-width geometry and level-camera outputs from a fixed seed, with `arbDataHallLayout()`, `arbDisplayedState(...)` at fixed options, and camera and width arbitraries defined in this test file; `RACKWALK_RECORD_BASELINE=1` writes one SHA-256 digest per case to `packages/client/test/support/low-equipment-baseline.json`, other runs compare, and a missing file fails; each digest covers only the fields that the unfixed outputs have (pose position and heading; `threeCameraParams` fov, aspect, near, far, position, yaw), and the test asserts separately that `pitchOf` of each such output is 0; build every level pose through a helper `levelPose(position, heading)` in this file
+  - Level and heading-only poses: the Hall_Entrance and every Benchmark_Walk pose have `pitchOf(pose) === 0`; `cameraMarkerPoints` and `walkStep` give the same result for a pose and for the same pose with any pitch (passed through a cast)
+  - Keys: every binding of `HALL_KEY_BINDINGS` and the Focus_Switch_Key gives the command of a table written in this test from the unfixed key map
+  - Hall invariants on the default geometry: `checkBeaconSightLines` has no failures; the Hall_Entrance lies on the cross aisle and every aisle is reachable from it; `clampToWalkable` returns the nearest walkable point; `facePanel` poses are walkable, within Interaction_Distance of the panel, and on the panel's normal through the centre of the Equipment item; the Benchmark_Walk's rear leg is within Interaction_Distance of the Rear_Panels; the Overview_Map model lists every Rack
+  - Run with `RACKWALK_RECORD_BASELINE=1` once on UNFIXED code to write the baseline, then run normally on UNFIXED code
+  - **EXPECTED OUTCOME**: Tests PASS (this confirms baseline behavior to preserve)
+  - _Requirements: 3.1, 3.2, 3.3, 3.5, 3.6, 3.7, 3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14, 3.15, 3.18_
+
+- [x] 4. Fix: 3.0 m aisles and camera pitch
+
+  - [x] 4.1 Set the default aisle width in `placeHall`
+    - In `packages/client/src/geometry/place-hall.ts`, add `export const DEFAULT_AISLE_WIDTH = 3.0;` with a doc comment giving the reason and "user decision, bugfix `low-equipment-not-visible`", and set `DEFAULT_GEOMETRY_OPTIONS.aisleWidth` to it; the one width also sets the end aisles (user decision)
+    - Keep `MIN_AISLE_WIDTH = 1.2`, the clamp in `resolveOptions`, and `crossAisleWidth` 2.4 m
+    - Update the header comment, which says "1.2 m unless the options widen it"
+    - Change no backend code and no Layout_Mapper code
+    - _Bug_Condition: isBugCondition(g, e, face) from design, part C_a: e.box.min.y < lowestVisible(dMax(g, rack, face), 0)_
+    - _Expected_Behavior: Property 1 (a) from design: dMax ≥ 2.8 m for every Rack face, and the whole face in view from the level farthest walkable pose_
+    - _Preservation: Preservation Requirements from design_
+    - _Requirements: 2.1, 2.2, 2.5, 2.6, 3.4, 3.6, 3.12_
+
+  - [x] 4.2 Check every place derived from the aisle width or the Row pitch
+    - Go through the checklist in design.md, Fix Implementation, Part 1, item 4: bounds and `cameraFar`, the Walkable_Area and `clampToWalkable`, the `AisleSegment` and cross aisle rects, the Cable_Tray segments and `routeLink`, the Row signs, the Hall_Entrance, `facePanel`, the beacon viewpoints, the Overview_Map scale, and the Benchmark_Walk path
+    - Search client `src/`, `test/`, `test/support/`, `bench/`, and `packages/backend/bench/` for hard-coded 1.2 m and 2.4 m; change those that stand for the old default width or Row pitch, and keep those that stand for the 1.2 m minimum or the Rack depth
+    - _Requirements: 3.1, 3.3, 3.5, 3.7, 3.8, 3.9, 3.10, 3.11_
+
+  - [x] 4.3 Add the pitch to `Pose` and to the view math
+    - `geometry/place-hall.ts`: `Pose.pitch: number` (required; radians, 0 level, positive up), `PITCH_LIMIT = Math.PI / 3`, `clampPitch`; the Hall_Entrance pose with pitch 0
+    - `geometry/vec.ts`: `viewBasis(heading, pitch)` with forward `(sin h cos p, sin p, cos h cos p)`, right `(−cos h, 0, sin h)`, up `(−sin h sin p, cos p, −cos h sin p)`, exactly the level basis at pitch 0
+    - `render-model/draw-set.ts`: `cameraBasis` and `frustumPlanes` use `viewBasis` (the per-Rack cull, `drawnEquipment`, `faceIndicators`, `visibleComponents`, and `visibleLinks` read the view only through them); update the `Camera` doc comment; leave the rear-face orientation test (`facesEye`) as it is
+    - `input/input-controller.ts`: `cameraAxes`, `pointerRay`, and `cameraViewProjection` use `viewBasis`; update the `screenPointOf` comment; `navigation/pick.ts` needs no change
+    - `renderer/camera.ts`: `threeCameraParams` returns `pitch`; update the header. `renderer/hall-renderer.ts`: `rotation.order = "YXZ"` once and `rotation.set(p.pitch, p.yaw, 0)`
+    - `bench/benchmark-walk.ts`: every pose with pitch 0; `overlays/overview-map-model.ts` stays heading-only
+    - Fix every other place that the compiler reports as building a `Pose`; confirm no Rackwalk_Settings, transport, or store field holds a pose
+    - _Bug_Condition: isBugCondition(g, e, face) from design, part C_b_
+    - _Expected_Behavior: Property 1 (b) from design_
+    - _Preservation: level camera gives the same results (design.md, Part 2, item 2)_
+    - _Requirements: 2.3, 2.4, 3.10, 3.11, 3.13, 3.14_
+
+  - [x] 4.4 Give the Navigation_Controller the pitch, by pointer and by keys
+    - `lookStep(pose, dx, dy)` and `look(dx, dy)`: pitch `clampPitch(pitch − dy × LOOK_RADIANS_PER_PIXEL)`; `InputPointerEvent.movementY` and the pointer source pass it
+    - Held look keys: `pressLook("up" | "down")` and `releaseLook`, changing the pitch by `LOOK_KEY_RADIANS_PER_SECOND` (π / 4) per second in the frame loop, capped at `MAX_WALK_SECONDS` per frame, clamped; pressing one ends an animated move; `releaseAll` releases them; `#schedule` runs while one is held
+    - `levelView()`: a camera move to pitch 0 keeping position and heading, animated over `MOVE_DURATION_MS`, instant under reduced motion
+    - `movePose` interpolates the pitch with the position's easing; `clampPose`, `walkStep`, and `moveToPoint` keep the pitch; the initial pose and the Hall_Entrance are level
+    - _Expected_Behavior: Property 1 (b) from design; design.md, Part 2, items 4, 6, and 7_
+    - _Preservation: walking, Overview_Map click, re-clamp, and reduced motion (Requirements 3.15, 3.16, 3.17)_
+    - _Requirements: 2.3, 3.13, 3.15, 3.16, 3.17_
+
+  - [x] 4.5 Add the look keys to the key map, the input controller, and the Keyboard_Help
+    - `input/key-map.ts`: commands `lookUp`, `lookDown`, `levelView` bound to `KeyboardEvent.key` `"PageUp"`, `"PageDown"`, `"End"` with labels "Page Up", "Page Down", "End"; `lookOf(event)` for releases by `key` whatever the modifiers; descriptions "Look up", "Look down", "Level the view" in `COMMAND_DESCRIPTIONS`; update the header
+    - `input/input-controller.ts`: route the commands to the Navigation_Controller, let look-key repeats through as for movement keys, call `preventDefault`, and release on key-up
+    - Confirm that the Keyboard_Help (`keyboardHelp`, `overlays/KeyboardHelp.tsx`) lists the three keys, and that no existing binding changes
+    - _Expected_Behavior: Requirement 2.3 keyboard parity; design.md, Part 2, items 5 and 9_
+    - _Preservation: Requirement 3.18_
+    - _Requirements: 2.3, 3.18_
+
+  - [x] 4.6 Aim `facePanel` at the panel centre
+    - `navigation/face-panel.ts`: after the floor point is clamped, `pitch = clampPitch(atan2(panel.center.y − EYE_HEIGHT, horizontal distance from the floor point to panel.center))`; update the header and the `PANEL_STANDOFF_MAX` comment
+    - Confirm that every caller gets the aim: `goTo`, `goToSearchResult`, `#face` (Rear_Panel control, face-the-other-panel key), `next-issue.ts`, and `input-controller.ts` `#facePanel` (Tab, entering Interactive_Mode from beyond Interaction_Distance)
+    - _Bug_Condition: isBugCondition(g, e, face) from design, part C_b: NOT panelInView(hallCamera(facePanel(g, e, face)), panel)_
+    - _Expected_Behavior: Property 1 (b) from design_
+    - _Preservation: facePanel poses stay walkable, within Interaction_Distance, on the panel's normal (Requirement 3.9)_
+    - _Requirements: 2.4, 2.5, 2.6, 3.9_
+
+  - [x] 4.7 Update existing tests that encode the old default width or a level camera
+    - Width: for example the default of `arbWidth(1.2, 3)` in `test/support/arb/geometry.ts` and expected floor sizes, poses, or paths computed from a 1.2 m default; keep every assertion that checks the 1.2 m minimum, such as `place-hall.test.ts` "raises aisle widths below 1.2 m" and `checkAisles` in `place-hall.validity.property.test.ts`
+    - Level camera: `Pose` literals without `pitch`; `camera.test.ts` (yaw only, `rotation.x` 0); `input-controller.test.ts` and `navigation-controller.test.ts` (`lookStep` with `dx` only, pointer events without `movementY`); `face-panel` tests that expect a level pose; key-map and Keyboard_Help tests that list the commands
+    - `arbCamera` draws pitches within ±60°, with 0 often, so hall-view Properties 18 and 19 cover pitched cameras
+    - Do not change `low-equipment-visible.preservation.property.test.ts` except `levelPose`, which adds `pitch: 0`, and do not change the arbitraries its baseline uses
+    - Do not weaken an assertion to make it pass; if a test fails for a reason other than the old width or the level camera, stop and report it
+    - _Requirements: 3.6, 3.8, 3.9, 3.10, 3.12, 3.14_
+
+  - [x] 4.8 Verify bug condition exploration test now passes
+    - **Property 1: Expected Behavior** - Every Rack_Slot can be brought into view
+    - **IMPORTANT**: Re-run the SAME test from task 2 - do NOT write a new test
+    - **EXPECTED OUTCOME**: Test PASSES (confirms bug is fixed)
+    - _Requirements: 2.1, 2.2, 2.3, 2.4, 2.5, 2.6_
+
+  - [x] 4.9 Verify preservation tests still pass
+    - **Property 2: Preservation** - Rack-local drawing, level views, and hall invariants are unchanged
+    - **IMPORTANT**: Re-run the SAME tests from task 3 - do NOT write new tests, and do not re-record the baseline
+    - **EXPECTED OUTCOME**: Tests PASS (confirms no regressions)
+    - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14, 3.15, 3.16, 3.17, 3.18_
+
+- [x] 5. Checkpoint - Ensure all tests pass
+  - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint`
+  - Confirm that no file under `packages/backend/src/` changed (Requirement 3.4) and that `packages/client/test/support/aws-hall.ts` is gone
+  - The frame-rate measurement on the larger floor (design.md, Risks and known limits) is a manual bench run and not part of this checkpoint; ask the user if questions arise
+  - _Requirements: 3.4_

@@ -10,24 +10,35 @@
 // - `arbGeometryOptions` draws the options of `placeHall`, including omitted fields and widths
 //   below the 1.2 m minimum, which `placeHall` raises.
 // - `arbFloorSample` and `arbCamera` draw floor points and camera poses inside the Walkable_Area,
-//   on its edges, inside a Rack footprint, and outside the walls, with any heading.
+//   on its edges, inside a Rack footprint, and outside the walls, with any heading and a pitch
+//   within ±60° (`arbPitch`, level often).
 // - The reference camera-view model decides, slowly and simply, whether a point, a box, a face
 //   rectangle, or a segment lies in the camera's view frustum, and whether a face is turned toward
 //   the camera. It shares no code with the production draw set (task 9.1); it uses only the
 //   arithmetic helpers of `vec.ts`.
 //
 // The `Camera` type is the one that design.md gives ("Appearance registry, geometry, camera, and
-// draw set"): a `Pose` (position and heading, no pitch) and a symmetric perspective lens. `fovY`
-// is the full vertical field of view in radians; `aspect` is width over height; `near` and `far`
-// are distances along the forward direction in metres. The forward direction of the heading `h`
-// is (sin h, 0, cos h) (`vec.ts`), the camera's up is +y, and its right is forward × up.
+// draw set"): a `Pose` and a symmetric perspective lens. `fovY` is the full vertical field of
+// view in radians; `aspect` is width over height; `near` and `far` are distances along the
+// forward direction in metres. The reference model reads the pose's pitch `p` through `pitchOf`,
+// which treats an absent pitch as 0 (level), so it models a pitched camera whether or not `Pose`
+// has the field (bugfix `low-equipment-not-visible`, design.md, Exploratory Bug Condition
+// Checking). With the heading `h`, the forward direction is (sin h cos p, sin p, cos h cos p),
+// the right is (−cos h, 0, sin h), and the up is (−sin h sin p, cos p, −cos h sin p); at pitch 0
+// they are the level vectors of `vec.ts`: forward (sin h, 0, cos h), up +y, right forward × up.
+//
+// - `arbLowEquipmentHall` draws standalone Layouts whose every Equipment item starts below 0.9 m,
+//   and `standaloneLayoutAndState` gives a Layout and state for a Layout, with one resolved,
+//   Healthy entity per placement, for the draw-set functions.
 import {
   COMPUTE_KINDS,
   type DataHall,
   type DataHallId,
   type EntityKey,
   type EquipmentPlacement,
+  type FieldValues,
   type KindName,
+  type LayoutAndState,
   type PanelFace,
   type Rack,
   type RackId,
@@ -36,12 +47,16 @@ import {
 } from "@rackwalk/contract";
 import fc from "fast-check";
 import {
+  DEFAULT_AISLE_WIDTH,
+  DEFAULT_GEOMETRY_OPTIONS,
   EYE_HEIGHT,
   type GeometryOptions,
   type HallGeometry,
   MIN_AISLE_WIDTH,
+  PITCH_LIMIT,
   type Pose,
   placeHall,
+  RACK_HEIGHT,
   type RackPlacement,
 } from "../../../src/geometry/place-hall.js";
 import {
@@ -57,6 +72,13 @@ import {
   type Vec3,
   vec3,
 } from "../../../src/geometry/vec.js";
+import {
+  type FixedPlacement,
+  type FixedRack,
+  type FixedRow,
+  fixedHallResponse,
+  withHealthyHealth,
+} from "../fixed-hall.js";
 import { arbPublicDeclarations } from "./declarations.js";
 import { arbLayoutAndState, CONNECTION_ID, MAX_RACKS_PER_ROW, REGION_NAME } from "./hall-state.js";
 
@@ -85,13 +107,32 @@ export const DEFAULT_LENS: Omit<Camera, "pose"> = {
   far: 500,
 };
 
-/** A camera at `position` with `heading` and the default lens, or the given lens fields. */
+/**
+ * A camera at `position` with `heading`, `pitch` (radians, 0 level, positive up; default 0), and
+ * the default lens, or the given lens fields.
+ */
 export function cameraAt(
   position: Vec3,
   heading: number,
   lens: Partial<Omit<Camera, "pose">> = {},
+  pitch = 0,
 ): Camera {
-  return { ...DEFAULT_LENS, ...lens, pose: { position, heading } };
+  return { ...DEFAULT_LENS, ...lens, pose: poseOf(position, heading, pitch) };
+}
+
+/**
+ * A pose with the given pitch (default 0). Typed so that it builds a `Pose` whether or not `Pose`
+ * has a `pitch` field: the source-level camera before the bugfix ignores the field.
+ */
+export function poseOf(position: Vec3, heading: number, pitch = 0): Pose {
+  const pose: Pose & { pitch?: number } = { position, heading, pitch };
+  return pose;
+}
+
+/** The pitch of the pose, in radians (0 level, positive up); 0 when the pose has none. */
+export function pitchOf(pose: Pose): number {
+  const pitch: unknown = Reflect.get(pose, "pitch");
+  return typeof pitch === "number" ? pitch : 0;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -109,6 +150,12 @@ export interface DataHallLayoutOptions {
   readonly maxPlacementsPerRack?: number;
   /** Whether some draws come from `arbLayoutAndState` over generated declarations; default true. */
   readonly declared?: boolean;
+  /**
+   * The standalone Layouts place only Equipment items that start strictly below this height above
+   * the floor, in metres (the bottom of their first Rack_Slot, at 2.0 / slotCount m per Rack_Slot);
+   * absent, generation is unchanged. The draws from `arbLayoutAndState` ignore it.
+   */
+  readonly maxStartHeight?: number;
 }
 
 /** The Rack_Kinds of the standalone Layouts, each with the one Equipment_Kind that it holds. */
@@ -150,7 +197,7 @@ function reorder<T>(items: readonly T[], rotation: number, reverse: boolean): T[
   return reverse ? rotated.reverse() : rotated;
 }
 
-function buildDataHall(spec: HallSpec): DataHall {
+function buildDataHall(spec: HallSpec, maxStartHeight?: number): DataHall {
   const kinds = GEOMETRY_RACK_KINDS;
   let serial = 0;
   const rows: Row[] = spec.rows.map((rowSpec, r) => {
@@ -164,6 +211,9 @@ function buildDataHall(spec: HallSpec): DataHall {
       for (const { gap } of rackSpec.placements) {
         const firstSlot = cursor + gap;
         if (firstSlot + height - 1 > slotCount) break;
+        // The same arithmetic as `placeEquipment` (place-hall.ts) for the bottom of the item.
+        const startHeight = (firstSlot - 1) * (RACK_HEIGHT / slotCount);
+        if (maxStartHeight !== undefined && !(startHeight < maxStartHeight)) break;
         serial += 1;
         placements.push({
           entityKey: `${CONNECTION_ID}:geo-${serial}` as EntityKey,
@@ -228,7 +278,7 @@ function arbStandaloneLayout(options: DataHallLayoutOptions): fc.Arbitrary<DataH
       rotation: fc.nat({ max: 20 }),
       reverse: fc.boolean(),
     })
-    .map(buildDataHall);
+    .map((spec) => buildDataHall(spec, options.maxStartHeight));
 }
 
 /**
@@ -245,6 +295,86 @@ export function arbDataHallLayout(options: DataHallLayoutOptions = {}): fc.Arbit
     .map((state) => state.dataHall)
     .filter((hall) => hall.rows.length >= (options.minRows ?? 0));
   return fc.oneof({ weight: 4, arbitrary: standalone }, { weight: 1, arbitrary: declared });
+}
+
+/** The height below which every Equipment item of a low-equipment hall starts, in metres. */
+export const LOW_EQUIPMENT_START_HEIGHT = 0.9;
+
+/**
+ * Low-equipment halls (bugfix `low-equipment-not-visible`, design.md, Glossary): standalone
+ * Layouts over every Rack_Kind of `GEOMETRY_RACK_KINDS` with Rack_Slot counts from 1 to 48, at
+ * least one Row, at least one Equipment item, and every Equipment item starting below 0.9 m.
+ */
+export function arbLowEquipmentHall(
+  options: Omit<DataHallLayoutOptions, "declared" | "maxStartHeight"> = {},
+): fc.Arbitrary<DataHall> {
+  return arbDataHallLayout({
+    minRows: 1,
+    ...options,
+    declared: false,
+    maxStartHeight: LOW_EQUIPMENT_START_HEIGHT,
+  }).filter((hall) => hall.rows.some((row) => row.racks.some((r) => r.placements.length > 0)));
+}
+
+/** The kind and fields of the entity that `standaloneLayoutAndState` gives an Equipment_Kind. */
+function entityFor(equipmentKind: KindName): { kind: KindName; fields: FieldValues } {
+  if (equipmentKind === COMPUTE_KINDS.vmServer) {
+    return { kind: COMPUTE_KINDS.vm, fields: { powerState: "Running" } };
+  }
+  if (equipmentKind === COMPUTE_KINDS.hostServer) {
+    return { kind: COMPUTE_KINDS.host, fields: { maintenanceMode: false } };
+  }
+  return { kind: equipmentKind, fields: {} };
+}
+
+/**
+ * The Layout and state of a Layout, built on `fixedHallResponse`: the Rows in `position` order
+ * with their Racks, Rack_Kinds, and placements, and one resolved entity per placement, with every
+ * Row, Rack, Equipment item, and entity Healthy. The entity of a VM_Server is a running VM, that of
+ * a Host_Server a Host, and any other an entity of a kind named as its Equipment_Kind.
+ */
+export function standaloneLayoutAndState(hall: DataHall): LayoutAndState {
+  const rows: FixedRow[] = [...hall.rows]
+    .sort((a, b) => a.position - b.position)
+    .map((row) => ({
+      id: row.id,
+      racks: row.racks.map((rack): FixedRack => {
+        const [first] = rack.placements;
+        const equipmentKind = first?.equipmentKind ?? ("Server" as KindName);
+        const fields: Partial<Record<EntityKey, FieldValues>> = {};
+        for (const p of rack.placements) fields[p.entityKey] = entityFor(p.equipmentKind).fields;
+        return {
+          id: rack.id,
+          position: rack.position,
+          slotCount: rack.slotCount,
+          placements: rack.placements.map(
+            (p): FixedPlacement => [p.entityKey, p.firstSlot, p.slotSpan],
+          ),
+          rackKind: rack.rackKind,
+          equipmentKind,
+          entityKind: entityFor(equipmentKind).kind,
+          fields,
+        };
+      }),
+    }));
+  const response = fixedHallResponse(rows);
+  // A declared Rack_Kind can hold several Equipment_Kinds: give each placement and entity its own.
+  const kinds = new Map<EntityKey, KindName>();
+  for (const row of hall.rows) {
+    for (const rack of row.racks) {
+      for (const p of rack.placements) kinds.set(p.entityKey, p.equipmentKind);
+    }
+  }
+  for (const row of response.dataHall.rows) {
+    for (const rack of row.racks) {
+      for (const p of rack.placements) p.equipmentKind = kinds.get(p.entityKey) ?? p.equipmentKind;
+    }
+  }
+  for (const entity of response.entities) {
+    const equipmentKind = kinds.get(entity.key);
+    if (equipmentKind !== undefined) entity.kind = entityFor(equipmentKind).kind;
+  }
+  return withHealthyHealth(response);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -269,7 +399,10 @@ const arbWidth = (defaultWidth: number, max: number): fc.Arbitrary<number> =>
  */
 export function arbGeometryOptions(): fc.Arbitrary<Partial<GeometryOptions>> {
   return fc.record(
-    { aisleWidth: arbWidth(1.2, 3), crossAisleWidth: arbWidth(2.4, 4) },
+    {
+      aisleWidth: arbWidth(DEFAULT_AISLE_WIDTH, 3),
+      crossAisleWidth: arbWidth(DEFAULT_GEOMETRY_OPTIONS.crossAisleWidth, 4),
+    },
     { requiredKeys: [] },
   );
 }
@@ -382,6 +515,29 @@ export function arbHeading(): fc.Arbitrary<number> {
   );
 }
 
+/**
+ * Pitches within ±`PITCH_LIMIT` (60°): level often, the limits and a few common tilts sometimes,
+ * and any angle between (bugfix `low-equipment-not-visible`, task 4.7).
+ */
+export function arbPitch(): fc.Arbitrary<number> {
+  return fc.oneof(
+    { weight: 3, arbitrary: fc.constant(0) },
+    {
+      weight: 1,
+      arbitrary: fc.constantFrom(PITCH_LIMIT, -PITCH_LIMIT, Math.PI / 6, -Math.PI / 4),
+    },
+    {
+      weight: 3,
+      arbitrary: fc.double({
+        min: -PITCH_LIMIT,
+        max: PITCH_LIMIT,
+        noNaN: true,
+        noDefaultInfinity: true,
+      }),
+    },
+  );
+}
+
 /** Lenses: 20 to 110 degrees vertical, aspect 0.5 to 3, near 1 cm to 0.5 m, far near + 0.5 m to 500 m. */
 export function arbLens(): fc.Arbitrary<Omit<Camera, "pose">> {
   return fc
@@ -410,9 +566,10 @@ const arbEyeHeight = (): fc.Arbitrary<number> =>
 const DEFAULT_FLOOR: Rect = { minX: -10, minZ: -10, maxX: 70, maxZ: 70 };
 
 /**
- * Cameras with any heading and lens. With a geometry, the position is a floor sample of
- * `arbFloorSample` (inside and outside the Walkable_Area) at an eye height; without one, it lies
- * anywhere on a floor from -10 m to 70 m on both axes.
+ * Cameras with any heading, pitch (`arbPitch`, within ±60°, level often), and lens. With a
+ * geometry, the position is a floor sample of `arbFloorSample` (inside and outside the
+ * Walkable_Area) at an eye height; without one, it lies anywhere on a floor from -10 m to 70 m on
+ * both axes.
  */
 export function arbCamera(geometry?: HallGeometry): fc.Arbitrary<Camera> {
   const floor =
@@ -420,10 +577,16 @@ export function arbCamera(geometry?: HallGeometry): fc.Arbitrary<Camera> {
       ? fc.tuple(fraction(), fraction()).map(([u, v]) => pointIn(DEFAULT_FLOOR, u, v))
       : arbFloorSample(geometry).map((s) => s.point);
   return fc
-    .record({ floor, y: arbEyeHeight(), heading: arbHeading(), lens: arbLens() })
-    .map(({ floor: p, y, heading, lens }) => ({
+    .record({
+      floor,
+      y: arbEyeHeight(),
+      heading: arbHeading(),
+      pitch: arbPitch(),
+      lens: arbLens(),
+    })
+    .map(({ floor: p, y, heading, pitch, lens }) => ({
       ...lens,
-      pose: { position: vec3(p.x, y, p.z), heading },
+      pose: { position: vec3(p.x, y, p.z), heading, pitch },
     }));
 }
 
@@ -460,8 +623,18 @@ export const VIEW_MARGIN = 1e-9;
 /** The camera's unit forward, right, and up directions. */
 export function cameraBasis(cam: Camera): { forward: Vec3; right: Vec3; up: Vec3 } {
   const h = cam.pose.heading;
-  const forward = vec3(Math.sin(h), 0, Math.cos(h));
-  return { forward, right: cross3(forward, UP), up: UP };
+  const p = pitchOf(cam.pose);
+  if (p === 0) {
+    const forward = vec3(Math.sin(h), 0, Math.cos(h));
+    return { forward, right: cross3(forward, UP), up: UP };
+  }
+  const sinP = Math.sin(p);
+  const cosP = Math.cos(p);
+  return {
+    forward: vec3(Math.sin(h) * cosP, sinP, Math.cos(h) * cosP),
+    right: vec3(-Math.cos(h), 0, Math.sin(h)),
+    up: vec3(-Math.sin(h) * sinP, cosP, -Math.cos(h) * sinP),
+  };
 }
 
 /**

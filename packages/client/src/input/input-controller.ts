@@ -2,7 +2,10 @@
 // tasks.md, task 16.2). It takes the keyboard and pointer events of the Hall_View focus region
 // (the canvas and the panel in Interactive_Mode) through the minimal `InputEventSource`, so tests
 // drive it without a DOM, and dispatches them:
-// - keys through the key map (`matchKey`, `movementOf`): walking (Req 2.1), Enter to select the
+// - keys through the key map (`matchKey`, `movementOf`, `lookOf`): walking (Req 2.1), the held
+//   look keys Page Up and Page Down, which tilt the view, and End, which levels it (bugfix
+//   `low-equipment-not-visible`, Req 2.3; their repeats pass as walking's do, their default
+//   scrolling is prevented, and their release stops the tilt), Enter to select the
 //   focused Equipment item, Component, or Link (Req 5.1, 5.18; 9.1), Space to put the focused
 //   panel in Interactive_Mode or take it out (Req 4.1), Escape to leave Interactive_Mode with the
 //   selection kept (Req 4.7) or, with no panel in Interactive_Mode, to clear the selection, as C
@@ -55,7 +58,6 @@ import {
   cross3,
   distanceToPlaneRect,
   dot3,
-  headingDirection,
   type Mat4,
   normalize3,
   type Ray,
@@ -63,10 +65,16 @@ import {
   sub3,
   transformPoint4,
   type Vec3,
+  type ViewBasis,
   vec3,
+  viewBasis,
 } from "../geometry/vec.js";
 import { INTERACTION_DISTANCE } from "../navigation/face-panel.js";
-import type { NavigationClock, NavigationController } from "../navigation/navigation-controller.js";
+import type {
+  LookDirection,
+  NavigationClock,
+  NavigationController,
+} from "../navigation/navigation-controller.js";
 import { type PickHit, pickRay } from "../navigation/pick.js";
 import type { TooltipTarget } from "../overlays/Tooltip.js";
 import { interactivePanelModel, panelOrder } from "../panels/panel-model.js";
@@ -83,6 +91,8 @@ import type { DisplayedState } from "../state/displayed-state.js";
 import {
   type HallCommand,
   type KeyInput,
+  LOOK_OF_COMMAND,
+  lookOf,
   MOVEMENT_OF_COMMAND,
   type Movement,
   matchKey,
@@ -105,6 +115,11 @@ export interface InputPointerEvent {
   readonly y: number;
   /** The horizontal movement since the last pointer event, in CSS pixels. */
   readonly movementX: number;
+  /**
+   * The vertical movement since the last pointer event, in CSS pixels, positive downward. In
+   * Pointer_Look_Mode it tilts the view (bugfix `low-equipment-not-visible`).
+   */
+  readonly movementY: number;
   preventDefault(): void;
 }
 
@@ -182,6 +197,9 @@ export type InputNavigation = Pick<
   | "press"
   | "release"
   | "releaseAll"
+  | "pressLook"
+  | "releaseLook"
+  | "levelView"
   | "beginLook"
   | "endLook"
   | "look"
@@ -217,6 +235,10 @@ const PRIMARY_BUTTON = 0;
 export type KeyAction =
   | { kind: "none" }
   | { kind: "move"; movement: Movement }
+  /** A held look key tilts the view (Page Up, Page Down). */
+  | { kind: "look"; direction: LookDirection }
+  /** Level the view (End). */
+  | { kind: "levelView" }
   | { kind: "select"; key: ItemKey }
   | { kind: "enterInteractive"; panel: PanelFocus }
   | { kind: "exitInteractive" }
@@ -256,8 +278,12 @@ export function isInteractivePanel(interactive: StorePanel | null, panel: PanelR
 export function decideKey(command: HallCommand, ctx: KeyContext): KeyAction {
   const movement = MOVEMENT_OF_COMMAND[command];
   if (movement !== undefined) return { kind: "move", movement };
+  const look = LOOK_OF_COMMAND[command];
+  if (look !== undefined) return { kind: "look", direction: look };
   const { current, interactive } = ctx;
   switch (command) {
+    case "levelView":
+      return { kind: "levelView" };
     case "select":
       if (current === null || current.kind === "control") return { kind: "none" };
       return { kind: "select", key: current.kind === "panel" ? current.entityKey : current.key };
@@ -300,6 +326,14 @@ export function decideKey(command: HallCommand, ctx: KeyContext): KeyAction {
 /** Whether the action takes the key from its default action. */
 export function isHandled(action: KeyAction): boolean {
   return action.kind !== "none" && action.kind !== "leave";
+}
+
+/**
+ * Whether a key repeat of the action is applied: walking and tilting (whose held state ignores
+ * the repeats) and Tab. Other repeats are still taken from their default action.
+ */
+export function repeats(action: KeyAction): boolean {
+  return action.kind === "move" || action.kind === "look" || action.kind === "focus";
 }
 
 /** What a primary click does: the new Selected_Item, the focused panel, and Interactive_Mode. */
@@ -349,8 +383,9 @@ export function focusTooltipKey(target: HallFocusTarget): ItemKey | null {
 
 /**
  * The viewport pixel of a world point in front of the camera, moved onto the nearest edge of the
- * viewport where it lies outside, or null for a point behind the camera. A focused panel faced
- * from its aisle can lie below the view (the camera does not pitch), and its tooltip still shows.
+ * viewport where it lies outside, or null for a point behind the camera. A focused panel can lie
+ * outside the view, for example below a level camera or above one pitched down, and its tooltip
+ * still shows.
  */
 export function screenPointOf(viewProjection: Mat4, point: Vec3, viewport: Viewport): Pixel | null {
   const clip = transformPoint4(viewProjection, point);
@@ -382,10 +417,8 @@ export function isClick(down: { x: number; y: number }, up: { x: number; y: numb
 }
 
 /** The camera's forward, right, and up axes (see `draw-set.ts`, `Camera`). */
-function cameraAxes(pose: Pose): { forward: Vec3; right: Vec3; up: Vec3 } {
-  const forward = headingDirection(pose.heading);
-  const up = vec3(0, 1, 0);
-  return { forward, right: cross3(forward, up), up };
+function cameraAxes(pose: Pose): ViewBasis {
+  return viewBasis(pose.heading, pose.pitch);
 }
 
 /**
@@ -414,6 +447,7 @@ export function cameraViewProjection(camera: Camera): Mat4 {
   const eye = camera.pose.position;
   const { forward, right } = cameraAxes(camera.pose);
   const back = sub3(vec3(0, 0, 0), forward);
+  // right × forward: the camera's up for any pitch, computed as before the pitch was added.
   const up = cross3(back, right);
   // biome-ignore format: column-major
   const view = [
@@ -560,14 +594,16 @@ export class InputController {
     });
     if (!isHandled(action)) return;
     event.preventDefault();
-    // A held key repeats only walking (ignored by `press`) and Tab.
-    if (event.repeat && action.kind !== "move" && action.kind !== "focus") return;
+    // A held key repeats only walking and tilting (ignored by `press` and `pressLook`) and Tab.
+    if (event.repeat && !repeats(action)) return;
     this.#apply(action);
   }
 
   #keyUp(event: InputKeyEvent): void {
     const movement = movementOf(event);
     if (movement !== undefined) this.#deps.navigation.release(movement);
+    const look = lookOf(event);
+    if (look !== undefined) this.#deps.navigation.releaseLook(look);
   }
 
   #apply(action: KeyAction): void {
@@ -575,6 +611,12 @@ export class InputController {
     switch (action.kind) {
       case "move":
         navigation.press(action.movement);
+        return;
+      case "look":
+        navigation.pressLook(action.direction);
+        return;
+      case "levelView":
+        navigation.levelView();
         return;
       case "select":
         this.#select(action.key);
@@ -654,9 +696,12 @@ export class InputController {
     }
   }
 
-  /** Turns the camera in Pointer_Look_Mode; otherwise picks the hovered item on the next frame. */
+  /**
+   * Turns and tilts the camera in Pointer_Look_Mode; otherwise picks the hovered item on the next
+   * frame.
+   */
   #pointerMove(event: InputPointerEvent): void {
-    this.#deps.navigation.look(event.movementX);
+    this.#deps.navigation.look(event.movementX, event.movementY);
     this.#pointer = { x: event.x, y: event.y };
     if (!this.#looking) this.#scheduleHover();
   }
@@ -947,6 +992,7 @@ export function domInputSource(targets: DomInputTargets): InputEventSource {
           x: event.clientX - box.left,
           y: event.clientY - box.top,
           movementX: event.movementX,
+          movementY: event.movementY,
           preventDefault: () => event.preventDefault(),
         });
       };

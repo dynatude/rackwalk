@@ -10,16 +10,23 @@
 // Escape, Tab, the comma of the face-the-other-panel command, and the Focus_Switch_Key follow the
 // layout's labels.
 //
+// The look keys (user decision, bugfix `low-equipment-not-visible`, Requirement 2.3) are command
+// keys too, matched by `KeyboardEvent.key`: Page Up ("PageUp") and Page Down ("PageDown") tilt the
+// view up and down while held, and End ("End") levels it. These named keys give the same `key` on
+// every layout, Mac laptops produce them with Fn+Up, Fn+Down, and Fn+Right, and no other binding
+// uses them.
+//
 // Modifiers: no command matches while Ctrl, Alt, or Meta is held, so browser and system shortcuts
-// such as Ctrl+W, Alt+Left, or Cmd+N keep their usual meaning. Shift is ignored except where a
-// binding names it (Tab and Shift+Tab). The release of a movement key is matched by `movementOf`,
-// which ignores every modifier, so a movement key released while a modifier is held still stops
-// the camera.
+// such as Ctrl+W, Alt+Left, Cmd+N, or Ctrl+Page Up keep their usual meaning. Shift is ignored
+// except where a binding names it (Tab and Shift+Tab). The release of a movement key is matched by
+// `movementOf`, and the release of a look key by `lookOf`; both ignore every modifier, so a key
+// released while a modifier is held still stops the camera.
 //
 // The Focus_Switch_Key (Rackwalk_Settings `focusSwitchKey`, a `KeyboardEvent.key` value, default
 // "F6") is checked before every other binding: it is the documented way out of the Hall_View and
 // the Overlay_Panels (Requirement 9, criterion 10), so a User who configures a key that another
 // command uses gets the focus switch on it.
+import type { LookDirection } from "../navigation/navigation-controller.js";
 
 /** The minimal shape of a `KeyboardEvent` that the key map reads. */
 export interface KeyInput {
@@ -40,6 +47,12 @@ export type HallCommand =
   | "moveLeft"
   | "moveBackward"
   | "moveRight"
+  /** Tilt the view up while held (Page Up; bugfix `low-equipment-not-visible`). */
+  | "lookUp"
+  /** Tilt the view down while held (Page Down). */
+  | "lookDown"
+  /** Level the view (End). */
+  | "levelView"
   /** Select the focused Equipment item, Component, or Link (Enter). */
   | "select"
   /** Enter Interactive_Mode on the focused panel, or leave it (Space). */
@@ -83,6 +96,14 @@ export const MOVEMENT_OF_COMMAND: Readonly<Partial<Record<HallCommand, Movement>
   moveRight: "right",
 });
 
+/** The look direction of each held look command. */
+export const LOOK_OF_COMMAND: Readonly<Partial<Record<HallCommand, LookDirection>>> = Object.freeze(
+  {
+    lookUp: "up",
+    lookDown: "down",
+  },
+);
+
 /** The fixed bindings of design choice 13, in Keyboard_Help order. */
 export const HALL_KEY_BINDINGS: readonly KeyBinding[] = Object.freeze([
   { command: "moveForward", match: { by: "code", value: "KeyW" }, label: "W" },
@@ -93,6 +114,9 @@ export const HALL_KEY_BINDINGS: readonly KeyBinding[] = Object.freeze([
   { command: "moveBackward", match: { by: "code", value: "ArrowDown" }, label: "Down arrow" },
   { command: "moveRight", match: { by: "code", value: "KeyD" }, label: "D" },
   { command: "moveRight", match: { by: "code", value: "ArrowRight" }, label: "Right arrow" },
+  { command: "lookUp", match: { by: "key", value: "PageUp" }, label: "Page Up" },
+  { command: "lookDown", match: { by: "key", value: "PageDown" }, label: "Page Down" },
+  { command: "levelView", match: { by: "key", value: "End" }, label: "End" },
   { command: "select", match: { by: "key", value: "Enter" }, label: "Enter" },
   { command: "toggleInteractive", match: { by: "key", value: " " }, label: "Space" },
   { command: "escape", match: { by: "key", value: "Escape" }, label: "Escape" },
@@ -182,6 +206,20 @@ export function movementOf(event: Pick<KeyInput, "code">): Movement | undefined 
   return undefined;
 }
 
+/**
+ * The look direction of a held look key (Page Up, Page Down) by its `KeyboardEvent.key`, whatever
+ * the modifiers; for key releases, so that a held tilt stops when its key is released.
+ */
+export function lookOf(event: Pick<KeyInput, "key">): LookDirection | undefined {
+  for (const binding of HALL_KEY_BINDINGS) {
+    if (binding.match.by === "key" && binding.match.value === event.key) {
+      const look = LOOK_OF_COMMAND[binding.command];
+      if (look !== undefined) return look;
+    }
+  }
+  return undefined;
+}
+
 // ---- Keyboard_Help (Requirement 9, criterion 9) -----------------------------------------------
 
 /** One line of the Keyboard_Help: what the keys do and the keys. */
@@ -202,6 +240,9 @@ export const COMMAND_DESCRIPTIONS: Readonly<Record<HallCommand, string>> = Objec
   moveLeft: "Walk left",
   moveBackward: "Walk backward",
   moveRight: "Walk right",
+  lookUp: "Look up",
+  lookDown: "Look down",
+  levelView: "Level the view",
   select: "Select the focused equipment, component, or link",
   toggleInteractive: "Open the focused panel for interaction, or close it",
   escape: "Close the open panel, or clear the selection when no panel is open",

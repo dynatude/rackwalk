@@ -166,10 +166,10 @@ describe("map coordinates", () => {
 
   it("points the camera marker's tip along the heading", () => {
     const position = { x: 3, y: 1.6, z: 4 };
-    const [tipAhead] = cameraMarkerPoints({ position, heading: 0 });
+    const [tipAhead] = cameraMarkerPoints({ position, heading: 0, pitch: 0 });
     expect(tipAhead?.x).toBeCloseTo(3);
     expect(tipAhead?.y).toBeGreaterThan(4);
-    const [tipRight] = cameraMarkerPoints({ position, heading: Math.PI / 2 });
+    const [tipRight] = cameraMarkerPoints({ position, heading: Math.PI / 2, pitch: 0 });
     expect(tipRight?.x).toBeGreaterThan(3);
     expect(tipRight?.y).toBeCloseTo(4);
   });

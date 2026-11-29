@@ -39,6 +39,10 @@ describe("KeyboardHelp (Req 9.9)", () => {
     );
     expect(keysOf(root, COMMAND_DESCRIPTIONS.focusSwitch)).toEqual(["F6"]);
     expect(keysOf(root, COMMAND_DESCRIPTIONS.faceOtherPanel).length).toBeGreaterThan(0);
+    // The look keys (bugfix `low-equipment-not-visible`, task 4.5).
+    expect(keysOf(root, "Look up")).toEqual(["Page Up"]);
+    expect(keysOf(root, "Look down")).toEqual(["Page Down"]);
+    expect(keysOf(root, "Level the view")).toEqual(["End"]);
     expect(describeViolations(await axeViolations(root))).toEqual([]);
   });
 

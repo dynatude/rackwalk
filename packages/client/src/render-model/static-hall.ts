@@ -11,10 +11,12 @@
 //   draws all of them as instances of one unit box, shaded per face by `BOX_FACE_SHADES`.
 // - Each Rack carries a label strip from 2.0 m to 2.04 m, because its Rack_Slots fill the whole
 //   2.0 m face. The strip holds the label "<Rack identifier> · <Rack_Kind>" on the front and on
-//   the rear (Requirement 1, criterion 2). Seen from a Row-end viewpoint, the strip covers at most
-//   the light band below 2.48 m (design choice 11: a sight line to height h crosses the footprint
-//   edge at 1.6 + 0.5 × (h − 1.6)), so the upper part of every band stays in view (Requirement 3,
-//   criterion 3).
+//   the rear (Requirement 1, criterion 2). Seen from a Row-end viewpoint at the aisle centre, a
+//   sight line to height h of a beacon crosses the footprint edge at 1.6 + t × (h − 1.6), where
+//   t = (a / 2) / (a / 2 + 0.6) for the aisle width a (design choice 11). The 1.2 m minimum aisle
+//   is the worst case, t = 0.5, where the strip covers at most the light band below 2.48 m; the
+//   3.0 m default aisle gives t = 5 / 7, where the strip covers none of the band. So the upper
+//   part of every band stays in view (Requirement 3, criterion 3).
 // - A Row sign shows the Row identifier and the Availability_Zone, or `NO_AVAILABILITY_ZONE_TEXT`
 //   for a Row that holds none (Requirement 1, criterion 3).
 // - Labels shrink below their largest height so that they fit their plate; `TextMeasure` gives

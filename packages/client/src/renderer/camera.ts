@@ -6,9 +6,11 @@
 // lies beyond the farthest point of the open Data_Hall from any eye inside its walls, so the
 // frustum never cuts off a Link that the camera's view can show (Requirement 10, criterion 6).
 //
-// Headings follow `../geometry/vec.ts`: the forward direction of heading `h` is (sin h, 0, cos h).
-// A three.js camera looks along its local -z, so its yaw (`rotation.y`, pitch and roll 0) is
-// `h + π`. The draw-set camera has no pitch.
+// Headings and pitches follow `../geometry/vec.ts`: the forward direction of heading `h` and pitch
+// `p` is (sin h cos p, sin p, cos h cos p) (`viewBasis`). A three.js camera looks along its local
+// -z, so with the rotation order "YXZ" its yaw (`rotation.y`) is `h + π` and its `rotation.x` is
+// `p`, roll 0: the x rotation tilts the local -z axis to (0, sin p, -cos p), and the yaw then turns
+// it to the forward direction above.
 import { type Pose, TRAY_BOTTOM_HEIGHT, TRAY_THICKNESS } from "../geometry/place-hall.js";
 import type { Rect, Vec3 } from "../geometry/vec.js";
 import type { Camera } from "../render-model/draw-set.js";
@@ -59,8 +61,10 @@ export interface ThreeCameraParams {
   near: number;
   far: number;
   position: Vec3;
-  /** `rotation.y`, with `rotation.x` and `rotation.z` 0. */
+  /** `rotation.y`, with the rotation order "YXZ" and `rotation.z` 0. */
   yaw: number;
+  /** `rotation.x`, with the rotation order "YXZ": positive looks up. */
+  pitch: number;
 }
 
 export function threeCameraParams(camera: Camera): ThreeCameraParams {
@@ -71,5 +75,6 @@ export function threeCameraParams(camera: Camera): ThreeCameraParams {
     far: camera.far,
     position: camera.pose.position,
     yaw: camera.pose.heading + Math.PI,
+    pitch: camera.pose.pitch,
   };
 }

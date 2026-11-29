@@ -21,15 +21,18 @@ import {
   fixedHall,
   perspectiveViewProjection,
 } from "../../test/support/fixed-hall.js";
-import { EYE_HEIGHT, isWalkable, placeHall } from "../geometry/place-hall.js";
+import { EYE_HEIGHT, isWalkable, PITCH_LIMIT, placeHall } from "../geometry/place-hall.js";
 import {
   distance3,
   distanceToPlaneRect,
   dot3,
   headingDirection,
+  length3,
   rayThrough,
   scale3,
+  sub3,
   toFloor,
+  viewBasis,
 } from "../geometry/vec.js";
 import { type DisplayedState, fromLayoutAndState } from "../state/displayed-state.js";
 import { facePanel, INTERACTION_DISTANCE, whichFace } from "./face-panel.js";
@@ -255,9 +258,10 @@ describe("facePanel in a multi-Row hall (Requirement 4, criterion 17)", () => {
             pose.position,
             { components: new Set(), links: new Map() },
             {
+              // The pose's own view, pitched toward the panel.
               viewProjection: perspectiveViewProjection(
                 pose.position,
-                headingDirection(pose.heading),
+                viewBasis(pose.heading, pose.pitch).forward,
               ),
               width: 1920,
               height: 1080,
@@ -276,6 +280,79 @@ describe("facePanel in a multi-Row hall (Requirement 4, criterion 17)", () => {
       }
     });
   }
+});
+
+describe("facePanel aims at the panel centre (bugfix low-equipment-not-visible)", () => {
+  // One Row, one Rack of 48 Rack_Slots, with Equipment in a low, a middle, and a high Rack_Slot.
+  const low = "c1:aim-s1" as EntityKey;
+  const middle = "c1:aim-s24" as EntityKey;
+  const high = "c1:aim-s48" as EntityKey;
+  const rows: FixedRow[] = [
+    {
+      id: "row-1",
+      racks: [
+        {
+          id: "rack-1",
+          position: 1,
+          slotCount: 48,
+          placements: [
+            [low, 1, 1],
+            [middle, 24, 1],
+            [high, 48, 1],
+          ],
+        },
+      ],
+    },
+  ];
+  const slotHeight = 2 / 48;
+  // Rack_Slot n's panel centre is at (n − 0.5) × slotHeight; the standoff is 1.5 m by default.
+  const expectedDegrees = (slot: number) =>
+    (Math.atan2((slot - 0.5) * slotHeight - EYE_HEIGHT, 1.5) * 180) / Math.PI;
+
+  for (const face of ["front", "rear"] as const) {
+    it(`aims the ${face} pose at the panel centre with the default aisles`, () => {
+      const { geometry } = fixedHall(rows);
+      for (const [key, slot] of [
+        [low, 1],
+        [middle, 24],
+        [high, 48],
+      ] as const) {
+        const pose = facePanel(geometry, key, face);
+        const placed = geometry.equipment.get(key);
+        expect(pose).toBeDefined();
+        expect(placed).toBeDefined();
+        if (pose === undefined || placed === undefined) return;
+        const panel = face === "front" ? placed.frontFace : placed.rearFace;
+
+        expect((pose.pitch * 180) / Math.PI).toBeCloseTo(expectedDegrees(slot), 6);
+        expect(Math.abs(pose.pitch)).toBeLessThanOrEqual(PITCH_LIMIT);
+        // The view axis passes through the panel centre.
+        const toPanel = sub3(panel.center, pose.position);
+        const forward = viewBasis(pose.heading, pose.pitch).forward;
+        expect(dot3(forward, toPanel) / length3(toPanel)).toBeCloseTo(1, 9);
+        // Still on the panel's normal through the Equipment centre, walkable, within reach.
+        expect(pose.position.y).toBe(EYE_HEIGHT);
+        expect(isWalkable(geometry, toFloor(pose.position))).toBe(true);
+        expect(distance3(pose.position, panel.center)).toBeLessThanOrEqual(INTERACTION_DISTANCE);
+        expect(dot3(headingDirection(pose.heading), scale3(panel.normal, -1))).toBeCloseTo(1, 9);
+      }
+    });
+  }
+
+  it("clamps the aim to −60° in a 1.2 m aisle and keeps the panel in the view", () => {
+    const { geometry } = fixedHall(rows, { options: { aisleWidth: 1.2 } });
+    const pose = facePanel(geometry, low, "front");
+    const placed = geometry.equipment.get(low);
+    expect(pose).toBeDefined();
+    if (pose === undefined || placed === undefined) return;
+    // atan2(0.0208 − 1.6, 0.6) ≈ −69.2°, beyond the limit.
+    expect(pose.pitch).toBe(-PITCH_LIMIT);
+    // The panel centre lies within the 30° half field of view of the view axis.
+    const toPanel = sub3(placed.frontFace.center, pose.position);
+    const forward = viewBasis(pose.heading, pose.pitch).forward;
+    const angle = Math.acos(dot3(forward, toPanel) / length3(toPanel));
+    expect(angle).toBeLessThan(Math.PI / 6);
+  });
 });
 
 describe("whichFace", () => {

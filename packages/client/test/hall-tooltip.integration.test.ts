@@ -86,8 +86,8 @@ afterEach(() => {
 });
 
 /**
- * The Layout and state of `LAB_HALL` with both Hosts in the top Rack_Slots, near the eye height:
- * the camera does not pitch, so Equipment low in the Rack lies below the view up close.
+ * The Layout and state of `LAB_HALL` with both Hosts in the top Rack_Slots, near the eye height,
+ * so that both Hosts and the Port of `HOST_B` lie in the view of the Go_To pose of `HOST_A`.
  */
 function hallResponse(): LayoutAndState {
   const response = overlayHallResponse();
@@ -180,10 +180,16 @@ function pixelOf(client: RackwalkClient, point: Vec3): Pixel {
   return pixel;
 }
 
+/**
+ * A point of the Front_Panel of `entity`, a quarter of the panel width right of its centre. The
+ * Cable runs up the centre line of the Rack's front face, 5 mm in front of it, and a pointer on
+ * the Cable picks the Cable (`pick.ts`), so the point keeps clear of it.
+ */
 function facePoint(client: RackwalkClient, entity: EntityKey): Vec3 {
   const placed = client.navigation.geometry?.equipment.get(entity);
   if (placed === undefined) throw new Error(`${entity} is not placed.`);
-  return placed.frontFace.center;
+  const face = placed.frontFace;
+  return add3(face.center, scale3(face.right, face.width / 4));
 }
 
 /** Faces the Rack of both Hosts from half a metre farther back than the Go_To pose. */

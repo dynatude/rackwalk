@@ -18,9 +18,15 @@
 // walk stops for two seconds on the aisle of the target's face, in front of the Rack's centre,
 // facing that face. Otherwise the walked Row is the first Row with Racks, and there is no stop.
 //
-// Every point lies in the Walkable_Area of `placeHall`: the aisle lines keep at least half the aisle
-// width (0.6 m) from every Row footprint, the end aisle at x = a / 2 lies between the side wall and
-// the near column's Racks, and the outer aisles lie between the walls and the first or last Row.
+// Every point lies in the Walkable_Area of `placeHall`, whatever the aisle width a (at least
+// 1.2 m): the front-aisle line keeps a / 2 from every Row footprint (1.5 m at the 3.0 m default),
+// the rear-aisle line keeps BENCH_REAR_STANDOFF (0.6 m, at most a / 2) from the walked Row's rear
+// faces and at least a − 0.6 from the Row across the aisle, the end aisle at x = a / 2 lies between
+// the side wall and the near column's Racks, and the outer aisles lie between the walls and the
+// first or last Row. The rear-aisle line stays 0.6 m from the Rear_Panels at every aisle width,
+// so the eye is at most hypot(0.6, 1.6) ≈ 1.71 m from a Rear_Panel centre, within the 3 m
+// Interaction_Distance. A wider aisle makes the loop longer; `laps` keeps the walk at least
+// 60 seconds long in any case.
 //
 // The loop repeats until the walk lasts at least 60 seconds (`laps`). A hall without Racks has a
 // loop of zero length, and its walk is one stop at the Hall_Entrance for the whole minimum.
@@ -40,7 +46,11 @@ export const BENCH_WALK_SPEED = 1.5;
 export const BENCH_MIN_DURATION_MS = 60_000;
 /** The stop in front of the target Rack, in milliseconds. */
 export const BENCH_STOP_MS = 2_000;
-/** The distance of the rear-aisle line from the rear faces, in metres. */
+/**
+ * The distance of the rear-aisle line from the rear faces, in metres: half the 1.2 m minimum aisle
+ * width, so the line lies in the rear aisle at every aisle width and within Interaction_Distance
+ * of the Rear_Panels. It does not follow the aisle width.
+ */
 export const BENCH_REAR_STANDOFF = 0.6;
 
 /** The part of the loop that a segment belongs to. */
@@ -255,10 +265,14 @@ export function walkPoseAt(walk: BenchmarkWalk, time: number): Pose {
   const lapTime = t >= walk.duration ? walk.lapDuration : t % walk.lapDuration;
   const segment = segmentAt(walk, lapTime);
   if (segment.kind === "stop") {
-    return { position: vec3(segment.at.x, EYE_HEIGHT, segment.at.z), heading: segment.heading };
+    return {
+      position: vec3(segment.at.x, EYE_HEIGHT, segment.at.z),
+      heading: segment.heading,
+      pitch: 0,
+    };
   }
   const u = Math.min(Math.max((lapTime - segment.start) / segment.duration, 0), 1);
   const x = segment.from.x + (segment.to.x - segment.from.x) * u;
   const z = segment.from.z + (segment.to.z - segment.from.z) * u;
-  return { position: vec3(x, EYE_HEIGHT, z), heading: segment.heading };
+  return { position: vec3(x, EYE_HEIGHT, z), heading: segment.heading, pitch: 0 };
 }

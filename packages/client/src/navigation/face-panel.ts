@@ -5,12 +5,21 @@
 // (Requirement 2, criterion 8; Requirement 4, criterion 22). Pure: no `three`, no DOM.
 //
 // The pose stands in the aisle in front of the face, on the face's normal through the centre of
-// the Equipment item, at the eye height, and looks along the reverse of the normal. It stands at
-// the middle of the aisle, and never farther from the face than PANEL_STANDOFF_MAX, so the
-// distance from the eye to the centre of the face stays within Interaction_Distance whatever the
-// aisle width and the height of the Equipment item. Every face of a Rack borders an aisle at least
-// the aisle width deep (place-hall.ts), so the pose lies in the Walkable_Area; `clampToWalkable`
-// guards it all the same.
+// the Equipment item, at the eye height, with its heading along the reverse of the normal. It
+// stands at the middle of the aisle, and never farther from the face than PANEL_STANDOFF_MAX, so
+// the distance from the eye to the centre of the face stays within Interaction_Distance whatever
+// the aisle width and the height of the Equipment item. Every face of a Rack borders an aisle at
+// least the aisle width deep (place-hall.ts), so the pose lies in the Walkable_Area;
+// `clampToWalkable` guards it all the same.
+//
+// The pose is pitched to aim at the centre of the panel (user decision, bugfix
+// `low-equipment-not-visible`), so a panel in a low or a high Rack_Slot lies in the view. With
+// the default 3.0 m aisles the standoff is 1.5 m and the aim runs from about −46.5° (Rack_Slot 1
+// of 48) to about +14° (Rack_Slot 48 of 48), within ±PITCH_LIMIT, so the panel centre lies on the
+// view axis. In a 1.2 m aisle the standoff is 0.6 m, and the aim at the lowest panels (down to
+// about −69°) is clamped to −60°, where the lower edge of the 60° view is straight down and the
+// panel still lies in the view. Every panel-facing move (Go_To_Control, search results, the
+// Next_Issue_Control, the Rear_Panel control, the face-the-other-panel key, Tab) takes this pose.
 import type {
   ComponentKey,
   EntityKey,
@@ -20,6 +29,7 @@ import type {
   PanelFace,
 } from "@rackwalk/contract";
 import {
+  clampPitch,
   clampToWalkable,
   EYE_HEIGHT,
   type HallGeometry,
@@ -32,8 +42,10 @@ import { type DisplayedState, isComponentResolved } from "../state/displayed-sta
 export const INTERACTION_DISTANCE = 3;
 
 /**
- * The farthest that a panel pose stands from the face. With the eye at 1.6 m and the face centre
- * between 0 m and 2 m, the eye is then at most hypot(1.5, 1.6) ≈ 2.19 m from the face centre.
+ * The farthest that a panel pose stands from the face; with the default 3.0 m aisles the pose
+ * stands at this distance. With the eye at 1.6 m and the face centre between 0 m and 2 m, the eye
+ * is then at most hypot(1.5, 1.6) ≈ 2.19 m from the face centre, within Interaction_Distance, and
+ * the aim at the face centre is at most atan(1.6 / 1.5) ≈ 46.8° down, within ±PITCH_LIMIT.
  */
 export const PANEL_STANDOFF_MAX = 1.5;
 
@@ -54,9 +66,11 @@ export function facePanel(
     geometry,
     vec2(panel.center.x + panel.normal.x * standoff, panel.center.z + panel.normal.z * standoff),
   );
+  const horizontal = Math.hypot(panel.center.x - floor.x, panel.center.z - floor.z);
   return {
     position: vec3(floor.x, EYE_HEIGHT, floor.z),
     heading: headingOf({ x: -panel.normal.x, z: -panel.normal.z }),
+    pitch: clampPitch(Math.atan2(panel.center.y - EYE_HEIGHT, horizontal)),
   };
 }
 

@@ -156,6 +156,9 @@ export class HallRenderer {
     });
     this.#renderer.setPixelRatio(1);
     this.#renderer.outputColorSpace = SRGBColorSpace;
+    // Yaw about the world vertical first, then the pitch about the camera's own right axis
+    // (`camera.ts`, `threeCameraParams`).
+    this.#camera.rotation.order = "YXZ";
     this.scene.background = new Color(options.background ?? "#1b1f24");
     this.#reducedDetail = options.reducedDetail ?? false;
     this.#target = this.#createTarget();
@@ -306,7 +309,7 @@ export class HallRenderer {
     const p = threeCameraParams(camera);
     const three = this.#camera;
     three.position.set(p.position.x, p.position.y, p.position.z);
-    three.rotation.set(0, p.yaw, 0);
+    three.rotation.set(p.pitch, p.yaw, 0);
     if (
       three.fov !== p.fov ||
       three.aspect !== p.aspect ||

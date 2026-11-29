@@ -5,6 +5,8 @@ import {
   type ExtensionDeclarationPublic,
   type KindName,
   type LinkKey,
+  type RackId,
+  type RowId,
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { cameraAt } from "../../test/support/arb/geometry.js";
@@ -81,11 +83,11 @@ function settings(overrides: Partial<RenderSettings> = {}): RenderSettings {
 }
 
 /**
- * Two Rows of one Rack each: Row 1 in the near column (Rack x 1.2 to 1.8, z 1.2 to 2.4), Row 2 in
- * the far column (Rack x 4.2 to 4.8). Both face -z, so their front faces lie at z = 1.2 and their
- * rear faces at z = 2.4. Rack 1 holds a Host in slot 16 and a VM_Server in slot 17, and Rack 2 a
- * Host in slot 16, so the Equipment lies at y 1.5 to 1.7, in the view of a camera at eye height
- * 1 m from a face.
+ * Two Rows of one Rack each, with the default 3.0 m aisles: Row 1 in the near column (Rack x 3.0
+ * to 3.6, z 3.0 to 4.2), Row 2 in the far column (Rack x 6.0 to 6.6). Both face -z, so their
+ * front faces lie at z = 3.0 and their rear faces at z = 4.2. Rack 1 holds a Host in slot 16 and
+ * a VM_Server in slot 17, and Rack 2 a Host in slot 16, so the Equipment lies at y 1.5 to 1.7,
+ * in the view of a camera at eye height a few metres from a face.
  */
 function hall() {
   const response = fixedHallResponse(
@@ -124,10 +126,21 @@ function hall() {
   return { state, geometry: placeHall(state.layout) };
 }
 
-/** In Row 1's front aisle, facing its front faces. */
+/** In Row 1's front aisle (z 0 to 3.0), facing its front faces. */
 const FRONT_OF_ROW_1 = cameraAt(vec3(1.5, 1.6, 0.2), 0);
-/** In Row 1's rear aisle, facing its rear faces. */
-const REAR_OF_ROW_1 = cameraAt(vec3(1.5, 1.6, 3.4), Math.PI);
+
+/**
+ * At the centre of Row 1's rear aisle, in line with Rack 1, facing its rear faces; derived from
+ * the geometry so that it follows the aisle width.
+ */
+function rearOfRow1(geometry: ReturnType<typeof hall>["geometry"]): ReturnType<typeof cameraAt> {
+  const row = geometry.rows.get("row-1" as RowId);
+  const rack = geometry.racks.get("rack-1" as RackId);
+  if (row === undefined || rack === undefined) throw new Error("row-1 or rack-1 is not placed");
+  const aisle = row.rearAisle.rect;
+  expect(rack.facing).toBe(-1);
+  return cameraAt(vec3(rack.rearFace.center.x, 1.6, (aisle.minZ + aisle.maxZ) / 2), Math.PI);
+}
 
 describe("effectiveDrawDistance", () => {
   it("is the stored distance, or at most 4 m while the Reduced_Detail_Mode is on", () => {
@@ -153,7 +166,7 @@ describe("visibleComponents", () => {
   it("draws the Components on the faces turned toward the camera only", () => {
     const { state, geometry } = hall();
     expect(visibleComponents(state, geometry, FRONT_OF_ROW_1, settings())).toEqual([front1]);
-    expect(visibleComponents(state, geometry, REAR_OF_ROW_1, settings())).toEqual([rear1]);
+    expect(visibleComponents(state, geometry, rearOfRow1(geometry), settings())).toEqual([rear1]);
   });
 
   it("draws nothing behind the camera", () => {
@@ -256,7 +269,9 @@ describe("drawnEquipment and faceIndicators", () => {
       { entityKey: vm, face: "front", statusLed: true, vmMarker: true },
       { entityKey: vm, face: "rear", statusLed: false, vmMarker: false },
     ]);
-    const rearVm = faceIndicators(state, geometry, REAR_OF_ROW_1).filter((f) => f.entityKey === vm);
+    const rearVm = faceIndicators(state, geometry, rearOfRow1(geometry)).filter(
+      (f) => f.entityKey === vm,
+    );
     expect(rearVm).toEqual([
       { entityKey: vm, face: "front", statusLed: false, vmMarker: false },
       { entityKey: vm, face: "rear", statusLed: true, vmMarker: true },

@@ -48,6 +48,12 @@ function hallOf(rowSizes: number[]): DataHall {
   };
 }
 
+/**
+ * The minimum aisle width, for the tests that build a specific occlusion from viewpoints 0.6 m
+ * from the Rack faces (bugfix `low-equipment-not-visible` widened the default to 3.0 m).
+ */
+const NARROW = { aisleWidth: 1.2 } as const;
+
 function rackOf(g: HallGeometry, id: string): RackPlacement {
   const r = g.racks.get(id as RackId);
   if (r === undefined) throw new Error(`no rack ${id}`);
@@ -64,7 +70,8 @@ function withRackBox(g: HallGeometry, id: string, maxY: number): HallGeometry {
 
 describe("beaconViewpoints", () => {
   it("puts four viewpoints on the aisle centres, 0.5 m beyond each end Rack, at 1.6 m", () => {
-    // Two Racks: row-1 footprint is x 1.2..2.4, z 1.2..2.4; front aisle z 0..1.2, rear 2.4..3.6.
+    // Two Racks, default 3.0 m aisles: row-1 footprint is x 3.0..4.2, z 3.0..4.2; front aisle
+    // z 0..3.0, rear 4.2..7.2.
     const g = placeHall(hallOf([2]));
     const row = g.rows.get("row-1" as RowId);
     expect(row).toBeDefined();
@@ -75,10 +82,10 @@ describe("beaconViewpoints", () => {
       Number(v.position.z.toFixed(9)),
     ]);
     expect(points).toEqual([
-      ["front-start", 0.7, 1.6, 0.6],
-      ["front-end", 2.9, 1.6, 0.6],
-      ["rear-start", 0.7, 1.6, 3],
-      ["rear-end", 2.9, 1.6, 3],
+      ["front-start", 2.5, 1.6, 1.5],
+      ["front-end", 4.7, 1.6, 1.5],
+      ["rear-start", 2.5, 1.6, 5.7],
+      ["rear-end", 4.7, 1.6, 5.7],
     ]);
   });
 
@@ -97,9 +104,13 @@ describe("beaconSightLinesClear", () => {
     expect(beaconSightLinesClear(g)).toBe(true);
   });
 
-  it("passes for full Rows of 20 Racks, with default and wide aisles", () => {
+  it("passes for full Rows of 20 Racks, with minimum, default, and wide aisles", () => {
     const hall = hallOf([20, 20, 20, 7]);
-    for (const g of [placeHall(hall), placeHall(hall, { aisleWidth: 3, crossAisleWidth: 5 })]) {
+    for (const g of [
+      placeHall(hall, NARROW),
+      placeHall(hall),
+      placeHall(hall, { aisleWidth: 3, crossAisleWidth: 5 }),
+    ]) {
       const report = checkBeaconSightLines(g);
       expect(report.failures).toEqual([]);
       expect(report.checked).toBe(4 * 67);
@@ -108,8 +119,9 @@ describe("beaconSightLinesClear", () => {
 
   it("sees only part of a far beacon past the nearer ones", () => {
     // From the start of a 20-Rack Row, the line to the centre of the last beacon passes through
-    // the neighbouring mast, but the edge of its light band stays visible.
-    const g = placeHall(hallOf([20]));
+    // the neighbouring mast, but the edge of its light band stays visible. The 1.2 m aisle puts
+    // the viewpoint close enough to the Row's centre line for the line to cross that mast.
+    const g = placeHall(hallOf([20]), NARROW);
     const row = g.rows.get("row-1" as RowId);
     const start = beaconViewpoints(row as NonNullable<typeof row>)[0];
     expect(start?.name).toBe("front-start");
@@ -124,7 +136,7 @@ describe("beaconSightLinesClear", () => {
 
   it("fails when a tall obstacle stands in a Row", () => {
     // Rack 3 of 5 rises to 3 m: from each end it hides its own beacon and the ones beyond it.
-    const g = withRackBox(placeHall(hallOf([5])), "r1-3", 3);
+    const g = withRackBox(placeHall(hallOf([5]), NARROW), "r1-3", 3);
     const report = checkBeaconSightLines(g);
     expect(report.clear).toBe(false);
     expect(beaconSightLinesClear(g)).toBe(false);

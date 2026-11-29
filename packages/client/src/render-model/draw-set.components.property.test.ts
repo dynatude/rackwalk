@@ -112,7 +112,7 @@ function arbCameraNear(target: Placed): fc.Arbitrary<Camera> {
       );
       const eye = vec3(floor.x, y, floor.z);
       const heading = Math.atan2(target.position.x - eye.x, target.position.z - eye.z) + jitter;
-      return { ...lens, pose: { position: eye, heading } };
+      return { ...lens, pose: { position: eye, heading, pitch: 0 } };
     });
 }
 

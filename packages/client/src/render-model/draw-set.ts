@@ -65,7 +65,6 @@ import type { HallGeometry, Pose, RackPlacement } from "../geometry/place-hall.j
 import {
   add3,
   type Box3,
-  cross3,
   distance3,
   dot3,
   normalize3,
@@ -73,6 +72,8 @@ import {
   scale3,
   sub3,
   type Vec3,
+  type ViewBasis,
+  viewBasis,
 } from "../geometry/vec.js";
 import type { DrawnItems } from "../navigation/pick.js";
 import type { RackwalkSettings } from "../settings/settings.js";
@@ -86,9 +87,11 @@ import {
 // ---- Types (design.md, "Appearance registry, geometry, camera, and draw set") ----------------
 
 /**
- * The camera of the draw set: a pose without pitch and a symmetric perspective lens. The forward
- * direction of the heading `h` is (sin h, 0, cos h), the camera's up is +y, and its right is
- * forward × up.
+ * The camera of the draw set: a pose with heading and pitch, and a symmetric perspective lens.
+ * Its axes are `viewBasis(heading, pitch)` (`../geometry/vec.ts`): the forward direction of
+ * heading `h` and pitch `p` is (sin h cos p, sin p, cos h cos p), its right (-cos h, 0, sin h)
+ * stays horizontal, and its up is right × forward. A level camera (p = 0) looks along
+ * (sin h, 0, cos h) with up +y, as before the pitch was added.
  */
 export interface Camera {
   pose: Pose;
@@ -206,19 +209,15 @@ interface Plane {
   offset: number;
 }
 
-const UP: Vec3 = { x: 0, y: 1, z: 0 };
-
-/** The camera's unit forward and right directions (see `Camera`). */
-function cameraBasis(camera: Camera): { forward: Vec3; right: Vec3 } {
-  const h = camera.pose.heading;
-  const forward: Vec3 = { x: Math.sin(h), y: 0, z: Math.cos(h) };
-  return { forward, right: cross3(forward, UP) };
+/** The camera's unit forward, right, and up directions (see `Camera`). */
+function cameraBasis(camera: Camera): ViewBasis {
+  return viewBasis(camera.pose.heading, camera.pose.pitch);
 }
 
 /** The six planes of the camera's view frustum, inside facing inward: near, far, left, right, bottom, top. */
 function frustumPlanes(camera: Camera): Plane[] {
   const eye = camera.pose.position;
-  const { forward, right } = cameraBasis(camera);
+  const { forward, right, up } = cameraBasis(camera);
   const tanY = Math.tan(camera.fovY / 2);
   const tanX = tanY * camera.aspect;
   const through = (n: Vec3): Plane => {
@@ -230,8 +229,8 @@ function frustumPlanes(camera: Camera): Plane[] {
     { normal: scale3(forward, -1), offset: dot3(forward, eye) + camera.far },
     through(sub3(scale3(forward, tanX), right)),
     through(add3(scale3(forward, tanX), right)),
-    through(sub3(scale3(forward, tanY), UP)),
-    through(add3(scale3(forward, tanY), UP)),
+    through(sub3(scale3(forward, tanY), up)),
+    through(add3(scale3(forward, tanY), up)),
   ];
 }
 

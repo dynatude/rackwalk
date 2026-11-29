@@ -1,19 +1,26 @@
 // A hand-written Data_Hall for example-based tests of picking and panel facing (hall-view
 // tasks.md, task 5.4): Rows of Racks with given placements, the entities of those placements,
 // and the given Components and Links. Health is empty, so every lookup sees no Health_State.
-import type {
-  ComponentKey,
-  ConnectionId,
-  DataHallId,
-  EntityKey,
-  KindName,
-  LayoutAndState,
-  Link,
-  LinkKey,
-  PanelFace,
-  RackId,
-  RowId,
-  WireComponent,
+//
+// A Rack can name its Rack_Kind, the Equipment_Kind of its placements, the kind of their
+// entities, and the fields of each entity; without them it is a "Rack" of "Server" Equipment of
+// "Server_Entity" entities without fields. `REPORTED_LOW_VM_ROWS` and `reportedLowVmHallResponse`
+// are the reported case of the bugfix `low-equipment-not-visible` (bugfix.md, Introduction).
+import {
+  COMPUTE_KINDS,
+  type ComponentKey,
+  type ConnectionId,
+  type DataHallId,
+  type EntityKey,
+  type FieldValues,
+  type KindName,
+  type LayoutAndState,
+  type Link,
+  type LinkKey,
+  type PanelFace,
+  type RackId,
+  type RowId,
+  type WireComponent,
 } from "@rackwalk/contract";
 import {
   type GeometryOptions,
@@ -31,6 +38,14 @@ export interface FixedRack {
   position: number;
   slotCount: number;
   placements: readonly FixedPlacement[];
+  /** The Rack_Kind; default "Rack". */
+  rackKind?: KindName;
+  /** The Equipment_Kind of every placement; default "Server". */
+  equipmentKind?: KindName;
+  /** The kind of the entity of every placement; default "Server_Entity". */
+  entityKind?: KindName;
+  /** The fields of each entity by entity key; an entity without an entry has no fields. */
+  fields?: Readonly<Partial<Record<EntityKey, FieldValues>>>;
 }
 
 export interface FixedRow {
@@ -80,8 +95,14 @@ export function fixedHallResponse(
   rows: readonly FixedRow[],
   extras: FixedHallExtras = {},
 ): LayoutAndState {
-  const entityKeys = rows.flatMap((row) =>
-    row.racks.flatMap((rack) => rack.placements.map(([key]) => key)),
+  const entities = rows.flatMap((row) =>
+    row.racks.flatMap((rack) =>
+      rack.placements.map(([key]) => ({
+        key,
+        kind: rack.entityKind ?? ("Server_Entity" as KindName),
+        fields: { ...(rack.fields?.[key] ?? {}) },
+      })),
+    ),
   );
   return {
     dataHall: {
@@ -95,26 +116,26 @@ export function fixedHallResponse(
         racks: row.racks.map((rack) => ({
           id: rack.id as RackId,
           position: rack.position,
-          rackKind: "Rack" as KindName,
+          rackKind: rack.rackKind ?? ("Rack" as KindName),
           slotCount: rack.slotCount,
           placements: rack.placements.map(([entityKey, firstSlot, slotSpan]) => ({
             entityKey,
-            equipmentKind: "Server" as KindName,
+            equipmentKind: rack.equipmentKind ?? ("Server" as KindName),
             firstSlot,
             slotSpan,
           })),
         })),
       })),
     },
-    entities: entityKeys.map((key) => ({
+    entities: entities.map(({ key, kind, fields }) => ({
       key,
       providerId: key,
-      kind: "Server_Entity" as KindName,
+      kind,
       name: key,
       region: "region-1",
       availabilityZone: "az-1",
       healthSignals: [],
-      fields: {},
+      fields,
     })),
     components: [...(extras.components ?? [])],
     links: [...(extras.links ?? [])],
@@ -138,6 +159,75 @@ export function fixedHall(
 ): { state: DisplayedState; geometry: HallGeometry } {
   const state = fromLayoutAndState(fixedHallResponse(rows, extras));
   return { state, geometry: placeHall(state.layout, extras.options) };
+}
+
+/**
+ * The response with every Row, Rack, Equipment item, and entity Healthy, so that every lookup
+ * sees a Health_State. Returns a new response; the given one is not changed.
+ */
+export function withHealthyHealth(response: LayoutAndState): LayoutAndState {
+  const healthy = { state: "Healthy" } as const;
+  const rows: LayoutAndState["health"]["rows"] = {};
+  const racks: LayoutAndState["health"]["racks"] = {};
+  const equipment: LayoutAndState["health"]["equipment"] = {};
+  const items: LayoutAndState["health"]["items"] = {};
+  for (const row of response.dataHall.rows) {
+    rows[row.id] = healthy;
+    for (const rack of row.racks) {
+      racks[rack.id] = healthy;
+      for (const p of rack.placements) {
+        equipment[p.entityKey] = healthy;
+        items[p.entityKey] = healthy;
+      }
+    }
+  }
+  return { ...response, health: { dataHall: healthy, rows, racks, equipment, items } };
+}
+
+// ---- The reported case of the bugfix low-equipment-not-visible ------------------------------
+
+/** VM_Slots_Per_Rack of `packages/backend/config/demo.json`. */
+export const REPORTED_VM_SLOTS_PER_RACK = 40;
+/** The Rack of the reported case. */
+export const REPORTED_RACK_ID = "rack-1" as RackId;
+/** The two VMs of the reported case, in Rack_Slot order. */
+export const REPORTED_VM_KEYS: readonly EntityKey[] = [
+  "c1:vm-web-1" as EntityKey,
+  "c1:vm-web-2" as EntityKey,
+];
+
+/**
+ * The Rows of the reported case: one Row, one VM_Rack of 40 Rack_Slots, and the 2 running VMs in
+ * consecutive Rack_Slots from `firstSlot` (1, as the Layout_Mapper fills a new VM_Rack).
+ */
+export function reportedLowVmRows(firstSlot = 1): FixedRow[] {
+  const fields: Partial<Record<EntityKey, FieldValues>> = {};
+  for (const key of REPORTED_VM_KEYS) fields[key] = { powerState: "Running" };
+  return [
+    {
+      id: "row-1",
+      racks: [
+        {
+          id: REPORTED_RACK_ID,
+          position: 1,
+          slotCount: REPORTED_VM_SLOTS_PER_RACK,
+          placements: REPORTED_VM_KEYS.map((key, i): FixedPlacement => [key, firstSlot + i, 1]),
+          rackKind: COMPUTE_KINDS.vmRack,
+          equipmentKind: COMPUTE_KINDS.vmServer,
+          entityKind: COMPUTE_KINDS.vm,
+          fields,
+        },
+      ],
+    },
+  ];
+}
+
+/** The reported case: its 2 VM_Servers in Rack_Slots 1 and 2, all Healthy. */
+export const REPORTED_LOW_VM_ROWS: readonly FixedRow[] = reportedLowVmRows();
+
+/** The Layout and state of the reported case, or of it with the VMs from `firstSlot`. */
+export function reportedLowVmHallResponse(firstSlot = 1): LayoutAndState {
+  return withHealthyHealth(fixedHallResponse(reportedLowVmRows(firstSlot)));
 }
 
 /** The vertical field of view and aspect ratio of `perspectiveViewProjection` by default. */

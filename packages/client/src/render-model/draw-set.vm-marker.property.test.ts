@@ -96,6 +96,7 @@ function arbFacingCamera(geometry: HallGeometry, vms: readonly EntityKey[]): fc.
         pose: {
           position: vec3(at.x, atEyeHeight ? EYE_HEIGHT : at.y, at.z),
           heading: headingOf(scale3(rect.normal, -1)) + turn,
+          pitch: 0,
         },
       };
     });

@@ -113,6 +113,7 @@ function arbFacingCamera(geometry: HallGeometry): fc.Arbitrary<Camera> {
         pose: {
           position: vec3(at.x, EYE_HEIGHT, at.z),
           heading: headingOf(scale3(rect.normal, -1)),
+          pitch: 0,
         },
       };
     });

@@ -9,6 +9,11 @@
 // the forward direction of heading `h` is (sin h, 0, cos h). This equals the three.js yaw
 // (`rotation.y`) of an object that looks along its local +z. A three.js camera looks along its
 // local -z, so the renderer sets the camera's yaw to `h + π`.
+//
+// A pitch is an angle in radians about the camera's right axis: 0 is level, positive looks up.
+// `viewBasis` gives the camera axes of a heading and a pitch; the renderer sets the three.js
+// rotation order to "YXZ" and `rotation.x` to the pitch, which tilts the local -z view axis by
+// the same angle.
 
 /** A point or direction in the world frame. */
 export interface Vec3 {
@@ -127,6 +132,31 @@ export function distance2(a: Vec2, b: Vec2): number {
 /** The horizontal unit forward direction of a heading (see the file header). */
 export function headingDirection(heading: number): Vec3 {
   return { x: Math.sin(heading), y: 0, z: Math.cos(heading) };
+}
+
+/** The unit axes of a camera: the view direction, and the right and up of the view. */
+export interface ViewBasis {
+  readonly forward: Vec3;
+  readonly right: Vec3;
+  readonly up: Vec3;
+}
+
+/**
+ * The camera axes of heading `h` and pitch `p` (see the file header): forward
+ * (sin h cos p, sin p, cos h cos p), right (-cos h, 0, sin h), which stays horizontal, and up
+ * (-sin h sin p, cos p, -cos h sin p). At p = 0 these are exactly the level axes: forward
+ * `headingDirection(h)`, right forward × +y, and up +y, because cos 0 is 1 and sin 0 is 0.
+ */
+export function viewBasis(heading: number, pitch: number): ViewBasis {
+  const sh = Math.sin(heading);
+  const ch = Math.cos(heading);
+  const sp = Math.sin(pitch);
+  const cp = Math.cos(pitch);
+  return {
+    forward: { x: sh * cp, y: sp, z: ch * cp },
+    right: { x: -ch, y: 0, z: sh },
+    up: { x: -sh * sp, y: cp, z: -ch * sp },
+  };
 }
 
 /** The heading of a horizontal direction, in the interval from -π to π; 0 for the zero vector. */

@@ -88,6 +88,7 @@ function arbAimedCamera(geometry: HallGeometry, points: readonly Vec3[]): fc.Arb
       pose: {
         position: vec3(floor.point.x, y, floor.point.z),
         heading: Math.atan2(target.x - floor.point.x, target.z - floor.point.z),
+        pitch: 0,
       },
     }));
 }
@@ -101,6 +102,7 @@ function pulledBack(camera: Camera, distance: number): Camera {
     pose: {
       position: add3(camera.pose.position, scale3(forward, -distance)),
       heading: camera.pose.heading,
+      pitch: camera.pose.pitch,
     },
   };
 }

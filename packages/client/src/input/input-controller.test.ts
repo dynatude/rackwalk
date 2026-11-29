@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { fixedHall, fixedHallResponse } from "../../test/support/fixed-hall.js";
 import { receiveHall, receiveList } from "../../test/support/store-feed.js";
 import { AppStore } from "../app/store.js";
-import { clampToWalkable, EYE_HEIGHT } from "../geometry/place-hall.js";
+import { clampToWalkable, EYE_HEIGHT, PITCH_LIMIT } from "../geometry/place-hall.js";
 import { transformPoint4, vec2, vec3 } from "../geometry/vec.js";
 import { facePanel } from "../navigation/face-panel.js";
 import { type NavigationClock, NavigationController } from "../navigation/navigation-controller.js";
@@ -30,10 +30,11 @@ import {
   hitKey,
   InputController,
   type InputHandlers,
-  type InputKeyEvent,
   leavesInteraction,
   pointerRay,
+  repeats,
 } from "./input-controller.js";
+import type { KeyInput } from "./key-map.js";
 
 const hall = "c1:region-1" as DataHallId;
 const hostA = "c1:host-a" as EntityKey;
@@ -57,8 +58,15 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-function key(code: string, value: string): InputKeyEvent & { prevented: boolean } {
-  const event = {
+/** A key event that the test can change before sending, and that records `preventDefault`. */
+interface TestKeyEvent extends KeyInput {
+  repeat: boolean;
+  prevented: boolean;
+  preventDefault(): void;
+}
+
+function key(code: string, value: string): TestKeyEvent {
+  const event: TestKeyEvent = {
     code,
     key: value,
     shiftKey: false,
@@ -182,14 +190,34 @@ function setup({ animated = false } = {}) {
     handlers?.keyUp(key(code, value));
   };
   const click = (x: number, y: number) => {
-    const event = { button: 0, x, y, movementX: 0, preventDefault: () => {} };
+    const event = { button: 0, x, y, movementX: 0, movementY: 0, preventDefault: () => {} };
     handlers?.pointerDown(event);
     handlers?.pointerUp(event);
   };
   const move = (x: number, y: number) => {
-    handlers?.pointerMove({ button: -1, x, y, movementX: 0, preventDefault: () => {} });
+    handlers?.pointerMove({
+      button: -1,
+      x,
+      y,
+      movementX: 0,
+      movementY: 0,
+      preventDefault: () => {},
+    });
   };
   const leave = () => handlers?.pointerLeave();
+  const blur = () => handlers?.blur();
+  /** Sends one key-down or key-up event, built by `key` and changed by `edit`. */
+  const send = (
+    type: "keyDown" | "keyUp",
+    code: string,
+    value: string,
+    edit: (event: TestKeyEvent) => void = () => {},
+  ) => {
+    const event = key(code, value);
+    edit(event);
+    handlers?.[type](event);
+    return event;
+  };
   return {
     store,
     navigation,
@@ -199,10 +227,12 @@ function setup({ animated = false } = {}) {
     announced,
     clock,
     press,
+    send,
     hold,
     click,
     move,
     leave,
+    blur,
   };
 }
 
@@ -250,7 +280,7 @@ describe("input-controller decisions", () => {
 
   it("casts the pointer ray through the pixel that the view-projection maps it to", () => {
     const camera = {
-      pose: { position: vec3(1, EYE_HEIGHT, 2), heading: 0.7 },
+      pose: { position: vec3(1, EYE_HEIGHT, 2), heading: 0.7, pitch: 0 },
       fovY: Math.PI / 3,
       aspect: VIEWPORT.width / VIEWPORT.height,
       near: 0.05,
@@ -378,5 +408,103 @@ describe("InputController", () => {
     expect(effects.overlays).toBe(1);
     input.focusSwitch();
     expect(effects.focused.at(-1)).toEqual({ kind: "panel", entityKey: hostA, face: "front" });
+  });
+});
+
+// Bugfix `low-equipment-not-visible`, task 4.5: the look keys Page Up, Page Down, and End
+// (Requirement 2.3; design.md, Fix Implementation, Part 2, item 5).
+describe("InputController look keys", () => {
+  it("decides look and levelView actions, and lets look repeats through", () => {
+    const ctx = { state: null, current: null, interactive: null, tabPanel: null };
+    expect(decideKey("lookUp", ctx)).toEqual({ kind: "look", direction: "up" });
+    expect(decideKey("lookDown", ctx)).toEqual({ kind: "look", direction: "down" });
+    expect(decideKey("levelView", ctx)).toEqual({ kind: "levelView" });
+    expect(repeats({ kind: "look", direction: "up" })).toBe(true);
+    expect(repeats({ kind: "move", movement: "forward" })).toBe(true);
+    expect(repeats({ kind: "levelView" })).toBe(false);
+    expect(repeats({ kind: "nextIssue" })).toBe(false);
+  });
+
+  it("tilts the view while Page Down or Page Up is held, and stops on release", () => {
+    const { navigation, clock, send } = setup();
+    const start = navigation.pose;
+    expect(start.pitch).toBe(0);
+
+    expect(send("keyDown", "PageDown", "PageDown").prevented).toBe(true);
+    clock.advance(1_000);
+    expect(navigation.pose.pitch).toBeCloseTo(-Math.PI / 4, 9);
+    // Key repeats are taken from the page (no scrolling) and do not speed up the tilt.
+    const repeat = send("keyDown", "PageDown", "PageDown", (e) => {
+      e.repeat = true;
+    });
+    expect(repeat.prevented).toBe(true);
+    clock.advance(1_000);
+    expect(navigation.pose.pitch).toBe(-PITCH_LIMIT);
+    send("keyUp", "PageDown", "PageDown");
+
+    expect(send("keyDown", "PageUp", "PageUp").prevented).toBe(true);
+    clock.advance(500);
+    send("keyUp", "PageUp", "PageUp");
+    const after = navigation.pose.pitch;
+    expect(after).toBeCloseTo(-PITCH_LIMIT + Math.PI / 8, 9);
+    clock.advance(500);
+    expect(navigation.pose.pitch).toBe(after);
+    expect(navigation.pose.position).toEqual(start.position);
+    expect(navigation.pose.heading).toBe(start.heading);
+  });
+
+  it("stops the tilt on release with a modifier held, and leaves Ctrl+Page Up to the browser", () => {
+    const { navigation, clock, send } = setup();
+    send("keyDown", "PageUp", "PageUp");
+    clock.advance(200);
+    send("keyUp", "PageUp", "PageUp", (e) => {
+      e.ctrlKey = true;
+    });
+    const pitch = navigation.pose.pitch;
+    expect(pitch).toBeGreaterThan(0);
+    clock.advance(500);
+    expect(navigation.pose.pitch).toBe(pitch);
+
+    for (const mod of ["ctrlKey", "altKey", "metaKey"] as const) {
+      const event = send("keyDown", "PageDown", "PageDown", (e) => {
+        e[mod] = true;
+      });
+      expect(event.prevented).toBe(false);
+      clock.advance(200);
+      expect(navigation.pose.pitch).toBe(pitch);
+    }
+  });
+
+  it("levels the view with End, keeping the position and the heading", () => {
+    const { navigation, clock, send, press } = setup();
+    send("keyDown", "PageDown", "PageDown");
+    clock.advance(400);
+    send("keyUp", "PageDown", "PageDown");
+    const tilted = navigation.pose;
+    expect(tilted.pitch).toBeLessThan(0);
+
+    // A repeat of End is taken from the page but not applied; the first press levels the view.
+    const repeat = send("keyDown", "End", "End", (e) => {
+      e.repeat = true;
+    });
+    expect(repeat.prevented).toBe(true);
+    expect(navigation.pose.pitch).toBe(tilted.pitch);
+    expect(press("End", "End").prevented).toBe(true);
+    // Reduced motion: the level pose is placed at once.
+    expect(navigation.pose).toEqual({
+      position: tilted.position,
+      heading: tilted.heading,
+      pitch: 0,
+    });
+  });
+
+  it("releases a held look key when focus leaves the Hall_View", () => {
+    const { navigation, clock, send, blur } = setup();
+    send("keyDown", "PageDown", "PageDown");
+    clock.advance(200);
+    blur();
+    const pitch = navigation.pose.pitch;
+    clock.advance(500);
+    expect(navigation.pose.pitch).toBe(pitch);
   });
 });

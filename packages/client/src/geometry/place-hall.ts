@@ -7,7 +7,8 @@
 //   ceil(n / 2) Rows the near column (smaller x), the rest the far column. One cross aisle runs
 //   along z between the two columns, from the near wall to the far wall.
 // - Within a column, Row i (from 0) lies in the z band from a + i * (1.2 + a) to that plus 1.2,
-//   where a is the aisle width (1.2 m unless the options widen it). An outer aisle of width a lies
+//   where a is the aisle width (DEFAULT_AISLE_WIDTH, 3.0 m, unless the options set another width;
+//   options below the 1.2 m minimum are raised to 1.2 m). An outer aisle of width a lies
 //   between the first Row and the near wall, and after the column's last Row.
 // - Rows alternate their facing: Row i faces its front toward -z when i is even and toward +z when
 //   i is odd, so neighbouring Rows share a front-to-front or a back-to-back aisle.
@@ -60,6 +61,15 @@ export const RACK_DEPTH = 1.2;
 export const RACK_HEIGHT = 2.0;
 /** The narrowest aisle that Requirement 1, criterion 9 allows. */
 export const MIN_AISLE_WIDTH = 1.2;
+/**
+ * The default width of every front, rear, outer, and end aisle, in metres. With the eye height
+ * of 1.6 m and the 60° vertical field of view, a level camera sees the floor at the foot of a
+ * Rack face from 1.6 / tan 30° ≈ 2.77 m away, so a 3.0 m aisle lets the User step back far
+ * enough to see the whole face, Rack_Slot 1 included, while staying within the 3 m
+ * Interaction_Distance. The end aisles take the same width (user decision, bugfix
+ * `low-equipment-not-visible`).
+ */
+export const DEFAULT_AISLE_WIDTH = 3.0;
 /** The camera height of the Hall_Entrance and of the beacon viewpoints. */
 export const EYE_HEIGHT = 1.6;
 export const BEACON_RADIUS = 0.075;
@@ -86,14 +96,31 @@ export interface GeometryOptions {
 }
 
 export const DEFAULT_GEOMETRY_OPTIONS: GeometryOptions = {
-  aisleWidth: MIN_AISLE_WIDTH,
+  aisleWidth: DEFAULT_AISLE_WIDTH,
   crossAisleWidth: 2.4,
 };
 
-/** A camera pose: the eye position and the heading (see `vec.ts`). */
+/** A camera pose: the eye position, the heading, and the pitch (see `vec.ts`, `viewBasis`). */
 export interface Pose {
   position: Vec3;
   heading: number;
+  /**
+   * The tilt of the view, in radians: 0 is level, positive looks up, negative looks down. Always
+   * within ±`PITCH_LIMIT` (user decision, bugfix `low-equipment-not-visible`).
+   */
+  pitch: number;
+}
+
+/**
+ * The largest tilt of the view, up or down: 60 degrees. At -60 degrees the lower edge of the 60
+ * degree view is straight down, so a steeper pitch would show nothing more; the forward direction
+ * keeps a horizontal part of at least cos 60° = 0.5, so the heading stays defined.
+ */
+export const PITCH_LIMIT = Math.PI / 3;
+
+/** `pitch` held within ±`PITCH_LIMIT`. */
+export function clampPitch(pitch: number): number {
+  return Math.min(Math.max(pitch, -PITCH_LIMIT), PITCH_LIMIT);
 }
 
 /** The z direction of a Row's or Rack's front normal: -1 faces the near wall, +1 the far wall. */
@@ -361,8 +388,9 @@ export function placeHall(
     dataHallId: dataHall.id,
     options: opts,
     bounds,
-    // On the cross aisle at the near end, facing along it toward the far wall (design choice 12).
-    entrance: { position: vec3(spineX, EYE_HEIGHT, a / 2), heading: 0 },
+    // On the cross aisle at the near end, facing along it toward the far wall, level
+    // (design choice 12).
+    entrance: { position: vec3(spineX, EYE_HEIGHT, a / 2), heading: 0, pitch: 0 },
     aisles,
     crossAisle,
     obstacles,

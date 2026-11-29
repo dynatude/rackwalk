@@ -4,12 +4,24 @@
 import type { DataHallId, EntityKey } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { fixedHall } from "../../test/support/fixed-hall.js";
-import { clampToWalkable, EYE_HEIGHT, isWalkable, type Pose } from "../geometry/place-hall.js";
+import {
+  clampToWalkable,
+  EYE_HEIGHT,
+  isWalkable,
+  PITCH_LIMIT,
+  type Pose,
+} from "../geometry/place-hall.js";
 import { toFloor, vec2, vec3 } from "../geometry/vec.js";
 import { defaultSettings, type RackwalkSettings } from "../settings/settings.js";
 import { facePanel } from "./face-panel.js";
 import {
+  clampPose,
+  LOOK_KEY_RADIANS_PER_SECOND,
+  LOOK_RADIANS_PER_PIXEL,
+  lookStep,
+  MAX_WALK_SECONDS,
   MOVE_DURATION_MS,
+  movePose,
   type NavigationClock,
   NavigationController,
   type NavigationStore,
@@ -17,7 +29,8 @@ import {
 
 const host = "c1:host-1" as EntityKey;
 
-function fakeClock(): NavigationClock & { advance(ms: number): void } {
+/** A clock whose `advance` runs 16 ms frames and whose `stall` runs one frame after `ms`. */
+function fakeClock(): NavigationClock & { advance(ms: number): void; stall(ms: number): void } {
   let time = 0;
   let queue: (() => void)[] = [];
   return {
@@ -37,6 +50,12 @@ function fakeClock(): NavigationClock & { advance(ms: number): void } {
         queue = [];
         for (const frame of frames) frame();
       }
+    },
+    stall(ms) {
+      time += ms;
+      const frames = queue;
+      queue = [];
+      for (const frame of frames) frame();
     },
   };
 }
@@ -135,6 +154,7 @@ describe("NavigationController", () => {
     expect(nav.pose).toEqual({
       position: vec3(point.x, EYE_HEIGHT, point.z),
       heading: geometry.entrance.heading,
+      pitch: 0,
     });
   });
 
@@ -161,5 +181,160 @@ describe("NavigationController", () => {
     const instant = setup({ reducedMotion: true });
     instant.nav.goTo(host);
     expect(instant.nav.pose).toEqual(expected);
+  });
+});
+
+// Bugfix `low-equipment-not-visible`, task 4.4: the pitch by pointer and by held look keys,
+// `levelView`, and the moves that keep or reset the pitch (Requirements 2.3, 3.13, 3.15, 3.16,
+// 3.17).
+describe("NavigationController pitch", () => {
+  /** The controller with its view tilted by a Pointer_Look_Mode movement of `dy` pixels. */
+  function tilted(dy: number, settings: Partial<RackwalkSettings> = {}) {
+    const context = setup(settings);
+    context.nav.beginLook();
+    context.nav.look(0, dy);
+    context.nav.endLook();
+    return context;
+  }
+
+  it("tilts up when the pointer moves up in Pointer_Look_Mode, and only there", () => {
+    const { nav, geometry } = setup();
+    nav.look(0, -100);
+    expect(nav.pose).toEqual(geometry.entrance);
+
+    nav.beginLook();
+    nav.look(0, -100);
+    expect(nav.pose.pitch).toBeCloseTo(100 * LOOK_RADIANS_PER_PIXEL, 12);
+    expect(nav.pose.heading).toBe(geometry.entrance.heading);
+    expect(nav.pose.position).toEqual(geometry.entrance.position);
+    nav.look(0, 200);
+    expect(nav.pose.pitch).toBeCloseTo(-100 * LOOK_RADIANS_PER_PIXEL, 12);
+  });
+
+  it("holds the pitch within ±60 degrees", () => {
+    const level = setup().geometry.entrance;
+    expect(lookStep(level, 0, -1e6).pitch).toBe(PITCH_LIMIT);
+    expect(lookStep(level, 0, 1e6).pitch).toBe(-PITCH_LIMIT);
+    expect(lookStep(level, 0, 0)).toBe(level);
+    expect(lookStep(level, Number.NaN, Number.POSITIVE_INFINITY)).toBe(level);
+    const turned = lookStep(level, 10, -10);
+    expect(turned.heading).toBeCloseTo(level.heading - 10 * LOOK_RADIANS_PER_PIXEL, 12);
+    expect(turned.pitch).toBeCloseTo(10 * LOOK_RADIANS_PER_PIXEL, 12);
+
+    const { nav } = tilted(-1e6);
+    expect(nav.pose.pitch).toBe(PITCH_LIMIT);
+  });
+
+  it("tilts at 45 degrees per second while a look key is held, and stops at the limit", () => {
+    const { nav, clock } = setup();
+    nav.pressLook("up");
+    clock.advance(1_000);
+    expect(LOOK_KEY_RADIANS_PER_SECOND).toBe(Math.PI / 4);
+    expect(nav.pose.pitch).toBeCloseTo(Math.PI / 4, 10);
+    clock.advance(1_000);
+    expect(nav.pose.pitch).toBe(PITCH_LIMIT);
+    nav.releaseLook("up");
+
+    nav.pressLook("down");
+    clock.advance(4_000);
+    nav.releaseLook("down");
+    expect(nav.pose.pitch).toBe(-PITCH_LIMIT);
+    const after = nav.pose;
+    clock.advance(1_000);
+    expect(nav.pose).toBe(after);
+  });
+
+  it("caps one stalled frame of a held look key at MAX_WALK_SECONDS", () => {
+    const { nav, clock } = setup();
+    nav.pressLook("down");
+    clock.stall(2_000);
+    expect(nav.pose.pitch).toBeCloseTo(-LOOK_KEY_RADIANS_PER_SECOND * MAX_WALK_SECONDS, 12);
+  });
+
+  it("cancels out with both look keys held", () => {
+    const { nav, clock, geometry } = setup();
+    nav.pressLook("up");
+    nav.pressLook("down");
+    clock.advance(500);
+    expect(nav.pose).toEqual(geometry.entrance);
+  });
+
+  it("releases the look keys with releaseAll", () => {
+    const { nav, clock } = setup();
+    nav.pressLook("down");
+    clock.advance(200);
+    nav.releaseAll();
+    const pitch = nav.pose.pitch;
+    expect(pitch).toBeLessThan(0);
+    clock.advance(1_000);
+    expect(nav.pose.pitch).toBe(pitch);
+  });
+
+  it("ends an animated move when a look key is pressed", () => {
+    const { nav, geometry } = setup();
+    nav.moveToPoint(clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ)));
+    expect(nav.moving).toBe(true);
+    nav.pressLook("up");
+    expect(nav.moving).toBe(false);
+  });
+
+  it("levels the view with an animated move that keeps the position and heading", () => {
+    const { nav, clock } = tilted(-200);
+    const before = nav.pose;
+    nav.levelView();
+    expect(nav.moving).toBe(true);
+    clock.advance(MOVE_DURATION_MS / 2);
+    expect(nav.pose.pitch).toBeGreaterThan(0);
+    expect(nav.pose.pitch).toBeLessThan(before.pitch);
+    clock.advance(MOVE_DURATION_MS);
+    expect(nav.moving).toBe(false);
+    expect(nav.pose).toEqual({ position: before.position, heading: before.heading, pitch: 0 });
+  });
+
+  it("levels the view at once under reduced motion", () => {
+    const { nav } = tilted(-200, { reducedMotion: true });
+    const before = nav.pose;
+    nav.levelView();
+    expect(nav.moving).toBe(false);
+    expect(nav.pose).toEqual({ position: before.position, heading: before.heading, pitch: 0 });
+  });
+
+  it("eases the pitch of a move with the easing of the position", () => {
+    const from: Pose = { position: vec3(0, EYE_HEIGHT, 0), heading: 0, pitch: -0.8 };
+    const to: Pose = { position: vec3(4, EYE_HEIGHT, 0), heading: 0, pitch: 0.4 };
+    for (const now of [0, 150, 300, 450]) {
+      const { pose } = movePose(null, { from, to, start: 0, duration: 600 }, now);
+      const e = pose.position.x / 4;
+      expect(pose.pitch).toBeCloseTo(from.pitch + (to.pitch - from.pitch) * e, 12);
+    }
+    expect(movePose(null, { from, to, start: 0, duration: 600 }, 600).pose).toBe(to);
+  });
+
+  it("keeps the pitch while walking, on the Overview_Map move, and in the clamp", () => {
+    const { nav, clock, geometry } = tilted(-150);
+    const pitch = nav.pose.pitch;
+    nav.press("forward");
+    clock.advance(1_000);
+    nav.release("forward");
+    expect(nav.pose.position.z).toBeGreaterThan(geometry.entrance.position.z);
+    expect(nav.pose.pitch).toBe(pitch);
+
+    nav.moveToPoint(clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ)));
+    clock.advance(MOVE_DURATION_MS + 16);
+    expect(nav.pose.pitch).toBe(pitch);
+
+    const outside: Pose = { position: vec3(-100, EYE_HEIGHT, -100), heading: 1, pitch };
+    const clamped = clampPose(geometry, outside);
+    expect(isWalkable(geometry, toFloor(clamped.position))).toBe(true);
+    expect(clamped.heading).toBe(1);
+    expect(clamped.pitch).toBe(pitch);
+  });
+
+  it("opens a Data_Hall level at its Hall_Entrance", () => {
+    const { nav, geometry } = tilted(-150);
+    expect(nav.pose.pitch).not.toBe(0);
+    expect(nav.openDataHall(geometry.dataHallId)).toBe(true);
+    expect(nav.pose).toEqual(geometry.entrance);
+    expect(nav.pose.pitch).toBe(0);
   });
 });

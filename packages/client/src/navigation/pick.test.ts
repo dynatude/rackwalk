@@ -141,6 +141,7 @@ describe("pickRay (smoke)", () => {
 
 // ---- The main hall ------------------------------------------------------------------------------
 //
+// The main hall has 1.2 m aisles (the minimum width), set explicitly in `mainHall`.
 // Rows 1 and 2 share the near column, so their rear faces share one aisle (z 2.4 to 3.6); Row 3
 // is empty. Every Rack has 16 Rack_Slots of 0.125 m, so slot edges are exact binary fractions.
 // - Row 1: Rack B (position 1) holds h2 in slot 1, h1 in slot 2, and the 3-slot item m in slots
@@ -198,6 +199,9 @@ function mainHall() {
   return fixedHall(ROWS, {
     components: [fixedComponent(q1, h1, "rear"), fixedComponent(q2, h1, "rear")],
     links: [fixedLink(cable1, q1, q2), fixedLink(cable2, q2, q1)],
+    // The camera and ray positions below are computed for 1.2 m aisles, the minimum width
+    // (the default became 3.0 m in bugfix `low-equipment-not-visible`).
+    options: { aisleWidth: 1.2 },
   });
 }
 
