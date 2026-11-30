@@ -8,6 +8,7 @@ import {
   fixedComponent,
   fixedHall,
   fixedLink,
+  labelCases,
   perspectiveViewProjection,
   TEST_ASPECT,
   TEST_FOV_Y,
@@ -126,9 +127,12 @@ describe("pickRay (smoke)", () => {
   });
 
   it("picks a drawn Link within the screen-space tolerance above the Rack", () => {
-    const { state, geometry, rearFace, camera, screen, route } = setup(0.6);
-    // 2 mm beside the cable's vertical run at a view depth of 0.595 m: about 3 px on screen.
-    const target = vec3(rearFace.center.x + 0.002, 2.4, rearFace.center.z + 0.005);
+    const { state, geometry, camera, screen, route } = setup(0.6);
+    // The cable rises straight up from p1's position in the Component area. 2 mm beside that
+    // vertical run at a view depth of about 0.595 m: about 3 px on screen.
+    const rise = route[0];
+    if (rise === undefined) throw new Error("the cable route is empty");
+    const target = vec3(rise.x + 0.002, 2.4, rise.z);
     const ray = rayThrough(camera, target);
     const drawn: DrawnItems = { components: new Set(), links: new Map([[cable, route]]) };
     const hit = pickRay(geometry, state, ray, camera, drawn, screen);
@@ -395,6 +399,24 @@ describe("pickRay: Components (Requirement 5, criterion 18)", () => {
       kind: "equipment",
       entityKey: h1,
       face: "front",
+    });
+  });
+
+  it("picks the VM_Server, not a Component, at the old grid position over the VM text", () => {
+    const vmCase = labelCases().find((c) => c.name === "VM_Server rear with 2 Virtual_Interfaces");
+    if (vmCase === undefined) throw new Error("the two-Virtual_Interface case is missing");
+    const vmHall = fixedHall(vmCase.rows, { components: vmCase.components });
+    const vm = "c1:vm-1" as EntityKey;
+    const rear = equipmentOf(vmHall.geometry, vm).rearFace;
+    // Before the fix the left cell centre was at u = −0.135, over the "VM" letters (from −0.150).
+    const target = add3(rear.center, scale3(rear.right, -0.135));
+    const camera = add3(target, scale3(rear.normal, 0.6));
+    const aimed = { camera, ray: rayThrough(camera, target) };
+    const components = vmCase.components.map((c) => c.key);
+    expect(pick(vmHall, aimed, { components })).toMatchObject({
+      kind: "equipment",
+      entityKey: vm,
+      face: "rear",
     });
   });
 });

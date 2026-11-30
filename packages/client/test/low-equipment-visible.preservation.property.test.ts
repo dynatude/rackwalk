@@ -27,8 +27,11 @@
 //   every other run compares with that file, and a missing file fails. A digest covers only the
 //   fields that the unfixed outputs have (for a pose its position and heading; for
 //   `threeCameraParams` its fov, aspect, near, far, position, and yaw), so the `pitch` fields that
-//   the fix adds leave it unchanged; the test asserts on its own that each such pitch is 0. The
-//   canonical JSON writes Maps and Sets as lists in their order, objects with sorted keys, and
+//   the fix adds leave it unchanged; the test asserts on its own that each such pitch is 0. Each
+//   level-camera case has two digests: `level-camera` (every output but `visibleComponents` and
+//   `visibleLinks`) and `level-camera-components` (those two only), which the bugfix
+//   component-labels-and-marker-overlap records again, once, with
+//   `RACKWALK_RECORD_BASELINE=components`. The canonical JSON (`test/support/digest.ts`) writes Maps and Sets as lists in their order, objects with sorted keys, and
 //   numbers rounded to 1e-9, so that a change in the last bits of a float, which the fix may
 //   bring to the camera basis, does not count as a change in behavior.
 // - Level and heading-only poses, the key map, and the hall invariants on the default geometry,
@@ -115,6 +118,7 @@ import {
   standaloneLayoutAndState,
 } from "./support/arb/geometry.js";
 import { arbDisplayedState } from "./support/arb/hall-state.js";
+import { digestOf } from "./support/digest.js";
 
 const NUM_RUNS = 100;
 const TEST_TIMEOUT_MS = 300_000;
@@ -443,36 +447,16 @@ function environmentVariable(name: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-const RECORD_BASELINE = environmentVariable("RACKWALK_RECORD_BASELINE") === "1";
+/**
+ * The recording mode: `RACKWALK_RECORD_BASELINE=1` records every group, and
+ * `RACKWALK_RECORD_BASELINE=components` records only the `level-camera-components` group and
+ * compares every other group with the file.
+ */
+const RECORD_MODE = environmentVariable("RACKWALK_RECORD_BASELINE");
+const COMPONENTS_GROUP = "level-camera-components";
 
-/** The canonical form of a value (see the file header). */
-function canonical(value: unknown): unknown {
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) return String(value);
-    const rounded = Math.round(value * 1e9) / 1e9;
-    return rounded === 0 ? 0 : rounded;
-  }
-  if (value instanceof Map) return [...value].map(([k, v]) => [canonical(k), canonical(v)]);
-  if (value instanceof Set) return [...value].map(canonical);
-  if (Array.isArray(value)) return value.map(canonical);
-  if (typeof value === "object" && value !== null) {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) {
-      const v: unknown = Reflect.get(value, key);
-      if (v !== undefined) out[key] = canonical(v);
-    }
-    return out;
-  }
-  return value;
-}
-
-async function sha256(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-async function digestOf(outputs: unknown): Promise<string> {
-  return sha256(JSON.stringify(canonical(outputs)));
+function recordsGroup(group: string): boolean {
+  return RECORD_MODE === "1" || (RECORD_MODE === "components" && group === COMPONENTS_GROUP);
 }
 
 function parseBaseline(text: string): BaselineFile {
@@ -494,7 +478,12 @@ function parseBaseline(text: string): BaselineFile {
 const BASELINE_ABOUT =
   "SHA-256 digests of the outputs of the unfixed code for the preservation cases of the bugfix " +
   "low-equipment-not-visible (test/low-equipment-visible.preservation.property.test.ts). " +
-  "Recorded once with RACKWALK_RECORD_BASELINE=1 before the fix; never re-record after it.";
+  "Recorded once with RACKWALK_RECORD_BASELINE=1 before the fix; never re-record after it. " +
+  "The level-camera digests were split into level-camera and level-camera-components " +
+  "(visibleComponents and visibleLinks only) before the bugfix " +
+  "component-labels-and-marker-overlap, which moves Component positions on purpose; only the " +
+  "level-camera-components entries are recorded again, once, with " +
+  "RACKWALK_RECORD_BASELINE=components after that fix.";
 
 /**
  * In record mode, writes the group's digests into the baseline file, keeping the other groups.
@@ -502,7 +491,7 @@ const BASELINE_ABOUT =
  */
 async function checkBaseline(group: string, digests: ReadonlyMap<string, string>): Promise<void> {
   const fs = await nodeFs();
-  if (RECORD_BASELINE) {
+  if (recordsGroup(group)) {
     let kept: Record<string, string> = {};
     try {
       kept = parseBaseline(await fs.readFile(BASELINE_URL, "utf8")).digests;
@@ -892,6 +881,7 @@ describe("Property 2 (recorded baseline): explicit-width geometry and level-came
       });
       const seen = { drawn: 0, components: 0, links: 0 };
       const digests = new Map<string, string>();
+      const componentDigests = new Map<string, string>();
       for (const [i, c] of cases.entries()) {
         for (const camera of c.cameras) {
           expect(pitchOf(camera.pose) === 0, "the camera is level").toBe(true);
@@ -905,13 +895,20 @@ describe("Property 2 (recorded baseline): explicit-width geometry and level-came
           seen.components += o.visibleComponents.length;
           seen.links += o.visibleLinks.length;
         }
-        digests.set(caseId("level-camera", i), await digestOf(outputs));
+        const others = outputs.map(({ visibleComponents: _c, visibleLinks: _l, ...rest }) => rest);
+        const components = outputs.map((o) => ({
+          visibleComponents: o.visibleComponents,
+          visibleLinks: o.visibleLinks,
+        }));
+        digests.set(caseId("level-camera", i), await digestOf(others));
+        componentDigests.set(caseId(COMPONENTS_GROUP, i), await digestOf(components));
       }
       // The cases see Equipment, Components, and Links, so the digests cover non-empty draw sets.
       expect(seen.drawn).toBeGreaterThan(0);
       expect(seen.components).toBeGreaterThan(0);
       expect(seen.links).toBeGreaterThan(0);
       await checkBaseline("level-camera", digests);
+      await checkBaseline(COMPONENTS_GROUP, componentDigests);
     },
     TEST_TIMEOUT_MS,
   );

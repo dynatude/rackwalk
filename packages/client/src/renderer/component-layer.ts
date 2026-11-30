@@ -68,6 +68,12 @@ export interface ComponentLayerOptions {
   markerGeometry?(markerStyle: string): BufferGeometry | undefined;
 }
 
+/**
+ * The polygon offset of the Component labels, above the plate's 1 and the indicators' 2
+ * (`equipment-layer.ts`), so the labels stay in front of the plate at oblique views.
+ */
+export const COMPONENT_LABEL_POLYGON_OFFSET = 3;
+
 const HIDDEN_POSITION = /* glsl */ `vec4(0.0, 0.0, 2.0, 1.0)`;
 
 const MARKER_VERTEX_SHADER = /* glsl */ `
@@ -286,7 +292,9 @@ export class ComponentLayer implements RenderLayer {
       side: FrontSide,
     });
     this.#cues = new InstancedBatch(this.object, this.#iconQuad, this.#cueMaterial);
-    this.#labels = new TextQuads(options.glyphs);
+    this.#labels = new TextQuads(options.glyphs, undefined, {
+      polygonOffset: COMPONENT_LABEL_POLYGON_OFFSET,
+    });
     this.object.add(this.#labels.object);
     options.parent.add(this.object);
   }

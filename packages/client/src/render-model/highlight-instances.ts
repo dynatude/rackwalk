@@ -46,7 +46,12 @@ import type {
   KindName,
   LinkKey,
 } from "@rackwalk/contract";
-import { cellPoint, componentCell, componentFace } from "../geometry/component-position.js";
+import {
+  cellPoint,
+  componentArea,
+  componentCell,
+  componentFace,
+} from "../geometry/component-position.js";
 import { routeLink } from "../geometry/link-route.js";
 import type { HallGeometry } from "../geometry/place-hall.js";
 import { add3, distance3, scale3, sub3, type Vec3 } from "../geometry/vec.js";
@@ -469,8 +474,9 @@ function componentSegments(
   const cell = componentCell(geometry, state, key);
   if (placed === undefined || cell === undefined) return undefined;
   const { face } = placed;
-  const position = cellPoint(face, cell);
-  const side = markerSize(face, cell) * style.componentScale;
+  const area = componentArea(geometry, placed.equipment, placed.panelFace);
+  const position = cellPoint(area, cell);
+  const side = markerSize(area, cell) * style.componentScale;
   const center = add3(position, scale3(face.normal, MARKER_DEPTH / 2 + COMPONENT_OUTLINE_STANDOFF));
   const writer = new SegmentWriter(
     style.colour,

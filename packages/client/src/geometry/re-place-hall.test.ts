@@ -15,6 +15,7 @@ import {
   arbGeometryOptions,
   GEOMETRY_RACK_KINDS,
 } from "../../test/support/arb/geometry.js";
+import { DEFAULT_FACE_FURNITURE } from "./face-layout.js";
 import { type GeometryOptions, type HallGeometry, placeHall } from "./place-hall.js";
 import { type PlacementChanges, rePlaceHall, sameData } from "./re-place-hall.js";
 
@@ -265,5 +266,32 @@ describe("rePlaceHall", () => {
     expect(result.geometry).toBe(previous);
     expect(result.frameMoved).toBe(false);
     expect(result.movedEquipment.size).toBe(0);
+  });
+
+  it("compares the face furniture table by identity and moves only the frame", () => {
+    const hall = edit(
+      {
+        id: "c1:r1" as DataHall["id"],
+        connectionId: "c1" as DataHall["connectionId"],
+        regionName: "r1",
+        rows: [],
+      },
+      [{ kind: "addRow", position: 1, racks: 2 }],
+    );
+    const table = DEFAULT_FACE_FURNITURE;
+    const copy = { ...DEFAULT_FACE_FURNITURE };
+    expect(placeHall(hall).options).toStrictEqual(placeHall(hall, {}).options);
+    expect("faceFurniture" in placeHall(hall).options).toBe(false);
+    const previous = placeHall(hall, { faceFurniture: table });
+    expect(previous.options.faceFurniture).toBe(table);
+    const same = rePlaceHall(previous, hall, { rows: [], racks: [] });
+    expect(same.geometry).toBe(previous);
+    expect(same.frameMoved).toBe(false);
+    const other = rePlaceHall(previous, hall, { rows: [], racks: [] }, { faceFurniture: copy });
+    expect(other.frameMoved).toBe(true);
+    expect(other.geometry.options.faceFurniture).toBe(copy);
+    expect(other.movedEquipment.size).toBe(0);
+    const dropped = rePlaceHall(previous, hall, { rows: [], racks: [] }, {});
+    expect(dropped.frameMoved).toBe(true);
   });
 });

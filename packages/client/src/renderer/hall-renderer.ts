@@ -27,6 +27,8 @@
 // without reloading the Data_Hall. `HallSync` never moves the camera; `onGeometry` hands each new
 // geometry to the caller, which clamps the camera into the new Walkable_Area (Requirement 6,
 // criterion 9).
+
+import type { ExtensionDeclarationPublic } from "@rackwalk/contract";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -42,6 +44,7 @@ import {
   WebGLRenderTarget,
 } from "three";
 import type { AppStore, HallEvent } from "../app/store.js";
+import type { FaceFurnitureTable } from "../geometry/face-layout.js";
 import {
   type GeometryOptions,
   type HallGeometry,
@@ -342,6 +345,13 @@ export interface HallSyncOptions {
   /** The options of `placeHall` for every Data_Hall. */
   geometryOptions?: Partial<GeometryOptions>;
   /**
+   * The face furniture table for the given declarations, the one the Component layer draws with
+   * (design.md of bugfix component-labels-and-marker-overlap, section 7). Must return the same
+   * table object for the same declarations, because `rePlaceHall` compares tables by identity.
+   * Without it, the geometry uses `DEFAULT_FACE_FURNITURE`.
+   */
+  faceFurniture?(declarations: readonly ExtensionDeclarationPublic[]): FaceFurnitureTable;
+  /**
    * Called after the geometry of the open Data_Hall was replaced, with `null` once it closed. The
    * caller clamps the camera into the new Walkable_Area (Requirement 6, criterion 9).
    */
@@ -360,7 +370,35 @@ export class HallSync {
 
   constructor(options: HallSyncOptions) {
     this.#options = options;
-    this.#unsubscribe = options.store.onHallEvent((event) => this.#onEvent(event));
+    const offHall = options.store.onHallEvent((event) => this.#onEvent(event));
+    if (options.faceFurniture === undefined) {
+      this.#unsubscribe = offHall;
+      return;
+    }
+    // A new declarations value gives a new table: reload the open Data_Hall's geometry, so the
+    // positions never use an older table than the one the Component layer draws with.
+    let first = true;
+    const offDeclarations = options.store.declarations.subscribe(() => {
+      if (first) {
+        first = false;
+        return;
+      }
+      if (this.#state !== null) this.#load(this.#state);
+    });
+    this.#unsubscribe = () => {
+      offHall();
+      offDeclarations();
+    };
+  }
+
+  /** The options of `placeHall`, with the face furniture table of the current declarations. */
+  #geometryOptions(): Partial<GeometryOptions> | undefined {
+    const { faceFurniture, geometryOptions } = this.#options;
+    if (faceFurniture === undefined) return geometryOptions;
+    return {
+      ...geometryOptions,
+      faceFurniture: faceFurniture(this.#options.store.declarations.peek()),
+    };
   }
 
   /** The geometry of the open Data_Hall, or `null` while none is drawn. */
@@ -392,7 +430,7 @@ export class HallSync {
 
   #load(state: DisplayedState): void {
     const previous = this.#geometry;
-    const geometry = placeHall(state.layout, this.#options.geometryOptions);
+    const geometry = placeHall(state.layout, this.#geometryOptions());
     this.#state = state;
     this.#geometry = geometry;
     const { layers } = this.#options;
@@ -405,7 +443,7 @@ export class HallSync {
 
   #change(state: DisplayedState, changes: HallChangeSet): void {
     const previous = this.#geometry;
-    const plan = planHallChange(previous, state, changes, this.#options.geometryOptions);
+    const plan = planHallChange(previous, state, changes, this.#geometryOptions());
     this.#geometry = plan.geometry;
     const { layers } = this.#options;
     if (plan.staticHall) layers.staticHall.setHall(plan.geometry, state);

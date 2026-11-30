@@ -11,6 +11,7 @@ import { GENERIC_THREE_PART } from "../extensions/generic/three-appearances.js";
 import { NETWORK_THREE_PART } from "../extensions/network/three-appearances.js";
 import { ComponentLayer, type HallDrawSource } from "../renderer/component-layer.js";
 import { EquipmentLayer, type ThreeAppearancePart } from "../renderer/equipment-layer.js";
+import { atlasTextMeasure } from "../renderer/glyph-layout.js";
 import { HallRenderer } from "../renderer/hall-renderer.js";
 import { HighlightLayer, storeHighlightSource } from "../renderer/highlight-layer.js";
 import { LinkLayer } from "../renderer/link-layer.js";
@@ -90,5 +91,6 @@ export const createThreeRenderer: RendererFactory = (
     setReducedDetail: (on) => renderer.setReducedDetail(on),
     start: () => renderer.start(),
     dispose: () => renderer.dispose(),
+    textMeasure: atlasTextMeasure(renderer.glyphs.layout),
   };
 };

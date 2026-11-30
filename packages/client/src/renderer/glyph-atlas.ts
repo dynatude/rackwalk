@@ -135,7 +135,11 @@ export class TextQuads {
   #mesh: InstancedMesh;
   #capacity: number;
 
-  constructor(atlas: GlyphAtlas, initialCapacity = 256) {
+  /**
+   * `options.polygonOffset` pulls the text toward the camera in depth, as the plates and the
+   * indicators are pulled (factor and units `-offset`); without it the material has none.
+   */
+  constructor(atlas: GlyphAtlas, initialCapacity = 256, options: { polygonOffset?: number } = {}) {
     this.#atlas = atlas;
     this.#material = new ShaderMaterial({
       uniforms: { atlas: { value: atlas.texture }, edge: { value: atlas.edge } },
@@ -145,6 +149,11 @@ export class TextQuads {
       depthWrite: false,
       side: FrontSide,
     });
+    if (options.polygonOffset !== undefined) {
+      this.#material.polygonOffset = true;
+      this.#material.polygonOffsetFactor = -options.polygonOffset;
+      this.#material.polygonOffsetUnits = -options.polygonOffset;
+    }
     this.#capacity = Math.max(1, initialCapacity);
     this.#mesh = this.#createMesh(this.#capacity);
     this.object.add(this.#mesh);

@@ -132,7 +132,7 @@ export function rePlaceHall(
   else if (crossBefore !== undefined) frame.moved = true;
   const geometry: HallGeometry = {
     dataHallId: placed.dataHallId,
-    options: reuseFrame(prev?.options, placed.options, frame),
+    options: reuseOptions(prev?.options, placed.options, frame),
     bounds: reuseFrame(prev?.bounds, placed.bounds, frame),
     entrance: reuseFrame(prev?.entrance, placed.entrance, frame),
     aisles,
@@ -226,6 +226,23 @@ function reuseOptional<K, T>(
   key: K,
 ): T | undefined {
   return after === undefined ? undefined : reuse(before, after, moved, key);
+}
+
+/**
+ * `reuseFrame` for the options, with the face furniture table compared by identity: a table
+ * keeps its data in closures and `Map`s, which `sameData` cannot see, so two different tables
+ * would compare equal by value.
+ */
+function reuseOptions(
+  before: GeometryOptions | undefined,
+  after: GeometryOptions,
+  frame: { moved: boolean },
+): GeometryOptions {
+  if (before !== undefined && before.faceFurniture !== after.faceFurniture) {
+    frame.moved = true;
+    return after;
+  }
+  return reuseFrame(before, after, frame);
 }
 
 function reuseFrame<T>(before: T | undefined, after: T, frame: { moved: boolean }): T {

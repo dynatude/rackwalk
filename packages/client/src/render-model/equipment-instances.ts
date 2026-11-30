@@ -31,19 +31,29 @@
 // the right edge of a VM_Server's front the Power_Indicator. The plate stands `PLATE_OFFSET` off
 // the face, the indicators and the text a little further, and all of them stay closer to the face
 // than the Components (`COMPONENT_FACE_OFFSET`), so a Component is never hidden behind them.
-import {
-  COMPUTE_KINDS,
-  type EntityKey,
-  type EquipmentKindPublic,
-  type ExtensionDeclarationPublic,
-  type FieldValue,
-  type FieldValues,
-  type HealthState,
-  type KindName,
-  type PanelFace,
-  type PowerState,
+import type {
+  EntityKey,
+  ExtensionDeclarationPublic,
+  FieldValue,
+  FieldValues,
+  HealthState,
+  KindName,
+  PanelFace,
+  PowerState,
 } from "@rackwalk/contract";
-import { VM_MARKER } from "../extensions/compute/appearances.js";
+import {
+  faceLabelHeight,
+  furniturePositions,
+  INDICATOR_OFFSET,
+  LABEL_MAX_HEIGHT,
+  MARKER_BAND_WIDTH,
+  MARKER_TEXT_MAX_HEIGHT,
+  PLATE_OFFSET,
+  PLATE_SIDE_INSET,
+  TEXT_OFFSET,
+  UNKNOWN_POWER_TEXT,
+  UNKNOWN_POWER_TEXT_MAX_HEIGHT,
+} from "../geometry/face-layout.js";
 import type { HallGeometry } from "../geometry/place-hall.js";
 import { add3, type Mat4, mat4FromBasis, type PlaneRect, scale3 } from "../geometry/vec.js";
 import { equipmentHealthState } from "../health/displayed-health.js";
@@ -58,57 +68,40 @@ import {
   type FaceMarker,
   type MarkerPattern,
   type ResolvedAppearance,
-  resolveAppearance,
 } from "./appearances.js";
 import type { FaceIndicator } from "./draw-set.js";
+import { faceContentOf } from "./face-furniture.js";
 import { HEALTH_ICON, HEALTH_ICON_SHAPES } from "./health-icons.js";
 
 // ---- Dimensions and colours -------------------------------------------------------------------
 
-/** How far the face plate stands off the Equipment face, in metres. */
-export const PLATE_OFFSET = 0.0015;
-/** How far the Status_LED, the icons, the hatch band, and the Power_Indicator stand off the face. */
-export const INDICATOR_OFFSET = 0.003;
-/** How far the face text stands off the face. */
-export const TEXT_OFFSET = 0.0035;
-/** The empty height between the plates of neighbouring Equipment items, in metres. */
-export const PLATE_VERTICAL_GAP = 0.002;
-/** The empty width between the plate and each side of the face, in metres. */
-export const PLATE_SIDE_INSET = 0.004;
-/** The largest side of the Status_LED, of an icon, and of the Power_Indicator, in metres. */
-export const INDICATOR_MAX_SIZE = 0.02;
-/** The share of the face height that the Status_LED, an icon, or the Power_Indicator may take. */
-export const INDICATOR_HEIGHT_SHARE = 0.6;
-/** The width of the VM_Marker's hatch band, in metres. */
-export const MARKER_BAND_WIDTH = 0.08;
-/** The share of the face height that the hatch band takes. */
-export const MARKER_HEIGHT_SHARE = 0.8;
-/** The largest em height of the marker text, in metres. */
-export const MARKER_TEXT_MAX_HEIGHT = 0.03;
-/** The largest em height of a face label, in metres. */
-export const LABEL_MAX_HEIGHT = 0.025;
-/** The share of the face height that the em of a face label or of the marker text may take. */
-export const TEXT_HEIGHT_SHARE = 0.6;
-/** Where a face label is centred, as a share of the face width right of the face centre. */
-export const LABEL_CENTRE_SHARE = 0.1;
-/**
- * The most code points that a face label draws at its full em height; a longer label is drawn at
- * `LABEL_FULL_SIZE_LENGTH / length` of it, so it takes the same width (generic-resources design
- * choice 12).
- */
-export const LABEL_FULL_SIZE_LENGTH = 16;
+// The face constants live in `../geometry/face-layout.ts`, which the Component grid shares; they
+// are re-exported here so that every existing import is unchanged.
+export {
+  faceLabelHeight,
+  INDICATOR_HEIGHT_SHARE,
+  INDICATOR_MAX_SIZE,
+  INDICATOR_OFFSET,
+  LABEL_CENTRE_SHARE,
+  LABEL_FULL_SIZE_LENGTH,
+  LABEL_MAX_HEIGHT,
+  MARKER_BAND_WIDTH,
+  MARKER_HEIGHT_SHARE,
+  MARKER_TEXT_MAX_HEIGHT,
+  PLATE_OFFSET,
+  PLATE_SIDE_INSET,
+  PLATE_VERTICAL_GAP,
+  TEXT_HEIGHT_SHARE,
+  TEXT_OFFSET,
+  UNKNOWN_POWER_TEXT,
+} from "../geometry/face-layout.js";
+
 /** What a cut field value shows on the side that it drops: three ASCII dots, which the atlas holds. */
 export const LABEL_ELLIPSIS = "...";
-/** The margin between the face's side edges and the indicators, in metres. */
-const EDGE_MARGIN = 0.012;
-/** The space between neighbouring indicators, in metres. */
-const INDICATOR_GAP = 0.006;
 
-/** The face style of the plain unit, beside the face styles that appearances name. */
-export const PLAIN_FACE_STYLE = "plain-unit";
-
-/** The plate colours: a dark face for an appearance, a lighter flat one for the plain unit. */
-export const PLATE_COLOURS = { appearance: "#2f353d", plain: "#5a626c" } as const;
+// The face style of the plain unit and the plate colours live in `face-furniture.ts`, which
+// resolves the face content of each Equipment_Kind; re-exported so every import is unchanged.
+export { PLAIN_FACE_STYLE, PLATE_COLOURS } from "./face-furniture.js";
 /** The colour of the hatch band of a face marker. */
 export const MARKER_COLOUR = "#e8eaed";
 /** The colour of the face text and of the Power_Indicator. */
@@ -133,7 +126,6 @@ export const POWER_SYMBOL: Readonly<Record<Exclude<PowerState, "Unknown">, numbe
   Suspended: 2,
   Pending: 3,
 };
-export const UNKNOWN_POWER_TEXT = "?";
 
 /** The length of one Critical blink, in milliseconds: one blink per second (Requirement 3, criterion 5). */
 export const CRITICAL_BLINK_PERIOD_MS = 1000;
@@ -227,29 +219,6 @@ export interface EquipmentInstanceInput {
 
 // ---- Builders ---------------------------------------------------------------------------------
 
-type EquipmentKindRef = Pick<EquipmentKindPublic, "name" | "appearanceId">;
-
-const kindIndices = new WeakMap<
-  readonly ExtensionDeclarationPublic[],
-  ReadonlyMap<KindName, EquipmentKindRef>
->();
-
-/** The Equipment_Kinds of the declarations by name; the first declaration of a name wins. */
-function equipmentKinds(
-  declarations: readonly ExtensionDeclarationPublic[],
-): ReadonlyMap<KindName, EquipmentKindRef> {
-  const cached = kindIndices.get(declarations);
-  if (cached !== undefined) return cached;
-  const index = new Map<KindName, EquipmentKindRef>();
-  for (const decl of declarations) {
-    for (const kind of decl.equipmentKinds) {
-      if (!index.has(kind.name)) index.set(kind.name, kind);
-    }
-  }
-  kindIndices.set(declarations, index);
-  return index;
-}
-
 /** The transform of a `width` × `height` shape centred at (u, v) on the face, `offset` off it. */
 function faceQuad(
   face: PlaneRect,
@@ -318,12 +287,6 @@ export function faceLabelText(label: FaceLabel, fields: FieldValues | undefined)
   return cutLabel(text, label.maxLength ?? DEFAULT_LABEL_MAX_LENGTH, label.keep ?? "start");
 }
 
-/** The em height of a face label of `text` whose full em height is `height`. */
-export function faceLabelHeight(text: string, height: number): number {
-  const length = Array.from(text).length;
-  return length > LABEL_FULL_SIZE_LENGTH ? (height * LABEL_FULL_SIZE_LENGTH) / length : height;
-}
-
 /** A face label resolved for one item: the text it draws and the faces it is drawn on. */
 interface ItemLabel {
   text: string;
@@ -342,33 +305,30 @@ interface FaceContent {
 
 function faceInstances(face: PanelFace, rect: PlaneRect, content: FaceContent): FaceInstances {
   const w = rect.width;
-  const h = rect.height;
-  const size = Math.min(INDICATOR_MAX_SIZE, h * INDICATOR_HEIGHT_SHARE);
-  const textHeight = (max: number) => Math.min(max, h * TEXT_HEIGHT_SHARE);
-  const ledU = -w / 2 + EDGE_MARGIN + size / 2;
-  const iconU = ledU + size + INDICATOR_GAP;
-  const afterIcons = iconU + size / 2 + INDICATOR_GAP;
-  const plateHeight = Math.max(h - PLATE_VERTICAL_GAP, h / 2);
+  const {
+    size,
+    textHeight,
+    ledU,
+    iconU,
+    plateHeight,
+    bandU,
+    bandHeight,
+    markerTextU,
+    powerU,
+    labelU,
+  } = furniturePositions(w, rect.height);
 
   let marker: MarkerInstance | undefined;
   if (content.marker?.faces.includes(face)) {
-    const bandHeight = plateHeight * MARKER_HEIGHT_SHARE;
     marker = {
       pattern: content.marker.pattern,
       band: {
-        matrix: faceQuad(
-          rect,
-          afterIcons + MARKER_BAND_WIDTH / 2,
-          0,
-          MARKER_BAND_WIDTH,
-          bandHeight,
-          INDICATOR_OFFSET,
-        ),
+        matrix: faceQuad(rect, bandU, 0, MARKER_BAND_WIDTH, bandHeight, INDICATOR_OFFSET),
         color: MARKER_COLOUR,
       },
       text: faceText(
         rect,
-        afterIcons + MARKER_BAND_WIDTH + INDICATOR_GAP,
+        markerTextU,
         content.marker.text,
         textHeight(MARKER_TEXT_MAX_HEIGHT),
         "start",
@@ -378,7 +338,7 @@ function faceInstances(face: PanelFace, rect: PlaneRect, content: FaceContent): 
 
   let power: PowerIndicatorInstance | undefined;
   if (content.power !== undefined) {
-    const u = w / 2 - EDGE_MARGIN - size / 2;
+    const u = powerU;
     const symbol = content.power === "Unknown" ? undefined : POWER_SYMBOL[content.power];
     power = {
       power: content.power,
@@ -389,7 +349,13 @@ function faceInstances(face: PanelFace, rect: PlaneRect, content: FaceContent): 
       },
       label:
         symbol === undefined
-          ? faceText(rect, u, UNKNOWN_POWER_TEXT, textHeight(INDICATOR_MAX_SIZE * 1.2), "center")
+          ? faceText(
+              rect,
+              u,
+              UNKNOWN_POWER_TEXT,
+              textHeight(UNKNOWN_POWER_TEXT_MAX_HEIGHT),
+              "center",
+            )
           : undefined,
     };
   }
@@ -399,7 +365,7 @@ function faceInstances(face: PanelFace, rect: PlaneRect, content: FaceContent): 
     labels.push(
       faceText(
         rect,
-        w * LABEL_CENTRE_SHARE,
+        labelU,
         content.label.text,
         faceLabelHeight(content.label.text, textHeight(LABEL_MAX_HEIGHT)),
         "center",
@@ -446,18 +412,11 @@ export function equipmentInstance(
   const placed = geometry.equipment.get(entityKey);
   if (placed === undefined) return undefined;
   const kindName = placed.equipmentKind;
-  // A kind that no declaration names has no appearance identifier, so it is drawn as the plain unit.
-  const kind = equipmentKinds(declarations).get(kindName) ?? { name: kindName, appearanceId: "" };
-  const appearance = resolveAppearance({ category: "equipment", kind }, registry);
-  const vmServer = kindName === COMPUTE_KINDS.vmServer;
-  const hostServer = kindName === COMPUTE_KINDS.hostServer;
-  const fromAppearance = appearance.source === "appearance" ? appearance.appearance : undefined;
-
-  // Every VM_Server carries the VM_Marker, even where its appearance is missing, and no
-  // Host_Server does (Requirement 1, criterion 4).
-  const marker = vmServer ? VM_MARKER : hostServer ? undefined : fromAppearance?.marker;
-  const faceLabel =
-    appearance.source === "appearance" ? appearance.appearance.label : appearance.plain.label;
+  const { appearance, vmServer, marker, faceLabel, style, plateColour, powerFaces } = faceContentOf(
+    kindName,
+    declarations,
+    registry,
+  );
   const health = equipmentHealthState(state, entityKey);
   const entity = state.entities.get(entityKey);
   // A field label reads the entity's current value, so a rebuild after a change of the entity
@@ -468,12 +427,12 @@ export function equipmentInstance(
       : { text: faceLabelText(faceLabel, entity?.fields), faces: faceLabel.faces };
   const base = {
     health,
-    style: fromAppearance?.faceStyle ?? PLAIN_FACE_STYLE,
-    plateColour: fromAppearance === undefined ? PLATE_COLOURS.plain : PLATE_COLOURS.appearance,
+    style,
+    plateColour,
     marker,
     label,
   };
-  const frontPower: PowerState | undefined = vmServer
+  const frontPower: PowerState | undefined = powerFaces.includes("front")
     ? entity === undefined
       ? "Unknown"
       : vmPowerIndicator(entity).state

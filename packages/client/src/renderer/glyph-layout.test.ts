@@ -4,8 +4,10 @@ import {
   ATLAS_CHARSET,
   ATLAS_PADDING,
   assembleAtlas,
+  atlasTextMeasure,
   EM_MIDDLE_ABOVE_BASELINE,
   FALLBACK_GLYPH,
+  fitScale,
   labelInstances,
   layoutText,
   packShelves,
@@ -186,5 +188,60 @@ describe("srgbHexToLinear", () => {
     expect(srgbHexToLinear("#FFFFFF")).toEqual([1, 1, 1]);
     expect(srgbHexToLinear("#808080")[0]).toBeCloseTo(0.2158605, 6);
     expect(() => srgbHexToLinear("red")).toThrow(RangeError);
+  });
+});
+
+describe("layoutText with bounds", () => {
+  const wide = { left: -10, right: 10, bottom: -10, top: 10 };
+
+  it("returns the same quads without bounds and when the text fits", () => {
+    const { layout } = testAtlas();
+    const plain = layoutText(layout, "AB A", 0.009);
+    expect(layoutText(layout, "AB A", 0.009, "center", undefined)).toEqual(plain);
+    expect(layoutText(layout, "AB A", 0.009, "center", wide)).toEqual(plain);
+  });
+
+  it("shrinks the text about the origin until it touches the tightest side", () => {
+    const { layout } = testAtlas();
+    const plain = layoutText(layout, "AB A", 1);
+    const maxX = Math.max(...plain.quads.map((q) => q.x + q.width));
+    const bounds = { left: -10, right: maxX / 2, bottom: -10, top: 10 };
+    const fitted = layoutText(layout, "AB A", 1, "center", bounds);
+    expect(fitScale(plain.quads, bounds)).toBeCloseTo(0.5, 12);
+    expect(fitted.width).toBeCloseTo(plain.width / 2, 12);
+    fitted.quads.forEach((q, i) => {
+      const p = plain.quads[i];
+      expect(q.x).toBeCloseTo((p?.x ?? Number.NaN) / 2, 12);
+      expect(q.height).toBeCloseTo((p?.height ?? Number.NaN) / 2, 12);
+      expect(q.u0).toBe(p?.u0);
+    });
+    expect(Math.max(...fitted.quads.map((q) => q.x + q.width))).toBeCloseTo(bounds.right, 12);
+  });
+});
+
+describe("atlasTextMeasure", () => {
+  it("measures the layoutText quads and is memoized per layout", () => {
+    const { layout } = testAtlas();
+    const measure = atlasTextMeasure(layout);
+    expect(atlasTextMeasure(layout)).toBe(measure);
+    for (const align of ["start", "center", "end"] as const) {
+      const { quads } = layoutText(layout, "AB A", 0.01, align);
+      const extent = measure.extent("AB A", 0.01, align);
+      expect(extent.left).toBeCloseTo(Math.min(...quads.map((q) => q.x)), 12);
+      expect(extent.right).toBeCloseTo(Math.max(...quads.map((q) => q.x + q.width)), 12);
+    }
+    expect(measure.extent("   ", 0.01, "center")).toEqual({ left: 0, right: 0 });
+  });
+
+  it("bounds the width of every text of n code points", () => {
+    const { layout } = testAtlas();
+    const measure = atlasTextMeasure(layout);
+    for (const text of ["A", "AAAA", "B?B", "A B", "zz"]) {
+      const extent = measure.extent(text, 0.02, "center");
+      const n = Array.from(text).length;
+      expect(extent.right - extent.left).toBeLessThanOrEqual(measure.boundWidth(n, 0.02) + 1e-12);
+      expect(-extent.left).toBeLessThanOrEqual(measure.boundWidth(n, 0.02) / 2 + 1e-12);
+      expect(extent.right).toBeLessThanOrEqual(measure.boundWidth(n, 0.02) / 2 + 1e-12);
+    }
   });
 });

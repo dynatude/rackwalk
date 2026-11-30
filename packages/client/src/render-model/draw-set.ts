@@ -57,6 +57,7 @@ import {
 import {
   COMPONENT_FACE_OFFSET,
   cellPoint,
+  componentArea,
   componentGrid,
   faceComponents,
 } from "../geometry/component-position.js";
@@ -452,15 +453,15 @@ export function visibleComponents(
       if (!isEquipmentResolved(state, entityKey)) continue;
       for (const face of FACES) {
         if (!shown[face]) continue;
-        const faceRect = face === "front" ? equipment.frontFace : equipment.rearFace;
-        // The same keys, grid, and cell points as `componentPosition`, computed once per face.
+        // The same area, keys, grid, and cell points as `componentPosition`, computed once per face.
+        const area = componentArea(geometry, equipment, face);
         const keys = faceComponents(state, entityKey, face);
-        const { columns, rows } = componentGrid(keys.length, faceRect.width, faceRect.height);
+        const { columns, rows } = componentGrid(keys.length, area.u1 - area.u0, area.v1 - area.v0);
         keys.forEach((key, index) => {
           const component = state.components.get(key);
           if (component === undefined || !isComponentResolved(state, key)) return;
           if (!kinds.componentOn(component.kind)) return;
-          const position = cellPoint(faceRect, {
+          const position = cellPoint(area, {
             columns,
             rows,
             column: index % columns,

@@ -12,6 +12,7 @@ import {
   type ConnectionId,
   type DataHallId,
   type EntityKey,
+  type ExtensionDeclarationPublic,
   type FieldValues,
   type KindName,
   type LayoutAndState,
@@ -228,6 +229,183 @@ export const REPORTED_LOW_VM_ROWS: readonly FixedRow[] = reportedLowVmRows();
 /** The Layout and state of the reported case, or of it with the VMs from `firstSlot`. */
 export function reportedLowVmHallResponse(firstSlot = 1): LayoutAndState {
   return withHealthyHealth(fixedHallResponse(reportedLowVmRows(firstSlot)));
+}
+
+// ---- The measured cases of the bugfix component-labels-and-marker-overlap -------------------
+
+/** The Component_Kinds and the Equipment_Kind of the label cases. */
+export const LABEL_CASE_KINDS = {
+  virtualInterface: "Virtual_Interface" as KindName,
+  networkPort: "Network_Port" as KindName,
+  switchEquipment: "Switch_Equipment" as KindName,
+  switchEntity: "Switch" as KindName,
+  networkRack: "Network_Rack" as KindName,
+  /** A Component_Kind without an appearance: drawn as the plain marker. */
+  sensor: "Sensor" as KindName,
+} as const;
+
+/**
+ * The public declaration of the label cases: the Network_Extension's Component_Kinds with their
+ * display fields, a Switch_Equipment whose appearance identifier no client part registers (so it
+ * is drawn as the plain unit with the face label "Switch_Equipment"), and a Sensor Component_Kind
+ * without an appearance (the plain marker).
+ */
+export const LABEL_CASE_DECLARATION: ExtensionDeclarationPublic = {
+  name: "Network",
+  entityKinds: [{ name: LABEL_CASE_KINDS.switchEntity, fields: [], features: [] }],
+  equipmentKinds: [
+    { name: LABEL_CASE_KINDS.switchEquipment, height: 1, appearanceId: "unregistered-switch" },
+  ],
+  rackKinds: [{ name: LABEL_CASE_KINDS.networkRack, overviewAppearanceId: "network-rack" }],
+  componentKinds: [
+    {
+      name: LABEL_CASE_KINDS.virtualInterface,
+      panelFace: "rear",
+      countsTowardEquipment: true,
+      appearanceId: "virtual-interface",
+      fields: [
+        { name: "ipAddresses", label: "IP addresses", forDisplay: true },
+        { name: "connectionState", label: "Connection state", forDisplay: true },
+      ],
+      features: [],
+    },
+    {
+      name: LABEL_CASE_KINDS.networkPort,
+      panelFace: "rear",
+      countsTowardEquipment: true,
+      appearanceId: "network-port",
+      fields: [
+        { name: "speed", label: "Speed (Mbit/s)", forDisplay: true },
+        { name: "linkState", label: "Link state", forDisplay: true },
+      ],
+      features: [],
+    },
+    {
+      name: LABEL_CASE_KINDS.sensor,
+      panelFace: "front",
+      countsTowardEquipment: false,
+      appearanceId: "",
+      fields: [{ name: "reading", label: "Reading", forDisplay: true }],
+      features: [],
+    },
+  ],
+  linkKinds: [],
+  associationKinds: [],
+  viewLayer: "Network",
+  operations: [],
+};
+
+/** One measured case: its name, its Rows, and its Components. */
+export interface LabelCase {
+  name: string;
+  rows: FixedRow[];
+  components: WireComponent[];
+}
+
+function labelComponent(
+  key: string,
+  entityKey: EntityKey,
+  kind: KindName,
+  panelFace: PanelFace,
+  fields: FieldValues,
+): WireComponent {
+  return { ...fixedComponent(key as ComponentKey, entityKey, panelFace), kind, fields };
+}
+
+/**
+ * The measured cases (design.md, Examples): one 40-slot VM_Rack whose VM_Server holds 1 to 4
+ * Virtual_Interfaces on the rear; one 20-slot Host_Rack whose Host_Server holds 8 Network_Ports on
+ * the rear; a Switch_Equipment drawn as the plain unit with 3 Network_Ports; and a Host_Server
+ * with one plain-marker Sensor on the front.
+ */
+export function labelCases(): LabelCase[] {
+  const vm = "c1:vm-1" as EntityKey;
+  const host = "c1:host-1" as EntityKey;
+  const sw = "c1:switch-1" as EntityKey;
+  const cases: LabelCase[] = [];
+  for (let n = 1; n <= 4; n++) {
+    cases.push({
+      name: `VM_Server rear with ${n} Virtual_Interface${n === 1 ? "" : "s"}`,
+      rows: [
+        {
+          id: "row-1",
+          racks: [
+            {
+              id: "rack-vm",
+              position: 1,
+              slotCount: 40,
+              placements: [[vm, 1, 1]],
+              rackKind: COMPUTE_KINDS.vmRack,
+              equipmentKind: COMPUTE_KINDS.vmServer,
+              entityKind: COMPUTE_KINDS.vm,
+              fields: { [vm]: { powerState: "Running" } },
+            },
+          ],
+        },
+      ],
+      components: Array.from({ length: n }, (_, i) =>
+        labelComponent(`c1:vif-${i}`, vm, LABEL_CASE_KINDS.virtualInterface, "rear", {
+          ipAddresses: [`10.0.0.${i + 10}`],
+          connectionState: "Connected",
+        }),
+      ),
+    });
+  }
+  const hostRow = (): FixedRow => ({
+    id: "row-1",
+    racks: [
+      {
+        id: "rack-host",
+        position: 1,
+        slotCount: 20,
+        placements: [[host, 1, 1]],
+        rackKind: COMPUTE_KINDS.hostRack,
+        equipmentKind: COMPUTE_KINDS.hostServer,
+        entityKind: COMPUTE_KINDS.host,
+      },
+    ],
+  });
+  cases.push({
+    name: "Host_Server rear with 8 Network_Ports",
+    rows: [hostRow()],
+    components: Array.from({ length: 8 }, (_, i) =>
+      labelComponent(`c1:port-${i}`, host, LABEL_CASE_KINDS.networkPort, "rear", {
+        speed: 25000,
+        linkState: "Up",
+      }),
+    ),
+  });
+  cases.push({
+    name: "plain Switch_Equipment rear with 3 Network_Ports",
+    rows: [
+      {
+        id: "row-1",
+        racks: [
+          {
+            id: "rack-net",
+            position: 1,
+            slotCount: 40,
+            placements: [[sw, 1, 1]],
+            rackKind: LABEL_CASE_KINDS.networkRack,
+            equipmentKind: LABEL_CASE_KINDS.switchEquipment,
+            entityKind: LABEL_CASE_KINDS.switchEntity,
+          },
+        ],
+      },
+    ],
+    components: Array.from({ length: 3 }, (_, i) =>
+      labelComponent(`c1:swport-${i}`, sw, LABEL_CASE_KINDS.networkPort, "rear", {
+        speed: 10000,
+        linkState: i === 0 ? "Down" : "Up",
+      }),
+    ),
+  });
+  cases.push({
+    name: "Host_Server front with a plain-marker Sensor",
+    rows: [hostRow()],
+    components: [labelComponent("c1:sensor-1", host, LABEL_CASE_KINDS.sensor, "front", {})],
+  });
+  return cases;
 }
 
 /** The vertical field of view and aspect ratio of `perspectiveViewProjection` by default. */

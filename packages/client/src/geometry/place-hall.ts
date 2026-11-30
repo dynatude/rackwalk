@@ -38,6 +38,7 @@ import type {
   Row,
   RowId,
 } from "@rackwalk/contract";
+import type { FaceFurnitureTable } from "./face-layout.js";
 import {
   type Box3,
   clampToRect,
@@ -93,6 +94,12 @@ export interface GeometryOptions {
   aisleWidth: number;
   /** The width of the cross aisle between the two columns, in metres; at least 1.2. */
   crossAisleWidth: number;
+  /**
+   * The face furniture of each Equipment_Kind, from which the Component area of each face
+   * follows (bugfix `component-labels-and-marker-overlap`). Without it, readers use
+   * `DEFAULT_FACE_FURNITURE`. It moves no Row, Rack, or Equipment item.
+   */
+  faceFurniture?: FaceFurnitureTable;
 }
 
 export const DEFAULT_GEOMETRY_OPTIONS: GeometryOptions = {
@@ -428,13 +435,16 @@ export function clampToWalkable(geometry: HallGeometry, p: Vec2): Vec2 {
 // ---- Helpers ----------------------------------------------------------------------------------
 
 function resolveOptions(options: Partial<GeometryOptions>): GeometryOptions {
-  return {
+  const resolved: GeometryOptions = {
     aisleWidth: atLeastMinimum(options.aisleWidth, DEFAULT_GEOMETRY_OPTIONS.aisleWidth),
     crossAisleWidth: atLeastMinimum(
       options.crossAisleWidth,
       DEFAULT_GEOMETRY_OPTIONS.crossAisleWidth,
     ),
   };
+  // Copied only when given, so the options of callers without a table keep their two keys.
+  if (options.faceFurniture !== undefined) resolved.faceFurniture = options.faceFurniture;
+  return resolved;
 }
 
 function atLeastMinimum(value: number | undefined, fallback: number): number {

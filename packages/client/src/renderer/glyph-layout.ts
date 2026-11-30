@@ -19,6 +19,7 @@
 // Each glyph with ink becomes one instance: the unit quad [0, 1] × [0, 1] in the local x-y plane,
 // mapped by the instance matrix onto the glyph's rectangle in the world, with the glyph's atlas
 // rectangle as (u at x = 0, v at y = 0, u at x = 1, v at y = 1).
+import type { TextMeasure } from "../geometry/face-layout.js";
 import type { PlaneRect, Vec3 } from "../geometry/vec.js";
 import { add3, mat4FromBasis, scale3 } from "../geometry/vec.js";
 
@@ -204,15 +205,51 @@ export interface TextLayout {
   width: number;
 }
 
+/** A box in label-local metres from the label origin; `left` and `bottom` are at most 0. */
+export interface TextBounds {
+  left: number;
+  right: number;
+  bottom: number;
+  top: number;
+}
+
+/**
+ * The scale `k = min(1, …)` about the label origin that brings every quad inside `bounds`. A side
+ * that the quads do not reach (no quad beyond the origin toward it) is ignored.
+ */
+export function fitScale(quads: readonly TextQuad[], bounds: TextBounds): number {
+  if (quads.length === 0) return 1;
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const q of quads) {
+    minX = Math.min(minX, q.x);
+    maxX = Math.max(maxX, q.x + q.width);
+    minY = Math.min(minY, q.y);
+    maxY = Math.max(maxY, q.y + q.height);
+  }
+  let k = 1;
+  if (maxX > 0) k = Math.min(k, bounds.right / maxX);
+  if (minX < 0) k = Math.min(k, bounds.left / minX);
+  if (maxY > 0) k = Math.min(k, bounds.top / maxY);
+  if (minY < 0) k = Math.min(k, bounds.bottom / minY);
+  return Math.max(0, k);
+}
+
 /**
  * Lays out one line of `text` at an em height of `height` metres. A character that the atlas
- * lacks is drawn as `FALLBACK_GLYPH`, and skipped when the atlas lacks that too.
+ * lacks is drawn as `FALLBACK_GLYPH`, and skipped when the atlas lacks that too. With `bounds`,
+ * the quads (and the width) are scaled about the label origin by `fitScale`, so the text lies
+ * inside the bounds and keeps its full size where it fits (design.md of bugfix
+ * component-labels-and-marker-overlap, label fit). Without `bounds` the layout is unchanged.
  */
 export function layoutText(
   atlas: GlyphAtlasLayout,
   text: string,
   height: number,
   align: TextAlign = "center",
+  bounds?: TextBounds,
 ): TextLayout {
   const scale = height / atlas.fontSize;
   const placed: { glyph: GlyphMetrics; pen: number }[] = [];
@@ -241,7 +278,62 @@ export function layoutText(
       v1: glyph.y / atlas.height,
     });
   }
-  return { quads, width };
+  if (bounds === undefined) return { quads, width };
+  const k = fitScale(quads, bounds);
+  if (k === 1) return { quads, width };
+  return {
+    quads: quads.map((q) => ({
+      ...q,
+      x: q.x * k,
+      y: q.y * k,
+      width: q.width * k,
+      height: q.height * k,
+    })),
+    width: width * k,
+  };
+}
+
+// ---- Text measure -----------------------------------------------------------------------------
+
+const measures = new WeakMap<GlyphAtlasLayout, TextMeasure>();
+
+/**
+ * A `TextMeasure` that measures with the real atlas (design.md of bugfix
+ * component-labels-and-marker-overlap, section 7). `extent` is the horizontal extent of the
+ * `layoutText` quads; `boundWidth(n, em)` is `n × maxAdvance × em + 2 × overhang`, where the
+ * largest advance and the largest ink overhang beyond either side of a glyph's advance box come
+ * from the atlas metrics. Memoized per layout, so one atlas always gives the same measure object.
+ */
+export function atlasTextMeasure(layout: GlyphAtlasLayout): TextMeasure {
+  const known = measures.get(layout);
+  if (known !== undefined) return known;
+  let maxAdvance = 0;
+  let overhang = 0;
+  for (const glyph of layout.glyphs.values()) {
+    maxAdvance = Math.max(maxAdvance, glyph.advance);
+    if (glyph.empty) continue;
+    overhang = Math.max(overhang, -glyph.left, glyph.left + glyph.width - glyph.advance);
+  }
+  const maxAdvanceEm = maxAdvance / layout.fontSize;
+  const overhangEm = overhang / layout.fontSize;
+  const measure: TextMeasure = {
+    extent(text, em, align) {
+      const { quads } = layoutText(layout, text, em, align);
+      if (quads.length === 0) return { left: 0, right: 0 };
+      let left = Number.POSITIVE_INFINITY;
+      let right = Number.NEGATIVE_INFINITY;
+      for (const q of quads) {
+        left = Math.min(left, q.x);
+        right = Math.max(right, q.x + q.width);
+      }
+      return { left, right };
+    },
+    boundWidth(codePoints, em) {
+      return codePoints * maxAdvanceEm * em + 2 * overhangEm * em;
+    },
+  };
+  measures.set(layout, measure);
+  return measure;
 }
 
 // ---- Instances --------------------------------------------------------------------------------
@@ -255,6 +347,8 @@ export interface TextLabel {
   /** An opaque `#rrggbb` sRGB colour, as in `overlays/palette.ts`. */
   color: string;
   align?: TextAlign;
+  /** The box the text must fit, from the label origin; `layoutText` shrinks the text to fit it. */
+  bounds?: TextBounds;
 }
 
 /** The per-instance arrays of a set of labels, one instance per glyph with ink. */
@@ -291,7 +385,7 @@ export function labelInstances(
   labels: readonly TextLabel[],
 ): TextInstances {
   const layouts = labels.map((label) =>
-    layoutText(atlas, label.text, label.height, label.align ?? "center"),
+    layoutText(atlas, label.text, label.height, label.align ?? "center", label.bounds),
   );
   const count = layouts.reduce((sum, layout) => sum + layout.quads.length, 0);
   const matrices = new Float32Array(count * 16);

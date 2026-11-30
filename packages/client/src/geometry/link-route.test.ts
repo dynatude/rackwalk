@@ -406,12 +406,16 @@ describe("routeLink through the Cable_Trays (Requirement 10, criteria 7 and 8)",
 
   it("routes a Link between the front and the rear face of one Equipment item over its Rack", () => {
     const { route, run, rowA } = checkRoute(g, s, "c1:same-equipment");
-    // Up the front, over the Rack top through the tray, down the rear: one point in the tray.
-    expect(route).toHaveLength(5);
-    expect(run).toHaveLength(1);
-    expect(within(defined(run[0], "tray point"), rowA.tray.box)).toBe(true);
+    // Up the front, over the Rack top through the tray, down the rear. The front and the rear
+    // Component areas sit at different x, so the route runs along the tray centre line from the
+    // front Component's x to the rear Component's x: two points in the tray.
+    expect(route).toHaveLength(6);
+    expect(run).toHaveLength(2);
+    for (const p of run) expect(within(p, rowA.tray.box)).toBe(true);
+    const [p, q] = [defined(run[0], "tray point"), defined(run[1], "tray point")];
+    expect([q.y, q.z]).toEqual([p.y, p.z]);
     expect(rectContains(rowA.frontAisle.rect, toFloor(defined(route[1], "rise")))).toBe(true);
-    expect(rectContains(rowA.rearAisle.rect, toFloor(defined(route[3], "descent")))).toBe(true);
+    expect(rectContains(rowA.rearAisle.rect, toFloor(defined(route[4], "descent")))).toBe(true);
   });
 
   it("routes a Link between two Rows of one column through the cross tray between them", () => {

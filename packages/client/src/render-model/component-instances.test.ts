@@ -10,7 +10,9 @@ import type {
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { fixedComponent, fixedHall } from "../../test/support/fixed-hall.js";
-import { componentPosition } from "../geometry/component-position.js";
+import { COMPONENT_FACE_OFFSET, componentPosition } from "../geometry/component-position.js";
+import { INDICATOR_OFFSET, PLATE_OFFSET, TEXT_OFFSET } from "../geometry/face-layout.js";
+import { dot3, sub3 } from "../geometry/vec.js";
 import { HEALTH_COLOURS } from "../overlays/palette.js";
 import { srgbHexToLinear } from "../renderer/glyph-layout.js";
 import {
@@ -28,7 +30,12 @@ import {
   componentInstance,
   cueSymbolOf,
   fieldValueText,
+  LABEL_FACE_OFFSET,
+  LABEL_SIDE_GAP,
+  labelBox,
+  MAX_MARKER_SIZE,
   markerShapeKey,
+  markerSize,
   PLAIN_MARKER_SHAPE,
 } from "./component-instances.js";
 import {
@@ -527,5 +534,47 @@ describe("cue glyphs", () => {
         );
       }
     }
+  });
+});
+
+describe("Component labels in front of the plate, in their label box", () => {
+  const CELL = { columns: 1, rows: 1, column: 0, row: 0 };
+
+  it("stands between the face text and the Component position", () => {
+    expect(PLATE_OFFSET).toBeLessThan(INDICATOR_OFFSET);
+    expect(INDICATOR_OFFSET).toBeLessThan(TEXT_OFFSET);
+    expect(TEXT_OFFSET).toBeLessThan(LABEL_FACE_OFFSET);
+    expect(LABEL_FACE_OFFSET).toBeLessThanOrEqual(COMPONENT_FACE_OFFSET);
+    const { state, geometry } = hall();
+    const instance = componentInstance(state, geometry, portA, WITH_APPEARANCE);
+    const label = instance?.label;
+    expect(label).toBeDefined();
+    if (instance === undefined || label === undefined) return;
+    const face = geometry.equipment.get(host)?.frontFace;
+    if (face === undefined) throw new Error("no front face");
+    const d = sub3(label.frame.center, face.center);
+    expect(dot3(d, face.normal)).toBeCloseTo(LABEL_FACE_OFFSET, 12);
+  });
+
+  it("anchors a 1U label at -13.5 mm, in a box from -8 to -20 mm", () => {
+    const area = { u0: -0.1, u1: 0.1, v0: -0.02, v1: 0.02 };
+    const size = markerSize(area, CELL);
+    expect(size).toBe(MAX_MARKER_SIZE);
+    const box = labelBox(area, CELL, size);
+    expect(box.drop).toBeCloseTo(0.0135, 12);
+    expect(box.bounds.top).toBeCloseTo(0.0055, 12);
+    expect(box.bounds.bottom).toBeCloseTo(-0.0065, 12);
+    expect(box.bounds.left).toBeCloseTo(-0.1 + LABEL_SIDE_GAP, 12);
+    expect(box.bounds.right).toBeCloseTo(0.1 - LABEL_SIDE_GAP, 12);
+  });
+
+  it("moves the anchor to the box's centre in a short cell", () => {
+    const area = { u0: -0.05, u1: 0.05, v0: -0.01, v1: 0.01 };
+    const size = markerSize(area, CELL);
+    const box = labelBox(area, CELL, size);
+    // The box runs from -5 mm (marker bottom) to -10 mm (cell bottom).
+    expect(box.drop).toBeCloseTo(0.0075, 12);
+    expect(box.bounds.top).toBeCloseTo(0.0025, 12);
+    expect(box.bounds.bottom).toBeCloseTo(-0.0025, 12);
   });
 });

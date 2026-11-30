@@ -74,6 +74,7 @@ import { createAdminApi } from "../admin/admin-api.js";
 import { COMPUTE_CLIENT_PART } from "../extensions/compute/appearances.js";
 import { GENERIC_CLIENT_PART } from "../extensions/generic/appearances.js";
 import { NETWORK_CLIENT_PART } from "../extensions/network/appearances.js";
+import type { TextMeasure } from "../geometry/face-layout.js";
 import type { HallGeometry, Pose } from "../geometry/place-hall.js";
 import {
   cameraViewProjection,
@@ -94,6 +95,7 @@ import { interactiveFaceAnchor, type Pixel, type ViewportSize } from "../panels/
 import { type OfferFlagStorage, ReducedDetailOffer } from "../perf/fps-trigger.js";
 import { type AppearanceRegistry, buildAppearanceRegistry } from "../render-model/appearances.js";
 import { type RenderSettings, renderSettings, visibleLinks } from "../render-model/draw-set.js";
+import { faceFurnitureTable } from "../render-model/face-furniture.js";
 import { hallCamera } from "../renderer/camera.js";
 import { HallSync, type HallSyncLayers } from "../renderer/hall-renderer.js";
 import { WebGL2UnavailableError } from "../renderer/viewport.js";
@@ -145,6 +147,11 @@ export interface HallRendererHandle {
   setReducedDetail(on: boolean): void;
   start(): void;
   dispose(): void;
+  /**
+   * Measures texts with the renderer's glyph atlas, for the face furniture table that places the
+   * Components clear of the face furniture. Without it the geometry uses `DEFAULT_FACE_FURNITURE`.
+   */
+  readonly textMeasure?: TextMeasure;
 }
 
 /** Creates the renderer; throws a `WebGL2UnavailableError` when the browser has no WebGL 2. */
@@ -527,9 +534,13 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
     drawnLinks.value = new Set(visibleLinks(state, hall, camera, frameSettings()));
   };
 
+  const { textMeasure } = renderer;
   sync = new HallSync({
     store,
     layers: renderer.layers,
+    ...(textMeasure === undefined
+      ? {}
+      : { faceFurniture: (d) => faceFurnitureTable(d, registry, textMeasure) }),
     onGeometry: (next) => {
       navigation.setGeometry(next);
       geometry.value = next;

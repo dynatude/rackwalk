@@ -38,6 +38,13 @@ import {
   type RackKindPublic,
 } from "@rackwalk/contract";
 import fc from "fast-check";
+import type {
+  ClientExtensionPart,
+  ComponentAppearance,
+  EquipmentAppearance,
+  MarkerPattern,
+} from "../../../src/render-model/appearances.js";
+import { ATLAS_CHARSET } from "../../../src/renderer/glyph-layout.js";
 
 // ---------------------------------------------------------------------------------------------
 // The structure that the public parts leave out
@@ -662,4 +669,142 @@ export function entityKindInfo(
   name: KindName,
 ): EntityKindInfo | undefined {
   return set.structure.entityKinds.find((ek) => ek.name === name);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Client parts (bugfix component-labels-and-marker-overlap, tasks.md, task 1)
+// ---------------------------------------------------------------------------------------------
+
+/** The printable characters of the glyph atlas, without the space. */
+const FACE_TEXT_CHARS: readonly string[] = Array.from(ATLAS_CHARSET).filter((c) => c !== " ");
+
+const arbFaceText = (minLength: number, maxLength: number): fc.Arbitrary<string> =>
+  fc.string({ unit: fc.constantFrom(...FACE_TEXT_CHARS), minLength, maxLength });
+
+const arbFaces: fc.Arbitrary<PanelFace[]> = fc.constantFrom<PanelFace[]>(
+  ["front"],
+  ["rear"],
+  ["front", "rear"],
+);
+
+function arbEquipmentAppearance(id: string): fc.Arbitrary<EquipmentAppearance> {
+  return fc
+    .record({
+      marker: fc.option(
+        fc.record({
+          pattern: fc.constantFrom<MarkerPattern>(
+            "diagonal-hatch-band",
+            "dot-grid-band",
+            "port-row-band",
+          ),
+          weight: fc.constantFrom<"bold" | "regular">("bold", "regular"),
+          text: arbFaceText(1, 4),
+          faces: arbFaces,
+        }),
+        { nil: undefined },
+      ),
+      label: fc.option(
+        fc.oneof(
+          fc.record({ text: arbFaceText(1, 24), faces: arbFaces }),
+          fc.record({ text: arbFaceText(1, 8), field: fc.constant("name"), faces: arbFaces }),
+        ),
+        { nil: undefined },
+      ),
+    })
+    .map(({ marker, label }) => ({
+      id,
+      faceStyle: `style-${id}`,
+      statusLed: true as const,
+      ...(marker === undefined ? {} : { marker }),
+      ...(label === undefined ? {} : { label }),
+    }));
+}
+
+function arbComponentAppearance(id: string): fc.Arbitrary<ComponentAppearance> {
+  return fc.boolean().map((cued) => ({
+    id,
+    markerStyle: `marker-${id}`,
+    ...(cued
+      ? { stateCue: { field: "state", symbols: { Up: "chevron-up", Down: "chevron-down" } } }
+      : {}),
+  }));
+}
+
+/**
+ * Client parts for a random subset of the appearance identifiers that the set declares: Equipment
+ * appearances with or without a face marker (1 to 4 code points) and a face label (static text of
+ * 1 to 24 code points, or a field label), and Component appearances with or without a state cue.
+ * The kinds left out are drawn as plain units and plain markers.
+ */
+export function arbClientParts(set: PublicDeclarationSet): fc.Arbitrary<ClientExtensionPart[]> {
+  return fc.tuple(
+    ...set.declarations.map((decl) => {
+      const equipmentIds = [...new Set(decl.equipmentKinds.map((k) => k.appearanceId))].filter(
+        (id) => id !== "",
+      );
+      const componentIds = [...new Set(decl.componentKinds.map((k) => k.appearanceId))].filter(
+        (id) => id !== "",
+      );
+      return fc
+        .record({
+          equipment: fc
+            .subarray(equipmentIds)
+            .chain((ids) => fc.tuple(...ids.map((id) => arbEquipmentAppearance(id)))),
+          component: fc
+            .subarray(componentIds)
+            .chain((ids) => fc.tuple(...ids.map((id) => arbComponentAppearance(id)))),
+        })
+        .map(
+          ({ equipment, component }): ClientExtensionPart => ({
+            extension: decl.name,
+            appearances: { equipment, component },
+          }),
+        );
+    }),
+  );
+}
+
+/** The most code points of a static face label on a face that also shows the Power_Indicator. */
+const POWER_FACE_LABEL_MAX_LENGTH = 12;
+
+/**
+ * Client parts of `arbClientParts`, kept within the face-label bound of design.md, Fix
+ * Implementation, Part 1, item 6: on the VM_Server front, which also shows the Power_Indicator,
+ * the face label extent stays below 0.392 m. A field label is reserved at the 16-code-point bound
+ * (0.405 m and more), so it leaves that front, and a static label keeps at most 12 code points.
+ * A post-map, so the random stream of `arbClientParts` (and the recorded preservation baseline)
+ * is unchanged.
+ */
+export function arbBoundedClientParts(
+  set: PublicDeclarationSet,
+): fc.Arbitrary<ClientExtensionPart[]> {
+  const vmServerIds = new Set(
+    set.declarations.flatMap((decl) =>
+      decl.equipmentKinds
+        .filter((k) => k.name === COMPUTE_KINDS.vmServer)
+        .map((k) => k.appearanceId),
+    ),
+  );
+  const bounded = (appearance: EquipmentAppearance): EquipmentAppearance => {
+    const label = appearance.label;
+    if (!vmServerIds.has(appearance.id) || label === undefined || !label.faces.includes("front")) {
+      return appearance;
+    }
+    if (label.field === undefined) {
+      const text = Array.from(label.text).slice(0, POWER_FACE_LABEL_MAX_LENGTH).join("");
+      return { ...appearance, label: { ...label, text } };
+    }
+    const { label: _dropped, ...rest } = appearance;
+    const faces = label.faces.filter((f) => f !== "front");
+    return faces.length === 0 ? rest : { ...rest, label: { ...label, faces } };
+  };
+  return arbClientParts(set).map((parts) =>
+    parts.map((part) => ({
+      ...part,
+      appearances: {
+        ...part.appearances,
+        equipment: (part.appearances.equipment ?? []).map(bounded),
+      },
+    })),
+  );
 }

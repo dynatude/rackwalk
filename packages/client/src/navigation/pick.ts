@@ -31,12 +31,12 @@
 import type { ComponentKey, EntityKey, LinkKey, PanelFace, Rack, RackId } from "@rackwalk/contract";
 import {
   COMPONENT_FACE_OFFSET,
-  COMPONENT_GRID_HEIGHT_SHARE,
-  COMPONENT_GRID_WIDTH_SHARE,
+  cellAt,
+  componentArea,
   componentGrid,
   faceComponents,
 } from "../geometry/component-position.js";
-import type { HallGeometry, RackPlacement } from "../geometry/place-hall.js";
+import type { EquipmentGeometry, HallGeometry, RackPlacement } from "../geometry/place-hall.js";
 import {
   add3,
   distance3,
@@ -181,6 +181,7 @@ function pickSurface(
   // items both hold it, and the entity key first in code-unit order wins.
   let entityKey: EntityKey | undefined;
   let panel: PlaneRect | undefined;
+  let hitEquipment: EquipmentGeometry | undefined;
   for (const placement of layoutRack(state, rack.id)?.placements ?? []) {
     const key = placement.entityKey;
     if (entityKey !== undefined && key >= entityKey) continue;
@@ -191,12 +192,24 @@ function pickSurface(
     if (Math.abs(planeRectLocal(face, facePoint).v) > face.height / 2) continue;
     entityKey = key;
     panel = face;
+    hitEquipment = equipment;
   }
   // An empty Rack_Slot: the Rack face is hit, which hides what lies behind it.
-  if (entityKey === undefined || panel === undefined) return { point: facePoint, hit: undefined };
+  if (entityKey === undefined || panel === undefined || hitEquipment === undefined) {
+    return { point: facePoint, hit: undefined };
+  }
 
   const withinInteractionDistance = distanceToPlaneRect(cameraPos, panel) <= INTERACTION_DISTANCE;
-  const component = pickComponent(state, ray, entityKey, facing.face, panel, drawnComponents);
+  const component = pickComponent(
+    geometry,
+    state,
+    ray,
+    entityKey,
+    hitEquipment,
+    facing.face,
+    panel,
+    drawnComponents,
+  );
   if (component !== undefined) {
     return {
       point: component.point,
@@ -265,14 +278,16 @@ function layoutRack(state: DisplayedState, rackId: RackId): Rack | undefined {
 
 /**
  * The drawn Component of the Equipment item on the face whose grid cell holds the ray's crossing
- * with the plane that the Components stand on (COMPONENT_FACE_OFFSET off the face). The inverse of
- * `cellPoint`: the cell centres lie at ((column + 0.5) / columns - 0.5) of the grid width along
- * `right` and (0.5 - (row + 0.5) / rows) of the grid height along `up`.
+ * with the plane that the Components stand on (COMPONENT_FACE_OFFSET off the face). The hit is
+ * taken to face-local (u, v) and looked up with `cellAt` over the Component area of the face
+ * (`componentArea`), the inverse of the `cellPoint` that the draw set places the Components with.
  */
 function pickComponent(
+  geometry: HallGeometry,
   state: DisplayedState,
   ray: Ray,
   entityKey: EntityKey,
+  equipment: EquipmentGeometry,
   face: PanelFace,
   panel: PlaneRect,
   drawnComponents: ReadonlySet<ComponentKey>,
@@ -287,25 +302,12 @@ function pickComponent(
   if (t === null) return undefined;
   const point = rayAt(ray, t);
   const { u, v } = planeRectLocal(plane, point);
-  const { columns, rows } = componentGrid(keys.length, panel.width, panel.height);
-  const gridWidth = panel.width * COMPONENT_GRID_WIDTH_SHARE;
-  const gridHeight = panel.height * COMPONENT_GRID_HEIGHT_SHARE;
-  if (gridWidth <= 0 || gridHeight <= 0) return undefined;
-  const column = cellIndex((u / gridWidth + 0.5) * columns, columns);
-  const row = cellIndex((0.5 - v / gridHeight) * rows, rows);
-  if (column === undefined || row === undefined) return undefined;
-  const key = keys[row * columns + column];
+  const area = componentArea(geometry, equipment, face);
+  const { columns, rows } = componentGrid(keys.length, area.u1 - area.u0, area.v1 - area.v0);
+  const cell = cellAt(area, columns, rows, u, v);
+  if (cell === undefined) return undefined;
+  const key = keys[cell.row * columns + cell.column];
   return key !== undefined && drawnComponents.has(key) ? { key, point } : undefined;
-}
-
-/**
- * The cell index of a grid coordinate in [0, count]. A coordinate on the edge between two cells
- * belongs to the earlier cell, whose Component key comes first in code-unit order (the cells
- * follow the key order in reading order); the outer edges belong to the first and last cells.
- */
-function cellIndex(coordinate: number, count: number): number | undefined {
-  if (!(coordinate >= 0 && coordinate <= count)) return undefined;
-  return Math.max(0, Math.ceil(coordinate) - 1);
 }
 
 // ---- Links ------------------------------------------------------------------------------------

@@ -9,7 +9,9 @@
 //   plain marker (`resolveAppearance`);
 // - the Health_State colour of `HEALTH_COLOURS` on the marker and the Health_State icon shape of
 //   `HEALTH_ICON_SHAPE` (`health-icons.ts`) on the marker's front (Requirement 3, criterion 18);
-// - a label below the marker, 9 mm tall (design choice 15), of the label and value of each field
+// - a label below the marker, in front of the plate at `LABEL_FACE_OFFSET`, fitted to the label
+//   box of its cell (`labelBox`; shrunk only where it does not fit), with a 9 mm em (design choice
+//   15), of the label and value of each field
 //   that the Extension_Declaration marks for display for the Component_Kind (Requirement 10,
 //   criterion 4), led by the Component_Kind's name for a plain marker (Requirement 10, criterion 3);
 // - where the Component's appearance gives a `stateCue`, the cue glyph of `state-cues.ts` beside
@@ -45,25 +47,19 @@ import type {
   WireComponent,
 } from "@rackwalk/contract";
 import {
-  COMPONENT_FACE_OFFSET,
-  COMPONENT_GRID_HEIGHT_SHARE,
-  COMPONENT_GRID_WIDTH_SHARE,
+  type ComponentArea,
+  type ComponentCell,
   cellPoint,
+  cellRect,
+  componentArea,
   componentCell,
   componentFace,
 } from "../geometry/component-position.js";
 import type { EquipmentGeometry, HallGeometry } from "../geometry/place-hall.js";
-import {
-  add3,
-  type Mat4,
-  mat4FromBasis,
-  type PlaneRect,
-  scale3,
-  type Vec3,
-} from "../geometry/vec.js";
+import { add3, type Mat4, mat4FromBasis, scale3, type Vec3 } from "../geometry/vec.js";
 import { componentHealth } from "../health/displayed-health.js";
 import { HEALTH_COLOURS, TEXT_COLOURS } from "../overlays/palette.js";
-import { srgbHexToLinear, type TextLabel } from "../renderer/glyph-layout.js";
+import { srgbHexToLinear, type TextBounds, type TextLabel } from "../renderer/glyph-layout.js";
 import type { DisplayedState } from "../state/displayed-state.js";
 import {
   type AppearanceRegistry,
@@ -98,8 +94,15 @@ export const CUED_GLYPH_OFFSET_SHARE = 0.25;
 export const CUE_UNKNOWN_VALUE = "Unknown";
 /** The gap between a marker and its label, in metres. */
 export const LABEL_GAP = 0.001;
-/** How far a label stands off its Equipment face, in metres; below the Component position. */
-export const LABEL_FACE_OFFSET = 0.001;
+/**
+ * How far a label stands off its Equipment face, in metres. The order of the offsets off the
+ * face is `PLATE_OFFSET` (1.5 mm) < `INDICATOR_OFFSET` (3 mm) < `TEXT_OFFSET` (3.5 mm) <
+ * `LABEL_FACE_OFFSET` (4 mm) ≤ `COMPONENT_FACE_OFFSET` (5 mm): the label stands in front of the
+ * plate and of every piece of face furniture, and behind the Component position.
+ */
+export const LABEL_FACE_OFFSET = 0.004;
+/** The gap between a label box and the left and right edges of its cell, in metres. */
+export const LABEL_SIDE_GAP = 0.001;
 /** The separator between the parts of a label; U+00B7 is in the glyph atlas. */
 export const LABEL_SEPARATOR = " \u00b7 ";
 /** The text of a field marked for display whose value the item does not report. */
@@ -234,18 +237,52 @@ export function cueSymbolOf(cue: StateCue | undefined, values: FieldValues): Cue
   return unknown !== undefined && isCueSymbol(unknown) ? unknown : undefined;
 }
 
-/** The marker edge that fits a cell of the face's Component grid. */
+/** The marker edge that fits the given cell of the Component area's grid. */
 export function markerSize(
-  face: Pick<PlaneRect, "width" | "height">,
-  cell: { columns: number; rows: number },
+  area: Pick<ComponentArea, "u0" | "u1" | "v0" | "v1">,
+  cell: Pick<ComponentCell, "columns" | "rows" | "column" | "row">,
 ): number {
-  const cellWidth = (face.width * COMPONENT_GRID_WIDTH_SHARE) / cell.columns;
-  const cellHeight = (face.height * COMPONENT_GRID_HEIGHT_SHARE) / cell.rows;
+  const rect = cellRect(area, cell);
+  const cellWidth = rect.u1 - rect.u0;
+  const cellHeight = rect.v1 - rect.v0;
   return Math.min(
     MAX_MARKER_SIZE,
     cellWidth * MARKER_CELL_WIDTH_SHARE,
     cellHeight * MARKER_CELL_HEIGHT_SHARE,
   );
+}
+
+/**
+ * The label box of a Component's cell: from the marker's bottom edge down to the cell's bottom,
+ * and the cell's width inset by `LABEL_SIDE_GAP` on each side. `drop` is how far the label anchor
+ * sits below the cell centre: `size/2 + LABEL_GAP + COMPONENT_LABEL_HEIGHT/2` when the box is at
+ * least `LABEL_GAP + COMPONENT_LABEL_HEIGHT` tall, else the box's vertical centre. `bounds` holds
+ * the box relative to the anchor.
+ */
+export function labelBox(
+  area: Pick<ComponentArea, "u0" | "u1" | "v0" | "v1">,
+  cell: Pick<ComponentCell, "columns" | "rows" | "column" | "row">,
+  size: number,
+): { drop: number; bounds: TextBounds } {
+  const rect = cellRect(area, cell);
+  const uc = area.u0 + ((cell.column + 0.5) / cell.columns) * (area.u1 - area.u0);
+  const vc = area.v1 - ((cell.row + 0.5) / cell.rows) * (area.v1 - area.v0);
+  const top = vc - size / 2;
+  const bottom = rect.v0;
+  const drop =
+    top - bottom >= LABEL_GAP + COMPONENT_LABEL_HEIGHT
+      ? size / 2 + LABEL_GAP + COMPONENT_LABEL_HEIGHT / 2
+      : vc - (top + bottom) / 2;
+  const anchor = vc - drop;
+  return {
+    drop,
+    bounds: {
+      left: rect.u0 + LABEL_SIDE_GAP - uc,
+      right: rect.u1 - LABEL_SIDE_GAP - uc,
+      bottom: bottom - anchor,
+      top: top - anchor,
+    },
+  };
 }
 
 /**
@@ -263,8 +300,9 @@ export function componentInstance(
   const cell = componentCell(geometry, state, key);
   if (component === undefined || placed === undefined || cell === undefined) return undefined;
   const { face } = placed;
-  const center = cellPoint(face, cell);
-  const size = markerSize(face, cell);
+  const area = componentArea(geometry, placed.equipment, placed.panelFace);
+  const center = cellPoint(area, cell);
+  const size = markerSize(area, cell);
   const health = componentHealth(state, key);
   const kindDecl = componentKindOf(context.declarations, component.kind);
   const appearance = resolveAppearance(
@@ -276,23 +314,21 @@ export function componentInstance(
   );
   const plain = appearance.source === "plain";
   const text = componentLabelText(component, kindDecl, plain);
-  const labelDrop = size / 2 + LABEL_GAP + COMPONENT_LABEL_HEIGHT / 2;
+  const box = text === "" ? undefined : labelBox(area, cell, size);
   const label: TextLabel | undefined =
-    text === ""
+    box === undefined
       ? undefined
       : {
           text,
           frame: {
-            center: add3(
-              add3(center, scale3(face.up, -labelDrop)),
-              scale3(face.normal, LABEL_FACE_OFFSET - COMPONENT_FACE_OFFSET),
-            ),
+            center: add3(cellPoint(area, cell, LABEL_FACE_OFFSET), scale3(face.up, -box.drop)),
             right: face.right,
             up: face.up,
             normal: face.normal,
           },
           height: COMPONENT_LABEL_HEIGHT,
           color: LABEL_COLOUR,
+          bounds: box.bounds,
         };
   return {
     key,
