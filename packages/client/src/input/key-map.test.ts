@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   COMMAND_DESCRIPTIONS,
+  HALL_KEY_BINDINGS,
   type HallCommand,
   isFocusSwitchKey,
   type KeyInput,
+  keyBindings,
   keyboardHelp,
   lookOf,
   matchKey,
   movementOf,
+  POINTER_HELP,
+  type PointerAction,
+  turnOf,
 } from "./key-map.js";
 
 function press(code: string, key: string, mods: Partial<KeyInput> = {}): KeyInput {
@@ -22,12 +27,12 @@ describe("matchKey (design choice 13)", () => {
     expect(matchKey(press("KeyS", "s"), "F6")).toBe("moveBackward");
     expect(matchKey(press("KeyD", "d"), "F6")).toBe("moveRight");
     expect(matchKey(press("ArrowUp", "ArrowUp"), "F6")).toBe("moveForward");
-    expect(matchKey(press("ArrowRight", "ArrowRight", { shiftKey: true }), "F6")).toBe("moveRight");
+    expect(matchKey(press("ArrowRight", "ArrowRight", { shiftKey: true }), "F6")).toBe("turnRight");
   });
 
-  it("ignores the character on AZERTY: KeyQ ('a') and KeyZ ('w') do not move (Req 9.7)", () => {
+  it("ignores the character on AZERTY: KeyQ ('a') turns left and KeyZ ('w') does not move (Req 9.7)", () => {
     // AZERTY puts "a" on the Q position and "w" on the Z position; neither is a W/A/S/D code.
-    expect(matchKey(press("KeyQ", "a"), "F6")).toBeUndefined();
+    expect(matchKey(press("KeyQ", "a"), "F6")).toBe("turnLeft");
     expect(matchKey(press("KeyZ", "w"), "F6")).toBeUndefined();
     expect(movementOf(press("KeyQ", "a"))).toBeUndefined();
     expect(movementOf(press("KeyW", "z"))).toBe("forward");
@@ -124,6 +129,129 @@ describe("keyboardHelp (Requirement 9, criterion 9)", () => {
     expect(help.find((entry) => entry.id === "lookUp")?.description).toBe("Look up");
     expect(help.find((entry) => entry.id === "lookDown")?.description).toBe("Look down");
     expect(help.find((entry) => entry.id === "levelView")?.description).toBe("Level the view");
-    expect(ids.indexOf("lookUp")).toBe(ids.indexOf("moveRight") + 1);
+    expect(ids.indexOf("turnLeft")).toBe(ids.indexOf("moveRight") + 1);
+    expect(ids.indexOf("turnRight")).toBe(ids.indexOf("turnLeft") + 1);
+    expect(ids.indexOf("lookUp")).toBe(ids.indexOf("turnRight") + 1);
+  });
+});
+
+// Bugfix `turning-needs-right-button`, task 2.5: the turn bindings
+// (Requirements 13.4, 2.1, 2.2, 2.4, 2.5, 2.6, 2.7, 3.1, 9.1, 9.2, 9.3, 9.4).
+describe("turn bindings (turning-needs-right-button)", () => {
+  it("gives the turn commands for Q, E, and the arrows, with Shift ignored, and A and D still step", () => {
+    for (const shiftKey of [false, true]) {
+      expect(matchKey(press("KeyQ", shiftKey ? "Q" : "q", { shiftKey }), "F6")).toBe("turnLeft");
+      expect(matchKey(press("ArrowLeft", "ArrowLeft", { shiftKey }), "F6")).toBe("turnLeft");
+      expect(matchKey(press("KeyE", shiftKey ? "E" : "e", { shiftKey }), "F6")).toBe("turnRight");
+      expect(matchKey(press("ArrowRight", "ArrowRight", { shiftKey }), "F6")).toBe("turnRight");
+      expect(matchKey(press("KeyA", "a", { shiftKey }), "F6")).toBe("moveLeft");
+      expect(matchKey(press("KeyD", "d", { shiftKey }), "F6")).toBe("moveRight");
+    }
+  });
+
+  it("matches by physical key on AZERTY: KeyQ ('a') turns left, KeyA ('q') steps left", () => {
+    expect(matchKey(press("KeyQ", "a"), "F6")).toBe("turnLeft");
+    expect(matchKey(press("KeyA", "q"), "F6")).toBe("moveLeft");
+  });
+
+  it("leaves the turn keys with Ctrl, Alt, or Meta to the browser, Alt+Left included", () => {
+    const turnKeys: [string, string][] = [
+      ["KeyQ", "q"],
+      ["KeyE", "e"],
+      ["ArrowLeft", "ArrowLeft"],
+      ["ArrowRight", "ArrowRight"],
+    ];
+    for (const [code, key] of turnKeys) {
+      for (const mod of ["ctrlKey", "altKey", "metaKey"] as const) {
+        expect(matchKey(press(code, key, { [mod]: true }), "F6")).toBeUndefined();
+      }
+    }
+    expect(matchKey(press("ArrowLeft", "ArrowLeft", { altKey: true }), "F6")).toBeUndefined();
+  });
+
+  it("stops a turn on release whatever the modifiers, and only for the Turn_Keys", () => {
+    const all = { shiftKey: true, ctrlKey: true, altKey: true, metaKey: true };
+    expect(turnOf(press("KeyQ", "q"))).toBe("left");
+    expect(turnOf(press("ArrowLeft", "ArrowLeft", { altKey: true }))).toBe("left");
+    expect(turnOf(press("KeyE", "e", { ctrlKey: true }))).toBe("right");
+    expect(turnOf(press("ArrowRight", "ArrowRight", all))).toBe("right");
+    expect(turnOf(press("KeyQ", "a", { metaKey: true }))).toBe("left");
+    expect(turnOf(press("KeyA", "q"))).toBeUndefined();
+    expect(turnOf(press("KeyW", "w"))).toBeUndefined();
+    expect(movementOf(press("ArrowLeft", "ArrowLeft"))).toBeUndefined();
+    expect(movementOf(press("KeyE", "e"))).toBeUndefined();
+    expect(lookOf(press("ArrowRight", "ArrowRight"))).toBeUndefined();
+  });
+
+  it("puts the turn bindings directly after the movement bindings, before the first key binding", () => {
+    const commands = HALL_KEY_BINDINGS.map((binding) => binding.command);
+    const isMove = (c: HallCommand) => c.startsWith("move");
+    const isTurn = (c: HallCommand) => c === "turnLeft" || c === "turnRight";
+    const lastIndex = (test: (c: HallCommand) => boolean) =>
+      commands.reduce((last, c, i) => (test(c) ? i : last), -1);
+    const lastMove = lastIndex(isMove);
+    const firstTurn = commands.findIndex(isTurn);
+    const lastTurn = lastIndex(isTurn);
+    const firstByKey = HALL_KEY_BINDINGS.findIndex((binding) => binding.match.by === "key");
+    expect(firstTurn).toBe(lastMove + 1);
+    expect(commands.slice(firstTurn, lastTurn + 1).every(isTurn)).toBe(true);
+    expect(firstByKey).toBe(lastTurn + 1);
+    expect(HALL_KEY_BINDINGS.slice(firstTurn, lastTurn + 1).map((b) => [b.match, b.label])).toEqual(
+      [
+        [{ by: "code", value: "KeyQ" }, "Q"],
+        [{ by: "code", value: "ArrowLeft" }, "Left arrow"],
+        [{ by: "code", value: "KeyE" }, "E"],
+        [{ by: "code", value: "ArrowRight" }, "Right arrow"],
+      ],
+    );
+  });
+
+  it("gives the focus switch to a Focus_Switch_Key of 'q' over KeyQ producing 'q'", () => {
+    expect(matchKey(press("KeyQ", "q"), "q")).toBe("focusSwitch");
+    expect(matchKey(press("KeyQ", "a"), "q")).toBe("turnLeft");
+  });
+
+  it("lists the turn, step, and walk entries with their keys in the Keyboard_Help", () => {
+    const help = keyboardHelp("F6");
+    const entry = (id: string) => help.find((e) => e.id === id);
+    const expected: [HallCommand, string, string[]][] = [
+      ["turnLeft", "Turn left", ["Q", "Left arrow"]],
+      ["turnRight", "Turn right", ["E", "Right arrow"]],
+      ["moveLeft", "Step left", ["A"]],
+      ["moveRight", "Step right", ["D"]],
+      ["moveForward", "Walk forward", ["W", "Up arrow"]],
+      ["moveBackward", "Walk backward", ["S", "Down arrow"]],
+    ];
+    for (const [id, description, keys] of expected) {
+      expect(entry(id)?.description).toBe(description);
+      expect(entry(id)?.keys).toEqual(keys);
+    }
+  });
+});
+
+// Bugfix `turning-needs-right-button`, task 5.3: the Pointer_Entries (Requirements 9.5, 9.6, 9.7).
+describe("POINTER_HELP (turning-needs-right-button)", () => {
+  it("holds the two Pointer_Entries, and no key binding or key entry has a pointer id", () => {
+    expect(POINTER_HELP).toEqual([
+      {
+        id: "pointerLook",
+        description: "Look around",
+        gesture: "right-click and hold and move the mouse",
+      },
+      {
+        id: "pointerTurn",
+        description: "Turn",
+        gesture: "scroll sideways with two fingers on a touchpad",
+      },
+    ]);
+    const pointerIds: readonly string[] = POINTER_HELP.map((entry): PointerAction => entry.id);
+    for (const focusSwitchKey of ["F6", "F2"]) {
+      for (const binding of keyBindings(focusSwitchKey)) {
+        expect(pointerIds).not.toContain(binding.command);
+      }
+      for (const entry of keyboardHelp(focusSwitchKey)) {
+        expect(pointerIds).not.toContain(entry.id);
+      }
+    }
   });
 });

@@ -25,6 +25,8 @@ import {
   type NavigationClock,
   NavigationController,
   type NavigationStore,
+  TURN_KEY_RADIANS_PER_SECOND,
+  wrapAngle,
 } from "./navigation-controller.js";
 
 const host = "c1:host-1" as EntityKey;
@@ -336,5 +338,168 @@ describe("NavigationController pitch", () => {
     expect(nav.openDataHall(geometry.dataHallId)).toBe(true);
     expect(nav.pose).toEqual(geometry.entrance);
     expect(nav.pose.pitch).toBe(0);
+  });
+});
+
+// Spec `turning-needs-right-button`, task 1.6: the held Turn_Keys (`pressTurn`, `releaseTurn`)
+// and the Turn_Entry_Point (`turnBy`) (Requirements 13.3, 1.3, 1.6, 1.8, 1.9, 1.10, 1.11, 4.3,
+// 4.6, 4.7, 5.10, 6.1, 6.2, 6.4, 10.5, 10.10, 11.3).
+describe("NavigationController turning", () => {
+  /** Expects `actual` to equal `expected` as angles, modulo a full turn. */
+  function expectHeading(actual: number, expected: number): void {
+    expect(wrapAngle(actual - expected)).toBeCloseTo(0, 10);
+  }
+
+  it("turns at 90 degrees per second while a Turn_Key is held, left up and right down", () => {
+    expect(TURN_KEY_RADIANS_PER_SECOND).toBe(Math.PI / 2);
+    const { nav, clock, geometry } = setup();
+    const start = geometry.entrance;
+    nav.pressTurn("left");
+    clock.advance(1_000);
+    nav.releaseTurn("left");
+    expectHeading(nav.pose.heading, start.heading + Math.PI / 2);
+    expect(nav.pose.position).toEqual(start.position);
+    expect(nav.pose.pitch).toBe(start.pitch);
+
+    nav.pressTurn("right");
+    clock.advance(500);
+    nav.releaseTurn("right");
+    expectHeading(nav.pose.heading, start.heading + Math.PI / 4);
+    expect(nav.pose.heading).toBeGreaterThanOrEqual(-Math.PI);
+    expect(nav.pose.heading).toBeLessThan(Math.PI);
+  });
+
+  it("keeps the heading with both Turn_Keys held", () => {
+    const { nav, clock, geometry } = setup();
+    nav.pressTurn("left");
+    nav.pressTurn("right");
+    clock.advance(500);
+    expect(nav.pose).toEqual(geometry.entrance);
+  });
+
+  it("caps one stalled frame of a held Turn_Key at MAX_WALK_SECONDS", () => {
+    const { nav, clock, geometry } = setup();
+    nav.pressTurn("right");
+    clock.stall(2_000);
+    expectHeading(
+      nav.pose.heading,
+      geometry.entrance.heading - TURN_KEY_RADIANS_PER_SECOND * MAX_WALK_SECONDS,
+    );
+  });
+
+  it("turns, walks, and tilts in the same frames", () => {
+    const { nav, clock, geometry } = setup();
+    const start = geometry.entrance;
+    nav.press("forward");
+    nav.pressLook("up");
+    nav.pressTurn("left");
+    clock.advance(500);
+    nav.releaseAll();
+    expectHeading(nav.pose.heading, start.heading + Math.PI / 4);
+    expect(nav.pose.pitch).toBeCloseTo(LOOK_KEY_RADIANS_PER_SECOND * 0.5, 10);
+    expect(nav.pose.position).not.toEqual(start.position);
+    expect(isWalkable(geometry, toFloor(nav.pose.position))).toBe(true);
+  });
+
+  it("stops turning on releaseTurn, releaseAll, and dispose", () => {
+    const stops: ((nav: NavigationController) => void)[] = [
+      (nav) => nav.releaseTurn("left"),
+      (nav) => nav.releaseAll(),
+      (nav) => nav.dispose(),
+    ];
+    for (const stop of stops) {
+      const { nav, clock, geometry } = setup();
+      nav.pressTurn("left");
+      clock.advance(200);
+      stop(nav);
+      const heading = nav.pose.heading;
+      expect(heading).not.toBe(geometry.entrance.heading);
+      clock.advance(1_000);
+      expect(nav.pose.heading).toBe(heading);
+    }
+  });
+
+  it("ends an animated move where it stands when a Turn_Key is pressed, and turns from there", () => {
+    const { nav, clock, geometry } = setup();
+    nav.moveToPoint(clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ)));
+    clock.advance(MOVE_DURATION_MS / 2);
+    expect(nav.moving).toBe(true);
+    const mid = nav.pose;
+    nav.pressTurn("left");
+    expect(nav.moving).toBe(false);
+    clock.advance(500);
+    expect(nav.pose.position).toEqual(mid.position);
+    expectHeading(nav.pose.heading, mid.heading + Math.PI / 4);
+  });
+
+  it("turns at the same rate under reduced motion from the settings and from the system", () => {
+    for (const context of [setup(), setup({ reducedMotion: true }), setup({}, true)]) {
+      const { nav, clock, geometry } = context;
+      nav.pressTurn("left");
+      clock.advance(1_000);
+      expectHeading(nav.pose.heading, geometry.entrance.heading + Math.PI / 2);
+    }
+  });
+
+  it("turns at once with turnBy outside Pointer_Look_Mode, with and without reduced motion", () => {
+    for (const context of [setup(), setup({ reducedMotion: true })]) {
+      const { nav, geometry } = context;
+      const seen: Pose[] = [];
+      nav.onPoseChange((pose) => seen.push(pose));
+      expect(nav.looking).toBe(false);
+      nav.turnBy(0.3);
+      expect(nav.moving).toBe(false);
+      expect(nav.pose.heading).toBeCloseTo(wrapAngle(geometry.entrance.heading + 0.3), 12);
+      expect(nav.pose.position).toEqual(geometry.entrance.position);
+      expect(nav.pose.pitch).toBe(geometry.entrance.pitch);
+      expect(seen).toHaveLength(1);
+      for (const angle of [0, -0, Number.NaN, Number.POSITIVE_INFINITY]) nav.turnBy(angle);
+      expect(seen).toHaveLength(1);
+    }
+  });
+
+  it("ends a running move at its current pose with turnBy", () => {
+    const { nav, clock, geometry } = setup();
+    nav.moveToPoint(clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ)));
+    clock.advance(MOVE_DURATION_MS / 2);
+    const mid = nav.pose;
+    nav.turnBy(-0.5);
+    expect(nav.moving).toBe(false);
+    clock.advance(MOVE_DURATION_MS);
+    expect(nav.pose.position).toEqual(mid.position);
+    expect(nav.pose.heading).toBeCloseTo(wrapAngle(mid.heading - 0.5), 12);
+  });
+
+  it("still turns and tilts with look only inside Pointer_Look_Mode", () => {
+    const { nav, geometry } = setup();
+    nav.look(40, -40);
+    expect(nav.pose).toEqual(geometry.entrance);
+    nav.beginLook();
+    nav.look(40, -40);
+    expectHeading(nav.pose.heading, geometry.entrance.heading - 40 * LOOK_RADIANS_PER_PIXEL);
+    expect(nav.pose.pitch).toBeCloseTo(40 * LOOK_RADIANS_PER_PIXEL, 12);
+    nav.look(0, -1e6);
+    expect(nav.pose.pitch).toBe(PITCH_LIMIT);
+    nav.endLook();
+  });
+
+  it("walks along the new heading after a turn, inside the Walkable_Area", () => {
+    const { nav, clock, geometry } = setup();
+    nav.turnBy(Math.PI / 2);
+    const start = nav.pose;
+    nav.press("forward");
+    clock.advance(300);
+    nav.release("forward");
+    const dx = nav.pose.position.x - start.position.x;
+    const dz = nav.pose.position.z - start.position.z;
+    const length = Math.hypot(dx, dz);
+    expect(length).toBeGreaterThan(0);
+    expect(dx / length).toBeCloseTo(Math.sin(start.heading), 6);
+    expect(dz / length).toBeCloseTo(Math.cos(start.heading), 6);
+
+    nav.press("forward");
+    clock.advance(30_000);
+    nav.release("forward");
+    expect(isWalkable(geometry, toFloor(nav.pose.position))).toBe(true);
   });
 });

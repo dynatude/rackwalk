@@ -625,16 +625,20 @@ function geometryOutputs(geometry: HallGeometry) {
 
 // ---- The unfixed key map ----------------------------------------------------------------------
 
-/** The bindings of `HALL_KEY_BINDINGS` on the unfixed code, in Keyboard_Help order. */
+/**
+ * The bindings of `HALL_KEY_BINDINGS` on the unfixed code, in Keyboard_Help order. The Left and
+ * Right arrows turn the camera since `.kiro/specs/turning-needs-right-button` (its Property 5:
+ * every key other than the arrows keeps its command), so their rows follow the movement rows.
+ */
 const UNFIXED_BINDINGS: readonly KeyBinding[] = [
   { command: "moveForward", match: { by: "code", value: "KeyW" }, label: "W" },
   { command: "moveForward", match: { by: "code", value: "ArrowUp" }, label: "Up arrow" },
   { command: "moveLeft", match: { by: "code", value: "KeyA" }, label: "A" },
-  { command: "moveLeft", match: { by: "code", value: "ArrowLeft" }, label: "Left arrow" },
   { command: "moveBackward", match: { by: "code", value: "KeyS" }, label: "S" },
   { command: "moveBackward", match: { by: "code", value: "ArrowDown" }, label: "Down arrow" },
   { command: "moveRight", match: { by: "code", value: "KeyD" }, label: "D" },
-  { command: "moveRight", match: { by: "code", value: "ArrowRight" }, label: "Right arrow" },
+  { command: "turnLeft", match: { by: "code", value: "ArrowLeft" }, label: "Left arrow" },
+  { command: "turnRight", match: { by: "code", value: "ArrowRight" }, label: "Right arrow" },
   { command: "select", match: { by: "key", value: "Enter" }, label: "Enter" },
   { command: "toggleInteractive", match: { by: "key", value: " " }, label: "Space" },
   { command: "escape", match: { by: "key", value: "Escape" }, label: "Escape" },
@@ -650,7 +654,9 @@ const UNFIXED_BINDINGS: readonly KeyBinding[] = [
 /**
  * The command that each key press of the unfixed key map gives, by binding: a key bound twice
  * gives the command of its first binding (Escape gives `escape`, and the shell clears the
- * selection when no panel is interactive).
+ * selection when no panel is interactive). The Left and Right arrows give `turnLeft` and
+ * `turnRight` since `.kiro/specs/turning-needs-right-button` (its Property 5: every key other
+ * than the arrows keeps its command).
  */
 const UNFIXED_COMMANDS: readonly {
   press: Pick<KeyInput, "code" | "key">;
@@ -660,11 +666,11 @@ const UNFIXED_COMMANDS: readonly {
   { press: { code: "KeyW", key: "w" }, command: "moveForward" },
   { press: { code: "ArrowUp", key: "ArrowUp" }, command: "moveForward" },
   { press: { code: "KeyA", key: "a" }, command: "moveLeft" },
-  { press: { code: "ArrowLeft", key: "ArrowLeft" }, command: "moveLeft" },
+  { press: { code: "ArrowLeft", key: "ArrowLeft" }, command: "turnLeft" },
   { press: { code: "KeyS", key: "s" }, command: "moveBackward" },
   { press: { code: "ArrowDown", key: "ArrowDown" }, command: "moveBackward" },
   { press: { code: "KeyD", key: "d" }, command: "moveRight" },
-  { press: { code: "ArrowRight", key: "ArrowRight" }, command: "moveRight" },
+  { press: { code: "ArrowRight", key: "ArrowRight" }, command: "turnRight" },
   { press: { code: "Enter", key: "Enter" }, command: "select" },
   { press: { code: "Space", key: " " }, command: "toggleInteractive" },
   { press: { code: "Escape", key: "Escape" }, command: "escape" },

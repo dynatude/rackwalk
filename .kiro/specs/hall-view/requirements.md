@@ -60,7 +60,7 @@ This spec needs the following data from the Rackwalk_Backend. hall-model provide
 
 ### Additions to Confirm
 
-The Additions to Confirm of this spec, items 1 to 40, are in `.kiro/specs/hall-view/decisions.md`, under the item numbers that this spec and the other specs cite. Each item records behavior that was added or chosen while these requirements were written, names the criteria that state it, and gives the reason. The items titled "(user decision)" record decisions of the user. The user marked items 1 to 39 as reviewed on 2026-11-25. Item 40 was added on 2026-11-27. Each item can still be revised. The criteria below are complete without the items.
+The Additions to Confirm of this spec, items 1 to 41, are in `.kiro/specs/hall-view/decisions.md`, under the item numbers that this spec and the other specs cite. Each item records behavior that was added or chosen while these requirements were written, names the criteria that state it, and gives the reason. The items titled "(user decision)" record decisions of the user. The user marked items 1 to 39 as reviewed on 2026-11-25. Item 40 was added on 2026-11-27. Item 41, on turning the camera with the Turn_Keys and a sideways scroll, was added on 2026-11-30. Each item can still be revised. The criteria below are complete without the items.
 
 ## Glossary
 
@@ -114,7 +114,7 @@ Shared terms are defined in #[[file:.kiro/steering/rackwalk-product.md]]. The te
 
 #### Acceptance Criteria
 
-1. WHILE the Hall_View has keyboard focus, WHEN the User holds a movement key (W, A, S, D, or an arrow key), THE Navigation_Controller SHALL move the camera forward, left, backward, or right at the walking speed set in the Rackwalk_Settings (default 1.5 meters per second).
+1. WHILE the Hall_View has keyboard focus, WHEN the User holds a movement key (W or the Up arrow for forward, A for left, S or the Down arrow for backward, or D for right), THE Navigation_Controller SHALL move the camera in that direction at the walking speed set in the Rackwalk_Settings (default 1.5 meters per second).
 2. WHILE Pointer_Look_Mode is active, WHEN the User moves the pointer, THE Navigation_Controller SHALL rotate the camera in the direction of the pointer movement.
 3. THE Navigation_Controller SHALL keep the camera position within the Walkable_Area.
 4. THE Hall_Renderer SHALL show the Overview_Map for the current Data_Hall with the camera position and heading.
@@ -126,6 +126,8 @@ Shared terms are defined in #[[file:.kiro/steering/rackwalk-product.md]]. The te
 10. THE Search_Service SHALL order the matches of a search term with each match whose name, identifier, or search field value equals the term, compared case-insensitively, before every other match, then with the matches in the current Data_Hall before the matches in other Data_Halls, and then by name and by identifier.
 11. WHEN the User requests more results for a search term, THE Search_Service SHALL return, within 1 second, the next 100 results in the order of criterion 10.
 12. WHILE the Search_Service has returned fewer results than the count of all matches of a search term, THE Rackwalk_Client SHALL show the count of all matches and offer a control that requests more results (criterion 11).
+13. WHILE the Hall_View has keyboard focus, WHEN the User holds Q or the Left arrow, THE Navigation_Controller SHALL turn the camera left, and WHEN the User holds E or the Right arrow, THE Navigation_Controller SHALL turn the camera right, at 90 degrees per second.
+14. WHEN the User scrolls sideways over the Hall_View, THE Navigation_Controller SHALL turn the camera in the direction of the scroll.
 
 ### Requirement 3: At-a-Glance Health Visualization
 

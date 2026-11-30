@@ -19,8 +19,15 @@ import { AppStore } from "../app/store.js";
 import { clampToWalkable, EYE_HEIGHT, PITCH_LIMIT } from "../geometry/place-hall.js";
 import { transformPoint4, vec2, vec3 } from "../geometry/vec.js";
 import { facePanel } from "../navigation/face-panel.js";
-import { type NavigationClock, NavigationController } from "../navigation/navigation-controller.js";
+import {
+  LOOK_RADIANS_PER_PIXEL,
+  type NavigationClock,
+  NavigationController,
+  TURN_KEY_RADIANS_PER_SECOND,
+  wrapAngle,
+} from "../navigation/navigation-controller.js";
 import type { TooltipTarget } from "../overlays/Tooltip.js";
+import { hallCamera } from "../renderer/camera.js";
 import { LocalStorageSettings } from "../settings/settings.js";
 import {
   cameraViewProjection,
@@ -30,9 +37,11 @@ import {
   hitKey,
   InputController,
   type InputHandlers,
+  type InputWheelEvent,
   leavesInteraction,
   pointerRay,
   repeats,
+  screenPointOf,
 } from "./input-controller.js";
 import type { KeyInput } from "./key-map.js";
 
@@ -80,6 +89,21 @@ function key(code: string, value: string): TestKeyEvent {
     },
   };
   return event;
+}
+
+/**
+ * A wheel event that records `preventDefault`. `deltaY` and `shiftKey` are extra fields that the
+ * controller must not need: the browser reports a Shift+wheel as `deltaX`.
+ */
+interface TestWheelEvent extends InputWheelEvent {
+  deltaX: number;
+  deltaY: number;
+  deltaMode: number;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  x: number;
+  y: number;
+  prevented: boolean;
 }
 
 /** A clock whose frames run, 16 ms apart, only when the test advances it. */
@@ -144,6 +168,7 @@ function setup({ animated = false } = {}) {
 
   let handlers: InputHandlers | undefined;
   const announced: string[] = [];
+  const hoverRuns: number[] = [];
   const effects = {
     overlays: 0,
     focused: [] as unknown[],
@@ -170,7 +195,15 @@ function setup({ animated = false } = {}) {
     settings,
     effects,
     viewport: () => VIEWPORT,
-    frames: clock,
+    // The input controller's frames, which run only the hover pick, record the time they run.
+    frames: {
+      requestFrame: (callback) =>
+        clock.requestFrame(() => {
+          hoverRuns.push(clock.now());
+          callback();
+        }),
+      cancelFrame: (handle) => clock.cancelFrame(handle),
+    },
   });
   cleanups.push(() => {
     input.dispose();
@@ -206,6 +239,25 @@ function setup({ animated = false } = {}) {
   };
   const leave = () => handlers?.pointerLeave();
   const blur = () => handlers?.blur();
+  /** Sends one wheel event on the canvas, by default in pixel mode at the canvas centre. */
+  const wheel = (deltaX: number, edit: Partial<Omit<TestWheelEvent, "preventDefault">> = {}) => {
+    const event: TestWheelEvent = {
+      deltaX,
+      deltaY: 0,
+      deltaMode: 0,
+      ctrlKey: false,
+      shiftKey: false,
+      x: VIEWPORT.width / 2,
+      y: VIEWPORT.height / 2,
+      prevented: false,
+      ...edit,
+      preventDefault: () => {
+        event.prevented = true;
+      },
+    };
+    handlers?.wheel(event);
+    return event;
+  };
   /** Sends one key-down or key-up event, built by `key` and changed by `edit`. */
   const send = (
     type: "keyDown" | "keyUp",
@@ -233,6 +285,8 @@ function setup({ animated = false } = {}) {
     move,
     leave,
     blur,
+    wheel,
+    hoverRuns,
   };
 }
 
@@ -506,5 +560,203 @@ describe("InputController look keys", () => {
     const pitch = navigation.pose.pitch;
     clock.advance(500);
     expect(navigation.pose.pitch).toBe(pitch);
+  });
+});
+
+// Spec `turning-needs-right-button`, task 4.5: the Turn_Keys and the Sideways_Scroll
+// (Requirements 1.4, 1.5, 4.1, 4.2, 4.5, 5.1-5.7, 8.1-8.3, 10.6, 10.7, 13.5).
+describe("InputController Turn_Keys and Sideways_Scroll", () => {
+  /** The heading change since `from`, in the interval from -π to π. */
+  const turned = (navigation: NavigationController, from: number) =>
+    wrapAngle(navigation.pose.heading - from);
+  const QUARTER_SECOND_TURN = TURN_KEY_RADIANS_PER_SECOND * 0.5;
+
+  it("turns at the Turn_Key rate while Q, E, the Left arrow, or the Right arrow is held", () => {
+    for (const [code, value, sign] of [
+      ["KeyQ", "q", 1],
+      ["ArrowLeft", "ArrowLeft", 1],
+      ["KeyE", "e", -1],
+      ["ArrowRight", "ArrowRight", -1],
+    ] as const) {
+      const { navigation, clock, send } = setup();
+      const start = navigation.pose;
+      expect(send("keyDown", code, value).prevented).toBe(true);
+      clock.advance(500);
+      send("keyUp", code, value);
+      expect(turned(navigation, start.heading)).toBeCloseTo(sign * QUARTER_SECOND_TURN, 9);
+      expect(navigation.pose.position).toEqual(start.position);
+      expect(navigation.pose.pitch).toBe(start.pitch);
+      const after = navigation.pose.heading;
+      clock.advance(500);
+      expect(navigation.pose.heading).toBe(after);
+    }
+  });
+
+  it("turns at one key's rate for Q with the Left arrow, and keeps the heading for Q with E", () => {
+    const { navigation, clock, send } = setup();
+    let start = navigation.pose.heading;
+    send("keyDown", "KeyQ", "q");
+    send("keyDown", "ArrowLeft", "ArrowLeft");
+    clock.advance(500);
+    send("keyUp", "KeyQ", "q");
+    send("keyUp", "ArrowLeft", "ArrowLeft");
+    expect(turned(navigation, start)).toBeCloseTo(QUARTER_SECOND_TURN, 9);
+
+    start = navigation.pose.heading;
+    send("keyDown", "KeyQ", "q");
+    send("keyDown", "KeyE", "e");
+    clock.advance(500);
+    expect(navigation.pose.heading).toBe(start);
+    send("keyUp", "KeyQ", "q");
+    send("keyUp", "KeyE", "e");
+  });
+
+  it("prevents the repeats of a held Turn_Key and keeps the rate", () => {
+    const { navigation, clock, send } = setup();
+    const start = navigation.pose.heading;
+    send("keyDown", "KeyE", "e");
+    clock.advance(250);
+    for (let i = 0; i < 3; i++) {
+      const repeat = send("keyDown", "KeyE", "e", (e) => {
+        e.repeat = true;
+      });
+      expect(repeat.prevented).toBe(true);
+    }
+    clock.advance(250);
+    send("keyUp", "KeyE", "e");
+    expect(turned(navigation, start)).toBeCloseTo(-QUARTER_SECOND_TURN, 9);
+  });
+
+  it("leaves Alt+Left, Ctrl+Right, and Meta+Q to the browser without turning", () => {
+    const { navigation, clock, send } = setup();
+    const start = navigation.pose;
+    for (const [code, value, mod] of [
+      ["ArrowLeft", "ArrowLeft", "altKey"],
+      ["ArrowRight", "ArrowRight", "ctrlKey"],
+      ["KeyQ", "q", "metaKey"],
+    ] as const) {
+      const event = send("keyDown", code, value, (e) => {
+        e[mod] = true;
+      });
+      expect(event.prevented).toBe(false);
+      clock.advance(300);
+      send("keyUp", code, value, (e) => {
+        e[mod] = true;
+      });
+      expect(navigation.pose).toEqual(start);
+    }
+  });
+
+  it("stops a held turn when focus leaves the Hall_View", () => {
+    const { navigation, clock, send, blur } = setup();
+    send("keyDown", "KeyQ", "q");
+    clock.advance(200);
+    blur();
+    const heading = navigation.pose.heading;
+    clock.advance(500);
+    expect(navigation.pose.heading).toBe(heading);
+  });
+
+  it("turns by LOOK_RADIANS_PER_PIXEL per Scroll_Pixel, right for a positive deltaX", () => {
+    const { navigation, wheel } = setup();
+    for (const [deltaX, deltaMode, px] of [
+      [100, 0, 100],
+      [-40, 0, -40],
+      [3, 1, 48],
+      [-2, 1, -32],
+      [0.25, 2, 400],
+      [-0.5, 2, -800],
+    ] as const) {
+      const start = navigation.pose;
+      const event = wheel(deltaX, { deltaMode });
+      expect(event.prevented).toBe(true);
+      expect(turned(navigation, start.heading)).toBeCloseTo(-px * LOOK_RADIANS_PER_PIXEL, 9);
+      expect(navigation.pose.position).toEqual(start.position);
+      expect(navigation.pose.pitch).toBe(start.pitch);
+    }
+  });
+
+  it("calls preventDefault exactly for the wheels that turn", () => {
+    const { navigation, wheel } = setup();
+    const start = navigation.pose;
+    const kept = [
+      wheel(100, { ctrlKey: true }),
+      wheel(0),
+      wheel(Number.NaN),
+      wheel(Number.POSITIVE_INFINITY),
+      wheel(Number.NEGATIVE_INFINITY, { deltaMode: 1 }),
+      wheel(0, { deltaY: 120 }),
+      wheel(0, { deltaY: -3, deltaMode: 1 }),
+    ];
+    for (const event of kept) expect(event.prevented).toBe(false);
+    expect(navigation.pose).toEqual(start);
+
+    // A Shift+wheel that the browser reports as deltaX turns the camera.
+    const shifted = wheel(120, { shiftKey: true });
+    expect(shifted.prevented).toBe(true);
+    expect(turned(navigation, start.heading)).toBeCloseTo(-120 * LOOK_RADIANS_PER_PIXEL, 9);
+  });
+
+  it("picks under the wheel position on the next frame, and the tooltip follows or hides", () => {
+    const { effects, clock, hoverRuns, press, move, wheel } = setup();
+    press("Tab", "Tab");
+    move(800, 450);
+    clock.advance(16);
+    expect(effects.tooltips.at(-1)).toEqual({ key: hostA, at: { x: 800, y: 450 } });
+
+    // Turn away from the only row: nothing is under the pointer, and the focused panel lies
+    // behind the camera, so the tooltip hides. Several wheels in one frame pick once.
+    const runs = hoverRuns.length;
+    const half = Math.PI / LOOK_RADIANS_PER_PIXEL;
+    wheel(half / 2, { x: 790, y: 440 });
+    wheel(half / 2, { x: 790, y: 440 });
+    expect(hoverRuns.length).toBe(runs);
+    clock.advance(16);
+    expect(hoverRuns.length).toBe(runs + 1);
+    expect(effects.tooltips.at(-1)).toBeNull();
+
+    // Turning back puts the Equipment item under the wheel position again.
+    wheel(-half, { x: 801, y: 451 });
+    clock.advance(16);
+    expect(hoverRuns.length).toBe(runs + 2);
+    expect(effects.tooltips.at(-1)).toEqual({ key: hostA, at: { x: 801, y: 451 } });
+  });
+
+  it("picks at most once per frame while a Turn_Key turns, and the tooltip follows or hides", () => {
+    const { effects, clock, hoverRuns, press, move, hold } = setup();
+    press("Tab", "Tab");
+    move(800, 450);
+    clock.advance(16);
+    expect(effects.tooltips.at(-1)).toEqual({ key: hostA, at: { x: 800, y: 450 } });
+
+    const runs = hoverRuns.length;
+    hold("KeyQ", "q", 2_000);
+    clock.advance(16);
+    const turnRuns = hoverRuns.slice(runs);
+    expect(turnRuns.length).toBeGreaterThan(100);
+    expect(new Set(turnRuns).size).toBe(turnRuns.length);
+    expect(effects.tooltips.at(-1)).toBeNull();
+
+    hold("KeyE", "e", 2_000);
+    clock.advance(16);
+    expect(effects.tooltips.at(-1)).toEqual({ key: hostA, at: { x: 800, y: 450 } });
+  });
+
+  it("moves the focused target's tooltip to its projected position for the new heading", () => {
+    const { navigation, geometry, effects, press, leave, hold } = setup();
+    press("Tab", "Tab");
+    leave();
+    const before = effects.tooltips.at(-1);
+    expect(before?.key).toBe(hostA);
+
+    hold("KeyQ", "q", 100);
+    const center = geometry.equipment.get(hostA)?.frontFace.center;
+    expect(center).toBeDefined();
+    if (center === undefined) return;
+    const camera = hallCamera(navigation.pose, VIEWPORT.width / VIEWPORT.height, geometry.bounds);
+    const at = screenPointOf(cameraViewProjection(camera), center, VIEWPORT);
+    expect(at).not.toBeNull();
+    expect(effects.tooltips.at(-1)).toEqual({ key: hostA, at });
+    expect(at?.x).not.toBe(before?.at.x);
   });
 });

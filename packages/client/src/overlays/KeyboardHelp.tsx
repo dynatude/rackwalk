@@ -5,8 +5,13 @@
 //
 // The list is a table of command and keys inside a native `<details>` disclosure, so the User
 // opens and closes it with Enter or Space on its summary and no script manages the focus.
+//
+// After the key table, a second table captioned "Pointer and touchpad" lists the Pointer_Entries
+// of `POINTER_HELP` (bugfix `turning-needs-right-button`, Requirement 9, criteria 5, 6, 9): look
+// around with the right mouse button, and turn with a sideways two-finger swipe. Each gesture is
+// plain text, not a `<kbd>`, because it is no key.
 import type { JSX } from "preact";
-import { keyboardHelp } from "../input/key-map.js";
+import { keyboardHelp, POINTER_HELP } from "../input/key-map.js";
 import { OVERLAY_CLASS, PANEL_STYLE, textStyle } from "./styles.js";
 
 export interface KeyboardHelpProps {
@@ -55,6 +60,21 @@ export function KeyboardHelp({ focusSwitchKey, open = false }: KeyboardHelpProps
                   </span>
                 ))}
               </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <table style={{ ...textStyle("notification-text"), borderCollapse: "collapse" }}>
+        <caption style={{ ...textStyle("panel-muted-text"), textAlign: "left" }}>
+          Pointer and touchpad
+        </caption>
+        <tbody>
+          {POINTER_HELP.map((entry) => (
+            <tr key={entry.id}>
+              <th scope="row" style={{ ...CELL_STYLE, textAlign: "left", fontWeight: "normal" }}>
+                {entry.description}
+              </th>
+              <td style={CELL_STYLE}>{entry.gesture}</td>
             </tr>
           ))}
         </tbody>

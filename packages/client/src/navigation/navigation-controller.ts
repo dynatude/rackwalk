@@ -10,6 +10,15 @@
 //   LOOK_KEY_RADIANS_PER_SECOND, and `levelView`, a camera move back to pitch 0 (user decision,
 //   bugfix `low-equipment-not-visible`, Requirement 2.3). Walking, the Overview_Map move, and the
 //   clamp keep the pitch; the Hall_Entrance and the initial pose are level;
+// - the held Turn_Keys (`pressTurn`, `releaseTurn`), which turn the heading at
+//   TURN_KEY_RADIANS_PER_SECOND, 90° per second, left raising it and right lowering it, with both
+//   held together cancelling out. A press ends a running animated move where it stands, and the
+//   rate does not change with reduced motion. One frame composes walking, tilting, and turning
+//   (user decision, spec `turning-needs-right-button`, Requirement 1);
+// - `turnBy(radians)`, the Turn_Entry_Point that the Sideways_Scroll uses: it turns only the
+//   heading, at once and whether or not Pointer_Look_Mode is active, and ends a running move at
+//   its current pose. `look` still acts only inside Pointer_Look_Mode (spec
+//   `turning-needs-right-button`, Requirement 6);
 // - camera moves that animate over MOVE_DURATION_MS, at most 1 second, or jump when the operating
 //   system or the Rackwalk_Settings ask for reduced motion (Requirement 2, criterion 5;
 //   Requirement 9, criterion 5);
@@ -21,8 +30,8 @@
 //   Data_Hall arrives through `setGeometry`;
 // - the clamp into the new Walkable_Area after a Layout change (Requirement 6, criterion 9).
 //
-// The step functions (`walkStep`, `lookStep`, `pitchStep`, `clampPose`, `movePose`) are pure. The class is the
-// impure shell: the clock and the animation frame are injected (`NavigationClock`), so tests drive
+// The step functions (`walkStep`, `lookStep`, `pitchStep`, `turnStep`, `clampPose`, `movePose`) are
+// pure. The class is the impure shell: the clock and the animation frame are injected (`NavigationClock`), so tests drive
 // it with a fake clock. It changes no selection and no Interactive_Mode; callers do that, for a
 // search result through `onArrive`.
 import type {
@@ -76,6 +85,12 @@ export const MAX_WALK_SUBSTEP = 0.25;
 
 /** The direction of a held look key: up tilts the view up, down tilts it down. */
 export type LookDirection = "up" | "down";
+
+/** The turn rate of a held Turn_Key, in radians per second: 90° per second (Req 1.3). */
+export const TURN_KEY_RADIANS_PER_SECOND = Math.PI / 2;
+
+/** The direction of a held Turn_Key: left raises the heading, right lowers it. */
+export type TurnDirection = "left" | "right";
 
 // ---- Pure steps ---------------------------------------------------------------------------------
 
@@ -179,6 +194,22 @@ export function pitchStep(pose: Pose, held: ReadonlySet<LookDirection>, seconds:
   return { position: pose.position, heading: pose.heading, pitch };
 }
 
+/**
+ * The pose after holding the Turn_Keys `held` for `seconds` (capped at MAX_WALK_SECONDS, a
+ * negative or non-finite time counted as 0): the heading changes by TURN_KEY_RADIANS_PER_SECOND
+ * per second, raised for "left" and lowered for "right", wrapped through `wrapAngle` into
+ * [−π, π). Both directions together cancel out. The position and the pitch are unchanged.
+ * Returns `pose` itself when no turn applies.
+ */
+export function turnStep(pose: Pose, held: ReadonlySet<TurnDirection>, seconds: number): Pose {
+  const direction = (held.has("left") ? 1 : 0) - (held.has("right") ? 1 : 0);
+  const time = Math.min(Math.max(Number.isFinite(seconds) ? seconds : 0, 0), MAX_WALK_SECONDS);
+  if (direction === 0 || time === 0) return pose;
+  const heading = wrapAngle(pose.heading + direction * TURN_KEY_RADIANS_PER_SECOND * time);
+  if (heading === pose.heading) return pose;
+  return { position: pose.position, heading, pitch: pose.pitch };
+}
+
 /** An animated camera move from `from` to `to`, starting at `start` (clock milliseconds). */
 export interface CameraMove {
   from: Pose;
@@ -262,6 +293,7 @@ export class NavigationController {
   readonly #listeners = new Set<PoseListener>();
   readonly #held = new Set<Movement>();
   readonly #lookHeld = new Set<LookDirection>();
+  readonly #turnHeld = new Set<TurnDirection>();
   #geometry: HallGeometry | null = null;
   /** The Data_Hall that the camera stands in; kept while its geometry is briefly absent. */
   #hallId: DataHallId | null = null;
@@ -376,12 +408,32 @@ export class NavigationController {
   }
 
   /**
-   * Every movement key and look key counts as released, as when the Hall_View loses keyboard
-   * focus.
+   * A Turn_Key went down: while it is held, each frame turns the heading by
+   * TURN_KEY_RADIANS_PER_SECOND times the frame time, whether or not Pointer_Look_Mode is active
+   * and whatever the reduced-motion preference (Req 1.1, 1.2, 1.11). It ends an animated move at
+   * its current pose (Req 1.10).
+   */
+  pressTurn(direction: TurnDirection): void {
+    if (this.#turnHeld.has(direction)) return;
+    if (this.#idle()) this.#lastStep = this.#deps.clock.now();
+    this.#turnHeld.add(direction);
+    this.#move = null;
+    this.#schedule();
+  }
+
+  /** A Turn_Key went up (Req 4.3). */
+  releaseTurn(direction: TurnDirection): void {
+    this.#turnHeld.delete(direction);
+  }
+
+  /**
+   * Every movement key, look key, and Turn_Key counts as released, as when the Hall_View loses
+   * keyboard focus (Req 4.6).
    */
   releaseAll(): void {
     this.#held.clear();
     this.#lookHeld.clear();
+    this.#turnHeld.clear();
   }
 
   /** Enters Pointer_Look_Mode, while the right pointer button or the look key is held. */
@@ -402,6 +454,20 @@ export class NavigationController {
     if (!this.#looking) return;
     this.#move = null;
     this.#setPose(lookStep(this.#pose, dx, dy));
+  }
+
+  /**
+   * Turns the heading by `radians`, whether or not Pointer_Look_Mode is active, ending any animated
+   * move at its current pose (as `look` does). The heading is wrapped through `wrapAngle`; the
+   * position and the pitch are unchanged. A 0 or non-finite angle changes nothing and notifies no
+   * pose listener (Req 6.1, 6.3, 6.4, 6.5).
+   */
+  turnBy(radians: number): void {
+    if (!Number.isFinite(radians) || radians === 0) return;
+    const heading = wrapAngle(this.#pose.heading + radians);
+    if (heading === this.#pose.heading) return;
+    this.#move = null;
+    this.#setPose({ position: this.#pose.position, heading, pitch: this.#pose.pitch });
   }
 
   /**
@@ -512,6 +578,7 @@ export class NavigationController {
     this.#disposed = true;
     this.#held.clear();
     this.#lookHeld.clear();
+    this.#turnHeld.clear();
     this.#move = null;
     this.#pending = null;
     this.#listeners.clear();
@@ -573,9 +640,9 @@ export class NavigationController {
     for (const listener of [...this.#listeners]) listener(pose);
   }
 
-  /** Whether no movement key and no look key is held. */
+  /** Whether no movement key, no look key, and no Turn_Key is held. */
   #idle(): boolean {
-    return this.#held.size === 0 && this.#lookHeld.size === 0;
+    return this.#held.size === 0 && this.#lookHeld.size === 0 && this.#turnHeld.size === 0;
   }
 
   #schedule(): void {
@@ -603,7 +670,9 @@ export class NavigationController {
         const speed = this.#deps.settings.get().walkingSpeed;
         pose = walkStep(geometry, pose, this.#held, speed, seconds);
       }
-      this.#setPose(pitchStep(pose, this.#lookHeld, seconds));
+      pose = pitchStep(pose, this.#lookHeld, seconds);
+      pose = turnStep(pose, this.#turnHeld, seconds);
+      this.#setPose(pose);
     }
     this.#schedule();
   };

@@ -5,7 +5,11 @@
 // - keys through the key map (`matchKey`, `movementOf`, `lookOf`): walking (Req 2.1), the held
 //   look keys Page Up and Page Down, which tilt the view, and End, which levels it (bugfix
 //   `low-equipment-not-visible`, Req 2.3; their repeats pass as walking's do, their default
-//   scrolling is prevented, and their release stops the tilt), Enter to select the
+//   scrolling is prevented, and their release stops the tilt), the held Turn_Keys Q and the Left
+//   arrow, which turn the camera left, and E and the Right arrow, which turn it right, matched by
+//   `KeyboardEvent.code` as W, A, S, and D are (`turnOf`; `turning-needs-right-button`, Req 4.1,
+//   4.2; their repeats pass, their default is prevented, and their release stops the turn),
+//   Enter to select the
 //   focused Equipment item, Component, or Link (Req 5.1, 5.18; 9.1), Space to put the focused
 //   panel in Interactive_Mode or take it out (Req 4.1), Escape to leave Interactive_Mode with the
 //   selection kept (Req 4.7) or, with no panel in Interactive_Mode, to clear the selection, as C
@@ -23,6 +27,12 @@
 //   points at nothing (Req 3.11, 3.20, 3.21); leaving the canvas or Pointer_Look_Mode hides the
 //   pointer's tooltip;
 // - the right button as the hold-to-look Pointer_Look_Mode (design choice 12; Req 2.2);
+// - a Sideways_Scroll, a wheel on the canvas only, as a turn (`scrollPixels`, `turnBy`;
+//   `turning-needs-right-button`, Req 5): its `deltaX`, converted to CSS pixels by `deltaMode`,
+//   turns the camera by `LOOK_RADIANS_PER_PIXEL` per pixel, a positive `deltaX` to the right;
+//   `deltaY` is never read. A wheel with `ctrlKey` (browser zoom, touchpad pinch) is left to the
+//   browser, and `preventDefault` is called exactly for the wheels that turn, so a wheel with a
+//   `deltaX` of 0 keeps its default action;
 // - each camera pose: once the camera has come to rest beyond Interaction_Distance from the panel
 //   in Interactive_Mode, that panel leaves Interactive_Mode with the selection kept (Req 4.7).
 //
@@ -70,10 +80,12 @@ import {
   viewBasis,
 } from "../geometry/vec.js";
 import { INTERACTION_DISTANCE } from "../navigation/face-panel.js";
-import type {
-  LookDirection,
-  NavigationClock,
-  NavigationController,
+import {
+  LOOK_RADIANS_PER_PIXEL,
+  type LookDirection,
+  type NavigationClock,
+  type NavigationController,
+  type TurnDirection,
 } from "../navigation/navigation-controller.js";
 import { type PickHit, pickRay } from "../navigation/pick.js";
 import type { TooltipTarget } from "../overlays/Tooltip.js";
@@ -97,6 +109,8 @@ import {
   type Movement,
   matchKey,
   movementOf,
+  TURN_OF_COMMAND,
+  turnOf,
 } from "./key-map.js";
 
 // ---- The event source ---------------------------------------------------------------------------
@@ -123,6 +137,36 @@ export interface InputPointerEvent {
   preventDefault(): void;
 }
 
+/** A wheel event on the canvas, with `x`/`y` in CSS pixels from its top-left corner. */
+export interface InputWheelEvent {
+  readonly deltaX: number;
+  readonly deltaMode: number;
+  readonly ctrlKey: boolean;
+  readonly x: number;
+  readonly y: number;
+  preventDefault(): void;
+}
+
+/** The CSS-pixel height of one wheel "line" for DOM_DELTA_LINE (Req 5.2). */
+export const WHEEL_LINE_PX = 16;
+
+/**
+ * The Scroll_Pixels of a wheel event: `deltaX` for DOM_DELTA_PIXEL (0) and any other mode,
+ * `deltaX` × 16 for DOM_DELTA_LINE (1), and `deltaX` × the canvas width in CSS pixels for
+ * DOM_DELTA_PAGE (2). 0 when `deltaX` is 0 or not finite (Req 5.2, 5.5).
+ */
+export function scrollPixels(deltaX: number, deltaMode: number, canvasWidth: number): number {
+  if (!Number.isFinite(deltaX) || deltaX === 0) return 0;
+  switch (deltaMode) {
+    case 1:
+      return deltaX * WHEEL_LINE_PX;
+    case 2:
+      return deltaX * (Number.isFinite(canvasWidth) && canvasWidth > 0 ? canvasWidth : 0);
+    default:
+      return deltaX;
+  }
+}
+
 /** What the controller hears from the event source. */
 export interface InputHandlers {
   keyDown(event: InputKeyEvent): void;
@@ -134,6 +178,8 @@ export interface InputHandlers {
   pointerLeave(): void;
   /** The context menu of the canvas, which the right button would open. */
   contextMenu(event: { preventDefault(): void }): void;
+  /** A wheel event on the canvas; its `deltaX` turns the camera (Sideways_Scroll). */
+  wheel(event: InputWheelEvent): void;
   /** Keyboard focus entered the Hall_View focus region. */
   focus(): void;
   /** Keyboard focus left the Hall_View focus region, or the window lost focus. */
@@ -199,6 +245,9 @@ export type InputNavigation = Pick<
   | "releaseAll"
   | "pressLook"
   | "releaseLook"
+  | "pressTurn"
+  | "releaseTurn"
+  | "turnBy"
   | "levelView"
   | "beginLook"
   | "endLook"
@@ -237,6 +286,8 @@ export type KeyAction =
   | { kind: "move"; movement: Movement }
   /** A held look key tilts the view (Page Up, Page Down). */
   | { kind: "look"; direction: LookDirection }
+  /** A held Turn_Key turns the camera (Q and the Left arrow, E and the Right arrow). */
+  | { kind: "turn"; direction: TurnDirection }
   /** Level the view (End). */
   | { kind: "levelView" }
   | { kind: "select"; key: ItemKey }
@@ -280,6 +331,8 @@ export function decideKey(command: HallCommand, ctx: KeyContext): KeyAction {
   if (movement !== undefined) return { kind: "move", movement };
   const look = LOOK_OF_COMMAND[command];
   if (look !== undefined) return { kind: "look", direction: look };
+  const turn = TURN_OF_COMMAND[command];
+  if (turn !== undefined) return { kind: "turn", direction: turn };
   const { current, interactive } = ctx;
   switch (command) {
     case "levelView":
@@ -329,11 +382,16 @@ export function isHandled(action: KeyAction): boolean {
 }
 
 /**
- * Whether a key repeat of the action is applied: walking and tilting (whose held state ignores
- * the repeats) and Tab. Other repeats are still taken from their default action.
+ * Whether a key repeat of the action is applied: walking, tilting, and turning (whose held state
+ * ignores the repeats) and Tab. Other repeats are still taken from their default action.
  */
 export function repeats(action: KeyAction): boolean {
-  return action.kind === "move" || action.kind === "look" || action.kind === "focus";
+  return (
+    action.kind === "move" ||
+    action.kind === "look" ||
+    action.kind === "turn" ||
+    action.kind === "focus"
+  );
 }
 
 /** What a primary click does: the new Selected_Item, the focused panel, and Interactive_Mode. */
@@ -512,6 +570,7 @@ export class InputController {
       pointerUp: (event) => this.#pointerUp(event),
       pointerLeave: () => this.#pointerLeave(),
       contextMenu: (event) => event.preventDefault(),
+      wheel: (event) => this.#wheel(event),
       focus: () => this.#focus.focusHall(null),
       blur: () => this.#blur(),
     });
@@ -594,7 +653,8 @@ export class InputController {
     });
     if (!isHandled(action)) return;
     event.preventDefault();
-    // A held key repeats only walking and tilting (ignored by `press` and `pressLook`) and Tab.
+    // A held key repeats only walking, tilting, and turning (ignored by `press`, `pressLook`, and
+    // `pressTurn`) and Tab.
     if (event.repeat && !repeats(action)) return;
     this.#apply(action);
   }
@@ -604,6 +664,8 @@ export class InputController {
     if (movement !== undefined) this.#deps.navigation.release(movement);
     const look = lookOf(event);
     if (look !== undefined) this.#deps.navigation.releaseLook(look);
+    const turn = turnOf(event);
+    if (turn !== undefined) this.#deps.navigation.releaseTurn(turn);
   }
 
   #apply(action: KeyAction): void {
@@ -614,6 +676,9 @@ export class InputController {
         return;
       case "look":
         navigation.pressLook(action.direction);
+        return;
+      case "turn":
+        navigation.pressTurn(action.direction);
         return;
       case "levelView":
         navigation.levelView();
@@ -704,6 +769,21 @@ export class InputController {
     this.#deps.navigation.look(event.movementX, event.movementY);
     this.#pointer = { x: event.x, y: event.y };
     if (!this.#looking) this.#scheduleHover();
+  }
+
+  /**
+   * A Sideways_Scroll turns the camera by `LOOK_RADIANS_PER_PIXEL` per Scroll_Pixel of `deltaX`,
+   * positive to the right. A pinch (`ctrlKey`) and a wheel without a turn keep their default;
+   * `deltaY` is never read (Req 5.1-5.7). The pose listener then runs the hover pick at the wheel
+   * position on the next frame (Req 8.1, 8.2).
+   */
+  #wheel(event: InputWheelEvent): void {
+    if (event.ctrlKey) return;
+    const px = scrollPixels(event.deltaX, event.deltaMode, this.#deps.viewport().width);
+    if (px === 0) return;
+    event.preventDefault();
+    this.#pointer = { x: event.x, y: event.y };
+    this.#deps.navigation.turnBy(-px * LOOK_RADIANS_PER_PIXEL);
   }
 
   #pointerLeave(): void {
@@ -1003,6 +1083,17 @@ export function domInputSource(targets: DomInputTargets): InputEventSource {
       const up = pointer((event) => handlers.pointerUp(event));
       const leave = () => handlers.pointerLeave();
       const menu = (event: Event) => handlers.contextMenu(event);
+      const wheel = (event: WheelEvent) => {
+        const box = canvas.getBoundingClientRect();
+        handlers.wheel({
+          deltaX: event.deltaX,
+          deltaMode: event.deltaMode,
+          ctrlKey: event.ctrlKey,
+          x: event.clientX - box.left,
+          y: event.clientY - box.top,
+          preventDefault: () => event.preventDefault(),
+        });
+      };
       const focusIn = () => handlers.focus();
       const focusOut = (event: FocusEvent) => {
         const next = event.relatedTarget;
@@ -1018,6 +1109,8 @@ export function domInputSource(targets: DomInputTargets): InputEventSource {
       canvas.addEventListener("pointerup", up);
       canvas.addEventListener("pointerleave", leave);
       canvas.addEventListener("contextmenu", menu);
+      // Not passive, so preventDefault keeps a turning wheel from scrolling the page (Req 5.8).
+      canvas.addEventListener("wheel", wheel, { passive: false });
       globalThis.addEventListener("blur", windowBlur);
       return () => {
         region.removeEventListener("keydown", keyDown);
@@ -1029,6 +1122,7 @@ export function domInputSource(targets: DomInputTargets): InputEventSource {
         canvas.removeEventListener("pointerup", up);
         canvas.removeEventListener("pointerleave", leave);
         canvas.removeEventListener("contextmenu", menu);
+        canvas.removeEventListener("wheel", wheel);
         globalThis.removeEventListener("blur", windowBlur);
       };
     },

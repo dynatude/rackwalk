@@ -17,8 +17,13 @@ import { KeyboardHelp } from "./KeyboardHelp.js";
 
 afterEach(cleanUpOverlays);
 
+/** The rows of the key table only; the Pointer_Entry group has a table of its own. */
 function listed(root: HTMLElement): { description: string; keys: string[] }[] {
-  return [...root.querySelectorAll("tbody tr")].map((row) => ({
+  const keyTable = [...root.querySelectorAll("table")].find(
+    (table) => textOf(query(table, "caption")) === "Hall view keyboard commands",
+  );
+  if (keyTable === undefined) throw new Error("no key table");
+  return [...keyTable.querySelectorAll("tbody tr")].map((row) => ({
     description: textOf(query(row, "th")),
     keys: [...row.querySelectorAll("kbd")].map(textOf),
   }));
@@ -43,6 +48,43 @@ describe("KeyboardHelp (Req 9.9)", () => {
     expect(keysOf(root, "Look up")).toEqual(["Page Up"]);
     expect(keysOf(root, "Look down")).toEqual(["Page Down"]);
     expect(keysOf(root, "Level the view")).toEqual(["End"]);
+    expect(describeViolations(await axeViolations(root))).toEqual([]);
+  });
+
+  // Bugfix `turning-needs-right-button`, task 5.3 (Requirements 13.6, 9.1, 9.2, 9.4, 9.5, 9.6,
+  // 9.7, 9.9).
+  it("lists the turn and step entries, with the turns after Step right and before Look up", () => {
+    const root = mount(h(KeyboardHelp, { focusSwitchKey: "F6", open: true }));
+    expect(keysOf(root, "Turn left")).toEqual(["Q", "Left arrow"]);
+    expect(keysOf(root, "Turn right")).toEqual(["E", "Right arrow"]);
+    expect(keysOf(root, "Step left")).toEqual(["A"]);
+    expect(keysOf(root, "Step right")).toEqual(["D"]);
+    const descriptions = listed(root).map((entry) => entry.description);
+    const stepRight = descriptions.indexOf("Step right");
+    expect(descriptions.slice(stepRight, stepRight + 4)).toEqual([
+      "Step right",
+      "Turn left",
+      "Turn right",
+      "Look up",
+    ]);
+  });
+
+  it("shows the Pointer_Entry group after the key table, with plain-text gestures", async () => {
+    const root = mount(h(KeyboardHelp, { focusSwitchKey: "F6", open: true }));
+    const tables = [...root.querySelectorAll("table")];
+    const captions = tables.map((table) => textOf(query(table, "caption")));
+    expect(captions).toEqual(["Hall view keyboard commands", "Pointer and touchpad"]);
+    const group = tables[1];
+    if (group === undefined) throw new Error("no pointer group");
+    const rows = [...group.querySelectorAll("tbody tr")].map((row) => ({
+      description: textOf(query(row, "th")),
+      gesture: textOf(query(row, "td")),
+    }));
+    expect(rows).toEqual([
+      { description: "Look around", gesture: "right-click and hold and move the mouse" },
+      { description: "Turn", gesture: "scroll sideways with two fingers on a touchpad" },
+    ]);
+    expect(group.querySelectorAll("kbd")).toHaveLength(0);
     expect(describeViolations(await axeViolations(root))).toEqual([]);
   });
 

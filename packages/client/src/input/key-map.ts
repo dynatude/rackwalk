@@ -1,14 +1,23 @@
 // The keyboard map of the Hall_View (hall-view design.md, design choices 10 and 13; Requirement 2,
 // criterion 1; Requirement 9, criteria 1, 2, 7 to 9, 12 to 14) and the Keyboard_Help list that is
-// built from the same table. Pure: no `three`, no DOM; events are matched on a minimal shape of
-// `KeyboardEvent`, so tests need no DOM.
+// built from the same table, plus the Pointer_Entries of `POINTER_HELP` (bugfix
+// `turning-needs-right-button`, Requirement 9), which are no key bindings. Pure: no `three`, no
+// DOM; events are matched on a minimal shape of `KeyboardEvent`, so tests need no DOM.
 //
-// Movement keys are matched by physical key through `KeyboardEvent.code` (`KeyW`, `KeyA`, `KeyS`,
-// `KeyD`, and the arrow codes), so the keys in the W, A, S, and D positions move the camera on any
-// layout. Every other command is matched by the character it produces, through
-// `KeyboardEvent.key`, with single letters compared case-insensitively, so N, C, M, Enter, Space,
-// Escape, Tab, the comma of the face-the-other-panel command, and the Focus_Switch_Key follow the
-// layout's labels.
+// The movement keys are W, A, S, D, the Up arrow, and the Down arrow, matched by physical key
+// through `KeyboardEvent.code` (`KeyW`, `KeyA`, `KeyS`, `KeyD`, `ArrowUp`, `ArrowDown`), so the
+// keys in the W, A, S, and D positions move the camera on any layout. A and D step sideways.
+//
+// The Turn_Keys (bugfix `turning-needs-right-button`, Requirements 2 and 3) turn the camera while
+// held: Q (`KeyQ`) and the Left arrow (`ArrowLeft`) turn left, E (`KeyE`) and the Right arrow
+// (`ArrowRight`) turn right. They are matched by `KeyboardEvent.code` like the movement keys,
+// because Q and E sit beside W in the left-hand cluster and matching by `code` keeps them there on
+// every layout (on AZERTY, `KeyQ` produces "a" and still turns left, while the key that produces
+// "q" is `KeyA`, which steps left). The Left and Right arrows turn and no longer step sideways.
+//
+// Every other command is matched by the character it produces, through `KeyboardEvent.key`, with
+// single letters compared case-insensitively, so N, C, M, Enter, Space, Escape, Tab, the comma of
+// the face-the-other-panel command, and the Focus_Switch_Key follow the layout's labels.
 //
 // The look keys (user decision, bugfix `low-equipment-not-visible`, Requirement 2.3) are command
 // keys too, matched by `KeyboardEvent.key`: Page Up ("PageUp") and Page Down ("PageDown") tilt the
@@ -18,15 +27,16 @@
 //
 // Modifiers: no command matches while Ctrl, Alt, or Meta is held, so browser and system shortcuts
 // such as Ctrl+W, Alt+Left, Cmd+N, or Ctrl+Page Up keep their usual meaning. Shift is ignored
-// except where a binding names it (Tab and Shift+Tab). The release of a movement key is matched by
-// `movementOf`, and the release of a look key by `lookOf`; both ignore every modifier, so a key
+// except where a binding names it (Tab and Shift+Tab), so Shift+Q or Shift+Right arrow still
+// turns. The release of a movement key is matched by `movementOf`, the release of a look key by
+// `lookOf`, and the release of a Turn_Key by `turnOf`. All three ignore every modifier, so a key
 // released while a modifier is held still stops the camera.
 //
 // The Focus_Switch_Key (Rackwalk_Settings `focusSwitchKey`, a `KeyboardEvent.key` value, default
 // "F6") is checked before every other binding: it is the documented way out of the Hall_View and
 // the Overlay_Panels (Requirement 9, criterion 10), so a User who configures a key that another
 // command uses gets the focus switch on it.
-import type { LookDirection } from "../navigation/navigation-controller.js";
+import type { LookDirection, TurnDirection } from "../navigation/navigation-controller.js";
 
 /** The minimal shape of a `KeyboardEvent` that the key map reads. */
 export interface KeyInput {
@@ -47,6 +57,10 @@ export type HallCommand =
   | "moveLeft"
   | "moveBackward"
   | "moveRight"
+  /** Turn left while held (Q, Left arrow; bugfix `turning-needs-right-button`). */
+  | "turnLeft"
+  /** Turn right while held (E, Right arrow). */
+  | "turnRight"
   /** Tilt the view up while held (Page Up; bugfix `low-equipment-not-visible`). */
   | "lookUp"
   /** Tilt the view down while held (Page Down). */
@@ -104,16 +118,23 @@ export const LOOK_OF_COMMAND: Readonly<Partial<Record<HallCommand, LookDirection
   },
 );
 
+/** The turn direction of each held turn command. */
+export const TURN_OF_COMMAND: Readonly<Partial<Record<HallCommand, TurnDirection>>> = Object.freeze(
+  { turnLeft: "left", turnRight: "right" },
+);
+
 /** The fixed bindings of design choice 13, in Keyboard_Help order. */
 export const HALL_KEY_BINDINGS: readonly KeyBinding[] = Object.freeze([
   { command: "moveForward", match: { by: "code", value: "KeyW" }, label: "W" },
   { command: "moveForward", match: { by: "code", value: "ArrowUp" }, label: "Up arrow" },
   { command: "moveLeft", match: { by: "code", value: "KeyA" }, label: "A" },
-  { command: "moveLeft", match: { by: "code", value: "ArrowLeft" }, label: "Left arrow" },
   { command: "moveBackward", match: { by: "code", value: "KeyS" }, label: "S" },
   { command: "moveBackward", match: { by: "code", value: "ArrowDown" }, label: "Down arrow" },
   { command: "moveRight", match: { by: "code", value: "KeyD" }, label: "D" },
-  { command: "moveRight", match: { by: "code", value: "ArrowRight" }, label: "Right arrow" },
+  { command: "turnLeft", match: { by: "code", value: "KeyQ" }, label: "Q" },
+  { command: "turnLeft", match: { by: "code", value: "ArrowLeft" }, label: "Left arrow" },
+  { command: "turnRight", match: { by: "code", value: "KeyE" }, label: "E" },
+  { command: "turnRight", match: { by: "code", value: "ArrowRight" }, label: "Right arrow" },
   { command: "lookUp", match: { by: "key", value: "PageUp" }, label: "Page Up" },
   { command: "lookDown", match: { by: "key", value: "PageDown" }, label: "Page Down" },
   { command: "levelView", match: { by: "key", value: "End" }, label: "End" },
@@ -220,12 +241,29 @@ export function lookOf(event: Pick<KeyInput, "key">): LookDirection | undefined 
   return undefined;
 }
 
+/**
+ * The turn direction of a Turn_Key by its `KeyboardEvent.code` (`KeyQ`, `ArrowLeft`, `KeyE`,
+ * `ArrowRight`), whatever the modifiers; for key releases (Requirement 2, criteria 6, 8).
+ */
+export function turnOf(event: Pick<KeyInput, "code">): TurnDirection | undefined {
+  for (const binding of HALL_KEY_BINDINGS) {
+    if (binding.match.by === "code") {
+      const turn = TURN_OF_COMMAND[binding.command];
+      if (turn !== undefined && binding.match.value === event.code) return turn;
+    }
+  }
+  return undefined;
+}
+
 // ---- Keyboard_Help (Requirement 9, criterion 9) -----------------------------------------------
 
-/** One line of the Keyboard_Help: what the keys do and the keys. */
+/** One line of the Keyboard_Help: a Hall_View command, an overlay action, or a pointer action. */
 export interface KeyboardHelpEntry {
-  /** The command, or the overlay action for the keys used in the Overlay_Panels. */
-  id: HallCommand | OverlayAction;
+  /**
+   * The command, the overlay action for the keys used in the Overlay_Panels, or a pointer action.
+   * `keyboardHelp` holds no pointer action; the Pointer_Entries are in `POINTER_HELP`.
+   */
+  id: HallCommand | OverlayAction | PointerAction;
   description: string;
   keys: string[];
 }
@@ -233,13 +271,49 @@ export interface KeyboardHelpEntry {
 /** The overlay actions that the Keyboard_Help also lists (Requirement 9, criteria 1, 9, 11). */
 export type OverlayAction = "overlayMove" | "viewLayerToggle" | "goTo";
 
+/**
+ * A pointer or touchpad gesture that the Keyboard_Help lists
+ * (turning-needs-right-button Requirement 9, criteria 5, 7).
+ */
+export type PointerAction = "pointerLook" | "pointerTurn";
+
+/**
+ * One Pointer_Entry of the Keyboard_Help: a gesture, not keys
+ * (turning-needs-right-button Requirement 9, criterion 6).
+ */
+export interface PointerHelpEntry {
+  id: PointerAction;
+  description: string;
+  gesture: string;
+}
+
+/**
+ * The Pointer_Entries, shown as a group of their own in the Keyboard_Help
+ * (turning-needs-right-button Requirement 9, criterion 5). No key binding exists for a gesture,
+ * so `keyBindings` and `keyboardHelp` hold none of them (criterion 7).
+ */
+export const POINTER_HELP: readonly PointerHelpEntry[] = Object.freeze([
+  {
+    id: "pointerLook",
+    description: "Look around",
+    gesture: "right-click and hold and move the mouse",
+  },
+  {
+    id: "pointerTurn",
+    description: "Turn",
+    gesture: "scroll sideways with two fingers on a touchpad",
+  },
+]);
+
 /** The Keyboard_Help description of each Hall_View command. */
 export const COMMAND_DESCRIPTIONS: Readonly<Record<HallCommand, string>> = Object.freeze({
   focusSwitch: "Move keyboard focus between the hall and the overlay panels",
   moveForward: "Walk forward",
-  moveLeft: "Walk left",
+  moveLeft: "Step left",
   moveBackward: "Walk backward",
-  moveRight: "Walk right",
+  moveRight: "Step right",
+  turnLeft: "Turn left",
+  turnRight: "Turn right",
   lookUp: "Look up",
   lookDown: "Look down",
   levelView: "Level the view",
