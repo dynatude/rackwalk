@@ -26,7 +26,16 @@
 //   resource: `DryRunOperation` is Permitted, `UnauthorizedOperation` Refused, any other answer
 //   Unknown, combined through `aggregatePermission` (Req 2.10, 2.23).
 import {
+  type AttachNetworkInterfaceCommand,
+  type CreateSecurityGroupCommand,
+  type CreateTagsCommand,
+  type DeleteTagsCommand,
+  type DescribeNetworkInterfacesCommand,
+  type DescribeSecurityGroupsCommand,
+  type DetachNetworkInterfaceCommand,
+  type ModifyNetworkInterfaceAttributeCommand,
   RebootInstancesCommand,
+  type RevokeSecurityGroupEgressCommand,
   StartInstancesCommand,
   StopInstancesCommand,
 } from "@aws-sdk/client-ec2";
@@ -75,11 +84,24 @@ export async function readAwsVms(
 // VM Operations
 // ---------------------------------------------------------------------------------------------
 
-/** The EC2 commands that the VM Operations send: the requests of the table of Req 2. */
+/**
+ * The EC2 commands that Operations send: the requests of the VM Operations of the table of Req 2,
+ * and the requests of the interface Operations of the second table of network-topology
+ * Requirement 8 (`interface-operations.ts`).
+ */
 export type AwsEc2OperationCommand =
   | StartInstancesCommand
   | StopInstancesCommand
-  | RebootInstancesCommand;
+  | RebootInstancesCommand
+  | DescribeNetworkInterfacesCommand
+  | DescribeSecurityGroupsCommand
+  | ModifyNetworkInterfaceAttributeCommand
+  | CreateTagsCommand
+  | DeleteTagsCommand
+  | CreateSecurityGroupCommand
+  | RevokeSecurityGroupEgressCommand
+  | DetachNetworkInterfaceCommand
+  | AttachNetworkInterfaceCommand;
 
 /**
  * The client of an AWS VM Operation and its permission check, which the Production_Adapter builds
@@ -118,8 +140,11 @@ const AWS_REQUESTS: Readonly<Record<ProductionVmOperation, readonly AwsRequest[]
   resume: [start],
 };
 
-/** The AWS answer to a `DryRun` request (Req 2.10, 2.23). */
-function dryRunAnswer(error: unknown): OperationPermission {
+/**
+ * The AWS answer to a `DryRun` request (Req 2.10, 2.23; network-topology design choice 10):
+ * `DryRunOperation` is Permitted, `UnauthorizedOperation` Refused, any other answer Unknown.
+ */
+export function awsDryRunAnswer(error: unknown): OperationPermission {
   const code = awsErrorCode(error);
   if (code === "DryRunOperation") return "Permitted";
   if (code === "UnauthorizedOperation") return "Refused";
@@ -159,7 +184,7 @@ function awsEntry(operation: ProductionVmOperation): ProviderOperationSupport<Aw
           client.send(arn.region, request(arn.instanceId, true)).then(
             // A dry run that AWS carries out is no answer; AWS never does so.
             (): OperationPermission => "Unknown",
-            dryRunAnswer,
+            awsDryRunAnswer,
           ),
         ),
       );

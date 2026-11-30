@@ -48,6 +48,12 @@ function isInside(dir: string, path: string): boolean {
 
 const allPackages = workspacePackages();
 
+// Per-test timeout of the backend project. Its property tests run at least 100 iterations and
+// some of them take close to Vitest's default 5000 ms under the load of the full suite, although
+// they pass in 1 to 2 seconds alone, so the backend project allows 20 seconds per test.
+const backendPackageName = "@rackwalk/backend";
+const backendTestTimeoutMs = 20_000;
+
 // `npm run test --workspace=<name>` runs `vitest run` in the package directory, and Vitest finds
 // this file by walking up from there. In that case only that package's project runs; from the
 // workspace root, every package's project runs.
@@ -62,6 +68,7 @@ export default defineConfig({
         root: pkg.root,
         include: testFiles,
         setupFiles: [sharedSetupFile],
+        ...(pkg.name === backendPackageName ? { testTimeout: backendTestTimeoutMs } : {}),
       },
     })),
   },

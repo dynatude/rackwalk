@@ -1,6 +1,6 @@
 // The Extension_Declaration validator (design.md, "Extension_Registry" and Error Handling,
-// "Startup faults"; Req 1.28, 9.3 to 9.8, 9.23, 9.26, 9.30, and vm-operations Req 3.17). A pure
-// function, no I/O.
+// "Startup faults"; Req 1.28, 9.3 to 9.8, 9.23, 9.26, 9.30, vm-operations Req 3.17, and
+// network-topology Req 8.3, 10.11, and 11.16). A pure function, no I/O.
 //
 // The Extension_Registry runs it at startup over the declarations of the enabled Extensions and the
 // Backend_Configuration values whose ranges the declarations give: the configured numbers of
@@ -24,13 +24,17 @@ import {
   type EquipmentKindDecl,
   type ExtensionDeclaration,
   type FeatureId,
+  type FieldDecl,
   type KindName,
+  type LinkKindDecl,
   type OperationDecl,
   type OperationName,
   parseImpactTemplate,
   RACK_POSITIONS,
   RACK_SLOT_COUNT_RANGE,
   type RackKindDecl,
+  type SimulationFaultDecl,
+  TEXT_FORMS,
 } from "@rackwalk/contract";
 import { COMPUTE_EXTENSION_NAME } from "./compute-name.js";
 
@@ -98,6 +102,17 @@ export const DECLARATION_FAULT_TYPES = [
   "multiple-fallback-kinds",
   /** A membership Association_Kind among the Health_Signal inputs of a Component_Kind or an entity kind (Req 9.37). */
   "membership-health-input",
+  /**
+   * A field with a text form whose `valueType` is neither `string` nor `string-list`, or with a
+   * text form that does not exist (network-topology Req 10.11).
+   */
+  "field-text-form",
+  /**
+   * A simulation fault whose `criticalSpreadsAlong` is given on a kind other than a Component_Kind
+   * of the declaration, without `critical` values, or with a name that is no Link_Kind of the
+   * declaration connecting the fault's Component_Kind (network-topology Req 11.16; design choice 8).
+   */
+  "simulation-fault-spread",
   /** An Operation name that the enabled declarations declare more than once (vm-operations Req 3.17). */
   "duplicate-operation",
   /** An Operation whose target kind is no entity kind or Component_Kind of an enabled declaration. */
@@ -149,6 +164,8 @@ export interface DeclarationFault {
   readonly setting?: string;
   /** For the Operation faults: the name of the Operation at fault. */
   readonly operation?: string;
+  /** For `field-text-form`: the name of the field at fault. */
+  readonly field?: string;
   /** For `simulation-count-out-of-range`: the Cloud_Connection whose settings set the count. */
   readonly connection?: string;
   /** The value at fault: a number of Rack_Slots, a height, a Rack position, a setting, or a count. */
@@ -850,6 +867,141 @@ function* membershipHealthInputFaults(
   }
 }
 
+/** The value types on which a field may declare a text form. */
+const TEXT_FORM_VALUE_TYPES: readonly FieldDecl["valueType"][] = ["string", "string-list"];
+
+/**
+ * network-topology Req 10.11: a text form is declared only on a `string` or `string-list` field,
+ * and only a text form that Rackwalk knows, so the Topology_Parser and the published topology
+ * schema can check every value against it.
+ */
+function* fieldTextFormFaults(
+  declarations: readonly ExtensionDeclaration[],
+): Generator<DeclarationFault> {
+  for (const declaration of declarations) {
+    const kinds = [
+      ...declaration.entityKinds.map((kind) => ({ category: "entity" as const, kind })),
+      ...declaration.componentKinds.map((kind) => ({ category: "component" as const, kind })),
+      ...declaration.linkKinds.map((kind) => ({ category: "link" as const, kind })),
+    ];
+    for (const { category, kind } of kinds) {
+      for (const field of kind.fields) {
+        const textForm: unknown = field.textForm;
+        if (textForm === undefined) {
+          continue;
+        }
+        const declared =
+          `The Extension ${declaration.name} declares the field ${field.name} of the ` +
+          `${CATEGORY_LABELS[category]} ${kind.name} with the text form ` +
+          `${JSON.stringify(textForm) ?? String(textForm)}`;
+        const common = {
+          type: "field-text-form" as const,
+          extensions: [declaration.name],
+          kinds: [kind.name],
+          field: field.name,
+          value: String(textForm),
+        };
+        if (!TEXT_FORMS.some((form) => form === textForm)) {
+          yield {
+            ...common,
+            allowedValues: TEXT_FORMS,
+            message: `${declared}; the allowed text forms are ${joinList(TEXT_FORMS, "and")}`,
+          };
+        } else if (!TEXT_FORM_VALUE_TYPES.includes(field.valueType)) {
+          yield {
+            ...common,
+            message:
+              `${declared} on the value type ${field.valueType}; a text form is allowed only on a ` +
+              `field of the value type ${joinList(TEXT_FORM_VALUE_TYPES, "or")}`,
+          };
+        }
+      }
+    }
+  }
+}
+
+/**
+ * network-topology Req 11.16 and design choice 8: a simulation fault gives `criticalSpreadsAlong`
+ * only on a Component_Kind of its declaration, only with `critical` values, which are the values
+ * that spread, and names only Link_Kinds of the declaration that connect the Component_Kind. A
+ * fault on another kind brings no further fault about its Link_Kinds.
+ */
+function* simulationFaultSpreadFaults(
+  declarations: readonly ExtensionDeclaration[],
+): Generator<DeclarationFault> {
+  for (const declaration of declarations) {
+    const extension = declaration.name;
+    const ownKinds = kindsOf(declaration);
+    const links = new Map(declaration.linkKinds.map((link) => [link.name, link]));
+    for (const fault of declaration.simulation?.faults ?? []) {
+      const along = fault.criticalSpreadsAlong;
+      if (along === undefined) {
+        continue;
+      }
+      yield* oneFaultSpreadFaults(extension, fault, along, ownKinds, links);
+    }
+  }
+}
+
+function* oneFaultSpreadFaults(
+  extension: string,
+  fault: SimulationFaultDecl,
+  along: readonly KindName[],
+  ownKinds: readonly DeclaredKind[],
+  links: ReadonlyMap<KindName, LinkKindDecl>,
+): Generator<DeclarationFault> {
+  const kind = fault.kind;
+  const spreadFault = (detail: string, kinds: readonly KindName[] = [kind]): DeclarationFault => ({
+    type: "simulation-fault-spread",
+    extensions: [extension],
+    kinds,
+    message: `The Extension ${extension} declares a simulation fault on ${detail}`,
+  });
+
+  if (!ownKinds.some(({ name, category }) => name === kind && category === "component")) {
+    const declared = ownKinds.find(({ name }) => name === kind);
+    const what =
+      declared === undefined
+        ? `${kind}, which is no Component_Kind that the Extension declares,`
+        : `the ${CATEGORY_LABELS[declared.category]} ${kind}`;
+    yield spreadFault(
+      `${what} with criticalSpreadsAlong; only the fault of a Component_Kind of the declaration ` +
+        "may spread along Links",
+    );
+    return;
+  }
+  const critical = fault.critical;
+  if (critical === undefined || Object.keys(critical).length === 0) {
+    yield spreadFault(
+      `the Component_Kind ${kind} with criticalSpreadsAlong but without critical values; only ` +
+        "the critical values spread along Links",
+    );
+  }
+  if (along.length === 0) {
+    yield spreadFault(
+      `the Component_Kind ${kind} with an empty criticalSpreadsAlong; it names at least one ` +
+        `Link_Kind of the declaration that connects ${kind}`,
+    );
+  }
+  for (const name of unique(along)) {
+    const link = links.get(name);
+    if (link === undefined) {
+      yield spreadFault(
+        `the Component_Kind ${kind} whose criticalSpreadsAlong names ${name}, but the Extension ` +
+          `${extension} declares no Link_Kind named ${name}`,
+        [kind, name],
+      );
+    } else if (!link.componentKinds.includes(kind)) {
+      yield spreadFault(
+        `the Component_Kind ${kind} whose criticalSpreadsAlong names the Link_Kind ${name}, which ` +
+          `does not connect ${kind}; its Component_Kinds are ` +
+          `${joinList(link.componentKinds, "and")}`,
+        [kind, name],
+      );
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Operations (vm-operations Req 3.17; design.md, "extensions/validate-declarations.ts")
 // ---------------------------------------------------------------------------------------------
@@ -978,8 +1130,10 @@ function* oneOperationFaults(
         "of its target's state while it is Submitted or In_Progress",
     );
   }
+  // A non-disruptive Operation's optional impact statement is parsed and checked as a disruptive
+  // one's, though no Confirmation_Dialog shows it (network-topology design choice 9).
   const parts =
-    operation.disruptive && typeof operation.impactStatement === "string"
+    typeof operation.impactStatement === "string"
       ? parseImpactTemplate(operation.impactStatement)
       : [];
   if (parts === undefined) {
@@ -1114,6 +1268,8 @@ export function validateDeclarations(
     ...simulationCountFaults(declarations, input.simulationCounts),
     ...fallbackKindFaults(declarations),
     ...membershipHealthInputFaults(declarations),
+    ...fieldTextFormFaults(declarations),
+    ...simulationFaultSpreadFaults(declarations),
     ...sortedOperationFaults(declarations, index),
   ];
   return faults.length === 0 ? { ok: true, declarations } : { ok: false, faults };

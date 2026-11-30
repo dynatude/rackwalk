@@ -115,6 +115,12 @@ function fakeApis(options: FakeOptions = {}) {
           return options.graph?.(query) ?? Promise.resolve({ data: [] });
         },
       },
+      network: {
+        networkInterfaces: { listAll: () => iterate([]) },
+        virtualNetworks: { listAll: () => iterate([]) },
+        networkSecurityGroups: { listAll: () => iterate([]) },
+        publicIPAddresses: { listAll: () => iterate([]) },
+      },
     };
   };
   return { calls, createApis };

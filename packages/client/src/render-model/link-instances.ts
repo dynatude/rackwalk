@@ -16,14 +16,27 @@
 // (`LINK_HEALTH_PATTERNS`), so the Health_States differ without colour perception in every style
 // (Requirement 3, criterion 17).
 //
+// The down-dash (network-topology design choice 12; Requirement 10, criteria 6 and 7; decisions
+// item 29): a Link whose appearance gives a `downField` is cut into long runs with long gaps
+// (`LINK_DOWN_DASH`) while either connected Component reports the field's value, and is drawn
+// whole otherwise. The Health_State pattern starts again at the start of each run, so each of the
+// four Health_State patterns, dashed or solid, is a drawing of its own (`linkPatternLit`). The
+// down-dash cuts the Link's own line, while the highlights lie as rails beside it
+// (`highlight-instances.ts`), and its runs and gaps are longer than any dash or gap of the rails.
+// While the Reduced_Detail_Mode draws every Link as a single-pixel line, the down-dash is dropped
+// and the Health_State pattern alone shows.
+//
 // A Link is drawn as one segment per pair of consecutive route points. Each segment carries the
 // distance along the route at both of its ends, so a dash pattern runs on across the bends.
 //
 // Incremental rebuild (task 15.6): `buildLinkInstances` reuses the previous instance of each key
-// that the change set does not name while its route points, Link record, and Health_State entry
-// are the same objects as before and the context is unchanged, as `component-instances.ts` does.
+// that the change set does not name while its route points, Link record, Health_State entry, and
+// the records of its two connected Components are the same objects as before and the context is
+// unchanged, as `component-instances.ts` does. A changed Component record therefore rebuilds the
+// Links that end at it, so a down-dash follows the Component's field value.
 import type {
   ExtensionDeclarationPublic,
+  FieldValue,
   HealthEntry,
   HealthState,
   ItemKey,
@@ -31,6 +44,7 @@ import type {
   Link,
   LinkKey,
   LinkKindPublic,
+  WireComponent,
 } from "@rackwalk/contract";
 import { distance3, type Vec3 } from "../geometry/vec.js";
 import { linkHealth } from "../health/displayed-health.js";
@@ -39,6 +53,7 @@ import { srgbHexToLinear } from "../renderer/glyph-layout.js";
 import type { DisplayedState } from "../state/displayed-state.js";
 import {
   type AppearanceRegistry,
+  type DownField,
   type ResolvedAppearance,
   resolveAppearance,
 } from "./appearances.js";
@@ -82,6 +97,85 @@ export const LINK_PATTERN_TABLE: readonly LinkPattern[] = Object.values(LINK_HEA
   (a, b) => a.index - b.index,
 );
 
+/**
+ * The down-dash, in metres along the route: runs of `on` drawn with the Health_State pattern,
+ * then gaps of `off` (network-topology design choice 12). A run of 0.36 m holds whole periods of
+ * every Health_State pattern, so each run ends on a whole dash, and the gap of 0.12 m is longer
+ * than every gap of the Health_State patterns (at most 0.06 m) and of the highlight rails (at
+ * most 0.07 m), so the down-dash reads as a gap of its own.
+ */
+export const LINK_DOWN_DASH = { on: 0.36, off: 0.12 } as const;
+
+const floorMod = (a: number, b: number): number => a - b * Math.floor(a / b);
+
+/**
+ * Whether a Link drawn with the Health_State `pattern`, with or without the down-dash, is drawn at
+ * `along` metres along its route; `LINK_PATTERN_GLSL` agrees.
+ */
+export function linkPatternLit(pattern: LinkPattern, dashed: boolean, along: number): boolean {
+  let t = along;
+  if (dashed) {
+    t = floorMod(along, LINK_DOWN_DASH.on + LINK_DOWN_DASH.off);
+    if (t >= LINK_DOWN_DASH.on) return false;
+  }
+  const [on1, off1, on2, off2] = pattern.dashes;
+  if (off1 + off2 <= 0) return true;
+  const u = floorMod(t, on1 + off1 + on2 + off2);
+  return u < on1 || (u >= on1 + off1 && u < on1 + off1 + on2);
+}
+
+const glslFloat = (n: number): string => (Number.isInteger(n) ? `${n}.0` : `${n}`);
+
+/**
+ * GLSL: `bool linkPatternLit(vec4 dashes, float dashed, float along)`, as `linkPatternLit`, with
+ * the Health_State pattern's dashes and 1 for a dashed Link, else 0.
+ */
+export const LINK_PATTERN_GLSL = /* glsl */ `
+float linkMod(float a, float b) {
+  return a - b * floor(a / b);
+}
+bool linkPatternLit(vec4 p, float dashed, float along) {
+  float t = along;
+  if (dashed > 0.5) {
+    t = linkMod(along, ${glslFloat(LINK_DOWN_DASH.on + LINK_DOWN_DASH.off)});
+    if (t >= ${glslFloat(LINK_DOWN_DASH.on)}) return false;
+  }
+  if (p.y + p.w <= 0.0) return true;
+  float u = linkMod(t, p.x + p.y + p.z + p.w);
+  return u < p.x || (u >= p.x + p.y && u < p.x + p.y + p.z);
+}
+`;
+
+/** Whether the value that a Component reports equals the `downField` value. */
+function sameFieldValue(a: FieldValue | undefined, b: FieldValue): boolean {
+  if (a === undefined) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((value, i) => value === b[i])
+    );
+  }
+  return a === b;
+}
+
+/**
+ * Whether the Link is dashed: its appearance gives a `downField`, either connected Component
+ * reports the field's value, and the Reduced_Detail_Mode is inactive (decisions item 29).
+ */
+export function linkDashed(
+  downField: DownField | undefined,
+  endpoints: readonly (WireComponent | undefined)[],
+  reducedDetail: boolean,
+): boolean {
+  if (downField === undefined || reducedDetail) return false;
+  return endpoints.some(
+    (component) =>
+      component !== undefined && sameFieldValue(component.fields[downField.field], downField.value),
+  );
+}
+
 // ---- Instances --------------------------------------------------------------------------------
 
 export type LinkDrawStyle = "ribbon" | "plain-line" | "pixel-line";
@@ -96,9 +190,10 @@ export interface LinkInstanceContext {
 
 /**
  * The floats of one segment: start (3), end (3), linear colour (3), pattern index (1), distance
- * along the route at the start and at the end (2), world width (1), and least pixel width (1).
+ * along the route at the start and at the end (2), world width (1), least pixel width (1), and 1
+ * when the Link is dashed, else 0 (1).
  */
-export const LINK_SEGMENT_STRIDE = 14;
+export const LINK_SEGMENT_STRIDE = 15;
 export const SEGMENT_OFFSETS = {
   start: 0,
   end: 3,
@@ -107,6 +202,7 @@ export const SEGMENT_OFFSETS = {
   along: 10,
   width: 12,
   minPixels: 13,
+  dashed: 14,
 } as const;
 
 /** One drawn Link. */
@@ -121,6 +217,8 @@ export interface LinkInstance {
   /** The Health_State colour, `#rrggbb`. */
   colour: string;
   pattern: LinkPattern;
+  /** Whether the Link is drawn with the down-dash over its Health_State pattern. */
+  dashed: boolean;
   appearance: ResolvedAppearance<"link">;
   style: LinkDrawStyle;
   /** The world width, in metres; 0 for a line of constant pixel width. */
@@ -130,7 +228,12 @@ export interface LinkInstance {
   /** `LINK_SEGMENT_STRIDE` floats per segment, one segment per pair of consecutive points. */
   segments: Float32Array;
   /** The records the instance was built from, for the reuse check. */
-  sources: { link: Link; health: HealthEntry };
+  sources: {
+    link: Link;
+    health: HealthEntry;
+    /** The records of the two connected Components, absent where the state does not hold one. */
+    endpoints: readonly [WireComponent | undefined, WireComponent | undefined];
+  };
 }
 
 export interface LinkInstanceSet {
@@ -196,6 +299,12 @@ export function linkInstance(
   const { style, worldWidth, minPixelWidth } = linkStyle(appearance.source, context.reducedDetail);
   const colour = HEALTH_COLOURS[health.state];
   const pattern = LINK_HEALTH_PATTERNS[health.state];
+  const endpoints = endpointRecords(state, link);
+  const dashed = linkDashed(
+    appearance.source === "appearance" ? appearance.appearance.downField : undefined,
+    endpoints,
+    context.reducedDetail,
+  );
   const along = cumulativeLengths(points);
   const linear = srgbHexToLinear(colour);
   const segments = new Float32Array((points.length - 1) * LINK_SEGMENT_STRIDE);
@@ -211,6 +320,7 @@ export function linkInstance(
     segments[o + SEGMENT_OFFSETS.along + 1] = along[i] as number;
     segments[o + SEGMENT_OFFSETS.width] = worldWidth;
     segments[o + SEGMENT_OFFSETS.minPixels] = minPixelWidth;
+    segments[o + SEGMENT_OFFSETS.dashed] = dashed ? 1 : 0;
   }
   return {
     key,
@@ -220,13 +330,22 @@ export function linkInstance(
     health: health.state,
     colour,
     pattern,
+    dashed,
     appearance,
     style,
     worldWidth,
     minPixelWidth,
     segments,
-    sources: { link, health },
+    sources: { link, health, endpoints },
   };
+}
+
+/** The records of the Link's two connected Components, as the state holds them. */
+function endpointRecords(
+  state: DisplayedState,
+  link: Link,
+): [WireComponent | undefined, WireComponent | undefined] {
+  return [state.components.get(link.endpoints[0]), state.components.get(link.endpoints[1])];
 }
 
 /**
@@ -250,12 +369,16 @@ export function buildLinkInstances(
   let segmentCount = 0;
   for (const [key, points] of routes) {
     const old = sameContext ? previous.byKey.get(key) : undefined;
+    const link = state.links.get(key);
     const instance =
       old !== undefined &&
+      link !== undefined &&
       !changed.has(key) &&
       old.points === points &&
-      old.sources.link === state.links.get(key) &&
-      old.sources.health === linkHealth(state, key)
+      old.sources.link === link &&
+      old.sources.health === linkHealth(state, key) &&
+      old.sources.endpoints[0] === state.components.get(link.endpoints[0]) &&
+      old.sources.endpoints[1] === state.components.get(link.endpoints[1])
         ? old
         : linkInstance(state, key, points, context);
     if (instance === undefined) continue;

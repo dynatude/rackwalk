@@ -249,6 +249,66 @@ const arbRequests: fc.Arbitrary<Request[]> = fc.array(
   { minLength: 1, maxLength: 30 },
 );
 
+interface Case {
+  readonly world: World;
+  readonly requests: Request[];
+}
+
+const FORCE_POWER_OFF = COMPUTE_FEATURES.forcePowerOff as string as OperationName;
+/** The indexes of the sessions that hold a Cloud_Identity for the Cloud_Connection. */
+const IDENTITY_SESSIONS = SESSIONS.flatMap((session, index) =>
+  session.key === WITHOUT_IDENTITY ? [] : [index],
+);
+
+/** The world with one VM Running, so that a Power_Off or Reboot on it can be accepted. */
+function withRunningVm(world: World, vm: EntityKey): World {
+  return {
+    entities: world.entities.map((item) =>
+      item.key === vm ? { ...item, fields: { ...item.fields, powerState: "Running" } } : item,
+    ),
+    components: world.components,
+  };
+}
+
+/**
+ * A random sequence with two requests inserted: a confirmed Power_Off or Reboot on one Running VM,
+ * and later a confirmed Force_Power_Off on the same VM, both from Users with a Cloud_Identity.
+ * Plain random sequences reach preemption only now and then, so without these cases some seeds
+ * would never exercise it. The fold still decides every request, the inserted ones included.
+ */
+const arbPreemptingCase: fc.Arbitrary<Case> = fc
+  .record({
+    world: arbWorld,
+    requests: arbRequests,
+    vm: fc.constantFrom(...VM_IDS),
+    first: fc.constantFrom(POWER_OFF, REBOOT),
+    firstSession: fc.constantFrom(...IDENTITY_SESSIONS),
+    secondSession: fc.constantFrom(...IDENTITY_SESSIONS),
+    at: fc.nat(),
+    gap: fc.nat(),
+  })
+  .map(({ world, requests, vm, first, firstSession, secondSession, at, gap }) => {
+    const target = entityKey(C, vm as ProviderId);
+    const firstAt = at % (requests.length + 1);
+    const secondAt = firstAt + 1 + (gap % (requests.length - firstAt + 1));
+    const sequence = [...requests];
+    sequence.splice(firstAt, 0, {
+      session: firstSession,
+      body: { target, operation: first, confirmed: true },
+    });
+    sequence.splice(secondAt, 0, {
+      session: secondSession,
+      body: { target, operation: FORCE_POWER_OFF, confirmed: true },
+    });
+    return { world: withRunningVm(world, target), requests: sequence };
+  });
+
+/** Mostly plain random sequences; about one case in three is built to contain a preemption. */
+const arbCase: fc.Arbitrary<Case> = fc.oneof(
+  { weight: 2, arbitrary: fc.record({ world: arbWorld, requests: arbRequests }) },
+  { weight: 1, arbitrary: arbPreemptingCase },
+);
+
 // -- the service ------------------------------------------------------------------------------
 
 function idOf(n: number): OperationId {
@@ -427,7 +487,7 @@ describe(TAG, () => {
     // **Validates: Requirements 3.10, 3.16, 3.25**
     const seen = { accepted: 0, blocked: 0, conflict: 0, preempted: 0 };
     fc.assert(
-      fc.property(arbWorld, arbRequests, (world, requests) => {
+      fc.property(arbCase, ({ world, requests }) => {
         const service = serviceFor(world);
         const expected = foldModel(world, requests);
         // Who submitted each accepted Operation, and at which request index.

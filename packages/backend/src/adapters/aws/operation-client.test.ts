@@ -1,6 +1,7 @@
 // Unit tests of the AWS operation client and the AWS Operation error classification
 // (vm-operations tasks.md, task 5.5; Req 6.1, 7.6, 7.7, 7.10; design.md, Error Handling).
 import { StartInstancesCommand } from "@aws-sdk/client-ec2";
+import { ProviderOperationError } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { CloudCredentials } from "../../auth/cloud-identity/credentials.js";
 import {
@@ -9,6 +10,7 @@ import {
   SuspendedPowerOffError,
 } from "../vm-operation-support.js";
 import { classifyAwsOperationError } from "./client.js";
+import { InvalidInterfaceTargetError } from "./interface-operations.js";
 import { type AwsEc2OperationSdk, awsOperationClient } from "./operation-client.js";
 import { AwsCloudCredentials } from "./sign-in-flow.js";
 
@@ -92,6 +94,18 @@ describe("classifyAwsOperationError", () => {
     expect(classifyAwsOperationError(new Error(`socket ${SECRET}`))).toEqual({
       category: "Provider_Error",
       message: "AWS did not answer the Operation request",
+    });
+  });
+
+  it("passes the category and message of a ProviderOperationError through", () => {
+    const message = "The earlier traffic rules of the Virtual_Interface are not recorded.";
+    expect(classifyAwsOperationError(new ProviderOperationError("Conflict", message))).toEqual({
+      category: "Conflict",
+      message,
+    });
+    expect(classifyAwsOperationError(new InvalidInterfaceTargetError())).toEqual({
+      category: "Not_Found",
+      message: "The target of the Operation is no AWS network interface.",
     });
   });
 });

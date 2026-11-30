@@ -25,6 +25,18 @@
 //   lower-cased resource id (generic-resources design.md, design choice 9; generic-resources Req
 //   4.1, 4.3, 4.5, 4.7). A refused Resource Graph query leaves every resource without zones and
 //   sets `zonesUnavailable`; every other error rejects.
+// - `listNetworkInterfaces` and `listNetworks` read the network interfaces and networks of the
+//   table of network-topology Requirement 5 (network-topology design.md, design choices 7 and 11):
+//   ARM `Network Interfaces - List All`, `Virtual Networks - List All` (with their subnets),
+//   `Network Security Groups - List All` (to find the isolation group by its Rackwalk tag,
+//   `network-tags.ts`), and, only where an interface names a public IP address by id alone,
+//   `Public IP Addresses - List All`. Each interface attached to a virtual machine gives one
+//   `ProviderNetworkInterface` with the disconnect method `block`, Disconnected where its network
+//   security group is an isolation group (Requirement 8, criterion 13). Ids stay as ARM gives them;
+//   ARM compares them without case, and so do the readers. No `@azure/arm-network` SDK is a
+//   dependency, so `createAzureSdkApis` builds these calls over the ARM REST API with the compute
+//   client's credential, endpoint, and token scope (`createAzureNetworkRestApis`). A refused list
+//   rejects, and `classifyAzureError` classifies it as for every other read.
 //
 // Authentication acquires an ARM token with the service principal (Req 1.4, 2.2).
 //
@@ -45,11 +57,16 @@ import { ClientSecretCredential } from "@azure/identity";
 import {
   type AdapterResult,
   type AuthResult,
+  type AzureNetworkReadClient,
   type AzureResourceList,
   type AzureResourceReadClient,
   COMPUTE_KINDS,
   type ItemKey,
+  NETWORK_STATE,
   type ProviderId,
+  type ProviderNetwork,
+  type ProviderNetworkInterface,
+  ProviderOperationError,
   type ProviderResource,
   type RawVm,
   type ReadResult,
@@ -70,6 +87,7 @@ import {
   OperationCredentialsError,
   SuspendedPowerOffError,
 } from "../vm-operation-support.js";
+import { isAzureIsolationGroup } from "./network-tags.js";
 import { AZURE_PENDING_TRANSITIONS, type AzurePendingTransitions } from "./pending-transitions.js";
 import { azureInstanceViewState, azurePowerState } from "./power-state.js";
 import { type AzureStatusInput, azureStatus } from "./status.js";
@@ -156,10 +174,84 @@ export interface AzureResourceGraphResponse {
   readonly data: unknown;
 }
 
+/** A reference to another ARM resource, by its id. */
+export interface AzureSubResource {
+  readonly id?: string | undefined;
+}
+
+/** The fields of a public IP address that the client reads. */
+export interface AzurePublicIpAddress {
+  readonly id?: string | undefined;
+  /** The address itself; ARM leaves it out of a reference inside a network interface. */
+  readonly ipAddress?: string | undefined;
+}
+
+/** The fields of one IP configuration of a network interface that the client reads. */
+export interface AzureNetworkInterfaceIpConfiguration {
+  readonly primary?: boolean | undefined;
+  readonly privateIPAddress?: string | undefined;
+  readonly publicIPAddress?: AzurePublicIpAddress | undefined;
+  readonly subnet?: AzureSubResource | undefined;
+}
+
+/**
+ * The fields of an ARM network interface that the client reads, with the resource's `properties`
+ * flattened into it, as `@azure/arm-network` gives it.
+ */
+export interface AzureNetworkInterface {
+  readonly id?: string | undefined;
+  readonly name?: string | undefined;
+  readonly location?: string | undefined;
+  /** Such as `00-0D-3A-12-34-56`. */
+  readonly macAddress?: string | undefined;
+  /** The virtual machine that the interface is attached to; absent where it is attached to none. */
+  readonly virtualMachine?: AzureSubResource | undefined;
+  readonly networkSecurityGroup?: AzureSubResource | undefined;
+  readonly ipConfigurations?: readonly AzureNetworkInterfaceIpConfiguration[] | undefined;
+}
+
+/** The fields of one subnet of a virtual network that the client reads. */
+export interface AzureSubnet {
+  readonly id?: string | undefined;
+  readonly name?: string | undefined;
+}
+
+/** The fields of an ARM virtual network that the client reads, with its subnets. */
+export interface AzureVirtualNetwork {
+  readonly id?: string | undefined;
+  readonly name?: string | undefined;
+  readonly location?: string | undefined;
+  readonly subnets?: readonly AzureSubnet[] | undefined;
+}
+
+/** The fields of an ARM network security group that the client reads. */
+export interface AzureNetworkSecurityGroup {
+  readonly id?: string | undefined;
+  readonly name?: string | undefined;
+  readonly location?: string | undefined;
+  readonly tags?: Readonly<Record<string, string>> | undefined;
+}
+
+/**
+ * The network list calls, in the shapes of `@azure/arm-network`'s `NetworkManagementClient`
+ * (`networkInterfaces.listAll()` and so on). Only reads.
+ */
+export interface AzureNetworkApis {
+  /** `Network Interfaces - List All`. */
+  readonly networkInterfaces: { listAll(): AsyncIterable<AzureNetworkInterface> };
+  /** `Virtual Networks - List All`, each with its subnets. */
+  readonly virtualNetworks: { listAll(): AsyncIterable<AzureVirtualNetwork> };
+  /** `Network Security Groups - List All`. */
+  readonly networkSecurityGroups: { listAll(): AsyncIterable<AzureNetworkSecurityGroup> };
+  /** `Public IP Addresses - List All`. */
+  readonly publicIPAddresses: { listAll(): AsyncIterable<AzurePublicIpAddress> };
+}
+
 /**
  * The read calls of the ARM SDK clients and the credential, in the shapes of `@azure/identity`,
- * `@azure/arm-compute`, `@azure/arm-resourcehealth`, `@azure/arm-resources`, and
- * `@azure/arm-resourcegraph`. Only reads: the client makes no other call (Req 2.7).
+ * `@azure/arm-compute`, `@azure/arm-resourcehealth`, `@azure/arm-resources`,
+ * `@azure/arm-resourcegraph`, and `@azure/arm-network`. Only reads: the client makes no other call
+ * (Req 2.7).
  */
 export interface AzureApis {
   readonly credential: {
@@ -194,6 +286,8 @@ export interface AzureApis {
   readonly resourceGraph: {
     resources(query: AzureResourceGraphQuery): Promise<AzureResourceGraphResponse>;
   };
+  /** The network lists of network-topology Requirement 5 (design choice 11). */
+  readonly network: AzureNetworkApis;
 }
 
 /** What the SDK clients are built from. Holds credential values: never log it. */
@@ -225,7 +319,299 @@ export function createAzureSdkApis(input: AzureApiInput): AzureApis {
     resourceHealth: new MicrosoftResourceHealth(credential, input.subscriptionId, options),
     resources: new ResourceManagementClient(credential, input.subscriptionId, options),
     resourceGraph: new ResourceGraphClient(credential, input.subscriptionId, options),
+    network: createAzureNetworkRestApis({
+      credential,
+      subscriptionId: input.subscriptionId,
+      endpoint: input.endpoint,
+      scope: input.scope,
+    }),
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The network lists over the ARM REST API
+// ---------------------------------------------------------------------------------------------
+
+/** The Network API version of the network lists. */
+export const AZURE_NETWORK_API_VERSION = "2024-05-01";
+
+/** How long one page request may take before it is abandoned, in milliseconds. */
+const NETWORK_PAGE_TIMEOUT_MS = 60_000;
+
+/** The part of a `fetch` response that the network lists read. */
+export interface AzureRestResponse {
+  readonly status: number;
+  readonly headers: { get(name: string): string | null };
+  json(): Promise<unknown>;
+}
+
+/** The part of `fetch` that the network lists use: GET requests only. A test passes a fake. */
+export type AzureRestFetch = (
+  url: string,
+  init: { method: "GET"; headers: Record<string, string>; signal?: AbortSignal },
+) => Promise<AzureRestResponse>;
+
+/**
+ * An ARM answer of a network list that is no success, in the shape that `classifyAzureError`
+ * reads: the HTTP status, the ARM error code, and the response headers for `Retry-After`. The
+ * message names the status and the code only, never ARM's message text.
+ */
+export class AzureRestError extends Error {
+  override readonly name = "AzureRestError";
+  readonly statusCode: number | undefined;
+  readonly code: string | undefined;
+  readonly response: { readonly headers: { get(name: string): string | null } };
+  constructor(
+    statusCode: number | undefined,
+    code: string | undefined,
+    headers: { get(name: string): string | null } = { get: () => null },
+  ) {
+    super(`Azure Resource Manager answered with ${describeAnswer(statusCode, code)}`);
+    this.statusCode = statusCode;
+    this.code = code;
+    this.response = { headers };
+  }
+}
+
+/** What the network lists are built from. */
+export interface AzureNetworkRestInput {
+  /** The credential of the compute client: the Cloud_Connection's service principal. */
+  readonly credential: AzureApis["credential"];
+  readonly subscriptionId: string;
+  /** The ARM endpoint, without a trailing slash. */
+  readonly endpoint: string;
+  /** The ARM token scope of the endpoint. */
+  readonly scope: string;
+  /** Default the global `fetch`. */
+  readonly fetch?: AzureRestFetch;
+}
+
+/**
+ * The network lists as ARM REST `List All` calls of the subscription, each paged through
+ * `nextLink`. Every request is a GET to the ARM endpoint with a token of the credential; a
+ * `nextLink` of another origin is not followed, so the token reaches ARM only. Each item's
+ * `properties` are flattened into it, as the SDK does.
+ */
+export function createAzureNetworkRestApis(input: AzureNetworkRestInput): AzureNetworkApis {
+  const origin = new URL(input.endpoint).origin;
+  const fetchArm: AzureRestFetch = input.fetch ?? ((url, init) => fetch(url, init));
+  const base = `${input.endpoint}/subscriptions/${encodeURIComponent(input.subscriptionId)}/providers/Microsoft.Network`;
+
+  async function* listAll(resourceType: string): AsyncGenerator<unknown> {
+    let next: string | undefined =
+      `${base}/${resourceType}?api-version=${AZURE_NETWORK_API_VERSION}`;
+    while (next !== undefined) {
+      if (originOf(next) !== origin) {
+        throw new AzureRestError(undefined, "UnexpectedNextLink");
+      }
+      const token = await input.credential.getToken(input.scope);
+      if (token === null) {
+        throw new AzureRestError(401, "NoAccessToken");
+      }
+      const response = await fetchArm(next, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${token.token}`, Accept: "application/json" },
+        signal: AbortSignal.timeout(NETWORK_PAGE_TIMEOUT_MS),
+      });
+      if (response.status >= 400) {
+        throw new AzureRestError(response.status, await armErrorCode(response), response.headers);
+      }
+      const body = (await response.json()) as { value?: unknown; nextLink?: unknown } | null;
+      for (const item of Array.isArray(body?.value) ? (body.value as unknown[]) : []) {
+        yield flattenArm(item);
+      }
+      next = typeof body?.nextLink === "string" && body.nextLink !== "" ? body.nextLink : undefined;
+    }
+  }
+
+  return {
+    networkInterfaces: {
+      listAll: () => listAll("networkInterfaces") as AsyncIterable<AzureNetworkInterface>,
+    },
+    virtualNetworks: {
+      listAll: () => listAll("virtualNetworks") as AsyncIterable<AzureVirtualNetwork>,
+    },
+    networkSecurityGroups: {
+      listAll: () => listAll("networkSecurityGroups") as AsyncIterable<AzureNetworkSecurityGroup>,
+    },
+    publicIPAddresses: {
+      listAll: () => listAll("publicIPAddresses") as AsyncIterable<AzurePublicIpAddress>,
+    },
+  };
+}
+
+function originOf(url: string): string | undefined {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The ARM error code of an answer's body, where it has one. */
+async function armErrorCode(response: AzureRestResponse): Promise<string | undefined> {
+  try {
+    const body = (await response.json()) as { error?: { code?: unknown } } | null;
+    const code = body?.error?.code;
+    return typeof code === "string" ? code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * An ARM resource with every `properties` object merged into its owner, recursively, as the SDK
+ * flattens it. Fields of the owner win over fields of `properties`; tags stay as they are.
+ */
+export function flattenArm(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(flattenArm);
+  }
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+  const record = value as Record<string, unknown>;
+  const flat: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(record)) {
+    if (key !== "properties") {
+      flat[key] = key === "tags" ? entry : flattenArm(entry);
+    }
+  }
+  const properties = record.properties;
+  if (typeof properties === "object" && properties !== null && !Array.isArray(properties)) {
+    for (const [key, entry] of Object.entries(properties as Record<string, unknown>)) {
+      if (!(key in flat)) {
+        flat[key] = key === "tags" ? entry : flattenArm(entry);
+      }
+    }
+  }
+  return flat;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Network interfaces and networks (network-topology Requirement 5 table)
+// ---------------------------------------------------------------------------------------------
+
+const SUBNET_ID =
+  /^(\/subscriptions\/[^/]+\/resourcegroups\/[^/]+\/providers\/microsoft\.network\/virtualnetworks\/[^/]+)\/subnets\/[^/]+$/i;
+
+/** The id of the virtual network of a subnet id, in the subnet id's casing, where it is one. */
+export function azureVirtualNetworkIdOf(subnetId: string): string | undefined {
+  return SUBNET_ID.exec(subnetId)?.[1];
+}
+
+/**
+ * A MAC address as ARM gives it (`00-0D-3A-12-34-56`, or twelve hexadecimal digits without
+ * separators), lowercase with colons; other text is lowercased and its dashes become colons.
+ */
+export function azureMac(text: string | undefined): string {
+  const trimmed = (text ?? "").trim().toLowerCase();
+  if (/^[0-9a-f]{12}$/.test(trimmed)) {
+    return trimmed.replace(/(..)(?!$)/g, "$1:");
+  }
+  return trimmed.replaceAll("-", ":");
+}
+
+/**
+ * The `ProviderNetworkInterface` of an ARM network interface (network-topology Req 5.2, 5.18,
+ * 5.19, 8.13), or undefined where it is attached to no virtual machine or lacks an id, a name, or
+ * a subnet in a virtual network:
+ * - `vmProviderId` is the virtual machine's id as the interface names it;
+ * - `ipAddresses` are the private addresses of its IP configurations, then their public ones, the
+ *   primary configuration first, each once; a public address that the interface names by id alone
+ *   is looked up in `publicIps`, keyed by the lower-cased id;
+ * - `mac` is empty where ARM reports none, as for an interface whose machine never started;
+ * - `disconnectMethod` is `block`, because Azure detaches no interface from a running VM;
+ * - `connectionState` is Disconnected where its network security group is one of
+ *   `isolationGroupIds` (lower-cased), Connected otherwise;
+ * - `subnetId` is the subnet of the primary IP configuration, and `vpcId` its virtual network.
+ */
+export function azureProviderNetworkInterface(
+  nic: AzureNetworkInterface,
+  isolationGroupIds: ReadonlySet<string>,
+  publicIps: ReadonlyMap<string, string>,
+): ProviderNetworkInterface | undefined {
+  const vmId = nic.virtualMachine?.id;
+  if (!nonEmpty(nic.id) || !nonEmpty(nic.name) || !nonEmpty(vmId)) {
+    return undefined;
+  }
+  const configurations = [...(nic.ipConfigurations ?? [])].sort(
+    (a, b) => Number(b.primary === true) - Number(a.primary === true),
+  );
+  const subnetId = configurations.map((config) => config.subnet?.id).find(nonEmpty);
+  const vpcId = subnetId === undefined ? undefined : azureVirtualNetworkIdOf(subnetId);
+  if (subnetId === undefined || vpcId === undefined) {
+    return undefined;
+  }
+  const addresses: string[] = [];
+  const add = (address: string | undefined) => {
+    const trimmed = address?.trim();
+    if (nonEmpty(trimmed) && !addresses.includes(trimmed)) {
+      addresses.push(trimmed);
+    }
+  };
+  for (const config of configurations) {
+    add(config.privateIPAddress);
+  }
+  for (const config of configurations) {
+    const publicIp = config.publicIPAddress;
+    add(
+      publicIp?.ipAddress ??
+        (publicIp?.id === undefined ? undefined : publicIps.get(publicIp.id.toLowerCase())),
+    );
+  }
+  const nsgId = nic.networkSecurityGroup?.id;
+  const isolated = nonEmpty(nsgId) && isolationGroupIds.has(nsgId.toLowerCase());
+  return {
+    id: nic.id as ProviderId,
+    name: nic.name,
+    vmProviderId: vmId as ProviderId,
+    mac: azureMac(nic.macAddress),
+    ipAddresses: addresses,
+    connectionState: isolated
+      ? NETWORK_STATE.connectionState.disconnected
+      : NETWORK_STATE.connectionState.connected,
+    disconnectMethod: NETWORK_STATE.disconnectMethod.block,
+    subnetId: subnetId as ProviderId,
+    vpcId: vpcId as ProviderId,
+  };
+}
+
+/**
+ * The `ProviderNetwork`s of an ARM virtual network (network-topology Req 5.6, 5.19): the virtual
+ * network, then each of its subnets, all with the virtual network's location as the Region and no
+ * zone, because Azure subnets and virtual networks span the zones of their Region. A virtual
+ * network without an id, a name, or a location gives none; a subnet without a name is named by the
+ * last segment of its id.
+ */
+export function azureProviderNetworks(vnet: AzureVirtualNetwork): ProviderNetwork[] {
+  if (!nonEmpty(vnet.id) || !nonEmpty(vnet.name) || !nonEmpty(vnet.location)) {
+    return [];
+  }
+  const networks: ProviderNetwork[] = [
+    {
+      id: vnet.id as ProviderId,
+      name: vnet.name,
+      region: vnet.location,
+      kind: NETWORK_STATE.networkKind.virtualNetwork,
+    },
+  ];
+  for (const subnet of vnet.subnets ?? []) {
+    if (!nonEmpty(subnet.id)) {
+      continue;
+    }
+    const name = nonEmpty(subnet.name) ? subnet.name : subnet.id.split("/").at(-1);
+    if (!nonEmpty(name)) {
+      continue;
+    }
+    networks.push({
+      id: subnet.id as ProviderId,
+      name,
+      region: vnet.location,
+      kind: NETWORK_STATE.networkKind.subnet,
+    });
+  }
+  return networks;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -592,6 +978,11 @@ export function classifyAzureError(error: unknown): ClassifiedReadError | undefi
  * error code only, never the error's message.
  */
 export function classifyAzureOperationError(error: unknown): ClassifiedOperationError {
+  // An entry's own refusal, such as a Connect_Interface with no record: its category and its
+  // message, which is safe to show, pass through.
+  if (error instanceof ProviderOperationError) {
+    return { category: error.category, message: error.message };
+  }
   if (error instanceof InvalidVmTargetError) {
     return { category: "Not_Found", message: error.message };
   }
@@ -682,7 +1073,9 @@ export interface AzureClientInput {
 }
 
 /** The ARM read client of one Azure Cloud_Connection. */
-export class AzureClient implements ProviderClient, AzureResourceReadClient {
+export class AzureClient
+  implements ProviderClient, AzureResourceReadClient, AzureNetworkReadClient
+{
   readonly #credentials: CredentialSource;
   readonly #endpoint: ReturnType<typeof azureEndpoint>;
   readonly #clock: Clock;
@@ -887,6 +1280,65 @@ export class AzureClient implements ProviderClient, AzureResourceReadClient {
       }
     }
     return { resources, zonesUnavailable };
+  }
+
+  /**
+   * Each network interface of the subscription that is attached to a virtual machine
+   * (network-topology Req 5.2, 5.18, 5.19, 8.13), from `Network Interfaces - List All`, with
+   * Connection_State Disconnected where its network security group is an isolation group of
+   * `Network Security Groups - List All` (found by its Rackwalk tag). `Public IP Addresses - List
+   * All` is read only where an interface names a public IP address by id alone. A refused or
+   * failed list rejects; `classifyReadError` classifies the error.
+   */
+  async listNetworkInterfaces(): Promise<ProviderNetworkInterface[]> {
+    const network = this.#apis().network;
+    const interfaces: AzureNetworkInterface[] = [];
+    for await (const nic of network.networkInterfaces.listAll()) {
+      if (nonEmpty(nic.virtualMachine?.id)) {
+        interfaces.push(nic);
+      }
+    }
+    const isolationGroupIds = new Set<string>();
+    for await (const group of network.networkSecurityGroups.listAll()) {
+      if (nonEmpty(group.id) && isAzureIsolationGroup(group.tags)) {
+        isolationGroupIds.add(group.id.toLowerCase());
+      }
+    }
+    const needsPublicIps = interfaces.some((nic) =>
+      (nic.ipConfigurations ?? []).some(
+        (config) =>
+          nonEmpty(config.publicIPAddress?.id) && !nonEmpty(config.publicIPAddress?.ipAddress),
+      ),
+    );
+    const publicIps = new Map<string, string>();
+    if (needsPublicIps) {
+      for await (const address of network.publicIPAddresses.listAll()) {
+        if (nonEmpty(address.id) && nonEmpty(address.ipAddress)) {
+          publicIps.set(address.id.toLowerCase(), address.ipAddress);
+        }
+      }
+    }
+    const records: ProviderNetworkInterface[] = [];
+    for (const nic of interfaces) {
+      const record = azureProviderNetworkInterface(nic, isolationGroupIds, publicIps);
+      if (record !== undefined) {
+        records.push(record);
+      }
+    }
+    return records;
+  }
+
+  /**
+   * Each virtual network of the subscription and each of its subnets, with the virtual network's
+   * location as the Region (network-topology Req 5.6, 5.19), from `Virtual Networks - List All`.
+   * A refused or failed list rejects; `classifyReadError` classifies the error.
+   */
+  async listNetworks(): Promise<ProviderNetwork[]> {
+    const networks: ProviderNetwork[] = [];
+    for await (const vnet of this.#apis().network.virtualNetworks.listAll()) {
+      networks.push(...azureProviderNetworks(vnet));
+    }
+    return networks;
   }
 
   classifyReadError(error: unknown): ClassifiedReadError | undefined {

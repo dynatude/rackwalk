@@ -12,6 +12,11 @@ import {
   GENERIC_KINDS,
   genericExtension,
 } from "@rackwalk/extension-generic";
+import {
+  NETWORK_EXTENSION_NAME,
+  NETWORK_FEATURES,
+  networkExtension,
+} from "@rackwalk/extension-network";
 import { describe, expect, it } from "vitest";
 import { AWS_ADAPTER_REGISTRATION } from "../src/adapters/aws/registration.js";
 import { AZURE_ADAPTER_REGISTRATION } from "../src/adapters/azure/registration.js";
@@ -60,7 +65,7 @@ function withGenericCounts(counts: Readonly<Record<string, number>>): RegistryCo
 
 describe("Generic_Extension in the default modules", () => {
   it("is compiled into EXTENSION_MODULES after the Compute_Extension", () => {
-    expect(EXTENSION_MODULES).toEqual([computeExtension, genericExtension]);
+    expect(EXTENSION_MODULES).toEqual([computeExtension, genericExtension, networkExtension]);
   });
 
   it("loads the default modules without a fault and enables the Generic_Extension without a setting (Req 1.2)", () => {
@@ -70,6 +75,7 @@ describe("Generic_Extension in the default modules", () => {
       expect(registry.declarations.map(({ name }) => name)).toEqual([
         COMPUTE_EXTENSION_NAME,
         GENERIC_EXTENSION_NAME,
+        NETWORK_EXTENSION_NAME,
       ]);
       expect(registry.declarations[1]?.module).toBe(genericExtension);
       expect(registry.kind(GENERIC_KINDS.resource)).toMatchObject({
@@ -86,7 +92,10 @@ describe("Generic_Extension in the default modules", () => {
   it("is disabled by `enabled: false` and then contributes nothing (Req 1.2)", () => {
     const registry = registryOf(buildExtensionRegistry(DISABLE_GENERIC));
 
-    expect(registry.declarations.map(({ name }) => name)).toEqual([COMPUTE_EXTENSION_NAME]);
+    expect(registry.declarations.map(({ name }) => name)).toEqual([
+      COMPUTE_EXTENSION_NAME,
+      NETWORK_EXTENSION_NAME,
+    ]);
     for (const name of Object.values(GENERIC_KINDS)) {
       expect(registry.kind(name)).toBeUndefined();
       expect(registry.healthRulesFor(name)).toEqual([]);
@@ -94,7 +103,10 @@ describe("Generic_Extension in the default modules", () => {
     expect(registry.rackKindSlots(GENERIC_KINDS.rack)).toBeUndefined();
     expect(registry.feature(GENERIC_FEATURE)).toBeUndefined();
     expect(registry.fallbackKind()).toBeUndefined();
-    expect(registry.publicParts().map(({ name }) => name)).toEqual([COMPUTE_EXTENSION_NAME]);
+    expect(registry.publicParts().map(({ name }) => name)).toEqual([
+      COMPUTE_EXTENSION_NAME,
+      NETWORK_EXTENSION_NAME,
+    ]);
   });
 });
 
@@ -191,6 +203,10 @@ describe("AWS and Azure Capability_Sets (Req 1.3, 4.1, 4.5)", () => {
     COMPUTE_FEATURES.suspend,
     COMPUTE_FEATURES.resume,
   ];
+  // The network features that the AWS and Azure Provider_Supports of the Network_Extension cover,
+  // which the Capability_Set lists after the Generic feature in module order; neither provider
+  // reports cabling (network-topology Req 5.1, 5.8, 5.15, 5.16).
+  const NETWORK_COVERED = [NETWORK_FEATURES.interfaces, NETWORK_FEATURES.operations];
   const capabilitySetOf = (
     registry: ExtensionRegistry,
     registration: (typeof registrations)[number],
@@ -209,6 +225,7 @@ describe("AWS and Azure Capability_Sets (Req 1.3, 4.1, 4.5)", () => {
       expect(capabilitySetOf(registry, registration)).toEqual([
         ...COMPUTE_COVERED,
         GENERIC_FEATURE,
+        ...NETWORK_COVERED,
       ]);
     },
   );
@@ -218,7 +235,10 @@ describe("AWS and Azure Capability_Sets (Req 1.3, 4.1, 4.5)", () => {
     (registration) => {
       const registry = registryOf(buildExtensionRegistry(DISABLE_GENERIC));
 
-      expect(capabilitySetOf(registry, registration)).toEqual(COMPUTE_COVERED);
+      expect(capabilitySetOf(registry, registration)).toEqual([
+        ...COMPUTE_COVERED,
+        ...NETWORK_COVERED,
+      ]);
     },
   );
 });

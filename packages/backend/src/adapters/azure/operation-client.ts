@@ -10,15 +10,24 @@
 // until the operation succeeds, fails, or is canceled, and resolves only on success. A poll URL of
 // another origin than the ARM endpoint is not followed, so the token reaches ARM only.
 //
+// The same client also holds the interface-operation steps of `interface-operations.ts`
+// (network-topology design.md, design choice 11), which send `GET`, `PUT`, and `PATCH` requests
+// with a JSON body through the same ARM transport, token, origin check, and polling.
+//
 // Errors carry the HTTP status and the ARM error code only (`AzureArmError`), which
 // `classifyAzureOperationError` reads; the text of ARM's message is dropped. Credentials of any
 // other kind throw an `OperationCredentialsError` before any request is sent.
-import type { OpaqueCredentials, ProviderId } from "@rackwalk/contract";
+import type {
+  AzureInterfaceOperationClient,
+  OpaqueCredentials,
+  ProviderId,
+} from "@rackwalk/contract";
 import { CloudCredentials } from "../../auth/cloud-identity/credentials.js";
 import type { Clock, Timers } from "../runtime.js";
 import { OperationCredentialsError } from "../vm-operation-support.js";
 import { azureEndpoint } from "./client.js";
 import type { AzureOperationClient, AzurePermission, AzureVmAction } from "./compute-provider.js";
+import { type AzureArmTransport, azureInterfaceOperationSteps } from "./interface-operations.js";
 import type { AzureCloudIdentity } from "./sign-in-flow.js";
 
 /** The Compute API version of the virtual machine actions. */
@@ -40,10 +49,17 @@ export interface AzureFetchResponse {
   json(): Promise<unknown>;
 }
 
-/** The part of `fetch` that the client uses; a test passes a fake. */
+/**
+ * The part of `fetch` that the client uses; a test passes a fake. `PUT` and `PATCH` carry a JSON
+ * `body` (the interface-operation steps); `GET` and `POST` carry none.
+ */
 export type AzureFetch = (
   url: string,
-  init: { method: "GET" | "POST"; headers: Record<string, string> },
+  init: {
+    method: "GET" | "POST" | "PUT" | "PATCH";
+    headers: Record<string, string>;
+    body?: string;
+  },
 ) => Promise<AzureFetchResponse>;
 
 /** An ARM answer that is no success: the HTTP status, where there is one, and the error code. */
@@ -119,11 +135,15 @@ function actionQuery(action: AzureVmAction): string {
   return query.toString();
 }
 
-/** The operation client of the Azure Cloud_Identity that `credentials` hold. */
+/**
+ * The operation client of the Azure Cloud_Identity that `credentials` hold: the VM Operation
+ * client and the interface-operation steps of `interface-operations.ts` (network-topology design
+ * choice 11), all sent with that Cloud_Identity's token only.
+ */
 export function azureOperationClient(
   credentials: OpaqueCredentials,
   options: AzureOperationClientOptions,
-): AzureOperationClient {
+): AzureOperationClient & AzureInterfaceOperationClient {
   const token = accessTokenOf(credentials);
   if (token === undefined) {
     throw new OperationCredentialsError("Azure");
@@ -133,14 +153,25 @@ export function azureOperationClient(
   const fetchArm: AzureFetch = options.fetch ?? ((url, init) => fetch(url, init));
   const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
 
-  const request = async (method: "GET" | "POST", url: string): Promise<AzureFetchResponse> => {
+  const request = async (
+    method: "GET" | "POST" | "PUT" | "PATCH",
+    url: string,
+    body?: unknown,
+    extraHeaders: Readonly<Record<string, string>> = {},
+  ): Promise<AzureFetchResponse> => {
     // The token goes to the ARM endpoint only.
     if (new URL(url).origin !== origin) {
       throw new AzureArmError(undefined, "UnexpectedPollingUrl");
     }
+    const withBody = (method === "PUT" || method === "PATCH") && body !== undefined;
     const response = await fetchArm(url, {
       method,
-      headers: method === "POST" ? { ...headers, "Content-Length": "0" } : headers,
+      headers: withBody
+        ? { ...extraHeaders, ...headers, "Content-Type": "application/json" }
+        : method === "POST"
+          ? { ...extraHeaders, ...headers, "Content-Length": "0" }
+          : { ...extraHeaders, ...headers },
+      ...(withBody ? { body: JSON.stringify(body) } : {}),
     });
     if (response.status >= 400) {
       throw new AzureArmError(response.status, await errorCodeOf(response));
@@ -152,7 +183,63 @@ export function azureOperationClient(
       options.timers.setTimeout(resolve, delay);
     });
 
+  /**
+   * Polls the `Azure-AsyncOperation` URL, or the `Location` URL where there is none, waiting
+   * `Retry-After` seconds between polls, until the operation succeeds; rejects where it fails, is
+   * canceled, or outlasts the longest Operation_Timeout.
+   */
+  const poll = async (
+    first: AzureFetchResponse,
+    asyncUrl: string | undefined,
+    locationUrl: string | undefined,
+  ): Promise<void> => {
+    const deadline = options.clock.now() + MAX_POLLING_MS;
+    let previous = first;
+    for (;;) {
+      if (options.clock.now() >= deadline) {
+        throw new AzureArmError(undefined, "PollingTimedOut");
+      }
+      await wait(pollDelay(previous));
+      const answer = await request("GET", asyncUrl ?? (locationUrl as string));
+      previous = answer;
+      if (asyncUrl === undefined) {
+        // `Location` polling: 202 while running, any other success when done.
+        if (answer.status !== 202) return;
+        continue;
+      }
+      const body = (await answer.json().catch(() => undefined)) as
+        | { status?: unknown; error?: { code?: unknown } }
+        | undefined;
+      const status = typeof body?.status === "string" ? body.status.toLowerCase() : undefined;
+      if (status === "succeeded") return;
+      if (status === "failed" || status === "canceled") {
+        const code = body?.error?.code;
+        throw new AzureArmError(
+          undefined,
+          typeof code === "string" ? code : status === "canceled" ? "Canceled" : "Failed",
+        );
+      }
+    }
+  };
+
+  const transport: AzureArmTransport = {
+    arm,
+    request,
+    // A `PUT` or `PATCH` answers 200 or 201 with an `Azure-AsyncOperation` URL while ARM still
+    // carries it out, or 202 with an `Azure-AsyncOperation` or `Location` URL.
+    async awaitCompletion(first) {
+      const asyncUrl = first.headers.get("azure-asyncoperation") ?? undefined;
+      const locationUrl = first.headers.get("location") ?? undefined;
+      if (asyncUrl !== undefined || (first.status === 202 && locationUrl !== undefined)) {
+        await poll(first, asyncUrl, locationUrl);
+      }
+    },
+    armError: (code) => new AzureArmError(undefined, code),
+  };
+
   return Object.freeze({
+    ...azureInterfaceOperationSteps(transport),
+
     async runVmAction(
       vmId: ProviderId,
       action: AzureVmAction,
@@ -163,44 +250,19 @@ export function azureOperationClient(
       const locationUrl = first.headers.get("location") ?? undefined;
       const operationId = operationIdOf(asyncUrl);
       onAccepted?.(operationId);
-      if (first.status !== 202 || (asyncUrl === undefined && locationUrl === undefined)) {
-        return operationId === undefined ? {} : { operationId };
-      }
-      const deadline = options.clock.now() + MAX_POLLING_MS;
-      let previous = first;
-      for (;;) {
-        if (options.clock.now() >= deadline) {
-          throw new AzureArmError(undefined, "PollingTimedOut");
-        }
-        await wait(pollDelay(previous));
-        const poll = await request("GET", asyncUrl ?? (locationUrl as string));
-        previous = poll;
-        if (asyncUrl === undefined) {
-          // `Location` polling: 202 while running, any other success when done.
-          if (poll.status !== 202) break;
-          continue;
-        }
-        const body = (await poll.json().catch(() => undefined)) as
-          | { status?: unknown; error?: { code?: unknown } }
-          | undefined;
-        const status = typeof body?.status === "string" ? body.status.toLowerCase() : undefined;
-        if (status === "succeeded") break;
-        if (status === "failed" || status === "canceled") {
-          const code = body?.error?.code;
-          throw new AzureArmError(
-            undefined,
-            typeof code === "string" ? code : status === "canceled" ? "Canceled" : "Failed",
-          );
-        }
+      if (first.status === 202 && (asyncUrl !== undefined || locationUrl !== undefined)) {
+        await poll(first, asyncUrl, locationUrl);
       }
       return operationId === undefined ? {} : { operationId };
     },
 
-    async permissionsForResource(vmId: ProviderId): Promise<readonly AzurePermission[]> {
+    // At the scope of a virtual machine (VM Operations) or of a network interface or network
+    // security group (interface Operations).
+    async permissionsForResource(scope: ProviderId): Promise<readonly AzurePermission[]> {
       const permissions: AzurePermission[] = [];
       const query = new URLSearchParams({ "api-version": AZURE_PERMISSIONS_API_VERSION });
       let next: string | undefined =
-        `${arm}${vmId}/providers/Microsoft.Authorization/permissions?${query.toString()}`;
+        `${arm}${scope}/providers/Microsoft.Authorization/permissions?${query.toString()}`;
       while (next !== undefined) {
         const response = await request("GET", next);
         const body = (await response.json()) as {

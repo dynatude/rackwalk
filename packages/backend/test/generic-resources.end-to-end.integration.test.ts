@@ -2,12 +2,12 @@
 // tasks.md, task 7.9; Req 2.1, 2.2, 2.4, 2.5, 4.4, 5.4, 5.5, 6.2, 6.3).
 //
 // The whole backend runs in-process through `createBackend` with the compiled Extension modules
-// (`EXTENSION_MODULES`: the Compute_Extension and the Generic_Extension, which is enabled by
-// default) and two seeded simulated Cloud_Connections:
+// (`EXTENSION_MODULES`: the Compute_Extension, the Generic_Extension, and the Network_Extension,
+// which are enabled by default) and two seeded simulated Cloud_Connections:
 // - Lab: one Region of two Availability_Zones with Hosts and VMs, 45 Generic_Resources per
 //   Availability_Zone (more than one Generic_Rack of 40 Rack_Slots per Row), and 3 without a zone;
 // - Resources: one Region of one Availability_Zone with no Host and no VM, so its Region holds
-//   only Generic_Resources.
+//   only Generic_Resources and the simulated Switches of the Network_Extension.
 // After the first refresh, an Administrator signed in through the sign-in routes fetches over real
 // HTTP the Data_Hall list, the Layout and state of every Data_Hall, and a search for the tag
 // `simulated=true`.
@@ -30,6 +30,7 @@ import {
   GENERIC_KINDS,
   PROVIDER_TYPES,
 } from "@rackwalk/extension-generic";
+import { NETWORK_KINDS } from "@rackwalk/extension-network";
 import { afterAll, describe, expect, it } from "vitest";
 import type { BackendProblem } from "../src/backend.js";
 import { EXTENSION_MODULES } from "../src/extensions/modules.js";
@@ -188,12 +189,17 @@ describe("the Generic_Extension end to end on the Simulated_Adapter", () => {
           const kinds = [...row.racks]
             .sort((a, b) => a.position - b.position)
             .map((rack) => rack.rackKind);
-          // Req 2.4: the Generic_Racks stand last in their Row.
+          // Req 2.4: the Generic_Racks stand last in their Row. The Network_Racks also stand
+          // last, and Rack_Kinds that stand last follow each other in the alphabetical order of
+          // their names (hall-model Req 3.34), so only Network_Racks may follow a Generic_Rack.
           const firstGeneric = kinds.indexOf(GENERIC_KINDS.rack);
           if (firstGeneric >= 0) {
-            expect(kinds.slice(firstGeneric).every((kind) => kind === GENERIC_KINDS.rack)).toBe(
-              true,
-            );
+            const after = kinds.slice(firstGeneric);
+            const firstNetwork = after.indexOf(NETWORK_KINDS.networkRack);
+            const generics = firstNetwork < 0 ? after : after.slice(0, firstNetwork);
+            const networks = firstNetwork < 0 ? [] : after.slice(firstNetwork);
+            expect(generics.every((kind) => kind === GENERIC_KINDS.rack)).toBe(true);
+            expect(networks.every((kind) => kind === NETWORK_KINDS.networkRack)).toBe(true);
           }
           for (const rack of row.racks) {
             for (const placement of rack.placements) {
@@ -221,7 +227,14 @@ describe("the Generic_Extension end to end on the Simulated_Adapter", () => {
 
         if (connectionId === RESOURCES) {
           expect(genericEntities).toHaveLength(ONLY_PER_ZONE + ONLY_WITHOUT_ZONE);
-          expect(hall.entities.every((e) => e.kind === GENERIC_KINDS.resource)).toBe(true);
+          // No Host and no VM. The Network_Extension's default counts still give the Region's
+          // configured zones their leaf and spine Switches; Networks without members are left out
+          // (network-topology Req 11.2, 11.3, 11.23).
+          expect(
+            hall.entities.every(
+              (e) => e.kind === GENERIC_KINDS.resource || e.kind === NETWORK_KINDS.switch,
+            ),
+          ).toBe(true);
           expect(hall.dataHall.rows.some((row) => row.availabilityZone === null)).toBe(true);
         } else {
           expect(genericEntities).toHaveLength(LAB_ZONES * LAB_PER_ZONE + LAB_WITHOUT_ZONE);

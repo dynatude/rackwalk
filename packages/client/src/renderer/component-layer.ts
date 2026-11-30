@@ -6,7 +6,9 @@
 // Each frame the layer asks `visibleComponents` for the drawn Components. When that list, the
 // state, the geometry, or the context changed, or `rebuild` named keys, it rebuilds the instances,
 // reusing the unchanged ones, and uploads them: one instanced mesh of markers per shape group, one
-// instanced mesh of Health_State icons per shape group, and the labels as one `TextQuads`.
+// instanced mesh of Health_State icons per shape group, one instanced mesh of the state-cue glyphs
+// beside the icons (network-topology design choice 12; Requirement 10, criteria 4 and 5), and the
+// labels as one `TextQuads`.
 //
 // The marker and icon vertex shaders test each instance's Component position against the
 // effective Component_Draw_Distance and move a farther instance outside the clip volume, so a
@@ -31,12 +33,14 @@ import {
   buildComponentInstances,
   type ComponentInstanceContext,
   type ComponentInstanceSet,
+  type CueArrays,
   componentArrays,
   ICON_COLOUR,
   type MarkerArrays,
 } from "../render-model/component-instances.js";
 import { type RenderSettings, visibleComponents } from "../render-model/draw-set.js";
 import { HEALTH_ICON_GLSL } from "../render-model/health-icons.js";
+import { CUE_GLYPH_GLSL } from "../render-model/state-cues.js";
 import type { DisplayedState } from "../state/displayed-state.js";
 import type { GlyphAtlas } from "./glyph-atlas.js";
 import { TextQuads } from "./glyph-atlas.js";
@@ -119,6 +123,20 @@ varying float vIcon;
 ${HEALTH_ICON_GLSL}
 void main() {
   if (healthIconDistance(vPoint, vIcon) >= 0.0) discard;
+  gl_FragColor = vec4(color, 1.0);
+#include <colorspace_fragment>
+}
+`;
+
+// The state-cue glyphs of the cue-glyph table (`state-cues.ts`), cut by its signed distance
+// function. The vertex shader is the icon's: its `instanceIcon` carries the glyph index.
+const CUE_FRAGMENT_SHADER = /* glsl */ `
+uniform vec3 color;
+varying vec2 vPoint;
+varying float vIcon;
+${CUE_GLYPH_GLSL}
+void main() {
+  if (cueGlyphDistance(vPoint, vIcon) >= 0.0) discard;
   gl_FragColor = vec4(color, 1.0);
 #include <colorspace_fragment>
 }
@@ -228,9 +246,12 @@ export class ComponentLayer implements RenderLayer {
   };
   readonly #markerMaterial: ShaderMaterial;
   readonly #iconMaterial: ShaderMaterial;
+  readonly #cueMaterial: ShaderMaterial;
   readonly #defaultMarker = new BoxGeometry(1, 1, 1);
   readonly #iconQuad = new PlaneGeometry(1, 1);
   readonly #groups = new Map<string, ShapeGroup>();
+  /** The state-cue glyphs of every shape group: they all use the icon quad. */
+  readonly #cues: InstancedBatch;
   readonly #labels: TextQuads;
   readonly #changed = new Set<ItemKey>();
   #set: ComponentInstanceSet | undefined;
@@ -250,12 +271,21 @@ export class ComponentLayer implements RenderLayer {
       side: FrontSide,
     });
     const [r, g, b] = srgbHexToLinear(ICON_COLOUR);
+    // The icon and the cue glyph stand on the marker's Health_State colour in one colour.
+    const color = { value: new Vector3(r, g, b) };
     this.#iconMaterial = new ShaderMaterial({
-      uniforms: { ...this.#uniforms, color: { value: new Vector3(r, g, b) } },
+      uniforms: { ...this.#uniforms, color },
       vertexShader: ICON_VERTEX_SHADER,
       fragmentShader: ICON_FRAGMENT_SHADER,
       side: FrontSide,
     });
+    this.#cueMaterial = new ShaderMaterial({
+      uniforms: { ...this.#uniforms, color },
+      vertexShader: ICON_VERTEX_SHADER,
+      fragmentShader: CUE_FRAGMENT_SHADER,
+      side: FrontSide,
+    });
+    this.#cues = new InstancedBatch(this.object, this.#iconQuad, this.#cueMaterial);
     this.#labels = new TextQuads(options.glyphs);
     this.object.add(this.#labels.object);
     options.parent.add(this.object);
@@ -310,16 +340,19 @@ export class ComponentLayer implements RenderLayer {
       group.icons.dispose();
     }
     this.#groups.clear();
+    this.#cues.dispose();
     this.#labels.dispose();
     this.#markerMaterial.dispose();
     this.#iconMaterial.dispose();
+    this.#cueMaterial.dispose();
     this.#defaultMarker.dispose();
     this.#iconQuad.dispose();
     this.#options.parent.remove(this.object);
   }
 
   #upload(): void {
-    const { groups, labels } = componentArrays(this.#set?.instances ?? []);
+    const { groups, cues, labels } = componentArrays(this.#set?.instances ?? []);
+    this.#writeCues(cues);
     const seen = new Set<string>();
     for (const arrays of groups) {
       seen.add(arrays.shapeKey);
@@ -344,6 +377,13 @@ export class ComponentLayer implements RenderLayer {
     group.icons.write(arrays.count, arrays.iconMatrices, [
       ["instanceCenter", arrays.centers, 3],
       ["instanceIcon", arrays.icons, 1],
+    ]);
+  }
+
+  #writeCues(cues: CueArrays): void {
+    this.#cues.write(cues.count, cues.matrices, [
+      ["instanceCenter", cues.centers, 3],
+      ["instanceIcon", cues.glyphs, 1],
     ]);
   }
 

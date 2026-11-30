@@ -24,6 +24,14 @@
 //   `top` with the row offset as the skip token. `refuse` and `fail` make Resource Graph refuse
 //   or fail as for any other request.
 //
+// - list the network resources (network-topology tasks.md, task 5.3): `networkInterfaces`,
+//   `virtualNetworks` (with their subnets), `networkSecurityGroups`, and `publicIpAddresses` of the
+//   world, each empty by default, so existing tests see no change. The ids are served as given, so a
+//   test can give an interface's virtual machine or subnet id in another casing than the listed
+//   machine or virtual network (`recasedResourceGroup`). The id builders and
+//   `azureMockIsolationGroup` (an NSG with the Rackwalk isolation tag of `network-tags.ts`) help
+//   build the lists. `refuse` and `fail` act on the network lists as on any other request.
+//
 // A listing records its request when it is called and fails when it is first iterated, as the SDK's
 // paged iterators do. The error messages carry `AZURE_MOCK_SECRET`, so a test can check that no SDK
 // message reaches a problem text.
@@ -32,10 +40,15 @@ import type {
   AzureApis,
   AzureAvailabilityStatus,
   AzureGenericResource,
+  AzureNetworkInterface,
+  AzureNetworkSecurityGroup,
+  AzurePublicIpAddress,
   AzureResourceGraphQuery,
   AzureVirtualMachine,
   AzureVirtualMachineSize,
+  AzureVirtualNetwork,
 } from "../../src/adapters/azure/client.js";
+import { azureIsolationGroupTags } from "../../src/adapters/azure/network-tags.js";
 
 /** A value that every error message of the fake carries, and no problem text may. */
 export const AZURE_MOCK_SECRET = "azure-mock-secret-client-value";
@@ -52,7 +65,11 @@ export type AzureMockApi =
   | "availabilityStatuses.listBySubscriptionId"
   | "availabilityStatuses.getByResource"
   | "resources.list"
-  | "resourceGraph.resources";
+  | "resourceGraph.resources"
+  | "networkInterfaces.listAll"
+  | "virtualNetworks.listAll"
+  | "networkSecurityGroups.listAll"
+  | "publicIPAddresses.listAll";
 
 /** One row of the Resource Graph zones query. */
 export interface AzureMockZoneRow {
@@ -77,6 +94,14 @@ export interface AzureMockWorld {
   resources?: readonly AzureGenericResource[];
   /** The rows of the Resource Graph zones query; by default none. */
   zoneRows?: readonly AzureMockZoneRow[];
+  /** The network interfaces of `Network Interfaces - List All`; by default none. */
+  networkInterfaces?: readonly AzureNetworkInterface[];
+  /** The virtual networks, with their subnets, of `Virtual Networks - List All`; by default none. */
+  virtualNetworks?: readonly AzureVirtualNetwork[];
+  /** The network security groups of `Network Security Groups - List All`; by default none. */
+  networkSecurityGroups?: readonly AzureNetworkSecurityGroup[];
+  /** The public IP addresses of `Public IP Addresses - List All`; by default none. */
+  publicIpAddresses?: readonly AzurePublicIpAddress[];
   /** Refuses the request for lack of permission where it answers true. */
   refuse?: (request: AzureMockRequest) => boolean;
   /** While true, every request fails authentication. */
@@ -136,6 +161,40 @@ export function azureVmId(
 /** The Resource Health availability status identifier of a resource. */
 export function azureAvailabilityId(resourceId: string): string {
   return `${resourceId}/providers/Microsoft.ResourceHealth/availabilityStatuses/current`;
+}
+
+/** The ARM resource identifier of a `Microsoft.Network` resource of a type, such as `networkInterfaces`. */
+export function azureNetworkResourceId(
+  resourceGroup: string,
+  type: string,
+  name: string,
+  subscriptionId: string = AZURE_MOCK_SUBSCRIPTION,
+): string {
+  return `/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.Network/${type}/${name}`;
+}
+
+/** The ARM resource identifier of a subnet of a virtual network. */
+export function azureSubnetId(
+  resourceGroup: string,
+  virtualNetwork: string,
+  subnet: string,
+  subscriptionId: string = AZURE_MOCK_SUBSCRIPTION,
+): string {
+  return `${azureNetworkResourceId(resourceGroup, "virtualNetworks", virtualNetwork, subscriptionId)}/subnets/${subnet}`;
+}
+
+/** A network security group that carries Rackwalk's isolation tag (`network-tags.ts`). */
+export function azureMockIsolationGroup(
+  resourceGroup: string,
+  name: string,
+  location: string,
+): AzureNetworkSecurityGroup {
+  return {
+    id: azureNetworkResourceId(resourceGroup, "networkSecurityGroups", name),
+    name,
+    location,
+    tags: azureIsolationGroupTags(),
+  };
 }
 
 /** The resource type of a virtual machine in the Resource Manager list. */
@@ -297,6 +356,21 @@ export function mockAzureApis(world: AzureMockWorld = { vms: [] }): MockAzureApi
               ...(end < rows.length ? { skipToken: String(end) } : {}),
             };
           }),
+      },
+      network: {
+        networkInterfaces: {
+          listAll: () => list("networkInterfaces.listAll", [], () => world.networkInterfaces ?? []),
+        },
+        virtualNetworks: {
+          listAll: () => list("virtualNetworks.listAll", [], () => world.virtualNetworks ?? []),
+        },
+        networkSecurityGroups: {
+          listAll: () =>
+            list("networkSecurityGroups.listAll", [], () => world.networkSecurityGroups ?? []),
+        },
+        publicIPAddresses: {
+          listAll: () => list("publicIPAddresses.listAll", [], () => world.publicIpAddresses ?? []),
+        },
       },
     };
   };

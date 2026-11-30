@@ -3,7 +3,7 @@
 //
 // `AwsClient` implements `ProviderClient` over EC2 and is the `ProviderReadContext.client` of the
 // AWS Provider_Supports. It is built from the Cloud_Connection's `CredentialSource` and sends read
-// requests only (Req 2.7): the type of its EC2 sender admits the four read commands below and no
+// requests only (Req 2.7): the type of its EC2 sender admits the eight read commands below and no
 // other, so no request through it can change a resource. Operations and permission checks use a
 // client built from the User's Cloud_Identity, never this one (Req 2.8; design choice 12).
 //
@@ -32,6 +32,14 @@
 // - `listResources` lists every resource of the account through AWS Resource Explorer
 //   (generic-resources design.md, design choice 7; generic-resources Req 4.1, 4.3, 4.5, 4.6). Its
 //   sender type admits `ListIndexes` and `ListResources` only, both read requests (Req 2.7).
+// - `listNetworkInterfaces` and `listNetworks` are the network reads of the Network_Extension
+//   (network-topology design.md, design choices 7 and 10; network-topology Req 5.2, 5.6, 5.7,
+//   5.18, 5.19, 8.13, 8.17). Per enabled Region they page through `DescribeNetworkInterfaces`,
+//   `DescribeSecurityGroups` (the isolation groups, by their Rackwalk tag), `DescribeSubnets`, and
+//   `DescribeVpcs`, all read requests. Interfaces, subnets, and VPCs are given by their ARNs, the
+//   identifiers under which Resource Explorer lists them, so the fallback-kind classifier leaves
+//   them out of the Generic_Resources. The Rackwalk tags are those of `network-tags.ts`, which
+//   the interface-operation steps write.
 //
 // Errors. A request error is rethrown wrapped in an `AwsRequestError` that names the service, the
 // operation, and, where the request reads one Region, that Region, and holds the SDK error as its
@@ -48,11 +56,19 @@ import {
   DescribeInstanceStatusCommand,
   DescribeInstancesCommand,
   DescribeInstanceTypesCommand,
+  DescribeNetworkInterfacesCommand,
   DescribeRegionsCommand,
+  DescribeSecurityGroupsCommand,
+  DescribeSubnetsCommand,
+  DescribeVpcsCommand,
   EC2Client,
   type Instance,
   type InstanceStatus,
   type InstanceTypeInfo,
+  type NetworkInterface,
+  type SecurityGroup,
+  type Subnet,
+  type Vpc,
 } from "@aws-sdk/client-ec2";
 import {
   ListIndexesCommand,
@@ -64,13 +80,18 @@ import { AssumeRoleCommand, STSClient } from "@aws-sdk/client-sts";
 import {
   type AdapterResult,
   type AuthResult,
+  type AwsNetworkReadClient,
   type AwsResourceList,
   type AwsResourceReadClient,
   COMPUTE_KINDS,
   type ErrorCategory,
   type IncompleteResourceRegion,
   type ItemKey,
+  NETWORK_STATE,
   type ProviderId,
+  type ProviderNetwork,
+  type ProviderNetworkInterface,
+  ProviderOperationError,
   type ProviderResource,
   type RawVm,
   type ReadResult,
@@ -89,6 +110,7 @@ import {
   OperationCredentialsError,
   SuspendedPowerOffError,
 } from "../vm-operation-support.js";
+import { AWS_ISOLATION_GROUP_TAG_KEY, awsInterfaceRecordOf } from "./network-tags.js";
 import { awsInstanceIsVm, awsPowerState } from "./power-state.js";
 import { type AwsStatusInput, awsStatus } from "./status.js";
 
@@ -96,12 +118,19 @@ import { type AwsStatusInput, awsStatus } from "./status.js";
 // The injected SDK
 // ---------------------------------------------------------------------------------------------
 
-/** The EC2 commands that the read client sends: read requests only (Req 2.7). */
+/**
+ * The EC2 commands that the read client sends: read requests only (Req 2.7). The last four are
+ * the network reads (network-topology design choice 10).
+ */
 export type AwsEc2ReadCommand =
   | DescribeRegionsCommand
   | DescribeInstancesCommand
   | DescribeInstanceStatusCommand
-  | DescribeInstanceTypesCommand;
+  | DescribeInstanceTypesCommand
+  | DescribeNetworkInterfacesCommand
+  | DescribeSubnetsCommand
+  | DescribeVpcsCommand
+  | DescribeSecurityGroupsCommand;
 
 /** The part of an EC2 client that `AwsClient` uses; a test passes a fake that answers per command. */
 export interface AwsEc2ReadSender {
@@ -514,6 +543,11 @@ const OPERATION_MESSAGES: Readonly<Record<ErrorCategory, string>> = {
  * SDK message, which could echo a request value.
  */
 export function classifyAwsOperationError(error: unknown): ClassifiedOperationError {
+  // An entry's own refusal, such as a Connect_Interface with no record: its category and its
+  // message, which is safe to show, pass through.
+  if (error instanceof ProviderOperationError) {
+    return { category: error.category, message: error.message };
+  }
   if (error instanceof InvalidVmTargetError) {
     return { category: "Not_Found", message: error.message };
   }
@@ -579,8 +613,14 @@ const INDEXES_PER_PAGE = 100;
  */
 const RESOURCES_PER_PAGE = 500;
 
+/**
+ * The most items per page of `DescribeNetworkInterfaces`, `DescribeSubnets`, `DescribeVpcs`, and
+ * `DescribeSecurityGroups`: the maximum that each of them allows.
+ */
+const NETWORK_ITEMS_PER_PAGE = 1000;
+
 /** The read client of one AWS Cloud_Connection. */
-export class AwsClient implements ProviderClient, AwsResourceReadClient {
+export class AwsClient implements ProviderClient, AwsResourceReadClient, AwsNetworkReadClient {
   readonly #source: CredentialSource;
   readonly #sdk: AwsSdk;
   readonly #clock: Clock;
@@ -747,6 +787,39 @@ export class AwsClient implements ProviderClient, AwsResourceReadClient {
     return { resources, incompleteRegions };
   }
 
+  /**
+   * The network interfaces of every enabled Region (network-topology Requirement 5 table;
+   * Requirement 8, criteria 13 and 17): each interface attached to an instance and each detached
+   * one that carries the record of a detach, by ARN. A refused or failed read of a Region rejects
+   * with its `AwsRequestError`, which `classifyReadError` classifies.
+   */
+  async listNetworkInterfaces(): Promise<ProviderNetworkInterface[]> {
+    const regions = await this.regions();
+    const lists = await Promise.all(regions.map((region) => this.#regionNetworkInterfaces(region)));
+    return lists.flat();
+  }
+
+  /**
+   * The subnets, each with its zone, and the VPCs of every enabled Region, by ARN
+   * (network-topology Requirement 5 table).
+   */
+  async listNetworks(): Promise<ProviderNetwork[]> {
+    const regions = await this.regions();
+    const lists = await Promise.all(
+      regions.map(async (region) => {
+        const [subnets, vpcs] = await Promise.all([
+          this.#regionSubnets(region),
+          this.#regionVpcs(region),
+        ]);
+        return [
+          ...subnets.flatMap((subnet) => awsSubnetNetworkOf(region, subnet) ?? []),
+          ...vpcs.flatMap((vpc) => awsVpcNetworkOf(region, vpc) ?? []),
+        ];
+      }),
+    );
+    return lists.flat();
+  }
+
   classifyOperationError(error: unknown): ClassifiedOperationError {
     return classifyAwsOperationError(error);
   }
@@ -790,6 +863,100 @@ export class AwsClient implements ProviderClient, AwsResourceReadClient {
       return output.NextToken;
     });
     return resources;
+  }
+
+  /**
+   * The Virtual_Interfaces of one Region. The Region's subnets give the account of each subnet
+   * and VPC ARN, which for a subnet shared from another account is that account; where AWS
+   * refuses `DescribeSubnets`, the interfaces are still read, with the interface's own account
+   * in those ARNs, and `listNetworks` reports the refusal.
+   */
+  async #regionNetworkInterfaces(region: string): Promise<ProviderNetworkInterface[]> {
+    const [interfaces, isolationGroups, subnets] = await Promise.all([
+      this.#describeAll<NetworkInterface>(
+        region,
+        "NetworkInterfaces",
+        (token) =>
+          new DescribeNetworkInterfacesCommand({
+            MaxResults: NETWORK_ITEMS_PER_PAGE,
+            ...(token !== undefined ? { NextToken: token } : {}),
+          }),
+      ),
+      this.#regionIsolationGroups(region),
+      this.#regionSubnets(region).catch((error: unknown) => {
+        if (this.#isRefused(error)) {
+          return [];
+        }
+        throw error;
+      }),
+    ]);
+    const arns = subnetArnsOf(region, subnets);
+    return interfaces.flatMap(
+      (networkInterface) =>
+        awsNetworkInterfaceOf(region, networkInterface, isolationGroups, arns) ?? [],
+    );
+  }
+
+  /** The ids of the isolation groups of one Region, found by their Rackwalk tag. */
+  async #regionIsolationGroups(region: string): Promise<Set<string>> {
+    const groups = await this.#describeAll<SecurityGroup>(
+      region,
+      "SecurityGroups",
+      (token) =>
+        new DescribeSecurityGroupsCommand({
+          Filters: [{ Name: "tag-key", Values: [AWS_ISOLATION_GROUP_TAG_KEY] }],
+          MaxResults: NETWORK_ITEMS_PER_PAGE,
+          ...(token !== undefined ? { NextToken: token } : {}),
+        }),
+    );
+    return new Set(groups.flatMap((group) => (group.GroupId === undefined ? [] : [group.GroupId])));
+  }
+
+  /** The subnets of one Region. */
+  #regionSubnets(region: string): Promise<Subnet[]> {
+    return this.#describeAll<Subnet>(
+      region,
+      "Subnets",
+      (token) =>
+        new DescribeSubnetsCommand({
+          MaxResults: NETWORK_ITEMS_PER_PAGE,
+          ...(token !== undefined ? { NextToken: token } : {}),
+        }),
+    );
+  }
+
+  /** The VPCs of one Region. */
+  #regionVpcs(region: string): Promise<Vpc[]> {
+    return this.#describeAll<Vpc>(
+      region,
+      "Vpcs",
+      (token) =>
+        new DescribeVpcsCommand({
+          MaxResults: NETWORK_ITEMS_PER_PAGE,
+          ...(token !== undefined ? { NextToken: token } : {}),
+        }),
+    );
+  }
+
+  /** Every item of the `field` list of one paged EC2 read of one Region. */
+  async #describeAll<Item>(
+    region: string,
+    field: string,
+    command: (token: string | undefined) => AwsEc2ReadCommand,
+  ): Promise<Item[]> {
+    const items: Item[] = [];
+    await this.#pages(async (token) => {
+      const output = (await this.#send(region, region, command(token))) as Record<
+        string,
+        unknown
+      > & { NextToken?: string };
+      const page = output[field];
+      if (Array.isArray(page)) {
+        items.push(...(page as Item[]));
+      }
+      return output.NextToken;
+    });
+    return items;
   }
 
   /** Reads the instances of one Region, or the named ones, with their status and type data. */
@@ -1113,5 +1280,188 @@ function operationOf(command: AwsEc2ReadCommand): string {
   if (command instanceof DescribeRegionsCommand) return "DescribeRegions";
   if (command instanceof DescribeInstancesCommand) return "DescribeInstances";
   if (command instanceof DescribeInstanceStatusCommand) return "DescribeInstanceStatus";
+  if (command instanceof DescribeNetworkInterfacesCommand) return "DescribeNetworkInterfaces";
+  if (command instanceof DescribeSubnetsCommand) return "DescribeSubnets";
+  if (command instanceof DescribeVpcsCommand) return "DescribeVpcs";
+  if (command instanceof DescribeSecurityGroupsCommand) return "DescribeSecurityGroups";
   return "DescribeInstanceTypes";
+}
+
+// ---------------------------------------------------------------------------------------------
+// Network interfaces and networks (network-topology design choice 10; Requirement 5 table)
+// ---------------------------------------------------------------------------------------------
+
+/** The ARN of an EC2 resource of the given type, such as `network-interface` or `vpc`. */
+function ec2Arn(
+  region: string,
+  accountId: string | undefined,
+  type: string,
+  id: string,
+): ProviderId {
+  return `arn:${awsPartition(region)}:ec2:${region}:${accountId ?? ""}:${type}/${id}`;
+}
+
+/** The non-empty value of the `Name` tag, or undefined. */
+function nameTag(
+  tags: readonly { Key?: string | undefined; Value?: string | undefined }[] | undefined,
+): string | undefined {
+  const name = tags?.find((tag) => tag.Key === "Name")?.Value;
+  return name === undefined || name === "" ? undefined : name;
+}
+
+/** A 12-digit AWS account id, or undefined for any other text, such as `amazon-elb`. */
+function accountIdOf(text: string | undefined): string | undefined {
+  return text !== undefined && /^\d{12}$/.test(text) ? text : undefined;
+}
+
+/** The private and public IP addresses of a network interface, each once, in AWS's order. */
+function interfaceAddresses(networkInterface: NetworkInterface): string[] {
+  const addresses: string[] = [];
+  const add = (address: string | undefined): void => {
+    const value = address?.toLowerCase();
+    if (value !== undefined && value !== "" && !addresses.includes(value)) {
+      addresses.push(value);
+    }
+  };
+  add(networkInterface.PrivateIpAddress);
+  add(networkInterface.Association?.PublicIp);
+  for (const private_ of networkInterface.PrivateIpAddresses ?? []) {
+    add(private_.PrivateIpAddress);
+    add(private_.Association?.PublicIp);
+  }
+  for (const ipv6 of networkInterface.Ipv6Addresses ?? []) {
+    add(ipv6.Ipv6Address);
+  }
+  return addresses;
+}
+
+/** The ARNs of a subnet and of its VPC. */
+interface SubnetArns {
+  readonly subnetId: ProviderId;
+  readonly vpcId: ProviderId;
+}
+
+/** The subnet and VPC ARNs of the subnets of one Region, by subnet id. */
+function subnetArnsOf(region: string, subnets: readonly Subnet[]): Map<string, SubnetArns> {
+  const arns = new Map<string, SubnetArns>();
+  for (const subnet of subnets) {
+    if (subnet.SubnetId === undefined || subnet.VpcId === undefined) {
+      continue;
+    }
+    arns.set(subnet.SubnetId, {
+      subnetId: subnetArnOf(region, subnet, subnet.SubnetId),
+      vpcId: ec2Arn(region, subnet.OwnerId, "vpc", subnet.VpcId),
+    });
+  }
+  return arns;
+}
+
+function subnetArnOf(region: string, subnet: Subnet, subnetId: string): ProviderId {
+  return subnet.SubnetArn !== undefined && subnet.SubnetArn !== ""
+    ? subnet.SubnetArn
+    : ec2Arn(region, subnet.OwnerId, "subnet", subnetId);
+}
+
+/**
+ * The `ProviderNetworkInterface` of one EC2 network interface, or undefined where the interface
+ * is no Virtual_Interface: each interface attached to an instance, and each detached one that
+ * carries the record of a detach (Requirement 5 table; Requirement 8, criteria 13 and 17).
+ * `isolationGroups` are the ids of the Region's isolation groups, and `subnets` the ARNs of the
+ * Region's subnets; a subnet that the Region does not list takes the interface's own account.
+ */
+export function awsNetworkInterfaceOf(
+  region: string,
+  networkInterface: NetworkInterface,
+  isolationGroups: ReadonlySet<string>,
+  subnets: ReadonlyMap<string, SubnetArns>,
+): ProviderNetworkInterface | undefined {
+  const {
+    NetworkInterfaceId: interfaceId,
+    MacAddress: mac,
+    SubnetId: subnetId,
+    VpcId: vpcId,
+    OwnerId: ownerId,
+    Attachment: attachment,
+  } = networkInterface;
+  if (
+    interfaceId === undefined ||
+    interfaceId === "" ||
+    mac === undefined ||
+    mac === "" ||
+    subnetId === undefined ||
+    vpcId === undefined
+  ) {
+    return undefined;
+  }
+  const { connectionState, disconnectMethod } = NETWORK_STATE;
+  const attachedInstance =
+    attachment?.InstanceId !== undefined &&
+    attachment.InstanceId !== "" &&
+    attachment.Status !== "detached"
+      ? attachment.InstanceId
+      : undefined;
+
+  let vmProviderId: ProviderId;
+  let state: ProviderNetworkInterface["connectionState"];
+  let method: ProviderNetworkInterface["disconnectMethod"];
+  if (attachedInstance !== undefined) {
+    const instanceOwner = accountIdOf(attachment?.InstanceOwnerId) ?? ownerId;
+    vmProviderId = awsInstanceArn(region, instanceOwner, attachedInstance);
+    const groups = networkInterface.Groups ?? [];
+    const onlyIsolation = groups.length === 1 && isolationGroups.has(groups[0]?.GroupId ?? "");
+    state = onlyIsolation ? connectionState.disconnected : connectionState.connected;
+    method = attachment?.DeviceIndex === 0 ? disconnectMethod.block : disconnectMethod.detach;
+  } else {
+    const record = awsInterfaceRecordOf(networkInterface.TagSet ?? []);
+    if (record?.method !== "detach") {
+      return undefined;
+    }
+    vmProviderId = awsInstanceArn(region, ownerId, record.instanceId);
+    state = connectionState.disconnected;
+    // Only a secondary interface is ever detached, so the record is of the detach method.
+    method = disconnectMethod.detach;
+  }
+
+  const arns = subnets.get(subnetId);
+  return {
+    id: ec2Arn(region, ownerId, "network-interface", interfaceId),
+    name: nameTag(networkInterface.TagSet) ?? interfaceId,
+    vmProviderId,
+    mac: mac.toLowerCase(),
+    ipAddresses: interfaceAddresses(networkInterface),
+    connectionState: state,
+    disconnectMethod: method,
+    subnetId: arns?.subnetId ?? ec2Arn(region, ownerId, "subnet", subnetId),
+    vpcId: arns?.vpcId ?? ec2Arn(region, ownerId, "vpc", vpcId),
+  };
+}
+
+/** The `ProviderNetwork` of one EC2 subnet, with its zone (Requirement 5 table). */
+export function awsSubnetNetworkOf(region: string, subnet: Subnet): ProviderNetwork | undefined {
+  const subnetId = subnet.SubnetId;
+  if (subnetId === undefined || subnetId === "") {
+    return undefined;
+  }
+  const zone = subnet.AvailabilityZone;
+  return {
+    id: subnetArnOf(region, subnet, subnetId),
+    name: nameTag(subnet.Tags) ?? subnetId,
+    region,
+    ...(zone !== undefined && zone !== "" ? { zone } : {}),
+    kind: NETWORK_STATE.networkKind.subnet,
+  };
+}
+
+/** The `ProviderNetwork` of one VPC (Requirement 5 table). */
+export function awsVpcNetworkOf(region: string, vpc: Vpc): ProviderNetwork | undefined {
+  const vpcId = vpc.VpcId;
+  if (vpcId === undefined || vpcId === "") {
+    return undefined;
+  }
+  return {
+    id: ec2Arn(region, vpc.OwnerId, "vpc", vpcId),
+    name: nameTag(vpc.Tags) ?? vpcId,
+    region,
+    kind: NETWORK_STATE.networkKind.virtualNetwork,
+  };
 }

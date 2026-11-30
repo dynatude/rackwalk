@@ -8,7 +8,8 @@
 // thinner than its least pixel width. A plain line has no world width and a constant 1.5 px; while
 // the Reduced_Detail_Mode is active every Link is a single-pixel line, and the render target has
 // no multisampling (design choice 16). The fragment shader cuts the Link's Health_State dash
-// pattern from the distance along the route, so the pattern runs on across the bends.
+// pattern from the distance along the route, so the pattern runs on across the bends, and, for a
+// dashed Link, the down-dash over it (`LINK_PATTERN_GLSL`; network-topology design choice 12).
 //
 // Links are drawn at any distance (Requirement 10, criterion 6): the layer applies no distance
 // test, and the GPU clips the parts outside the view.
@@ -35,6 +36,7 @@ import type { AppearanceRegistry } from "../render-model/appearances.js";
 import { visibleLinkRoutes } from "../render-model/draw-set.js";
 import {
   buildLinkInstances,
+  LINK_PATTERN_GLSL,
   LINK_PATTERN_TABLE,
   LINK_SEGMENT_STRIDE,
   type LinkInstanceContext,
@@ -62,10 +64,12 @@ attribute float segPattern;
 attribute vec2 segAlong;
 attribute float segWidth;
 attribute float segMinPixels;
+attribute float segDashed;
 uniform vec2 viewport;
 varying vec3 vColor;
 varying float vPattern;
 varying float vAlong;
+varying float vDashed;
 const float CLIP_Z = -0.001;
 void main() {
   vec4 a = modelViewMatrix * vec4(segStart, 1.0);
@@ -104,6 +108,7 @@ void main() {
   vColor = segColor;
   vPattern = segPattern;
   vAlong = atEnd ? alongB : alongA;
+  vDashed = segDashed;
 }
 `;
 
@@ -112,14 +117,10 @@ uniform vec4 patterns[${LINK_PATTERN_TABLE.length}];
 varying vec3 vColor;
 varying float vPattern;
 varying float vAlong;
+varying float vDashed;
+${LINK_PATTERN_GLSL}
 void main() {
-  vec4 p = patterns[int(vPattern + 0.5)];
-  float period = p.x + p.y + p.z + p.w;
-  if (p.y + p.w > 0.0) {
-    float t = mod(vAlong, period);
-    bool on = t < p.x || (t >= p.x + p.y && t < p.x + p.y + p.z);
-    if (!on) discard;
-  }
+  if (!linkPatternLit(patterns[int(vPattern + 0.5)], vDashed, vAlong)) discard;
   gl_FragColor = vec4(vColor, 1.0);
 #include <colorspace_fragment>
 }
@@ -143,6 +144,7 @@ const SEGMENT_ATTRIBUTES = [
   ["segAlong", 2, SEGMENT_OFFSETS.along],
   ["segWidth", 1, SEGMENT_OFFSETS.width],
   ["segMinPixels", 1, SEGMENT_OFFSETS.minPixels],
+  ["segDashed", 1, SEGMENT_OFFSETS.dashed],
 ] as const;
 
 export class LinkLayer implements RenderLayer {

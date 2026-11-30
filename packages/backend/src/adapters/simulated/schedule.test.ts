@@ -11,11 +11,16 @@ import {
 } from "@rackwalk/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMPUTE_REGISTRY, FIXTURE_REGISTRY } from "../../../test/support/arb/inventory.js";
-import { FIXTURE_KINDS, FIXTURE_SIGNALS } from "../../../test/support/fixture-extension.js";
+import {
+  FIXTURE_EXTENSION_NAME,
+  FIXTURE_KINDS,
+  FIXTURE_SIGNALS,
+} from "../../../test/support/fixture-extension.js";
 import { componentKey, entityKey, linkKey } from "../../core/keys.js";
 import type { ExtensionRegistry } from "../../extensions/registry.js";
-import { generateWorld, type SimWorld } from "./generate.js";
+import { generateWorld, type SimulationExtension, type SimWorld } from "./generate.js";
 import {
+  type ActiveFault,
   advance,
   answerAuthentication,
   answerRead,
@@ -28,6 +33,8 @@ import {
   type ScheduleChange,
   type ScheduleState,
   SIMULATED_RETRY_PERIOD_MS,
+  type SpreadChange,
+  type SpreadRecoveryChange,
 } from "./schedule.js";
 
 const START = Date.UTC(2026, 10, 25, 12, 0, 0);
@@ -499,5 +506,348 @@ describe("change types", () => {
     expect(migration?.type).toBe("migration");
     expect(migration?.at).toBe(START + MINUTE);
     expect(migration?.fromHost).not.toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The spread of a Critical fault along Links (network-topology design choice 8; Req 11.16, 11.17)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The Extensions of `FIXTURE_REGISTRY`, with the fixture's Fixture_Port fault declaring
+ * `criticalSpreadsAlong: [Fixture_Cable]`. Only these tests use it, so the fixture Extension and
+ * the other tests stay as they are.
+ */
+const SPREAD_EXTENSIONS: readonly SimulationExtension[] = FIXTURE_REGISTRY.declarations.map(
+  (entry): SimulationExtension => {
+    const { simulation } = entry.declaration;
+    if (entry.name !== FIXTURE_EXTENSION_NAME || simulation === undefined) {
+      return entry;
+    }
+    const faults = (simulation.faults ?? []).map((fault) =>
+      fault.kind === FIXTURE_KINDS.port
+        ? { ...fault, criticalSpreadsAlong: [FIXTURE_KINDS.cable] }
+        : fault,
+    );
+    return {
+      ...entry,
+      declaration: { ...entry.declaration, simulation: { ...simulation, faults } },
+    };
+  },
+);
+
+const LINK_STATE = FIXTURE_SIGNALS.linkState;
+const ERROR_RATE = FIXTURE_SIGNALS.errorRate;
+
+/** The Health_Signals of a cabled Fixture_Port without a fault, and with each fault. */
+const PORT_SIGNALS: readonly RawHealthSignal[] = [
+  { name: LINK_STATE, value: "up" },
+  { name: ERROR_RATE, value: 0 },
+];
+const DOWN_SIGNALS: readonly RawHealthSignal[] = [
+  { name: LINK_STATE, value: "down" },
+  { name: ERROR_RATE, value: 0 },
+];
+const ERROR_SIGNALS: readonly RawHealthSignal[] = [
+  { name: LINK_STATE, value: "up" },
+  { name: ERROR_RATE, value: 100 },
+];
+
+/** A generated world of one Region and one Availability_Zone with the spread declaration. */
+function spreadWorld(): SimWorld {
+  return generateWorld(
+    settingsOf({ regionCount: 1, availabilityZonesPerRegion: 1 }),
+    SPREAD_EXTENSIONS,
+    SEED,
+    {
+      capabilitySet: capabilitySetOf(FIXTURE_REGISTRY),
+      excludedResourceTypes: [],
+      startTime: START,
+    },
+  );
+}
+
+function spreadSchedule(world: SimWorld, overrides: Partial<SimSettings>): ScheduleState {
+  return createSchedule(
+    world,
+    settingsOf({ regionCount: 1, availabilityZonesPerRegion: 1, ...overrides }),
+    SPREAD_EXTENSIONS,
+    CONNECTION,
+  );
+}
+
+/** The two Fixture_Ports of the world's first Fixture_Cable. */
+function cabledPair(world: SimWorld): readonly [ProviderId, ProviderId] {
+  const cable = world.links.find((link) => link.kind === FIXTURE_KINDS.cable);
+  if (cable === undefined) {
+    throw new Error("The generated world holds no Fixture_Cable");
+  }
+  return [cable.endpoints[0], cable.endpoints[1]];
+}
+
+/** A Fixture_Port that no Link connects. */
+function uncabledPort(world: SimWorld): ProviderId {
+  const linked = new Set(world.links.flatMap((link) => [...link.endpoints]));
+  const port = world.components.find(
+    (item) => item.kind === FIXTURE_KINDS.port && !linked.has(item.providerId),
+  );
+  if (port === undefined) {
+    throw new Error("The generated world holds no uncabled Fixture_Port");
+  }
+  return port.providerId;
+}
+
+/**
+ * The world with no Health_Signal on any item except the given Components, which report the
+ * Fixture_Port signals without a fault, so the fault pool holds exactly those Components.
+ */
+function onlyPorts(world: SimWorld, ports: readonly ProviderId[]): SimWorld {
+  const kept = new Set(ports);
+  const silent = <T extends { readonly healthSignals: readonly RawHealthSignal[] }>(
+    item: T,
+  ): T => ({
+    ...item,
+    healthSignals: [],
+  });
+  return {
+    ...world,
+    hosts: world.hosts.map(silent),
+    vms: world.vms.map(silent),
+    entities: world.entities.map(silent),
+    components: world.components.map((item) =>
+      kept.has(item.providerId) ? { ...item, healthSignals: [...PORT_SIGNALS] } : silent(item),
+    ),
+    links: world.links.map(silent),
+    fallbackResources: world.fallbackResources.map(silent),
+  };
+}
+
+/** The changes grouped by the time at which they were due, in order. */
+function changesByTime(changes: readonly ScheduleChange[]): Map<number, ScheduleChange[]> {
+  const groups = new Map<number, ScheduleChange[]>();
+  for (const change of changes) {
+    const group = groups.get(change.at);
+    if (group === undefined) {
+      groups.set(change.at, [change]);
+    } else {
+      group.push(change);
+    }
+  }
+  return groups;
+}
+
+function signalsOf(world: SimWorld, id: ProviderId): readonly RawHealthSignal[] | undefined {
+  return world.components.find((item) => item.providerId === id)?.healthSignals;
+}
+
+describe("advance: the spread of a Critical fault along Links (network-topology Req 11.16)", () => {
+  /**
+   * A world whose fault pool holds the two Fixture_Ports of one Fixture_Cable, one fault a minute
+   * that lasts 30 s, so no two faults overlap, run for an hour and until the last recovery.
+   */
+  function pairRun() {
+    const generated = spreadWorld();
+    const [a, b] = cabledPair(generated);
+    const state = spreadSchedule(onlyPorts(generated, [a, b]), {
+      faultRate: 1,
+      faultDuration: 30_000,
+    });
+    const result = advance(state, START + 60 * MINUTE + 30_000);
+    return { state, a, b, result, groups: changesByTime(result.changes) };
+  }
+
+  it("sets a critical port fault's values on the cabled port too, and recovery restores both", () => {
+    const { state, a, b, result, groups } = pairRun();
+    let critical = 0;
+    for (const [at, group] of groups) {
+      const [fault, spread] = group;
+      if (fault?.type !== "fault" || fault.fault.severity !== "Critical") {
+        continue;
+      }
+      critical += 1;
+      const other = fault.fault.providerId === a ? b : a;
+      expect(group.map((change) => change.type)).toEqual(["fault", "spread"]);
+      expect(fault.before).toEqual(PORT_SIGNALS);
+      expect(fault.after).toEqual(DOWN_SIGNALS);
+      expect(fault.fault.spread).toEqual([
+        { providerId: other, prior: [{ name: LINK_STATE, value: "up" }] },
+      ]);
+      const touched = spread as SpreadChange;
+      expect(touched.providerId).toBe(other);
+      expect(touched.fault).toEqual(fault.fault);
+      expect(touched.before).toEqual(PORT_SIGNALS);
+      expect(touched.after).toEqual(DOWN_SIGNALS);
+      expect(touched.event.key).toBe(componentKey(CONNECTION, other));
+      expect(touched.event.item.healthSignals).toEqual(DOWN_SIGNALS);
+
+      const recovery = groups.get(at + 30_000) ?? [];
+      expect(recovery.map((change) => change.type)).toEqual(["recovery", "spread-recovery"]);
+      const [own, far] = recovery as [RecoveryChange, SpreadRecoveryChange];
+      expect(own.fault.providerId).toBe(fault.fault.providerId);
+      expect(own.before).toEqual(DOWN_SIGNALS);
+      expect(own.after).toEqual(PORT_SIGNALS);
+      expect(far.providerId).toBe(other);
+      expect(far.before).toEqual(DOWN_SIGNALS);
+      expect(far.after).toEqual(PORT_SIGNALS);
+      expect(far.event.item.healthSignals).toEqual(PORT_SIGNALS);
+    }
+    expect(critical).toBeGreaterThan(0);
+    expect(result.state.activeFaults).toEqual([]);
+    expect(result.state.world).toEqual(state.world);
+  });
+
+  it("changes one port only with a degraded fault", () => {
+    const { a, b, groups } = pairRun();
+    let degraded = 0;
+    for (const [at, group] of groups) {
+      const [fault] = group;
+      if (fault?.type !== "fault" || fault.fault.severity !== "Degraded") {
+        continue;
+      }
+      degraded += 1;
+      const own = fault.fault.providerId;
+      const other = own === a ? b : a;
+      expect(group.map((change) => change.type)).toEqual(["fault"]);
+      expect(fault.fault.spread).toBeUndefined();
+      expect(fault.after).toEqual(ERROR_SIGNALS);
+      const recovery = groups.get(at + 30_000) ?? [];
+      expect(recovery.map((change) => change.type)).toEqual(["recovery"]);
+      expect((recovery[0] as RecoveryChange).after).toEqual(PORT_SIGNALS);
+      for (const change of [...group, ...recovery]) {
+        expect(change.event.key).not.toBe(componentKey(CONNECTION, other));
+      }
+    }
+    expect(degraded).toBeGreaterThan(0);
+  });
+
+  it("touches no other Component with an uncabled port's critical fault", () => {
+    const generated = spreadWorld();
+    const port = uncabledPort(generated);
+    // The uncabled port reports the port signals, so it joins the pool of the generated world.
+    const world: SimWorld = {
+      ...generated,
+      components: generated.components.map((item) =>
+        item.providerId === port ? { ...item, healthSignals: [...PORT_SIGNALS] } : item,
+      ),
+    };
+    const { changes } = advance(
+      spreadSchedule(world, { faultRate: 1_000, faultDuration: 1_000 }),
+      START + 3 * MINUTE,
+    );
+    const recoveredSlots = new Set<number>();
+    let critical = 0;
+    for (const [index, change] of changes.entries()) {
+      if (change.type === "recovery" && change.fault.providerId === port) {
+        recoveredSlots.add(change.fault.slot);
+        expect(changes[index + 1]?.type).not.toBe("spread-recovery");
+      }
+      if (
+        change.type !== "fault" ||
+        change.fault.providerId !== port ||
+        change.fault.severity !== "Critical"
+      ) {
+        continue;
+      }
+      critical += 1;
+      expect(change.fault.spread).toBeUndefined();
+      expect(change.after).toEqual(DOWN_SIGNALS);
+      expect(changes[index + 1]?.type).not.toBe("spread");
+    }
+    expect(critical).toBeGreaterThan(0);
+    expect(recoveredSlots.size).toBeGreaterThan(0);
+    // The cabled ports of the same world do spread, so the declaration is in effect.
+    expect(ofType(changes, "spread").length).toBeGreaterThan(0);
+  });
+
+  it("restores the signals from before the first of two overlapping faults on cabled ports", () => {
+    // A port cabled to two others, so two Critical faults can spread to it at once.
+    const generated = spreadWorld();
+    const [a, b] = cabledPair(generated);
+    const c = uncabledPort(generated);
+    const cable = generated.links.find((link) => link.kind === FIXTURE_KINDS.cable);
+    if (cable === undefined) {
+      throw new Error("The generated world holds no Fixture_Cable");
+    }
+    const linked: SimWorld = {
+      ...generated,
+      links: [
+        ...generated.links,
+        { ...cable, providerId: "spread-test-cable" as ProviderId, endpoints: [b, c] },
+      ],
+    };
+    const initial = spreadSchedule(onlyPorts(linked, [a, b, c]), {
+      faultRate: 60,
+      faultDuration: 2_500,
+    });
+    const ports = [a, b, c] as const;
+    const neighbors = new Map<ProviderId, readonly ProviderId[]>([
+      [a, [b]],
+      [b, [a, c]],
+      [c, [b]],
+    ]);
+
+    /** The port's signals that the faults in effect give: each value set while a fault sets it. */
+    const expected = (id: ProviderId, active: readonly ActiveFault[]): RawHealthSignal[] => {
+      const down = active.some(
+        (fault) =>
+          (fault.providerId === id && fault.severity === "Critical") ||
+          fault.spread?.some((touch) => touch.providerId === id) === true,
+      );
+      const errors = active.some(
+        (fault) => fault.providerId === id && fault.severity === "Degraded",
+      );
+      return [
+        { name: LINK_STATE, value: down ? "down" : "up" },
+        { name: ERROR_RATE, value: errors ? 100 : 0 },
+      ];
+    };
+
+    let state = initial;
+    let sharedDown = 0;
+    let keptDownBySpread = 0;
+    let keptDownOwn = 0;
+    let cleared = 0;
+    for (let at = START + 500; at <= START + 20 * MINUTE; at += 500) {
+      const hadFaults = state.activeFaults.length > 0;
+      const step = advance(state, at);
+      state = step.state;
+      for (const change of step.changes) {
+        const linkState = change.type === "migration" ? undefined : change.after[0]?.value;
+        if (change.type === "spread-recovery" && linkState === "down") {
+          keptDownBySpread += 1;
+        }
+        if (change.type === "recovery" && linkState === "down") {
+          keptDownOwn += 1;
+        }
+      }
+      for (const fault of state.activeFaults) {
+        const spreadTo = (fault.spread ?? []).map((touch) => touch.providerId).sort();
+        expect(spreadTo).toEqual(
+          fault.severity === "Critical" ? [...(neighbors.get(fault.providerId) ?? [])].sort() : [],
+        );
+      }
+      for (const id of ports) {
+        expect(signalsOf(state.world, id)).toEqual(expected(id, state.activeFaults));
+        const setters = state.activeFaults.filter(
+          (fault) =>
+            (fault.providerId === id && fault.severity === "Critical") ||
+            fault.spread?.some((touch) => touch.providerId === id) === true,
+        );
+        if (setters.length >= 2) {
+          sharedDown += 1;
+        }
+      }
+      if (hadFaults && state.activeFaults.length === 0) {
+        cleared += 1;
+        expect(state.world).toEqual(initial.world);
+      }
+    }
+    // The run holds each shape of overlap: two faults setting one port's Link_State at once, a
+    // spread that ends while another fault keeps the port down, and an own fault that ends while
+    // a spread keeps it down.
+    expect(sharedDown).toBeGreaterThan(0);
+    expect(keptDownBySpread).toBeGreaterThan(0);
+    expect(keptDownOwn).toBeGreaterThan(0);
+    expect(cleared).toBeGreaterThan(0);
   });
 });

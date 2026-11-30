@@ -44,6 +44,7 @@ import {
   type StateSyncUpdate,
 } from "@rackwalk/contract";
 import { GENERIC_KINDS } from "@rackwalk/extension-generic";
+import { NETWORK_KINDS } from "@rackwalk/extension-network";
 import { afterAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { callbackQuery, FakeIdentityProvider } from "../test/support/fake-identity-provider.js";
@@ -303,7 +304,7 @@ describe("smoke test of the example Backend_Configuration", () => {
         const rows = body.dataHall.rows;
         // Two Availability_Zones per Region, each in a Row of its own, and the Row without an
         // Availability_Zone that holds the Generic_Resources of no single zone (generic-resources
-        // Req 2.2).
+        // Req 2.2) and, where Hosts are shown, the spine Switches (network-topology Req 3.2).
         const zones = new Set(rows.map(({ availabilityZone }) => availabilityZone));
         expect(zones.size).toBe(3);
         expect(zones.has(null)).toBe(true);
@@ -321,15 +322,26 @@ describe("smoke test of the example Backend_Configuration", () => {
         );
         expect(kinds.has(COMPUTE_KINDS.vm)).toBe(true);
         if (summary.connectionId === PRIVATE) {
+          // The Network_Extension's default counts add leaf and spine Switches in Network_Racks
+          // (network-topology Req 3.1, 11.2).
           expect(rackKinds).toEqual(
-            new Set([COMPUTE_KINDS.hostRack, COMPUTE_KINDS.vmRack, GENERIC_KINDS.rack]),
+            new Set([
+              COMPUTE_KINDS.hostRack,
+              COMPUTE_KINDS.vmRack,
+              GENERIC_KINDS.rack,
+              NETWORK_KINDS.networkRack,
+            ]),
           );
           expect(kinds.has(COMPUTE_KINDS.host)).toBe(true);
+          expect(kinds.has(NETWORK_KINDS.switch)).toBe(true);
           expect(hosting.length).toBeGreaterThan(0);
         } else {
-          // The hide-Hosts setting: VM_Racks only, and no Hosting_Association (Req 1.14).
+          // The hide-Hosts setting: VM_Racks only, and no Hosting_Association (Req 1.14). The
+          // Simulated_Adapter then reports no Switch (network-topology decisions item 31), so no
+          // Network_Rack stands in the Data_Hall.
           expect(rackKinds).toEqual(new Set([COMPUTE_KINDS.vmRack, GENERIC_KINDS.rack]));
           expect(kinds.has(COMPUTE_KINDS.host)).toBe(false);
+          expect(kinds.has(NETWORK_KINDS.switch)).toBe(false);
           expect(hosting).toEqual([]);
         }
       }

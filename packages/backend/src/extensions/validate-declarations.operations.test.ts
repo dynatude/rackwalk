@@ -206,6 +206,33 @@ describe("Operation startup faults (vm-operations Req 3.17)", () => {
     expect(faults[1]?.message).toContain("{entity.flavour}");
   });
 
+  it("passes a non-disruptive Operation with a valid impact statement (network-topology design choice 9)", () => {
+    const changed = powerOnWith((operation) => {
+      if (operation.disruptive) {
+        throw new Error("Power_On is not a Disruptive_Operation");
+      }
+      operation.impactStatement = "The VM with {target.vcpuCount} vCPUs starts on {groupEntities}.";
+    });
+    expect(validateDeclarations(input([changed, fixtureDeclaration])).ok).toBe(true);
+  });
+
+  it("reports a non-disruptive Operation's impact statement placeholder that names an undeclared field", () => {
+    const changed = powerOnWith((operation) => {
+      if (!operation.disruptive) operation.impactStatement = "The VM {target.colour} starts.";
+    });
+    expectOneFault(
+      [changed],
+      {
+        type: "operation-impact-statement",
+        extensions: [COMPUTE_EXTENSION_NAME],
+        operation: op(COMPUTE_FEATURES.powerOn),
+        kinds: [COMPUTE_KINDS.vm],
+      },
+      "{target.colour}",
+      COMPUTE_FEATURES.powerOn,
+    );
+  });
+
   it("reports an {entity.<field>} placeholder on an entity kind target", () => {
     const changed = structuredClone(compute);
     const powerOff = changed.operations.find(({ name }) => name === op(COMPUTE_FEATURES.powerOff));

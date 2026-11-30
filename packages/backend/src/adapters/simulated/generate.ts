@@ -526,6 +526,7 @@ export function generateWorld(
       compute,
       counts,
       random: root.fork(`extension:${extension.name}`),
+      hideHosts: settings.hideHosts === true,
     });
     append(collected.entities, items.entities);
     append(collected.components, items.components);

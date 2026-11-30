@@ -29,6 +29,7 @@
     "@fastify/websocket": "^11.3.7",
     "@rackwalk/contract": "*",
     "@rackwalk/extension-generic": "*",
+    "@rackwalk/extension-network": "*",
     "better-sqlite3": "^13.2.0",
     "fastify": "^5.12.8",
     "openid-client": "^6.9.1",

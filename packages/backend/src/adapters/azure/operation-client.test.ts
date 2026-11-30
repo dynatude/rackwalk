@@ -1,7 +1,7 @@
 // Unit tests of the Azure operation client and the Azure Operation error classification
 // (vm-operations tasks.md, task 5.5; Req 5.13, 6.1, 7.6, 7.7, 7.10; design.md, design choice 3 and
 // Error Handling).
-import type { ProviderId } from "@rackwalk/contract";
+import { type ProviderId, ProviderOperationError } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { FakeTime } from "../../../test/support/fake-runtime.js";
 import {
@@ -195,5 +195,13 @@ describe("classifyAzureOperationError", () => {
     );
     expect(classifyAzureOperationError(new SuspendedPowerOffError()).category).toBe("Conflict");
     expect(classifyAzureOperationError(new Error("socket")).category).toBe("Provider_Error");
+  });
+
+  it("passes the category and message of a ProviderOperationError through", () => {
+    const message = "The earlier traffic rules of the Virtual_Interface are not recorded.";
+    expect(classifyAzureOperationError(new ProviderOperationError("Conflict", message))).toEqual({
+      category: "Conflict",
+      message,
+    });
   });
 });

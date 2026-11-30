@@ -8,5 +8,9 @@
   },
   "include": ["src"],
   "exclude": ["src/**/*.test.ts"],
-  "references": [{ "path": "../contract" }, { "path": "../extension-generic" }]
+  "references": [
+    { "path": "../contract" },
+    { "path": "../extension-generic" },
+    { "path": "../extension-network" }
+  ]
 }

@@ -11,7 +11,14 @@
 //   `HEALTH_ICON_SHAPE` (`health-icons.ts`) on the marker's front (Requirement 3, criterion 18);
 // - a label below the marker, 9 mm tall (design choice 15), of the label and value of each field
 //   that the Extension_Declaration marks for display for the Component_Kind (Requirement 10,
-//   criterion 4), led by the Component_Kind's name for a plain marker (Requirement 10, criterion 3).
+//   criterion 4), led by the Component_Kind's name for a plain marker (Requirement 10, criterion 3);
+// - where the Component's appearance gives a `stateCue`, the cue glyph of `state-cues.ts` beside
+//   the Health_State icon on the marker's front (network-topology design choice 12; Requirement
+//   10, criteria 4 and 5): the symbol of the text of the Component's value of the cue's field, or
+//   the symbol of the value `Unknown` where the Component reports no value of the field or a value
+//   that the cue gives no symbol. The icon and the glyph then share the marker's front side by
+//   side, the icon on the left, so both fit on the marker whatever the cell size. A plain marker
+//   has no cue.
 //
 // The marker's centre is also the point of the per-instance distance test in the vertex shader,
 // the same point that `visibleComponents` measures against the effective Component_Draw_Distance.
@@ -21,7 +28,8 @@
 // not name, directly or through its entity's key, while the instance's Component record, Health_State
 // entry, and Equipment geometry are the same objects as before, and builds the others anew. The
 // reducer replaces records and entries whole (`displayed-state.ts`), so the identity checks catch
-// every change that a caller did not name.
+// every change that a caller did not name. A new value of a state cue's field arrives in a new
+// Component record, so the rebuilt instance reads its cue symbol from the new value.
 import type {
   ComponentKey,
   ComponentKindPublic,
@@ -45,7 +53,14 @@ import {
   componentFace,
 } from "../geometry/component-position.js";
 import type { EquipmentGeometry, HallGeometry } from "../geometry/place-hall.js";
-import { add3, mat4FromBasis, type PlaneRect, scale3, type Vec3 } from "../geometry/vec.js";
+import {
+  add3,
+  type Mat4,
+  mat4FromBasis,
+  type PlaneRect,
+  scale3,
+  type Vec3,
+} from "../geometry/vec.js";
 import { componentHealth } from "../health/displayed-health.js";
 import { HEALTH_COLOURS, TEXT_COLOURS } from "../overlays/palette.js";
 import { srgbHexToLinear, type TextLabel } from "../renderer/glyph-layout.js";
@@ -54,8 +69,10 @@ import {
   type AppearanceRegistry,
   type ResolvedAppearance,
   resolveAppearance,
+  type StateCue,
 } from "./appearances.js";
 import { HEALTH_ICON_INDEX, HEALTH_ICON_SHAPE, type HealthIconShape } from "./health-icons.js";
+import { CUE_SYMBOL_INDEX, type CueSymbol, isCueSymbol } from "./state-cues.js";
 
 // ---- Dimensions -------------------------------------------------------------------------------
 
@@ -73,6 +90,12 @@ export const MARKER_DEPTH = 0.006;
 export const ICON_MARKER_SHARE = 0.7;
 /** How far the icon stands in front of the marker's front surface, in metres. */
 export const ICON_STANDOFF = 0.0005;
+/** On a marker with a state cue: the edge of the icon and of the cue glyph, as a share of the marker edge. */
+export const CUED_GLYPH_MARKER_SHARE = 0.46;
+/** On a marker with a state cue: how far the icon (left) and the glyph (right) sit off the marker centre, as a share of the marker edge. */
+export const CUED_GLYPH_OFFSET_SHARE = 0.25;
+/** The value of a cue's field whose symbol the cue shows where the Component reports no value. */
+export const CUE_UNKNOWN_VALUE = "Unknown";
 /** The gap between a marker and its label, in metres. */
 export const LABEL_GAP = 0.001;
 /** How far a label stands off its Equipment face, in metres; below the Component position. */
@@ -126,6 +149,8 @@ export interface ComponentInstance {
   /** The Health_State colour, `#rrggbb`. */
   colour: string;
   icon: HealthIconShape;
+  /** The state-cue symbol drawn beside the icon; absent when the appearance gives no cue. */
+  cue: CueSymbol | undefined;
   appearance: ResolvedAppearance<"component">;
   /** Instances of one shape group share one mesh: `PLAIN_MARKER_SHAPE` or `markerShapeKey(style)`. */
   shapeKey: string;
@@ -189,6 +214,24 @@ export function componentLabelText(
   const parts = displayFieldTexts(kind, component.fields);
   if (plain) parts.unshift(component.kind);
   return parts.join(LABEL_SEPARATOR);
+}
+
+/**
+ * The cue symbol that a state cue shows for the Component's field values: the symbol of the text
+ * (`fieldValueText`) of the value of the cue's field, or else the symbol of `CUE_UNKNOWN_VALUE`,
+ * where the Component reports no value of the field or a value without a symbol. Undefined
+ * without a cue, or when neither symbol is a cue symbol.
+ */
+export function cueSymbolOf(cue: StateCue | undefined, values: FieldValues): CueSymbol | undefined {
+  if (cue === undefined) return undefined;
+  const value = Object.hasOwn(values, cue.field) ? values[cue.field] : undefined;
+  const text = value === undefined ? CUE_UNKNOWN_VALUE : fieldValueText(value);
+  const symbol = Object.hasOwn(cue.symbols, text) ? cue.symbols[text] : undefined;
+  if (symbol !== undefined && isCueSymbol(symbol)) return symbol;
+  const unknown = Object.hasOwn(cue.symbols, CUE_UNKNOWN_VALUE)
+    ? cue.symbols[CUE_UNKNOWN_VALUE]
+    : undefined;
+  return unknown !== undefined && isCueSymbol(unknown) ? unknown : undefined;
 }
 
 /** The marker edge that fits a cell of the face's Component grid. */
@@ -264,6 +307,10 @@ export function componentInstance(
     health: health.state,
     colour: HEALTH_COLOURS[health.state],
     icon: HEALTH_ICON_SHAPE[health.state],
+    cue:
+      appearance.source === "plain"
+        ? undefined
+        : cueSymbolOf(appearance.appearance.stateCue, component.fields),
     appearance,
     shapeKey: plain ? PLAIN_MARKER_SHAPE : markerShapeKey(appearance.appearance.markerStyle),
     label,
@@ -339,17 +386,59 @@ export interface MarkerArrays {
   icons: Float32Array;
 }
 
+/** The per-instance arrays of the state-cue glyphs of the instances that have a cue. */
+export interface CueArrays {
+  count: number;
+  keys: ComponentKey[];
+  /** 16 floats per instance: the unit quad onto the glyph on the marker's front. */
+  matrices: Float32Array;
+  /** 3 floats per instance: the Component position, for the vertex-shader distance test. */
+  centers: Float32Array;
+  /** 1 float per instance: `CUE_SYMBOL_INDEX` of the cue symbol. */
+  glyphs: Float32Array;
+}
+
+/** The quad of a glyph of edge `share * size` on the marker's front, `offset * size` along `right`. */
+function frontGlyphMatrix(m: ComponentInstance, share: number, offset: number): Mat4 {
+  const edge = m.size * share;
+  const front = add3(m.center, scale3(m.normal, MARKER_DEPTH / 2 + ICON_STANDOFF));
+  return mat4FromBasis(
+    scale3(m.right, edge),
+    scale3(m.up, edge),
+    m.normal,
+    add3(front, scale3(m.right, m.size * offset)),
+  );
+}
+
 /**
  * The GPU arrays of the instances, one entry per shape group in the order the groups first
- * appear, and the labels of all instances. A unit box centred on the origin maps onto a marker,
- * and a unit quad centred on the origin and facing +z onto an icon.
+ * appear, the state-cue glyphs of the instances that have a cue, in instance order, and the
+ * labels of all instances. A unit box centred on the origin maps onto a marker, and a unit quad
+ * centred on the origin and facing +z onto an icon or a cue glyph.
  */
 export function componentArrays(instances: readonly ComponentInstance[]): {
   groups: MarkerArrays[];
+  cues: CueArrays;
   labels: TextLabel[];
 } {
   const byShape = new Map<string, ComponentInstance[]>();
   const labels: TextLabel[] = [];
+  const cued = instances.filter((m) => m.cue !== undefined);
+  const cues: CueArrays = {
+    count: cued.length,
+    keys: cued.map((m) => m.key),
+    matrices: new Float32Array(cued.length * 16),
+    centers: new Float32Array(cued.length * 3),
+    glyphs: new Float32Array(cued.length),
+  };
+  cued.forEach((m, i) => {
+    cues.matrices.set(
+      frontGlyphMatrix(m, CUED_GLYPH_MARKER_SHARE, CUED_GLYPH_OFFSET_SHARE),
+      i * 16,
+    );
+    cues.centers.set([m.center.x, m.center.y, m.center.z], i * 3);
+    cues.glyphs[i] = m.cue === undefined ? -1 : CUE_SYMBOL_INDEX[m.cue];
+  });
   for (const instance of instances) {
     let group = byShape.get(instance.shapeKey);
     if (group === undefined) {
@@ -382,14 +471,10 @@ export function componentArrays(instances: readonly ComponentInstance[]): {
         ),
         i * 16,
       );
-      const iconSize = m.size * ICON_MARKER_SHARE;
       arrays.iconMatrices.set(
-        mat4FromBasis(
-          scale3(m.right, iconSize),
-          scale3(m.up, iconSize),
-          m.normal,
-          add3(m.center, scale3(m.normal, MARKER_DEPTH / 2 + ICON_STANDOFF)),
-        ),
+        m.cue === undefined
+          ? frontGlyphMatrix(m, ICON_MARKER_SHARE, 0)
+          : frontGlyphMatrix(m, CUED_GLYPH_MARKER_SHARE, -CUED_GLYPH_OFFSET_SHARE),
         i * 16,
       );
       arrays.colors.set(srgbHexToLinear(m.colour), i * 3);
@@ -398,5 +483,5 @@ export function componentArrays(instances: readonly ComponentInstance[]): {
     });
     groups.push(arrays);
   }
-  return { groups, labels };
+  return { groups, cues, labels };
 }

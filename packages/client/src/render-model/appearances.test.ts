@@ -230,6 +230,70 @@ describe("registerClientPart", () => {
     expect(registry.overview("distinct")).toBeDefined();
   });
 
+  it("keeps a state cue and a down-dash whose symbols are cue symbols (Req 10.4, 10.5, 10.7)", () => {
+    const cue = { field: "linkState", symbols: { Up: "chevron-up", Down: "chevron-down" } };
+    const downField = { field: "linkState", value: "Down" };
+    const { registry, conflicts } = buildAppearanceRegistry([
+      {
+        extension: "Cued",
+        appearances: {
+          component: [{ id: "cued-port", markerStyle: "rj45", stateCue: cue }],
+          link: [{ id: "cued-cable", lineStyle: "patch-cable", downField }],
+        },
+      },
+    ]);
+    expect(conflicts).toEqual([]);
+    expect(registry.component("cued-port")?.stateCue).toEqual(cue);
+    expect(registry.link("cued-cable")?.downField).toEqual(downField);
+  });
+
+  it("leaves out a Component appearance whose state cue names an unknown symbol", () => {
+    const { registry, conflicts } = buildAppearanceRegistry([
+      {
+        extension: "Miscued",
+        appearances: {
+          component: [
+            {
+              id: "miscued-port",
+              markerStyle: "rj45",
+              stateCue: {
+                field: "linkState",
+                symbols: { Up: "chevron-up", Down: "circle", Unknown: "sparkle" },
+              },
+            },
+            { id: "plain-port", markerStyle: "rj45" },
+          ],
+        },
+      },
+    ]);
+    expect(conflicts).toEqual([
+      {
+        type: "unknown-cue-symbol",
+        id: "miscued-port",
+        extension: "Miscued",
+        field: "linkState",
+        value: "Down",
+        symbol: "circle",
+      },
+      {
+        type: "unknown-cue-symbol",
+        id: "miscued-port",
+        extension: "Miscued",
+        field: "linkState",
+        value: "Unknown",
+        symbol: "sparkle",
+      },
+    ]);
+    expect(registry.component("miscued-port")).toBeUndefined();
+    expect(registry.component("plain-port")).toBeDefined();
+    expect(
+      resolveAppearance(
+        { category: "component", kind: { name: kind("Port"), appearanceId: "miscued-port" } },
+        registry,
+      ).source,
+    ).toBe("plain");
+  });
+
   it("rejects a registry that this module did not build", () => {
     const foreign = { ...EMPTY_APPEARANCE_REGISTRY };
     expect(() => registerClientPart(foreign, SAMPLE_PART)).toThrow(/registry built by this module/);

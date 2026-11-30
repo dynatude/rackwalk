@@ -63,11 +63,17 @@ import type { FrameContext, RenderLayer } from "./hall-renderer.js";
  * The three.js part of one Extension's client part: the materials of the face styles and marker
  * patterns that its appearances name (design choice 9). Each factory returns a new material that
  * draws an instanced unit shape centred on the origin in the instance colour.
+ *
+ * `componentMarkers` gives the shape of each Component marker style that its appearances name: a
+ * new geometry within the unit box centred on the origin, its front face at `z = 0.5`, which the
+ * Component layer draws with its own material (`ComponentLayerOptions.markerGeometry`;
+ * network-topology design choice 12). A style without one is drawn as the unit box.
  */
 export interface ThreeAppearancePart {
   readonly extension: string;
   readonly faceStyles?: Readonly<Record<string, () => Material>>;
   readonly markerPatterns?: Readonly<Partial<Record<MarkerPattern, () => Material>>>;
+  readonly componentMarkers?: Readonly<Record<string, () => BufferGeometry>>;
 }
 
 /** The open Data_Hall that the layer draws. */

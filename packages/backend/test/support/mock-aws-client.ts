@@ -29,13 +29,28 @@
 // each request's input, `MaxResults` included, is in `requests`. By default the resources are the
 // served instances under `ec2:instance`, with their ARN and tags. A refused Resource Explorer
 // request rejects with `AccessDeniedException`, or with the code that `refuse` returns.
+//
+// Network reads (network-topology tasks.md, task 5.1): `DescribeNetworkInterfaces`,
+// `DescribeSubnets`, `DescribeVpcs`, and `DescribeSecurityGroups` give the `networkInterfaces`,
+// `subnets`, `vpcs`, and `securityGroups` of the Region that the EC2 client was built for, paged
+// on `NextToken` with at most `MaxResults` (and `pageSize`) items per page. `DescribeSecurityGroups`
+// applies the `tag-key`, `tag:<key>`, `vpc-id`, and `group-id` filters. By default the fake serves
+// none of them, and a refused one rejects with `UnauthorizedOperation` as every EC2 request does.
 import {
   DescribeInstanceStatusCommand,
   DescribeInstancesCommand,
+  DescribeNetworkInterfacesCommand,
   DescribeRegionsCommand,
+  DescribeSecurityGroupsCommand,
+  DescribeSubnetsCommand,
+  DescribeVpcsCommand,
   EC2ServiceException,
   type Instance,
   type InstanceStatus,
+  type NetworkInterface,
+  type SecurityGroup,
+  type Subnet,
+  type Vpc,
 } from "@aws-sdk/client-ec2";
 import {
   ListIndexesCommand,
@@ -63,6 +78,10 @@ export type AwsMockOperation =
   | "DescribeInstances"
   | "DescribeInstanceStatus"
   | "DescribeInstanceTypes"
+  | "DescribeNetworkInterfaces"
+  | "DescribeSubnets"
+  | "DescribeVpcs"
+  | "DescribeSecurityGroups"
   | "ListIndexes"
   | "ListResources"
   | "AssumeRole";
@@ -101,6 +120,30 @@ export interface AwsMockResource {
   readonly resource: Resource;
 }
 
+/** One network interface that the fake serves. */
+export interface AwsMockNetworkInterface {
+  readonly region: string;
+  readonly networkInterface: NetworkInterface;
+}
+
+/** One subnet that the fake serves. */
+export interface AwsMockSubnet {
+  readonly region: string;
+  readonly subnet: Subnet;
+}
+
+/** One VPC that the fake serves. */
+export interface AwsMockVpc {
+  readonly region: string;
+  readonly vpc: Vpc;
+}
+
+/** One security group that the fake serves. */
+export interface AwsMockSecurityGroup {
+  readonly region: string;
+  readonly securityGroup: SecurityGroup;
+}
+
 /** The codes with which a refused Resource Explorer request rejects. */
 export type AwsMockExplorerRefusal = "AccessDeniedException" | "UnauthorizedException";
 
@@ -123,9 +166,18 @@ export interface AwsMockWorld {
   indexes?: readonly AwsMockIndex[];
   /** The Resource Explorer resources; the instances under `ec2:instance` where absent. */
   resources?: readonly AwsMockResource[];
+  /** The network interfaces of `DescribeNetworkInterfaces`; none where absent. */
+  networkInterfaces?: readonly AwsMockNetworkInterface[];
+  /** The subnets of `DescribeSubnets`; none where absent. */
+  subnets?: readonly AwsMockSubnet[];
+  /** The VPCs of `DescribeVpcs`; none where absent. */
+  vpcs?: readonly AwsMockVpc[];
+  /** The security groups of `DescribeSecurityGroups`; none where absent. */
+  securityGroups?: readonly AwsMockSecurityGroup[];
   /**
-   * The most instances, status records, indexes, or resources per page; all on one page where
-   * absent. A Resource Explorer page also holds at most the request's `MaxResults`.
+   * The most instances, status records, indexes, resources, or network items per page; all on
+   * one page where absent. A Resource Explorer page and a page of network items also hold at
+   * most the request's `MaxResults`.
    */
   pageSize?: number;
   /**
@@ -206,8 +258,102 @@ function operationOf(command: AwsEc2ReadCommand): AwsMockOperation {
   if (command instanceof DescribeRegionsCommand) return "DescribeRegions";
   if (command instanceof DescribeInstancesCommand) return "DescribeInstances";
   if (command instanceof DescribeInstanceStatusCommand) return "DescribeInstanceStatus";
+  if (command instanceof DescribeNetworkInterfacesCommand) return "DescribeNetworkInterfaces";
+  if (command instanceof DescribeSubnetsCommand) return "DescribeSubnets";
+  if (command instanceof DescribeVpcsCommand) return "DescribeVpcs";
+  if (command instanceof DescribeSecurityGroupsCommand) return "DescribeSecurityGroups";
   return "DescribeInstanceTypes";
 }
+
+/** The page size of a request: `MaxResults` and `pageSize`, whichever is smaller. */
+function pageSizeOf(
+  world: AwsMockWorld,
+  input: Readonly<Record<string, unknown>>,
+): number | undefined {
+  const maxResults = typeof input.MaxResults === "number" ? input.MaxResults : undefined;
+  return maxResults === undefined
+    ? world.pageSize
+    : Math.min(maxResults, world.pageSize ?? Number.POSITIVE_INFINITY);
+}
+
+/**
+ * Whether a security group matches every filter: `tag-key`, `tag:<key>`, `vpc-id`, and
+ * `group-id` as EC2 reads them; any other filter name matches every group.
+ */
+function securityGroupMatches(
+  group: SecurityGroup,
+  filters: readonly { Name?: string; Values?: string[] }[],
+): boolean {
+  return filters.every(({ Name: name, Values: values = [] }) => {
+    const tags = group.Tags ?? [];
+    if (name === "tag-key") {
+      return tags.some((tag) => tag.Key !== undefined && values.includes(tag.Key));
+    }
+    if (name === "vpc-id") {
+      return values.includes(group.VpcId ?? "");
+    }
+    if (name === "group-id") {
+      return values.includes(group.GroupId ?? "");
+    }
+    if (name?.startsWith("tag:") === true) {
+      const key = name.slice("tag:".length);
+      return tags.some((tag) => tag.Key === key && values.includes(tag.Value ?? ""));
+    }
+    return true;
+  });
+}
+
+/** Answers one network read request from the world: the items of the Region, paged. */
+function answerNetwork(
+  world: AwsMockWorld,
+  region: string,
+  operation: AwsMockOperation,
+  input: Readonly<Record<string, unknown>>,
+): object {
+  const size = pageSizeOf(world, input);
+  const paged = <T>(field: string, items: readonly T[]): object => {
+    const { items: slice, NextToken } = page(items, input.NextToken, size);
+    return { [field]: slice, ...(NextToken !== undefined ? { NextToken } : {}) };
+  };
+  switch (operation) {
+    case "DescribeNetworkInterfaces":
+      return paged(
+        "NetworkInterfaces",
+        (world.networkInterfaces ?? [])
+          .filter((entry) => entry.region === region)
+          .map((entry) => entry.networkInterface),
+      );
+    case "DescribeSubnets":
+      return paged(
+        "Subnets",
+        (world.subnets ?? [])
+          .filter((entry) => entry.region === region)
+          .map((entry) => entry.subnet),
+      );
+    case "DescribeVpcs":
+      return paged(
+        "Vpcs",
+        (world.vpcs ?? []).filter((entry) => entry.region === region).map((entry) => entry.vpc),
+      );
+    default: {
+      const filters = (input.Filters as { Name?: string; Values?: string[] }[] | undefined) ?? [];
+      return paged(
+        "SecurityGroups",
+        (world.securityGroups ?? [])
+          .filter((entry) => entry.region === region)
+          .map((entry) => entry.securityGroup)
+          .filter((group) => securityGroupMatches(group, filters)),
+      );
+    }
+  }
+}
+
+const NETWORK_OPERATIONS: ReadonlySet<AwsMockOperation> = new Set([
+  "DescribeNetworkInterfaces",
+  "DescribeSubnets",
+  "DescribeVpcs",
+  "DescribeSecurityGroups",
+]);
 
 /** One page of `items` from the `NextToken` (the start index) with `pageSize` items. */
 function page<T>(
@@ -229,6 +375,9 @@ function answerEc2(
   operation: AwsMockOperation,
   input: Readonly<Record<string, unknown>>,
 ): object {
+  if (NETWORK_OPERATIONS.has(operation)) {
+    return answerNetwork(world, region, operation, input);
+  }
   const ids = input.InstanceIds as readonly string[] | undefined;
   const inRegion = world.instances.filter(
     (entry) =>
@@ -278,9 +427,22 @@ function answerEc2(
   }
 }
 
-/** The served Regions: `regions`, or the distinct Regions of the instances, sorted. */
+/**
+ * The served Regions: `regions`, or the distinct Regions of the instances and the network items,
+ * sorted.
+ */
 function servedRegions(world: AwsMockWorld): readonly string[] {
-  return world.regions ?? [...new Set(world.instances.map((entry) => entry.region))].sort();
+  if (world.regions !== undefined) {
+    return world.regions;
+  }
+  const entries: readonly { readonly region: string }[] = [
+    ...world.instances,
+    ...(world.networkInterfaces ?? []),
+    ...(world.subnets ?? []),
+    ...(world.vpcs ?? []),
+    ...(world.securityGroups ?? []),
+  ];
+  return [...new Set(entries.map((entry) => entry.region))].sort();
 }
 
 /** Whether `refuse` refuses the request. */

@@ -20,6 +20,7 @@ import {
   type RackKindDecl,
 } from "@rackwalk/contract";
 import { GENERIC_EXTENSION_NAME, GENERIC_KINDS } from "@rackwalk/extension-generic";
+import { NETWORK_EXTENSION_NAME } from "@rackwalk/extension-network";
 import { describe, expect, it } from "vitest";
 import {
   FIXTURE_EXTENSION_NAME,
@@ -406,6 +407,7 @@ describe("buildExtensionRegistry", () => {
     expect(registry.declarations.map(({ name }) => name)).toEqual([
       COMPUTE_EXTENSION_NAME,
       GENERIC_EXTENSION_NAME,
+      NETWORK_EXTENSION_NAME,
     ]);
     expect(registry.kind(COMPUTE_KINDS.host)).toMatchObject({
       category: "entity",
@@ -424,7 +426,11 @@ describe("buildExtensionRegistry", () => {
       computeExtension.declaration.healthRules.map(({ id }) => id),
     );
     const parts = registry.publicParts();
-    expect(parts.map(({ name }) => name)).toEqual([COMPUTE_EXTENSION_NAME, GENERIC_EXTENSION_NAME]);
+    expect(parts.map(({ name }) => name)).toEqual([
+      COMPUTE_EXTENSION_NAME,
+      GENERIC_EXTENSION_NAME,
+      NETWORK_EXTENSION_NAME,
+    ]);
     expect(JSON.parse(JSON.stringify(parts))).toEqual(parts);
   });
 
@@ -604,6 +610,7 @@ describe("Extension_Registry: enabled Extensions", () => {
         extensions: {
           [COMPUTE_EXTENSION_NAME]: { enabled: false },
           [GENERIC_EXTENSION_NAME]: { enabled: false },
+          [NETWORK_EXTENSION_NAME]: { enabled: false },
         },
       }),
     );

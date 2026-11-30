@@ -10,7 +10,12 @@ import {
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { cameraAt } from "../../test/support/arb/geometry.js";
-import { fixedComponent, fixedHallResponse, fixedLink } from "../../test/support/fixed-hall.js";
+import {
+  fixedComponent,
+  fixedHall,
+  fixedHallResponse,
+  fixedLink,
+} from "../../test/support/fixed-hall.js";
 import { componentPosition } from "../geometry/component-position.js";
 import { routeLink } from "../geometry/link-route.js";
 import { placeHall } from "../geometry/place-hall.js";
@@ -285,5 +290,154 @@ describe("drawnEquipment and faceIndicators", () => {
       (f) => f.entityKey === vm && f.face === "front",
     );
     expect(vmFront).toEqual({ entityKey: vm, face: "front", statusLed: true, vmMarker: true });
+  });
+});
+
+describe("the Network View_Layer", () => {
+  const NETWORK = "Network";
+  const host = "c1:host-n" as EntityKey;
+  const vmN = "c1:vm-n" as EntityKey;
+  const sw = "c1:switch-n" as EntityKey;
+  const hostPort = "c1:host-n-eth0" as ComponentKey;
+  const vif = "c1:vm-n-nic0" as ComponentKey;
+  const swPort = "c1:switch-n-p1" as ComponentKey;
+  const netCable = "c1:cable-n" as LinkKey;
+  const SWITCH_EQUIPMENT = kind("Switch_Equipment");
+
+  /** The Compute declaration (no View_Layer) and a Network declaration with the View_Layer "Network". */
+  const DECLARATIONS: ExtensionDeclarationPublic[] = [
+    {
+      name: "Compute",
+      entityKinds: [],
+      equipmentKinds: [
+        { name: COMPUTE_KINDS.hostServer, height: 1, appearanceId: "compute-host-server" },
+        { name: COMPUTE_KINDS.vmServer, height: 1, appearanceId: "compute-vm-server" },
+      ],
+      rackKinds: [],
+      componentKinds: [],
+      linkKinds: [],
+      associationKinds: [],
+      operations: [],
+    },
+    {
+      name: NETWORK,
+      entityKinds: [],
+      equipmentKinds: [{ name: SWITCH_EQUIPMENT, height: 1, appearanceId: "network-switch" }],
+      rackKinds: [{ name: kind("Network_Rack"), overviewAppearanceId: "network-rack" }],
+      componentKinds: [
+        {
+          name: kind("Network_Port"),
+          panelFace: "rear",
+          countsTowardEquipment: true,
+          appearanceId: "network-port",
+          fields: [],
+          features: [],
+        },
+        {
+          name: kind("Virtual_Interface"),
+          panelFace: "rear",
+          countsTowardEquipment: true,
+          appearanceId: "virtual-interface",
+          fields: [],
+          features: [],
+        },
+      ],
+      linkKinds: [
+        {
+          name: kind("Network_Cable"),
+          route: "overhead-trays",
+          appearanceId: "network-cable",
+          fields: [],
+          features: [],
+        },
+      ],
+      associationKinds: [],
+      viewLayer: NETWORK,
+      operations: [],
+    },
+  ];
+
+  /**
+   * One Row of a Host_Rack, a VM_Rack, and a Network_Rack, side by side; each Equipment item has a
+   * rear network Component, and a Network_Cable joins the Host's port to the Switch's port.
+   */
+  function networkHall() {
+    const rack = (
+      id: string,
+      position: number,
+      entityKey: EntityKey,
+      rackKind: KindName,
+      equipmentKind: KindName,
+    ) => ({
+      id,
+      position,
+      slotCount: 20,
+      placements: [[entityKey, 16, 1]] as const,
+      rackKind,
+      equipmentKind,
+    });
+    return fixedHall(
+      [
+        {
+          id: "row-1",
+          racks: [
+            rack("rack-h", 1, host, COMPUTE_KINDS.hostRack, COMPUTE_KINDS.hostServer),
+            rack("rack-v", 2, vmN, COMPUTE_KINDS.vmRack, COMPUTE_KINDS.vmServer),
+            rack("rack-n", 3, sw, kind("Network_Rack"), SWITCH_EQUIPMENT),
+          ],
+        },
+      ],
+      {
+        components: [
+          { ...fixedComponent(hostPort, host, "rear"), kind: kind("Network_Port") },
+          { ...fixedComponent(vif, vmN, "rear"), kind: kind("Virtual_Interface") },
+          { ...fixedComponent(swPort, sw, "rear"), kind: kind("Network_Port") },
+        ],
+        links: [{ ...fixedLink(netCable, hostPort, swPort), kind: kind("Network_Cable") }],
+      },
+    );
+  }
+
+  /** In the Row's rear aisle, in line with the VM_Rack, facing the rear faces of all three Racks. */
+  function rearOfRow(geometry: ReturnType<typeof networkHall>["geometry"]) {
+    const row = geometry.rows.get("row-1" as RowId);
+    const middle = geometry.racks.get("rack-v" as RackId);
+    if (row === undefined || middle === undefined) throw new Error("row-1 or rack-v is not placed");
+    const aisle = row.rearAisle.rect;
+    expect(middle.facing).toBe(-1);
+    return cameraAt(vec3(middle.rearFace.center.x, 1.6, (aisle.minZ + aisle.maxZ) / 2), Math.PI);
+  }
+
+  const networkSettings = (layersOn: ReadonlySet<string>): RenderSettings => ({
+    effectiveDrawDistance: 10,
+    layersOn,
+    reducedDetail: false,
+    declarations: DECLARATIONS,
+  });
+
+  it("draws the network Components and Links while the View_Layer is on (Req 10.1)", () => {
+    const { state, geometry } = networkHall();
+    const camera = rearOfRow(geometry);
+    const drawn = drawnItems(state, geometry, camera, networkSettings(new Set([NETWORK])));
+    expect([...drawn.components].sort()).toEqual([hostPort, swPort, vif].sort());
+    expect([...drawn.links.keys()]).toEqual([netCable]);
+  });
+
+  it("with the View_Layer off, draws no network Component or Link and still draws the Switch_Equipment (Req 1.7)", () => {
+    const { state, geometry } = networkHall();
+    const camera = rearOfRow(geometry);
+    const off = networkSettings(new Set());
+    const drawn = drawnItems(state, geometry, camera, off);
+    expect([...drawn.components]).toEqual([]);
+    expect([...drawn.links.keys()]).toEqual([]);
+    expect(visibleComponents(state, geometry, camera, off)).toEqual([]);
+    expect(visibleLinks(state, geometry, camera, off)).toEqual([]);
+    expect(geometry.equipment.get(sw)?.equipmentKind).toBe(SWITCH_EQUIPMENT);
+    expect(drawnEquipment(state, geometry, camera, off)).toEqual([host, vmN, sw]);
+    expect(
+      faceIndicators(state, geometry, camera, off).find(
+        (f) => f.entityKey === sw && f.face === "rear",
+      ),
+    ).toEqual({ entityKey: sw, face: "rear", statusLed: true, vmMarker: false });
   });
 });

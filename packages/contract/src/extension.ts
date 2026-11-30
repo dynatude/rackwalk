@@ -29,6 +29,8 @@ import type {
   OperationName,
   ProviderId,
 } from "./keys.js";
+import type { ErrorCategory } from "./operations.js";
+import type { TextForm } from "./text-forms.js";
 
 // ---------------------------------------------------------------------------------------------
 // Fields, Health_Signals, and placement values
@@ -61,6 +63,14 @@ export interface FieldDecl {
    * for the kind (Req 8.15, 8.24, 9.22). Absent means unmarked.
    */
   searchField?: boolean;
+  /**
+   * The text form that every value of the field is written in, such as `mac-address` (network-
+   * topology Req 10.11). Allowed on `string` and `string-list` fields only; on a list, each value
+   * is in the form. The Topology_Parser and the published topology schema reject a value in
+   * another form, and the Cloud_Adapters and simulation generator of the Extension give values in
+   * the form, so one search term finds a value from any source. Absent means any text.
+   */
+  textForm?: TextForm;
 }
 
 /** A Health_Signal that a Cloud_Adapter reports for each item of a kind (Req 9.9). */
@@ -374,7 +384,13 @@ export interface DisruptiveOperationParts {
 export interface NonDisruptiveOperationParts {
   disruptive: false;
   requiresTypedName?: never;
-  impactStatement?: never;
+  /**
+   * An optional statement of the expected impact, as a template of the same form as a
+   * Disruptive_Operation's. It is kept and validated, so the declaration stays complete if the
+   * Operation becomes disruptive, though no Confirmation_Dialog shows it (network-topology
+   * Req 8.3; design choice 9; decisions item 21).
+   */
+  impactStatement?: string;
 }
 
 export type OperationConfirmation = DisruptiveOperationParts | NonDisruptiveOperationParts;
@@ -454,6 +470,14 @@ export interface SimulationFaultDecl {
   degraded?: Record<string, FieldValue>;
   /** Values that the default Health_Rules map to Critical, by Health_Signal name. */
   critical?: Record<string, FieldValue>;
+  /**
+   * For a Component_Kind with `critical` values: the Link_Kinds along which those values also
+   * apply. When the fault pool applies the critical values to a Component, it applies them to each
+   * Component that a Link of a named Link_Kind connects to that Component as well, and recovery
+   * restores the prior Health_Signals of every Component it touched. The `degraded` values never
+   * spread (network-topology Req 11.16; design choice 8, which amends hall-model design choice 12).
+   */
+  criticalSpreadsAlong?: KindName[];
 }
 
 /**
@@ -747,6 +771,11 @@ export interface SimulationInput {
   counts: Readonly<Record<string, number>>;
   /** The Extension's own random source. */
   random: RandomSource;
+  /**
+   * The Simulated_Adapter's hide-Hosts setting (hall-model Req 1.14): `true` while the
+   * Cloud_Connection hides its Hosts. Absent means off.
+   */
+  hideHosts?: boolean;
 }
 
 /** The target of a simulated Operation, as the Simulated_Adapter holds it. */
@@ -853,6 +882,23 @@ export interface ProviderOperationSupport<Client> {
   run(context: ProviderOperationContext<Client>): Promise<ProviderOperationResult>;
   /** Absent where the provider cannot answer: the Operation_Permission is then Unknown. */
   checkPermission?(context: ProviderOperationContext<Client>): Promise<OperationPermission>;
+}
+
+/**
+ * The error with which a Provider_Support Operation entry refuses an Operation itself, before it
+ * sends anything to the provider, such as a Connect_Interface whose earlier traffic rules are not
+ * recorded (network-topology Req 8.15). Each Production_Adapter's operation-error classifier
+ * passes `category` and `message` through unchanged, so `message` must be safe to show the User:
+ * it names no credential, token, or provider message.
+ */
+export class ProviderOperationError extends Error {
+  override readonly name: string = "ProviderOperationError";
+  /** The Error_Category under which the Operation fails. */
+  readonly category: ErrorCategory;
+  constructor(category: ErrorCategory, message: string) {
+    super(message);
+    this.category = category;
+  }
 }
 
 /**

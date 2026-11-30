@@ -22,8 +22,14 @@
 // runs the same measurements against the `generic` profile of the scale hall (generic-resources
 // design choice 16): the Compute_Extension and the Generic_Extension, 2,000 Hosts, 20,000 VMs, and
 // 20,000 Generic_Resources in at least 502 Generic_Racks, which the benchmark checks before it
-// measures, and rounds of 500 VMs to fault and 500 Generic_Resources to warning. The report names
-// the profile and the Generic_Rack count. The bounds are the same.
+// measures, and rounds of 500 VMs to fault and 500 Generic_Resources to warning.
+// `RACKWALK_BENCH_PROFILE=network` runs them against the `network` profile (network-topology
+// design choice 14; Requirement 12, criteria 1 and 2): the Compute_Extension and the
+// Network_Extension, 2,000 Hosts, 20,000 VMs, 416 Switches, 44,800 Network_Ports, 80,000
+// Virtual_Interfaces, 22,400 Network_Cables, and 4,000 Networks, which the benchmark checks before
+// it measures, and rounds of 500 Virtual_Interfaces to `connectionState` Disconnected and 500
+// Network_Ports to `linkState` Down. The report names the profile and the profile's own counts
+// (`scaleCountsLine`). The bounds are the same for every profile.
 //
 // 7.1 ("WHEN the Rackwalk_Client requests the Layout and state of a Data_Hall within the scale
 // target ... THE Rackwalk_Backend SHALL respond within 8 seconds"). Measured over real HTTP, with
@@ -112,6 +118,7 @@ import {
   createScaleHall,
   ScaleChanges,
   type ScaleHall,
+  scaleCountsLine,
   scaleExpectation,
   scaleMismatches,
   scaleOf,
@@ -336,6 +343,7 @@ describe("Requirement 7: backend performance at the scale target", () => {
           `${integer.format(scale.components)} Components, ${integer.format(scale.links)} Links, ` +
           `${integer.format(scale.memberships)} memberships, in ${integer.format(scale.racks)} Racks ` +
           `(${integer.format(scale.genericRacks)} Generic_Racks) and ${integer.format(scale.rows)} Rows`,
+        `The ${profile} profile's counts, checked before measuring: ${scaleCountsLine(scale, profile)}`,
         `Startup: the first full refresh was applied ${integer.format(refreshMs)} ms after start (not bounded by Requirement 7)`,
       );
 

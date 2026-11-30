@@ -1,0 +1,31 @@
+{
+  "name": "@rackwalk/extension-network",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Rackwalk Network_Extension: Network_Ports, Virtual_Interfaces, Networks, Switches, Network_Racks, and Network_Cables.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@rackwalk/contract": "*"
+  },
+  "devDependencies": {
+    "fast-check": "^4.11.0",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12"
+  }
+}

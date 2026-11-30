@@ -39,7 +39,8 @@
    { "Version": "2012-10-17", "Statement": [{ "Effect": "Allow", "Resource": "*",
      "Action": ["ec2:DescribeRegions", "ec2:DescribeInstances",
                 "ec2:DescribeInstanceStatus", "ec2:DescribeInstanceTypes",
-                "resource-explorer-2:ListIndexes","resource-explorer-2:Search"] }] }
+                "resource-explorer-2:ListIndexes","resource-explorer-2:Search",
+                "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DescribeVpcs", "ec2:DescribeSecurityGroups"] }] }
    ```
 
    If you use a role, the backend's own AWS identity also needs `sts:AssumeRole` on it.

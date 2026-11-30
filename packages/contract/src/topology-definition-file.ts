@@ -5,7 +5,8 @@
 // Region name) and lists four kinds of entries: entities, Components, Links, and memberships
 // (Req 5.2). The schema is built from the enabled Extension_Declarations' `topologyEntries`: each
 // listed kind accepts the fixed fields of Req 5.2 and the declared fields that the entry lists, with
-// the `valueType` that the kind's field declaration gives. `rackwalkTopologySchema` turns the same
+// the `valueType` that the kind's field declaration gives and, where the declaration names one, in
+// its `textForm` (network-topology Req 10.11). `rackwalkTopologySchema` turns the same
 // Zod schema into the published "Rackwalk topology schema" (Req 5.16).
 //
 // The parser reports the errors of the file's own content (Req 5.3 to 5.6, 5.8). The duplicate-key
@@ -18,11 +19,12 @@
 import { z } from "zod";
 import type { TopologyItem } from "./adapter.js";
 import type { AdminUploadError } from "./admin.js";
-import type { ExtensionDeclaration, FieldValueType } from "./extension.js";
+import type { ExtensionDeclaration, FieldDecl, FieldValueType } from "./extension.js";
 import type { FieldValues } from "./inventory.js";
 import type { ExpectTrue, IsJson } from "./json.js";
 import { jsonErrorOffset, lineAndColumn, stripJsonComments } from "./json-text.js";
 import type { ConnectionId, KindName, ProviderId } from "./keys.js";
+import { TEXT_FORM_DESCRIPTIONS, TEXT_FORM_PATTERNS, type TextForm } from "./text-forms.js";
 
 // ---------------------------------------------------------------------------------------------
 // The Topology_Definition file
@@ -137,7 +139,12 @@ interface ListedField {
   readonly name: string;
   readonly valueType: FieldValueType;
   readonly required: boolean;
+  /** The text form of the field's declaration, which every value of the field is checked against. */
+  readonly textForm?: TextForm;
 }
+
+/** The parts of a field declaration that the Topology_Parser checks a value against. */
+type FieldCheck = Pick<FieldDecl, "valueType" | "textForm">;
 
 interface ListedKind {
   readonly list: EntryList;
@@ -157,12 +164,10 @@ interface KindIndex {
 function indexKinds(declarations: readonly TopologyDeclarationView[]): KindIndex {
   const declared = new Set<string>();
   const categories = new Map<string, EntryList>();
-  const fieldTypes = new Map<string, Map<string, FieldValueType>>();
+  const fieldTypes = new Map<string, Map<string, FieldCheck>>();
   const withEquipment = new Set<string>();
-  const addFields = (
-    kind: string,
-    fields: readonly { name: string; valueType: FieldValueType }[],
-  ) => fieldTypes.set(kind, new Map(fields.map(({ name, valueType }) => [name, valueType])));
+  const addFields = (kind: string, fields: readonly FieldDecl[]) =>
+    fieldTypes.set(kind, new Map(fields.map((field) => [field.name, field])));
   for (const declaration of declarations) {
     for (const kind of declaration.entityKinds) {
       declared.add(kind.name);
@@ -205,10 +210,15 @@ function indexKinds(declarations: readonly TopologyDeclarationView[]): KindIndex
       const fields: ListedField[] = [];
       if (list !== "memberships") {
         for (const field of entry.fields) {
-          const valueType = types?.get(field.name);
+          const check = types?.get(field.name);
           // A listed field that the kind does not declare cannot be given: no type to check.
-          if (valueType !== undefined && !fields.some(({ name }) => name === field.name)) {
-            fields.push({ name: field.name, valueType, required: field.required === true });
+          if (check !== undefined && !fields.some(({ name }) => name === field.name)) {
+            fields.push({
+              name: field.name,
+              valueType: check.valueType,
+              required: field.required === true,
+              ...(check.textForm === undefined ? {} : { textForm: check.textForm }),
+            });
           }
         }
       }
@@ -262,6 +272,30 @@ function scalarSchema(type: "string" | "number" | "boolean", error: z.core.$ZodE
   }
 }
 
+/**
+ * The schema of one scalar value, held to the field's text form where the declaration gives one
+ * and the value is a string (network-topology Req 10.11). The text form becomes the `pattern` of
+ * the published topology schema.
+ */
+function valueSchema(
+  type: "string" | "number" | "boolean",
+  textForm: TextForm | undefined,
+  error: z.core.$ZodErrorMap,
+  formText: string,
+): z.ZodType {
+  if (type !== "string" || textForm === undefined) {
+    return scalarSchema(type, error);
+  }
+  return z.string({ error }).regex(TEXT_FORM_PATTERNS[textForm], { error: rule(formText) });
+}
+
+/** The rule text of a value that is a string but not in the field's text form. */
+function textFormRule(textForm: TextForm | undefined, values: string): string {
+  return textForm === undefined
+    ? ""
+    : `must be ${TEXT_FORM_DESCRIPTIONS[textForm]}, the text form ${textForm} that the Extension_Declaration declares for ${values}`;
+}
+
 /** The schema of one declared field's value, by the `valueType` of its declaration (Req 5.4). */
 function fieldValueSchema(field: ListedField): z.ZodType {
   const requirement = field.required ? "; every entry of the kind gives it" : "";
@@ -270,7 +304,8 @@ function fieldValueSchema(field: ListedField): z.ZodType {
     case "number":
     case "boolean": {
       const text = `must be ${SCALAR_TEXT[field.valueType]}, the type that the Extension_Declaration declares for the field${requirement}`;
-      const schema = scalarSchema(field.valueType, rule(text));
+      const formText = textFormRule(field.textForm, "the field");
+      const schema = valueSchema(field.valueType, field.textForm, rule(text), formText);
       return field.required ? schema : schema.exactOptional();
     }
     case "string-list":
@@ -279,7 +314,9 @@ function fieldValueSchema(field: ListedField): z.ZodType {
       const scalar = field.valueType.slice(0, -"-list".length) as "string" | "number" | "boolean";
       const text = `must be a list of values that are each ${SCALAR_TEXT[scalar]}, the type that the Extension_Declaration declares for the field${requirement}`;
       const itemText = `must be ${SCALAR_TEXT[scalar]}, the type that the Extension_Declaration declares for the values of the field's list`;
-      const schema = z.array(scalarSchema(scalar, rule(itemText)), { error: rule(text) });
+      const formText = textFormRule(field.textForm, "the values of the field's list");
+      const item = valueSchema(scalar, field.textForm, rule(itemText), formText);
+      const schema = z.array(item, { error: rule(text) });
       return field.required ? schema : schema.exactOptional();
     }
   }

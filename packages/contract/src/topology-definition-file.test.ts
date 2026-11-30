@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FieldDecl } from "./extension.js";
 import type { FeatureId, KindName } from "./keys.js";
+import { TEXT_FORM_PATTERNS } from "./text-forms.js";
 import {
   parseTopologyDefinitionFile,
   rackwalkTopologySchema,
@@ -341,6 +342,128 @@ describe("parseTopologyDefinitionFile", () => {
         path: ["entities", 0, "region"],
       },
     ]);
+  });
+});
+
+/**
+ * DECLARATION with text forms on the Port fields: `mac` in the form mac-address and the list `ips`
+ * in the form ip-address. The Switch fields keep no text form.
+ */
+const PORT_FORM_FIELDS: FieldDecl[] = [
+  { name: "mac", label: "MAC", valueType: "string", textForm: "mac-address" },
+  { name: "speeds", label: "Speeds", valueType: "number-list" },
+  { name: "ips", label: "IP addresses", valueType: "string-list", textForm: "ip-address" },
+];
+
+const FORM_DECLARATION: TopologyDeclarationView = {
+  ...DECLARATION,
+  componentKinds: DECLARATION.componentKinds.map((componentKind) => ({
+    ...componentKind,
+    fields: PORT_FORM_FIELDS,
+  })),
+  topologyEntries: DECLARATION.topologyEntries.map((entry) =>
+    entry.kind === kind("Port")
+      ? { ...entry, fields: [{ name: "mac", required: true }, { name: "speeds" }, { name: "ips" }] }
+      : entry,
+  ),
+};
+
+const FORM_DECLARATIONS = [FORM_DECLARATION];
+
+/** validFile with Port values in the declared text forms. */
+function validFormFile(): ReturnType<typeof validFile> {
+  const file = validFile();
+  (file.components[0] as Json).fields = {
+    mac: "02:00:00:00:00:01",
+    speeds: [1, 10],
+    ips: ["192.0.2.1", "2001:db8::1", "::ffff:192.0.2.1"],
+  };
+  (file.components[1] as Json).fields = { mac: "02:00:00:00:00:02" };
+  return file;
+}
+
+describe("parseTopologyDefinitionFile: fields with a text form (network-topology Req 10.11)", () => {
+  const MAC_RULE =
+    "must be a MAC address of six two-digit lowercase hexadecimal numbers separated by colons, the text form mac-address that the Extension_Declaration declares for the field";
+  const IP_LIST_RULE =
+    "must be an IPv4 address in dotted-decimal notation without leading zeros or an IPv6 address in the text form of RFC 5952, the text form ip-address that the Extension_Declaration declares for the values of the field's list";
+
+  it("accepts values in the declared text forms", () => {
+    const text = JSON.stringify(validFormFile());
+    expect(parseTopologyDefinitionFile(text, FORM_DECLARATIONS)).toEqual({
+      ok: true,
+      definition: validFormFile(),
+    });
+  });
+
+  it.each([
+    ["uppercase", "02:00:00:00:00:0A"],
+    ["dashes", "02-00-00-00-00-02"],
+    ["a missing octet", "02:00:00:00:00"],
+  ])("rejects a malformed MAC address (%s) and names the field", (_, mac) => {
+    const file = validFormFile();
+    (file.components[1] as Json).fields = { mac };
+    const errors = errorsOfValue(file, FORM_DECLARATIONS);
+    expect(errors).toEqual([
+      {
+        reason: `The field components[1].fields.mac ${MAC_RULE}`,
+        path: ["components", 1, "fields", "mac"],
+      },
+    ]);
+    expect(JSON.stringify(errors)).not.toContain(mac);
+  });
+
+  it("rejects one malformed value of a list and names its place in the list", () => {
+    const file = validFormFile();
+    (file.components[0] as Json).fields = {
+      mac: "02:00:00:00:00:01",
+      ips: ["192.0.2.1", "192.0.2.01", "2001:db8::1"],
+    };
+    expect(errorsOfValue(file, FORM_DECLARATIONS)).toEqual([
+      {
+        reason: `The field components[0].fields.ips[1] ${IP_LIST_RULE}`,
+        path: ["components", 0, "fields", "ips", 1],
+      },
+    ]);
+  });
+
+  it("still states the declared type of a value that is no string", () => {
+    const file = validFormFile();
+    (file.components[0] as Json).fields = { mac: "02:00:00:00:00:01", ips: [7] };
+    expect(errorsOfValue(file, FORM_DECLARATIONS)).toEqual([
+      {
+        reason:
+          "The field components[0].fields.ips[0] must be a string, the type that the Extension_Declaration declares for the values of the field's list",
+        path: ["components", 0, "fields", "ips", 0],
+      },
+    ]);
+  });
+
+  it("leaves a field without a text form unchanged", () => {
+    const file = validFormFile();
+    firstEntity(file).fields = { model: "0A-1B", serial: "192.0.2.01" };
+    expect(parseTopologyDefinitionFile(JSON.stringify(file), FORM_DECLARATIONS)).toEqual({
+      ok: true,
+      definition: file,
+    });
+    firstEntity(file).fields = { serial: 5 };
+    expect(errorsOfValue(file, FORM_DECLARATIONS)).toEqual([
+      {
+        reason:
+          "The field entities[0].fields.serial must be a string, the type that the Extension_Declaration declares for the field; every entry of the kind gives it",
+        path: ["entities", 0, "fields", "serial"],
+      },
+    ]);
+    // Without a text form on the Port fields, any string is a MAC value.
+    expect(parseTopologyDefinitionFile(JSON.stringify(validFile()), DECLARATIONS).ok).toBe(true);
+  });
+
+  it("publishes each text form as the pattern of the field's values", () => {
+    const published = JSON.stringify(rackwalkTopologySchema(FORM_DECLARATIONS));
+    expect(published).toContain(JSON.stringify(TEXT_FORM_PATTERNS["mac-address"].source));
+    expect(published).toContain(JSON.stringify(TEXT_FORM_PATTERNS["ip-address"].source));
+    const plain = JSON.stringify(rackwalkTopologySchema(DECLARATIONS));
+    expect(plain).not.toContain(JSON.stringify(TEXT_FORM_PATTERNS["mac-address"].source));
   });
 });
 

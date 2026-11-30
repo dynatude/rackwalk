@@ -379,11 +379,14 @@ describe("Operations on the Simulated_Adapter through the routes and the State_S
       "Power_On Succeeded on the socket",
     );
     expect(entityOf(run, ALPHA, stopped.key)?.fields.powerState).toBe("Running");
-    expect(
-      received.changes.some(
-        (change) => change.change === "operation-ended" && change.id === powerOnId,
-      ),
-    ).toBe(true);
+    // The hall change can arrive in a later State_Sync message than the Operation update.
+    await until(
+      () =>
+        received.changes.some(
+          (change) => change.change === "operation-ended" && change.id === powerOnId,
+        ),
+      "the operation-ended change of Power_On",
+    );
     expect(world(run, ALPHA).operations.has(powerOnId)).toBe(false);
 
     // Reboot, a self-loop: Succeeded on the completion report (Req 5.18).

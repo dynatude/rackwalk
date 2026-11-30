@@ -3,6 +3,7 @@ import type {
   EntityKey,
   ExtensionDeclarationPublic,
   HealthEntry,
+  HealthState,
   ItemKey,
   KindName,
   LinkKey,
@@ -15,15 +16,28 @@ import { HEALTH_COLOURS } from "../overlays/palette.js";
 import { srgbHexToLinear } from "../renderer/glyph-layout.js";
 import { buildAppearanceRegistry, EMPTY_APPEARANCE_REGISTRY } from "./appearances.js";
 import {
+  associationStyle,
+  PATTERN_UNIT,
+  patternCode,
+  patternLit,
+  SELECTED_STYLE,
+  SUMMARY_STYLE,
+} from "./highlight-instances.js";
+import {
   buildLinkInstances,
   cumulativeLengths,
+  LINK_DOWN_DASH,
   LINK_HEALTH_PATTERNS,
   LINK_MIN_PIXEL_WIDTH,
   LINK_PATTERN_TABLE,
   LINK_RIBBON_WIDTH,
   LINK_SEGMENT_STRIDE,
+  type LinkInstance,
   type LinkInstanceContext,
+  type LinkPattern,
+  linkDashed,
   linkInstance,
+  linkPatternLit,
   linkSegmentArray,
   SEGMENT_OFFSETS,
 } from "./link-instances.js";
@@ -225,5 +239,205 @@ describe("buildLinkInstances", () => {
     expect(removed.instances.map((i) => i.key)).toEqual([cableA]);
     expect(removed.byKey.get(cableA)).toBe(moved.byKey.get(cableA));
     expect(removed.segmentCount).toBe((rerouted.get(cableA)?.length ?? 0) - 1);
+  });
+});
+
+// ---- The down-dash (network-topology task 9.6; Requirement 10, criteria 6 and 7) ---------------
+
+/** A test appearance of its own, independent of the Network client part. */
+const DOWN_REGISTRY = buildAppearanceRegistry([
+  {
+    extension: "net",
+    appearances: {
+      link: [{ id: "cable", lineStyle: "patch", downField: { field: "linkState", value: "Down" } }],
+    },
+  },
+]).registry;
+
+const downContext = (overrides: Partial<LinkInstanceContext> = {}): LinkInstanceContext =>
+  context({ registry: DOWN_REGISTRY, ...overrides });
+
+const HEALTH_STATES: readonly HealthState[] = ["Healthy", "Degraded", "Critical", "Unknown"];
+
+const healthEntry = (state: HealthState): HealthEntry =>
+  state === "Healthy" ? { state } : { state, reason: { inputs: [] } };
+
+/** Replaces the record of a Component with one that reports `linkState`. */
+function reportLinkState(
+  state: ReturnType<typeof hall>["state"],
+  key: ComponentKey,
+  linkState: string,
+): void {
+  const old = state.components.get(key);
+  if (old === undefined) throw new Error(`no component ${key}`);
+  state.components.set(key, { ...old, fields: { ...old.fields, linkState } });
+}
+
+/**
+ * Samples whether a line is drawn every 2.5 mm over 2.4 m, which holds whole periods of the
+ * down-dash, of every Health_State pattern, and of every rail pattern. Every pattern boundary is a
+ * multiple of 5 mm, so the samples at the middle of each 2.5 mm step never fall on one.
+ */
+const SAMPLE_STEP = 0.0025;
+const SAMPLE_COUNT = Math.round(2.4 / SAMPLE_STEP);
+function drawing(lit: (along: number) => boolean): string {
+  let out = "";
+  for (let i = 0; i < SAMPLE_COUNT; i++) out += lit((i + 0.5) * SAMPLE_STEP) ? "#" : ".";
+  return out;
+}
+
+const linkDrawing = (pattern: LinkPattern, dashed: boolean): string =>
+  drawing((along) => linkPatternLit(pattern, dashed, along));
+
+const instanceDrawing = (instance: LinkInstance | undefined): string => {
+  if (instance === undefined) throw new Error("no instance");
+  return linkDrawing(instance.pattern, instance.dashed);
+};
+
+/** The longest run of undrawn samples, in metres. */
+function longestGap(sampled: string): number {
+  const runs = sampled.match(/\.+/g) ?? [];
+  return Math.max(0, ...runs.map((run) => run.length)) * SAMPLE_STEP;
+}
+
+/** The rail patterns of every highlight: the Selected_Item, the Health_Summary, and 8 kinds. */
+const RAIL_PATTERNS = [
+  SELECTED_STYLE.linkPattern,
+  SUMMARY_STYLE.linkPattern,
+  ...Array.from({ length: 8 }, (_, k) => associationStyle(k).linkPattern),
+];
+const railDrawing = (code: number): string =>
+  drawing((along) => patternLit(code, along / PATTERN_UNIT));
+
+describe("the down-dash", () => {
+  it("dashes a Link while either connected Component reports linkState Down", () => {
+    const { state, routes } = hall();
+    const draw = (key: LinkKey) =>
+      linkInstance(state, key, routes.get(key) ?? [], downContext())?.dashed;
+    expect([draw(cableA), draw(cableB)]).toEqual([false, false]);
+
+    reportLinkState(state, p1, "Up");
+    reportLinkState(state, p2, "Up");
+    reportLinkState(state, p3, "Up");
+    expect([draw(cableA), draw(cableB)]).toEqual([false, false]);
+
+    // The far end of cable A only: cable A is dashed, cable B (p1 to p3) stays solid.
+    reportLinkState(state, p2, "Down");
+    expect([draw(cableA), draw(cableB)]).toEqual([true, false]);
+
+    // The shared near end: both Links are dashed.
+    reportLinkState(state, p2, "Up");
+    reportLinkState(state, p1, "Down");
+    expect([draw(cableA), draw(cableB)]).toEqual([true, true]);
+  });
+
+  it("marks every segment of a dashed Link, and none of a solid one", () => {
+    const { state, routes } = hall();
+    reportLinkState(state, p2, "Down");
+    const flags = (key: LinkKey) => {
+      const segments = linkInstance(state, key, routes.get(key) ?? [], downContext())?.segments;
+      const count = (segments?.length ?? 0) / LINK_SEGMENT_STRIDE;
+      return Array.from(
+        { length: count },
+        (_, i) => segments?.[i * LINK_SEGMENT_STRIDE + SEGMENT_OFFSETS.dashed],
+      );
+    };
+    const dashed = flags(cableA);
+    expect(dashed.length).toBeGreaterThan(0);
+    expect(dashed.every((f) => f === 1)).toBe(true);
+    const solid = flags(cableB);
+    expect(solid.length).toBeGreaterThan(0);
+    expect(solid.every((f) => f === 0)).toBe(true);
+  });
+
+  it("stays solid without a downField, without an appearance, or without the field", () => {
+    const { state, routes } = hall();
+    reportLinkState(state, p1, "Down");
+    const points = routes.get(cableA) ?? [];
+    expect(linkInstance(state, cableA, points, context())?.dashed).toBe(false);
+    expect(
+      linkInstance(state, cableA, points, context({ registry: EMPTY_APPEARANCE_REGISTRY }))?.dashed,
+    ).toBe(false);
+    const downField = { field: "linkState", value: "Down" } as const;
+    expect(linkDashed(downField, [undefined, undefined], false)).toBe(false);
+    expect(
+      linkDashed(
+        downField,
+        [fixedComponent(p1, e1, "rear"), fixedComponent(p2, e2, "rear")],
+        false,
+      ),
+    ).toBe(false);
+  });
+
+  it("gives the eight combinations of Health_State and dashed or solid eight distinct drawings", () => {
+    const { state, routes } = hall();
+    const points = routes.get(cableA) ?? [];
+    const drawings = new Set<string>();
+    const pairs = new Set<string>();
+    for (const health of HEALTH_STATES) {
+      state.health.items[cableA] = healthEntry(health);
+      for (const down of [false, true]) {
+        reportLinkState(state, p2, down ? "Down" : "Up");
+        const instance = linkInstance(state, cableA, points, downContext());
+        expect(instance).toMatchObject({ health, dashed: down });
+        expect(instance?.pattern).toBe(LINK_HEALTH_PATTERNS[health]);
+        drawings.add(instanceDrawing(instance));
+        pairs.add(
+          `${instance?.segments[SEGMENT_OFFSETS.pattern]}/${instance?.segments[SEGMENT_OFFSETS.dashed]}`,
+        );
+      }
+    }
+    expect(drawings.size).toBe(8);
+    expect(pairs.size).toBe(8);
+  });
+
+  it("draws a dash that differs from every highlight rail, with a longer gap than any rail", () => {
+    const railDrawings = RAIL_PATTERNS.map((p) => railDrawing(patternCode(p)));
+    const longestRailGap = Math.max(...railDrawings.map(longestGap));
+    expect(longestRailGap).toBeLessThan(LINK_DOWN_DASH.off);
+    for (const health of HEALTH_STATES) {
+      const dashed = linkDrawing(LINK_HEALTH_PATTERNS[health], true);
+      for (const rail of railDrawings) expect(dashed).not.toBe(rail);
+      expect(longestGap(dashed)).toBeGreaterThanOrEqual(LINK_DOWN_DASH.off);
+      expect(longestGap(dashed)).toBeGreaterThan(longestRailGap);
+      // Each run of the down-dash starts drawn: the Health_State pattern starts again at the run.
+      expect(linkPatternLit(LINK_HEALTH_PATTERNS[health], true, 0.001)).toBe(true);
+    }
+  });
+
+  it("drops the down-dash in the Reduced_Detail_Mode and shows the Health_State pattern alone", () => {
+    const { state, routes } = hall();
+    reportLinkState(state, p1, "Down");
+    const points = routes.get(cableA) ?? [];
+    for (const health of HEALTH_STATES) {
+      state.health.items[cableA] = healthEntry(health);
+      const instance = linkInstance(state, cableA, points, downContext({ reducedDetail: true }));
+      expect(instance).toMatchObject({ style: "pixel-line", dashed: false });
+      expect(instance?.segments[SEGMENT_OFFSETS.dashed]).toBe(0);
+      expect(instanceDrawing(instance)).toBe(linkDrawing(LINK_HEALTH_PATTERNS[health], false));
+    }
+    expect(
+      linkDashed({ field: "linkState", value: "Down" }, [state.components.get(p1)], true),
+    ).toBe(false);
+  });
+
+  it("rebuilds a Link's dashed flag when an endpoint's linkState changes", () => {
+    const { state, routes } = hall();
+    reportLinkState(state, p2, "Up");
+    const first = buildLinkInstances(state, routes, downContext());
+    const ctx = first.context;
+    expect(first.byKey.get(cableA)?.dashed).toBe(false);
+
+    // The change set names neither Link: the replaced Component record alone rebuilds cable A.
+    reportLinkState(state, p2, "Down");
+    const down = buildLinkInstances(state, routes, ctx, first, new Set<ItemKey>([p2]));
+    expect(down.byKey.get(cableA)).not.toBe(first.byKey.get(cableA));
+    expect(down.byKey.get(cableA)?.dashed).toBe(true);
+    expect(down.byKey.get(cableB)).toBe(first.byKey.get(cableB));
+
+    reportLinkState(state, p2, "Up");
+    const up = buildLinkInstances(state, routes, ctx, down);
+    expect(up.byKey.get(cableA)?.dashed).toBe(false);
+    expect(up.byKey.get(cableB)).toBe(down.byKey.get(cableB));
   });
 });

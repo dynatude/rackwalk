@@ -1,12 +1,13 @@
 // Example-based tests of the Extension_Declaration validator with the Compute_Extension and the
 // test-only fixture Extension: the valid set passes, and each fault type aborts with a message that
-// names the Extension and the kinds or values (Req 1.28, 9.3 to 9.8, 9.23, 9.26, 9.30). Property 30
-// is tested in task 3.7.
+// names the Extension and the kinds or values (Req 1.28, 9.3 to 9.8, 9.23, 9.26, 9.30; network-topology
+// Req 10.11 and 11.16). Property 30 is tested in task 3.7.
 import {
   COMPUTE_KINDS,
   type ExtensionDeclaration,
   type KindName,
   type RackPosition,
+  type SimulationFaultDecl,
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import {
@@ -512,6 +513,152 @@ describe("startup faults", () => {
       "rack-position",
       "setting-out-of-range",
     ]);
+  });
+});
+
+/** A copy of the fixture's declaration with one change to the simulation fault of `faultKind`. */
+function fixtureFaultWith(
+  faultKind: KindName,
+  change: (fault: SimulationFaultDecl) => void,
+): ExtensionDeclaration {
+  return fixtureWith((d) => {
+    const fault = d.simulation?.faults?.find(({ kind: name }) => name === faultKind);
+    if (fault === undefined) {
+      throw new Error(`the fixture declares a simulation fault on ${faultKind}`);
+    }
+    change(fault);
+  });
+}
+
+describe("criticalSpreadsAlong (network-topology Req 11.16; design choice 8)", () => {
+  it("passes on a Component_Kind with critical values and a Link_Kind that connects it", () => {
+    const fixture = fixtureFaultWith(FIXTURE_KINDS.port, (fault) => {
+      fault.criticalSpreadsAlong = [FIXTURE_KINDS.cable];
+    });
+    expect(validateDeclarations(input({ declarations: [compute, fixture] })).ok).toBe(true);
+  });
+
+  it("reports a name that is no Link_Kind of the declaration", () => {
+    const fixture = fixtureFaultWith(FIXTURE_KINDS.port, (fault) => {
+      fault.criticalSpreadsAlong = [kind("Fixture_Wire")];
+    });
+    const faults = faultsOf(input({ declarations: [compute, fixture] }));
+    expect(faults).toEqual([
+      expect.objectContaining({
+        type: "simulation-fault-spread",
+        extensions: [FIXTURE_EXTENSION_NAME],
+        kinds: [FIXTURE_KINDS.port, kind("Fixture_Wire")],
+      }),
+    ]);
+    expectMessageNames(
+      faults[0],
+      FIXTURE_EXTENSION_NAME,
+      "Fixture_Port",
+      "no Link_Kind named Fixture_Wire",
+    );
+  });
+
+  it("reports a Link_Kind that does not connect the fault's Component_Kind", () => {
+    // Fixture_Cable connects Fixture_Ports only.
+    const fixture = fixtureFaultWith(FIXTURE_KINDS.interface, (fault) => {
+      fault.criticalSpreadsAlong = [FIXTURE_KINDS.cable];
+    });
+    const faults = faultsOf(input({ declarations: [compute, fixture] }));
+    expect(faults).toEqual([
+      expect.objectContaining({
+        type: "simulation-fault-spread",
+        extensions: [FIXTURE_EXTENSION_NAME],
+        kinds: [FIXTURE_KINDS.interface, FIXTURE_KINDS.cable],
+      }),
+    ]);
+    expectMessageNames(faults[0], "Fixture_Cable", "does not connect Fixture_Interface");
+  });
+
+  it("reports an entity kind, with no further fault about its Link_Kinds", () => {
+    const fixture = fixtureFaultWith(FIXTURE_KINDS.appliance, (fault) => {
+      fault.criticalSpreadsAlong = [kind("Fixture_Wire")];
+    });
+    const faults = faultsOf(input({ declarations: [compute, fixture] }));
+    expect(faults).toEqual([
+      expect.objectContaining({
+        type: "simulation-fault-spread",
+        extensions: [FIXTURE_EXTENSION_NAME],
+        kinds: [FIXTURE_KINDS.appliance],
+      }),
+    ]);
+    expectMessageNames(faults[0], "the entity kind Fixture_Appliance", "Component_Kind");
+  });
+
+  it("reports a fault without critical values", () => {
+    const withoutCritical = fixtureFaultWith(FIXTURE_KINDS.port, (fault) => {
+      delete fault.critical;
+      fault.criticalSpreadsAlong = [FIXTURE_KINDS.cable];
+    });
+    const withEmptyCritical = fixtureFaultWith(FIXTURE_KINDS.port, (fault) => {
+      fault.critical = {};
+      fault.criticalSpreadsAlong = [FIXTURE_KINDS.cable];
+    });
+    for (const fixture of [withoutCritical, withEmptyCritical]) {
+      const faults = faultsOf(input({ declarations: [compute, fixture] }));
+      expect(faults).toEqual([
+        expect.objectContaining({
+          type: "simulation-fault-spread",
+          extensions: [FIXTURE_EXTENSION_NAME],
+          kinds: [FIXTURE_KINDS.port],
+        }),
+      ]);
+      expectMessageNames(faults[0], "Fixture_Port", "without critical values");
+    }
+  });
+});
+
+describe("textForm (network-topology Req 10.11)", () => {
+  it("passes on string and string-list fields", () => {
+    const fixture = fixtureWith((d) => {
+      const port = d.componentKinds.find(({ name }) => name === FIXTURE_KINDS.port);
+      const appliance = d.entityKinds.find(({ name }) => name === FIXTURE_KINDS.appliance);
+      if (port === undefined || appliance === undefined) {
+        throw new Error("the fixture declares Fixture_Port and Fixture_Appliance");
+      }
+      for (const field of port.fields) {
+        if (field.name === "mac") field.textForm = "mac-address";
+      }
+      appliance.fields.push({
+        name: "addresses",
+        label: "Addresses",
+        valueType: "string-list",
+        textForm: "ip-address",
+      });
+    });
+    expect(validateDeclarations(input({ declarations: [compute, fixture] })).ok).toBe(true);
+  });
+
+  it("reports a text form on a number field, naming the field", () => {
+    const fixture = fixtureWith((d) => {
+      const cable = d.linkKinds.find(({ name }) => name === FIXTURE_KINDS.cable);
+      const length = cable?.fields.find(({ name }) => name === "lengthMeters");
+      if (length === undefined) {
+        throw new Error("the fixture declares the field lengthMeters of Fixture_Cable");
+      }
+      length.textForm = "ip-address";
+    });
+    const faults = faultsOf(input({ declarations: [compute, fixture] }));
+    expect(faults).toEqual([
+      expect.objectContaining({
+        type: "field-text-form",
+        extensions: [FIXTURE_EXTENSION_NAME],
+        kinds: [FIXTURE_KINDS.cable],
+        field: "lengthMeters",
+        value: "ip-address",
+      }),
+    ]);
+    expectMessageNames(
+      faults[0],
+      FIXTURE_EXTENSION_NAME,
+      "lengthMeters",
+      "Link_Kind Fixture_Cable",
+      "value type number",
+    );
   });
 });
 

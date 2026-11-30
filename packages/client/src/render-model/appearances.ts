@@ -24,11 +24,13 @@
 import type {
   ComponentKindPublic,
   EquipmentKindPublic,
+  FieldValue,
   KindName,
   LinkKindPublic,
   PanelFace,
   RackKindPublic,
 } from "@rackwalk/contract";
+import { isCueSymbol } from "./state-cues.js";
 
 // ---------------------------------------------------------------------------------------------
 // Appearances
@@ -58,10 +60,12 @@ export interface FaceLabel {
 }
 
 /**
- * The pattern of a face marker: the VM_Marker's diagonal hatch band, or a band filled with a
- * square grid of round dots inside a thin outline (generic-resources design choice 12).
+ * The pattern of a face marker: the VM_Marker's diagonal hatch band, a band filled with a square
+ * grid of round dots inside a thin outline (generic-resources design choice 12), or the
+ * Switch_Equipment cue, a band holding a row of small square port outlines (network-topology
+ * Requirement 10, criterion 2).
  */
-export type MarkerPattern = "diagonal-hatch-band" | "dot-grid-band";
+export type MarkerPattern = "diagonal-hatch-band" | "dot-grid-band" | "port-row-band";
 
 /**
  * A shape-and-text cue drawn across the named faces of each Equipment item, readable without
@@ -93,11 +97,34 @@ export interface EquipmentAppearance {
   readonly marker?: FaceMarker;
 }
 
+/**
+ * A state cue of a Component: a declared field of the Component and, for each value of the field,
+ * the cue symbol (`state-cues.ts`) drawn beside the Health_State icon (network-topology design
+ * choice 12). The registry leaves out a Component appearance whose cue names a symbol that is not
+ * a cue symbol.
+ */
+export interface StateCue {
+  readonly field: string;
+  /** The cue symbol of each value of the field, keyed by the value's text. */
+  readonly symbols: Readonly<Record<string, string>>;
+}
+
 /** The appearance of the Components of a Component_Kind. */
 export interface ComponentAppearance {
   readonly id: string;
   /** The marker style, a name that the Extension's three.js part turns into a shape and materials. */
   readonly markerStyle: string;
+  /** A field of the Component and a cue symbol per value, drawn beside the Health_State icon. */
+  readonly stateCue?: StateCue;
+}
+
+/**
+ * The condition that dashes a Link: a field of the Link's connected Components and the value of it
+ * that either connected Component reports (network-topology design choice 12).
+ */
+export interface DownField {
+  readonly field: string;
+  readonly value: FieldValue;
 }
 
 /** The appearance of the Links of a Link_Kind while the Reduced_Detail_Mode is inactive. */
@@ -105,6 +132,8 @@ export interface LinkAppearance {
   readonly id: string;
   /** The line style, a name that the Extension's three.js part turns into geometry and materials. */
   readonly lineStyle: string;
+  /** Dash the Link when a connected Component reports this value of this field. */
+  readonly downField?: DownField;
 }
 
 /** The outline of an Overview_Map cell. */
@@ -233,6 +262,19 @@ export type AppearanceConflict =
       readonly id: string;
       readonly extension: string;
       readonly sameAs?: { readonly id: string; readonly registeredBy: string };
+    }
+  | {
+      /**
+       * A Component appearance whose state cue gives a value a symbol that is not a cue symbol
+       * (`state-cues.ts`), so the Hall_Renderer has no glyph to draw for it; the appearance is left
+       * out, reported once for each such value in the order the cue lists them.
+       */
+      readonly type: "unknown-cue-symbol";
+      readonly id: string;
+      readonly extension: string;
+      readonly field: string;
+      readonly value: string;
+      readonly symbol: string;
     };
 
 export interface RegistrationResult {
@@ -321,7 +363,9 @@ function addEntries<A extends { readonly id: string }>(
  * changed. A second part for the same Extension is left out whole. Within a category, the first
  * registration of an identifier stays and each later one is reported. An Overview_Map appearance
  * that looks like a registered one, or like the plain cell, is left out and reported, so each
- * Rack_Kind with an appearance differs from every other Rack_Kind.
+ * Rack_Kind with an appearance differs from every other Rack_Kind. A Component appearance whose
+ * state cue names a symbol that is not a cue symbol is left out and reported, so its
+ * Component_Kind is drawn as the plain marker.
  */
 export function registerClientPart(
   registry: ClientAppearanceRegistry,
@@ -347,6 +391,27 @@ export function registerClientPart(
       appearances.component,
       extension,
       conflicts,
+      (appearance) => {
+        const cue = appearance.stateCue;
+        if (cue === undefined) {
+          return true;
+        }
+        let known = true;
+        for (const [value, symbol] of Object.entries(cue.symbols)) {
+          if (!isCueSymbol(symbol)) {
+            conflicts.push({
+              type: "unknown-cue-symbol",
+              id: appearance.id,
+              extension,
+              field: cue.field,
+              value,
+              symbol,
+            });
+            known = false;
+          }
+        }
+        return known;
+      },
     ),
     link: addEntries("link", tables.link, appearances.link, extension, conflicts),
     overview: addEntries(

@@ -325,6 +325,43 @@ describe("ExtensionDeclaration", () => {
   });
 });
 
+describe("criticalSpreadsAlong and the impactStatement of a non-disruptive Operation", () => {
+  // The sample declaration with a Port fault whose critical values spread along Cables
+  // (network-topology Req 11.16) and an Enable_Port Operation with an impact statement (Req 8.3).
+  const spreading = {
+    ...declaration,
+    operations: declaration.operations.map((op) =>
+      op.disruptive
+        ? op
+        : { ...op, impactStatement: "Port {target.mac} passes traffic again on {groupEntities}." },
+    ),
+    simulation: {
+      ...declaration.simulation,
+      faults: declaration.simulation.faults.map((fault) =>
+        fault.kind === kind("Port") ? { ...fault, criticalSpreadsAlong: [kind("Cable")] } : fault,
+      ),
+    },
+  } satisfies ExtensionDeclaration;
+
+  it("type-check as an ExtensionDeclaration and survive a JSON round trip unchanged", () => {
+    expect(holdsFunction(spreading)).toBe(false);
+    const roundTripped = JSON.parse(JSON.stringify(spreading)) as ExtensionDeclaration;
+    expect(roundTripped).toEqual(spreading);
+    expect(roundTripped.simulation?.faults[0]?.criticalSpreadsAlong).toEqual([kind("Cable")]);
+    const enablePort = roundTripped.operations[1];
+    expect(enablePort?.disruptive).toBe(false);
+    expect(enablePort?.impactStatement).toBe(
+      "Port {target.mac} passes traffic again on {groupEntities}.",
+    );
+  });
+
+  it("stay optional: a fault and a non-disruptive Operation without them keep no such field", () => {
+    const roundTripped = JSON.parse(JSON.stringify(declaration)) as ExtensionDeclaration;
+    expect(roundTripped.simulation?.faults[0]).not.toHaveProperty("criticalSpreadsAlong");
+    expect(roundTripped.operations[1]).not.toHaveProperty("impactStatement");
+  });
+});
+
 describe("ExtensionDeclarationPublic", () => {
   it("holds no function and survives a JSON round trip unchanged", () => {
     expect(holdsFunction(publicParts)).toBe(false);

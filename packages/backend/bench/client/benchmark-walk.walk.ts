@@ -16,9 +16,14 @@
 // the heaviest text case (design choice 26). That is the `fixture` profile, the default;
 // `RACKWALK_BENCH_PROFILE=generic` runs the walks against the `generic` profile (generic-resources
 // design choice 16): the Compute_Extension and the Generic_Extension with 20,000 Generic_Resources
-// in at least 502 Generic_Racks, and an update of 500 VMs and 500 Generic_Resources. The scale
-// hall checks the profile's counts before anything is measured, and the report names the profile
-// and the Generic_Rack count. The bounds are the same.
+// in at least 502 Generic_Racks, and an update of 500 VMs and 500 Generic_Resources.
+// `RACKWALK_BENCH_PROFILE=network` runs them against the `network` profile (network-topology
+// design choice 14; Requirement 12, criterion 3): the Compute_Extension and the Network_Extension
+// with 416 Switches, 44,800 Network_Ports, 80,000 Virtual_Interfaces, 22,400 Network_Cables, and
+// 4,000 Networks, drawn in the real network appearances, and an update of 500 Virtual_Interfaces
+// to Disconnected and 500 Network_Ports to Down. The scale hall checks the profile's counts before
+// anything is measured, and the report names the profile and the profile's own counts
+// (`scaleCountsLine`). The bounds are the same for every profile.
 //
 // The browser. One browser for the whole run, chosen by `RACKWALK_BENCH_BROWSER`: `chromium` (the
 // default; Playwright's Chromium in its full build, the `chromium` channel), `msedge` (the installed
@@ -26,7 +31,11 @@
 // `RACKWALK_BENCH_HEADED` is set; a headless browser may draw WebGL in software, which the GPU
 // renderer string of the report shows. Each walk runs in a new browser context at 1920×1080 with a
 // device scale factor of 1 and default Rackwalk_Settings, so every View_Layer is on and the
-// Component_Draw_Distance is at its default of 10 m. The page opens the Data_Hall in the client's
+// Component_Draw_Distance is at its default of 10 m. With the `network` profile, the signed-in
+// Administrator's stored Rackwalk_Settings are the defaults with the Network_Layer turned on by
+// name (`turnViewLayersOn`, through `PUT /api/settings`, read back through `GET /api/session`),
+// so the walk runs with the Network_Layer on whatever the client's defaults become
+// (Requirement 12, criterion 3). The page opens the Data_Hall in the client's
 // bench mode (`?bench`, `packages/client/src/bench/bench-mode.ts`), which walks the
 // Benchmark_Walk and puts its results on `window.__rackwalkBench`; the script polls them.
 //
@@ -53,13 +62,22 @@
 // stop in `finally`.
 import { arch, cpus, platform, release, totalmem } from "node:os";
 import { performance } from "node:perf_hooks";
+import {
+  ACCESS_ROUTES,
+  DEFAULT_SETTINGS,
+  type RackwalkSettings,
+  type SessionInfo,
+} from "@rackwalk/contract";
+import { NETWORK_EXTENSION_NAME } from "@rackwalk/extension-network";
 import { type Browser, chromium, firefox, type Page, webkit } from "playwright";
 import { describe, expect, it } from "vitest";
 import { SESSION_COOKIE_NAME } from "../../src/auth/gate.js";
 import {
   benchProfile,
   CHANGED_ITEMS,
+  type ScaleHallProfile,
   type StartedScaleHall,
+  scaleCountsLine,
   startScaleHall,
 } from "../support/scale-hall.js";
 
@@ -231,6 +249,59 @@ async function pollPage(
       );
     }
     await sleep(POLL_MS);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The View_Layers of the walk
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The Extensions whose View_Layers the profile turns on by name in the User's stored
+ * Rackwalk_Settings (file header, "The browser"); the other profiles walk with the defaults.
+ */
+const PROFILE_VIEW_LAYERS: Readonly<Record<ScaleHallProfile, readonly string[]>> = {
+  fixture: [],
+  generic: [],
+  network: [NETWORK_EXTENSION_NAME],
+};
+
+/**
+ * Stores the Rackwalk_Settings of the scale hall's Administrator as the defaults with the
+ * View_Layers of `extensions` on, through `PUT /api/settings` as the client sends them, and reads
+ * them back through `GET /api/session`, from which the client takes them at startup. Throws where
+ * the backend does not store them.
+ */
+async function turnViewLayersOn(
+  hall: StartedScaleHall,
+  extensions: readonly string[],
+): Promise<void> {
+  const settings: RackwalkSettings = {
+    ...DEFAULT_SETTINGS,
+    viewLayersOn: Object.fromEntries(extensions.map((name) => [name, true])),
+  };
+  const stored = await fetch(`${hall.address.url}${ACCESS_ROUTES.settings}`, {
+    method: "PUT",
+    headers: { ...hall.user.headers, "content-type": "application/json" },
+    body: JSON.stringify(settings),
+  });
+  if (stored.status !== 204) {
+    throw new Error(
+      `PUT ${ACCESS_ROUTES.settings} answered ${stored.status}: ${(await stored.text()).slice(0, 500)}`,
+    );
+  }
+  const session = await fetch(`${hall.address.url}${ACCESS_ROUTES.session}`, {
+    headers: { cookie: hall.user.cookie },
+  });
+  if (session.status !== 200) {
+    throw new Error(`GET ${ACCESS_ROUTES.session} answered ${session.status}`);
+  }
+  const info = (await session.json()) as SessionInfo;
+  const off = extensions.filter((name) => info.settings?.viewLayersOn[name] !== true);
+  if (off.length > 0) {
+    throw new Error(
+      `the stored Rackwalk_Settings do not turn on the View_Layer of ${off.join(", ")}`,
+    );
   }
 }
 
@@ -535,7 +606,15 @@ describe("hall-view Requirement 8: client rendering performance at the scale tar
         `Profile: ${hall.profile}; ${scale.hosts} Hosts, ${scale.vms} VMs, ` +
           `${scale.genericResources} Generic_Resources, ${scale.racks} Racks ` +
           `(${scale.genericRacks} Generic_Racks), ${scale.rows} Rows`,
+        `The ${hall.profile} profile's counts, checked before measuring: ${scaleCountsLine(scale, hall.profile)}`,
       );
+      const layers = PROFILE_VIEW_LAYERS[hall.profile];
+      if (layers.length > 0) {
+        await turnViewLayersOn(hall, layers);
+        notes.push(
+          `View_Layers turned on in the stored Rackwalk_Settings: ${layers.join(", ")} (every other View_Layer at its default)`,
+        );
+      }
       progress(`launching ${choice}${headless ? " headless" : ""}`);
       browser = await launch(choice, headless);
       browserLine = `${choice} ${browser.version()}`;

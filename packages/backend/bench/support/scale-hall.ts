@@ -43,10 +43,19 @@
 // one may be enabled (hall-model Req 9.30): one Region of 4 Availability_Zones with 500 Hosts and
 // 5,000 VMs each, and the Generic counts 4,500 per zone, 2,000 without a zone, and 0 percent
 // without a status, so 20,000 Generic_Resources in at least 502 Generic_Racks. Its rounds turn 500
-// VMs to fault and 500 Generic_Resources to warning, with strides of 40. A profile gives the
+// VMs to fault and 500 Generic_Resources to warning, with strides of 40. The `network` profile
+// (network-topology design choice 14) enables the Compute_Extension and the Network_Extension: the
+// same Region of 4 Availability_Zones with 500 Hosts and 5,000 VMs each, and the network counts
+// of network-topology Requirement 11, criterion 21 (100 leaf Switches per zone, 16 spine
+// Switches, 8 Network_Ports per Host, 4 Virtual_Interfaces per VM, and 1,000 Networks per zone),
+// so 416 Switches, 44,800 Network_Ports, 80,000 Virtual_Interfaces, 22,400 Network_Cables, and
+// 4,000 Networks. Its rounds turn 500 Virtual_Interfaces to `connectionState` Disconnected and
+// 500 Network_Ports to `linkState` Down, each in the declared field and the Health_Signal of the
+// same name, since the Simulated_Adapter reports both with the same value. A profile gives the
 // module list, the `extensions` section, the Simulated_Adapter counts, the counts that a benchmark
-// checks before it measures (`ScaleExpectation`), and the change mix of a round. Both benchmarks
-// read the profile from `RACKWALK_BENCH_PROFILE` (`benchProfile`).
+// checks before it measures (`ScaleExpectation`), the line of its own counts that the benchmarks
+// report (`scaleCountsLine`), and the change mix of a round. Both benchmarks read the profile from
+// `RACKWALK_BENCH_PROFILE` (`benchProfile`).
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { type AddressInfo, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -63,6 +72,7 @@ import {
   type DataHallId,
   type ExtensionModule,
   type FieldValue,
+  NETWORK_STATE,
   type ProviderOrder,
   type RawComponent,
   type RawEntity,
@@ -81,6 +91,14 @@ import {
   genericExtension,
   PROVIDER_TYPES,
 } from "@rackwalk/extension-generic";
+import {
+  NETWORK_COUNTS,
+  NETWORK_EXTENSION_NAME,
+  NETWORK_FIELDS,
+  NETWORK_KINDS,
+  NETWORK_SIGNALS,
+  networkExtension,
+} from "@rackwalk/extension-network";
 import {
   type AdapterConstructor,
   simulatedAdapterConstructor,
@@ -130,9 +148,9 @@ export const CLIENT_ASSETS_DIR = fileURLToPath(
 // ---------------------------------------------------------------------------------------------
 
 /** What the scale hall enables and generates (file header, "The profiles"). */
-export type ScaleHallProfile = "fixture" | "generic";
+export type ScaleHallProfile = "fixture" | "generic" | "network";
 
-export const SCALE_HALL_PROFILES: readonly ScaleHallProfile[] = ["fixture", "generic"];
+export const SCALE_HALL_PROFILES: readonly ScaleHallProfile[] = ["fixture", "generic", "network"];
 
 /** The environment variable from which both benchmarks read the profile. */
 export const BENCH_PROFILE_VARIABLE = "RACKWALK_BENCH_PROFILE";
@@ -165,6 +183,12 @@ export interface HallScale {
   readonly memberships: number;
   readonly genericResources: number;
   readonly genericRacks: number;
+  readonly switches: number;
+  readonly networkRacks: number;
+  readonly networkPorts: number;
+  readonly virtualInterfaces: number;
+  readonly networkCables: number;
+  readonly networks: number;
   readonly racks: number;
   readonly rows: number;
 }
@@ -187,12 +211,42 @@ const GENERIC_SCALE_RESOURCES = 20_000;
 /** 113 per zone for 4,500 at 40 Rack_Slots, and 50 for the 2,000 without a zone. */
 const GENERIC_SCALE_MIN_RACKS = 502;
 
-/** One part of a round: `count` items of the candidates, each with one Health_Signal set. */
+/**
+ * The network counts of the `network` profile (network-topology design choice 14; Requirement 11,
+ * criterion 21).
+ */
+const NETWORK_SCALE_COUNTS = {
+  [NETWORK_COUNTS.leafSwitchesPerZone]: 100,
+  [NETWORK_COUNTS.spineSwitchesPerDataHall]: 16,
+  [NETWORK_COUNTS.networkPortsPerHost]: 8,
+  [NETWORK_COUNTS.virtualInterfacesPerVm]: 4,
+  [NETWORK_COUNTS.networksPerZone]: 1_000,
+} as const;
+
+/** What the `network` profile generates (network-topology Requirement 11, criterion 21). */
+const NETWORK_SCALE = {
+  /** 100 leaf Switches × 4 zones + 16 spine Switches. */
+  switches: 416,
+  /** 8 per Host and its leaf end (2 × 16,000), and both ends of 400 × 16 uplinks (2 × 6,400). */
+  networkPorts: 44_800,
+  /** 4 × 20,000 VMs. */
+  virtualInterfaces: 80_000,
+  /** 16,000 Host cables and 6,400 leaf-to-spine cables. */
+  networkCables: 22_400,
+  /** 1,000 × 4 zones. */
+  networks: 4_000,
+} as const;
+
+/**
+ * One part of a round: `count` items of the candidates, each with one Health_Signal set to the
+ * value and, where `field` is given, the declared field of that name set to the same value.
+ */
 interface ChangeGroup {
   readonly count: number;
   readonly candidates: readonly RawItem[];
   readonly signal: string;
   readonly value: FieldValue;
+  readonly field?: string;
 }
 
 interface ProfileSetup {
@@ -200,9 +254,14 @@ interface ProfileSetup {
   readonly extensions: Readonly<Record<string, { readonly enabled: boolean }>>;
   readonly extensionCounts: Readonly<Record<string, Readonly<Record<string, number>>>>;
   readonly expected: ScaleExpectation;
+  /** The profile's own counts of the scale, as the benchmarks report them. */
+  readonly countsLine: (scale: HallScale) => string;
   /** The change mix of a round, from the full read; the counts add up to CHANGED_ITEMS. */
   readonly groups: (raw: RawInventory) => readonly ChangeGroup[];
 }
+
+const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const formatCount = (value: number): string => integer.format(value);
 
 const vmsOf = (raw: RawInventory): RawEntity[] =>
   raw.entities.filter(({ kind }) => kind === COMPUTE_KINDS.vm);
@@ -223,6 +282,9 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
     extensions: { [FIXTURE_EXTENSION_NAME]: { enabled: true } },
     extensionCounts: { [FIXTURE_EXTENSION_NAME]: FIXTURE_SCALE_COUNTS },
     expected: { exact: { ...SCALE_TARGET }, atLeast: {} },
+    countsLine: (scale) =>
+      `${formatCount(scale.components)} Components, ${formatCount(scale.links)} Links, ` +
+      `${formatCount(scale.memberships)} memberships`,
     groups: (raw) => {
       const resourceTypes = new Set<string>(FIXTURE_RESOURCE_TYPES);
       const components = (kind: string) => raw.components.filter((item) => item.kind === kind);
@@ -274,6 +336,9 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
       },
       atLeast: { genericRacks: GENERIC_SCALE_MIN_RACKS },
     },
+    countsLine: (scale) =>
+      `${formatCount(scale.genericResources)} Generic_Resources in ` +
+      `${formatCount(scale.genericRacks)} Generic_Racks`,
     groups: (raw) => {
       const resourceTypes = new Set<string>(PROVIDER_TYPES);
       return [
@@ -294,6 +359,40 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
       ];
     },
   },
+  network: {
+    modules: [computeExtension, networkExtension],
+    extensions: { [NETWORK_EXTENSION_NAME]: { enabled: true } },
+    extensionCounts: { [NETWORK_EXTENSION_NAME]: NETWORK_SCALE_COUNTS },
+    expected: {
+      exact: { hosts: SCALE_TARGET.hosts, vms: SCALE_TARGET.vms, ...NETWORK_SCALE },
+      atLeast: {},
+    },
+    countsLine: (scale) =>
+      `${formatCount(scale.switches)} Switches in ${formatCount(scale.networkRacks)} Network_Racks, ` +
+      `${formatCount(scale.networkPorts)} Network_Ports, ` +
+      `${formatCount(scale.virtualInterfaces)} Virtual_Interfaces, ` +
+      `${formatCount(scale.networkCables)} Network_Cables, ${formatCount(scale.networks)} Networks, ` +
+      `${formatCount(scale.memberships)} Network memberships`,
+    groups: (raw) => {
+      const components = (kind: string) => raw.components.filter((item) => item.kind === kind);
+      return [
+        {
+          count: 500,
+          candidates: asComponents(components(NETWORK_KINDS.virtualInterface)),
+          signal: NETWORK_SIGNALS.connectionState,
+          field: NETWORK_FIELDS.connectionState,
+          value: NETWORK_STATE.connectionState.disconnected,
+        },
+        {
+          count: 500,
+          candidates: asComponents(components(NETWORK_KINDS.networkPort)),
+          signal: NETWORK_SIGNALS.linkState,
+          field: NETWORK_FIELDS.linkState,
+          value: NETWORK_STATE.linkState.down,
+        },
+      ];
+    },
+  },
 };
 
 /** The Extension modules that the profile enables, in the order `createBackend` takes them. */
@@ -308,6 +407,11 @@ export function scaleExpectation(profile: ScaleHallProfile = "fixture"): ScaleEx
   return PROFILES[profile].expected;
 }
 
+/** The profile's own counts of the scale, as one line of the benchmarks' reports. */
+export function scaleCountsLine(scale: HallScale, profile: ScaleHallProfile = "fixture"): string {
+  return PROFILES[profile].countsLine(scale);
+}
+
 /** The counts of the Data_Hall in the WorldState. */
 export function scaleOf(state: WorldState, id: DataHallId): HallScale {
   const contents = hallContentsOf(state, id);
@@ -317,6 +421,8 @@ export function scaleOf(state: WorldState, id: DataHallId): HallScale {
   let hosts = 0;
   let vms = 0;
   let genericResources = 0;
+  let switches = 0;
+  let networks = 0;
   let memberships = 0;
   for (const entity of contents.entities.values()) {
     if (entity.kind === COMPUTE_KINDS.host) {
@@ -325,16 +431,37 @@ export function scaleOf(state: WorldState, id: DataHallId): HallScale {
       vms += 1;
     } else if (entity.kind === GENERIC_KINDS.resource) {
       genericResources += 1;
+    } else if (entity.kind === NETWORK_KINDS.switch) {
+      switches += 1;
+    } else if (entity.kind === NETWORK_KINDS.network) {
+      networks += 1;
     }
     memberships += entity.groupEntities?.length ?? 0;
   }
-  for (const item of [...contents.components.values(), ...contents.links.values()]) {
-    memberships += item.groupEntities?.length ?? 0;
+  let networkPorts = 0;
+  let virtualInterfaces = 0;
+  for (const component of contents.components.values()) {
+    if (component.kind === NETWORK_KINDS.networkPort) {
+      networkPorts += 1;
+    } else if (component.kind === NETWORK_KINDS.virtualInterface) {
+      virtualInterfaces += 1;
+    }
+    memberships += component.groupEntities?.length ?? 0;
+  }
+  let networkCables = 0;
+  for (const link of contents.links.values()) {
+    if (link.kind === NETWORK_KINDS.networkCable) {
+      networkCables += 1;
+    }
+    memberships += link.groupEntities?.length ?? 0;
   }
   let genericRacks = 0;
+  let networkRacks = 0;
   for (const rack of contents.racks.values()) {
     if (rack.rackKind === GENERIC_KINDS.rack) {
       genericRacks += 1;
+    } else if (rack.rackKind === NETWORK_KINDS.networkRack) {
+      networkRacks += 1;
     }
   }
   return {
@@ -347,6 +474,12 @@ export function scaleOf(state: WorldState, id: DataHallId): HallScale {
     memberships,
     genericResources,
     genericRacks,
+    switches,
+    networkRacks,
+    networkPorts,
+    virtualInterfaces,
+    networkCables,
+    networks,
     racks: contents.racks.size,
     rows: contents.rows.size,
   };
@@ -577,11 +710,12 @@ export class ScaleChanges {
 
   /** The CHANGED_ITEMS Change_Events of one round, each giving new values of one distinct item. */
   round(round: number): ChangeEvent[] {
-    const items: RawItem[] = this.groups.flatMap(({ count, candidates, signal, value }) =>
+    const items: RawItem[] = this.groups.flatMap(({ count, candidates, signal, value, field }) =>
       spread(candidates, count, round).map(
         (item): RawItem => ({
           ...item,
           healthSignals: withSignal(item.healthSignals, signal, value),
+          ...(field === undefined ? {} : { fields: { ...item.fields, [field]: value } }),
         }),
       ),
     );
@@ -792,7 +926,7 @@ export async function startScaleHall(
     const changes = new ScaleChanges(raw, profile);
     const user = await hall.signIn("Administrator");
     progress(
-      `the ${profile} scale hall ${hallId} (${scale.racks} Racks, ${scale.genericRacks} Generic_Racks) is served at ${address.url}`,
+      `the ${profile} scale hall ${hallId} (${scale.racks} Racks; ${scaleCountsLine(scale, profile)}) is served at ${address.url}`,
     );
     return {
       ...hall,

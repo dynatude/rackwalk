@@ -1,0 +1,177 @@
+import { type ComponentKey, NETWORK_STATE, type WireComponent } from "@rackwalk/contract";
+import { describe, expect, it } from "vitest";
+import { buildAppearanceRegistry, PLAIN_OVERVIEW_LOOK } from "../../render-model/appearances.js";
+import { cueSymbolOf } from "../../render-model/component-instances.js";
+import { linkDashed } from "../../render-model/link-instances.js";
+import {
+  COMPUTE_APPEARANCE_IDS,
+  COMPUTE_CLIENT_PART,
+  COMPUTE_EXTENSION_NAME,
+  VM_MARKER,
+} from "../compute/appearances.js";
+import {
+  GENERIC_APPEARANCE_IDS,
+  GENERIC_CLIENT_PART,
+  GENERIC_EXTENSION_NAME,
+  GENERIC_MARKER,
+} from "../generic/appearances.js";
+import {
+  CABLE_LINE_STYLE,
+  INTERFACE_MARKER_STYLE,
+  NETWORK_APPEARANCE_IDS,
+  NETWORK_CLIENT_PART,
+  NETWORK_CUE_FIELDS,
+  NETWORK_EXTENSION_NAME,
+  PORT_MARKER_STYLE,
+  SWITCH_FACE_STYLE,
+} from "./appearances.js";
+
+const LINK = NETWORK_STATE.linkState;
+const CONNECTION = NETWORK_STATE.connectionState;
+
+/** A Component record with the given fields, as the connected ends of a Network_Cable. */
+function port(fields: WireComponent["fields"]): WireComponent {
+  const key = "c1:port" as ComponentKey;
+  return {
+    key,
+    providerId: key,
+    kind: "Network_Port" as WireComponent["kind"],
+    name: key,
+    entityKey: "c1:host-1" as WireComponent["entityKey"],
+    panelFace: "rear",
+    healthSignals: [],
+    fields,
+    groupEntities: [],
+  };
+}
+
+describe("the Network client part", () => {
+  const { registry, conflicts } = buildAppearanceRegistry([
+    COMPUTE_CLIENT_PART,
+    GENERIC_CLIENT_PART,
+    NETWORK_CLIENT_PART,
+  ]);
+
+  const required = <A>(appearance: A | undefined, id: string): A => {
+    if (appearance === undefined) throw new Error(`${id} is not registered`);
+    return appearance;
+  };
+  const switchEquipment = () =>
+    required(
+      registry.equipment(NETWORK_APPEARANCE_IDS.switchEquipment),
+      NETWORK_APPEARANCE_IDS.switchEquipment,
+    );
+  const networkPort = () =>
+    required(
+      registry.component(NETWORK_APPEARANCE_IDS.networkPort),
+      NETWORK_APPEARANCE_IDS.networkPort,
+    );
+  const virtualInterface = () =>
+    required(
+      registry.component(NETWORK_APPEARANCE_IDS.virtualInterface),
+      NETWORK_APPEARANCE_IDS.virtualInterface,
+    );
+  const networkCable = () =>
+    required(
+      registry.link(NETWORK_APPEARANCE_IDS.networkCable),
+      NETWORK_APPEARANCE_IDS.networkCable,
+    );
+
+  it("registers beside the Compute and Generic client parts without conflicts (Req 10.1)", () => {
+    expect(conflicts).toEqual([]);
+    expect(registry.extensions).toEqual([
+      COMPUTE_EXTENSION_NAME,
+      GENERIC_EXTENSION_NAME,
+      NETWORK_EXTENSION_NAME,
+    ]);
+    for (const [category, id] of [
+      ["equipment", NETWORK_APPEARANCE_IDS.switchEquipment],
+      ["component", NETWORK_APPEARANCE_IDS.networkPort],
+      ["component", NETWORK_APPEARANCE_IDS.virtualInterface],
+      ["link", NETWORK_APPEARANCE_IDS.networkCable],
+      ["overview", NETWORK_APPEARANCE_IDS.networkRack],
+    ] as const) {
+      expect(registry.registeredBy(category, id)).toBe(NETWORK_EXTENSION_NAME);
+    }
+    expect(switchEquipment().faceStyle).toBe(SWITCH_FACE_STYLE);
+    expect(switchEquipment().statusLed).toBe(true);
+    expect(networkPort().markerStyle).toBe(PORT_MARKER_STYLE);
+    expect(virtualInterface().markerStyle).toBe(INTERFACE_MARKER_STYLE);
+    expect(networkCable().lineStyle).toBe(CABLE_LINE_STYLE);
+  });
+
+  it("gives Network_Racks an Overview_Map look unlike every other Rack_Kind and the plain cell (Req 10.3)", () => {
+    const lookOf = (id: string) => {
+      const appearance = required(registry.overview(id), id);
+      return { outline: appearance.outline, pattern: appearance.pattern };
+    };
+    const network = lookOf(NETWORK_APPEARANCE_IDS.networkRack);
+    expect(network).toEqual({ outline: "thick", pattern: "cross-hatch" });
+    for (const other of [
+      lookOf(COMPUTE_APPEARANCE_IDS.hostRack),
+      lookOf(COMPUTE_APPEARANCE_IDS.vmRack),
+      lookOf(GENERIC_APPEARANCE_IDS.rack),
+      { outline: PLAIN_OVERVIEW_LOOK.outline, pattern: PLAIN_OVERVIEW_LOOK.pattern },
+    ]) {
+      expect(network).not.toEqual(other);
+    }
+  });
+
+  it("draws a Switch marker whose shape and text differ from the VM_Marker and the Generic marker on both faces (Req 10.2)", () => {
+    const marker = switchEquipment().marker;
+    expect(marker).toEqual({
+      pattern: "port-row-band",
+      weight: "bold",
+      text: "SW",
+      faces: ["front", "rear"],
+    });
+    for (const other of [VM_MARKER, GENERIC_MARKER]) {
+      expect(marker?.pattern).not.toBe(other.pattern);
+      expect(marker?.text).not.toBe(other.text);
+      expect(other.faces).toEqual(marker?.faces);
+    }
+  });
+
+  it("resolves the Network_Port cue from linkState, with the Unknown symbol where none is reported (Req 10.4)", () => {
+    const cue = networkPort().stateCue;
+    expect(cue?.field).toBe(NETWORK_CUE_FIELDS.linkState);
+    const symbolOf = (fields: WireComponent["fields"]) => cueSymbolOf(cue, fields);
+    expect(symbolOf({ linkState: LINK.up })).toBe("chevron-up");
+    expect(symbolOf({ linkState: LINK.down })).toBe("chevron-down");
+    expect(symbolOf({ linkState: LINK.unknown })).toBe("slash");
+    expect(symbolOf({})).toBe("slash");
+    const symbols = [LINK.up, LINK.down, LINK.unknown].map((v) => symbolOf({ linkState: v }));
+    expect(new Set(symbols).size).toBe(3);
+  });
+
+  it("resolves the Virtual_Interface cue from connectionState (Req 10.5)", () => {
+    const cue = virtualInterface().stateCue;
+    expect(cue?.field).toBe(NETWORK_CUE_FIELDS.connectionState);
+    const symbolOf = (fields: WireComponent["fields"]) => cueSymbolOf(cue, fields);
+    expect(symbolOf({ connectionState: CONNECTION.connected })).toBe("chevron-up");
+    expect(symbolOf({ connectionState: CONNECTION.disconnected })).toBe("dash");
+    expect(symbolOf({ connectionState: CONNECTION.pending })).toBe("hourglass");
+    expect(symbolOf({ connectionState: CONNECTION.unknown })).toBe("slash");
+    expect(symbolOf({})).toBe("slash");
+    const symbols = [
+      CONNECTION.connected,
+      CONNECTION.disconnected,
+      CONNECTION.pending,
+      CONNECTION.unknown,
+    ].map((v) => symbolOf({ connectionState: v }));
+    expect(new Set(symbols).size).toBe(4);
+  });
+
+  it("dashes a Network_Cable from the linkState of its connected ports (Req 10.7)", () => {
+    const downField = networkCable().downField;
+    expect(downField).toEqual({ field: NETWORK_CUE_FIELDS.linkState, value: LINK.down });
+    const up = port({ linkState: LINK.up });
+    const down = port({ linkState: LINK.down });
+    const unreported = port({});
+    expect(linkDashed(downField, [up, down], false)).toBe(true);
+    expect(linkDashed(downField, [down, unreported], false)).toBe(true);
+    expect(linkDashed(downField, [up, up], false)).toBe(false);
+    expect(linkDashed(downField, [up, unreported], false)).toBe(false);
+    expect(linkDashed(downField, [undefined, up], false)).toBe(false);
+  });
+});

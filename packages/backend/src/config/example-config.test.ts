@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { GENERIC_EXTENSION_NAME } from "@rackwalk/extension-generic";
+import { NETWORK_EXTENSION_NAME } from "@rackwalk/extension-network";
 import { describe, expect, it } from "vitest";
 import { COMPUTE_EXTENSION_NAME } from "../extensions/compute.js";
 import { loadConfig } from "./load-config.js";
@@ -64,6 +65,7 @@ describe("the example Backend_Configuration", () => {
     expect(registry.declarations.map(({ name }) => name)).toEqual([
       COMPUTE_EXTENSION_NAME,
       GENERIC_EXTENSION_NAME,
+      NETWORK_EXTENSION_NAME,
     ]);
 
     expect(cloudConnections).toHaveLength(2);

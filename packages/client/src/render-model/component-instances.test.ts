@@ -2,6 +2,7 @@ import type {
   ComponentKey,
   EntityKey,
   ExtensionDeclarationPublic,
+  FieldValues,
   HealthEntry,
   ItemKey,
   KindName,
@@ -12,18 +13,39 @@ import { fixedComponent, fixedHall } from "../../test/support/fixed-hall.js";
 import { componentPosition } from "../geometry/component-position.js";
 import { HEALTH_COLOURS } from "../overlays/palette.js";
 import { srgbHexToLinear } from "../renderer/glyph-layout.js";
-import { buildAppearanceRegistry, EMPTY_APPEARANCE_REGISTRY } from "./appearances.js";
+import {
+  buildAppearanceRegistry,
+  EMPTY_APPEARANCE_REGISTRY,
+  type StateCue,
+} from "./appearances.js";
 import {
   buildComponentInstances,
   COMPONENT_LABEL_HEIGHT,
   type ComponentInstanceContext,
+  CUE_UNKNOWN_VALUE,
+  CUED_GLYPH_OFFSET_SHARE,
   componentArrays,
   componentInstance,
+  cueSymbolOf,
   fieldValueText,
   markerShapeKey,
   PLAIN_MARKER_SHAPE,
 } from "./component-instances.js";
-import { HEALTH_ICON, HEALTH_ICON_INDEX, HEALTH_ICON_SHAPE } from "./health-icons.js";
+import {
+  HEALTH_ICON,
+  HEALTH_ICON_GLSL,
+  HEALTH_ICON_INDEX,
+  HEALTH_ICON_SHAPE,
+  HEALTH_ICON_SHAPES,
+  type HealthIconShape,
+} from "./health-icons.js";
+import {
+  CUE_SYMBOL_INDEX,
+  CUE_SYMBOLS,
+  type CuePoint,
+  type CueSymbol,
+  cueGlyphDistance,
+} from "./state-cues.js";
 
 const host = "c1:host-1" as EntityKey;
 const portA = "c1:port-a" as ComponentKey;
@@ -276,5 +298,234 @@ describe("componentArrays", () => {
       markerShapeKey("rj45"),
       PLAIN_MARKER_SHAPE,
     ]);
+  });
+});
+
+// ---- State cues (network-topology design choice 12; Requirement 10, criteria 4 and 5) ---------
+
+/** A test cue in the form of the network-port link light: one symbol per value and for Unknown. */
+const LINK_CUE: StateCue = {
+  field: "linkState",
+  symbols: { Up: "chevron-up", Down: "chevron-down", [CUE_UNKNOWN_VALUE]: "dash" },
+};
+
+const CUED: ComponentInstanceContext = {
+  declarations: DECLS,
+  registry: buildAppearanceRegistry([
+    {
+      extension: "net",
+      appearances: { component: [{ id: "port", markerStyle: "rj45", stateCue: LINK_CUE }] },
+    },
+  ]).registry,
+};
+
+/** A hall whose Host holds one front Component per entry, with the entry's field values. */
+function cuedHall(components: ReadonlyArray<readonly [ComponentKey, FieldValues]>) {
+  return fixedHall(
+    [
+      {
+        id: "row-1",
+        racks: [{ id: "rack-1", position: 1, slotCount: 20, placements: [[host, 10, 1]] }],
+      },
+    ],
+    { components: components.map(([key, fields]) => port(key, "front", fields)) },
+  );
+}
+
+describe("state cue", () => {
+  it("shows the cue symbol of each value of the cue's field (Req 10.4, 10.5)", () => {
+    const cases = Object.entries(LINK_CUE.symbols).map(
+      ([value, symbol]) => [`c1:cue-${value}` as ComponentKey, value, symbol] as const,
+    );
+    const { state, geometry } = cuedHall(cases.map(([key, value]) => [key, { linkState: value }]));
+    for (const [key, , symbol] of cases) {
+      expect(componentInstance(state, geometry, key, CUED)?.cue).toBe(symbol);
+    }
+    expect(cueSymbolOf(LINK_CUE, { linkState: "Down" })).toBe("chevron-down");
+  });
+
+  it("shows the Unknown symbol where the Component reports no value of the field", () => {
+    const { state, geometry } = cuedHall([
+      [portA, {}],
+      [portB, { linkState: "Testing" }],
+    ]);
+    expect(componentInstance(state, geometry, portA, CUED)?.cue).toBe("dash");
+    expect(componentInstance(state, geometry, portB, CUED)?.cue).toBe("dash");
+    expect(cueSymbolOf(LINK_CUE, { speed: 10 })).toBe("dash");
+  });
+
+  it("has no cue without a stateCue, on a plain marker, or without a symbol to show", () => {
+    const { state, geometry } = cuedHall([[portA, { linkState: "Up" }]]);
+    expect(componentInstance(state, geometry, portA, WITH_APPEARANCE)?.cue).toBeUndefined();
+    expect(componentInstance(state, geometry, portA, PLAIN)?.cue).toBeUndefined();
+    expect(cueSymbolOf(undefined, { linkState: "Up" })).toBeUndefined();
+    const noUnknown: StateCue = { field: "linkState", symbols: { Up: "chevron-up" } };
+    expect(cueSymbolOf(noUnknown, {})).toBeUndefined();
+    expect(cueSymbolOf(noUnknown, { linkState: "Up" })).toBe("chevron-up");
+  });
+
+  it("rebuilds the instance with the new symbol after the value changes", () => {
+    const { state, geometry } = cuedHall([
+      [portA, { linkState: "Up" }],
+      [portB, { linkState: "Up" }],
+    ]);
+    const keys = [portA, portB];
+    const first = buildComponentInstances(state, geometry, keys, CUED);
+    expect(first.byKey.get(portA)?.cue).toBe("chevron-up");
+
+    // The reducer replaces the record whole, so the rebuild needs no change set.
+    const old = state.components.get(portA);
+    if (old === undefined) throw new Error("portA is missing");
+    state.components.set(portA, { ...old, fields: { linkState: "Down" } });
+    const down = buildComponentInstances(state, geometry, keys, CUED, first);
+    expect(down.byKey.get(portA)?.cue).toBe("chevron-down");
+    expect(down.byKey.get(portB)).toBe(first.byKey.get(portB));
+
+    // A value that is no longer reported shows the Unknown symbol.
+    state.components.set(portA, { ...old, fields: {} });
+    const absent = buildComponentInstances(
+      state,
+      geometry,
+      keys,
+      CUED,
+      down,
+      new Set<ItemKey>([portA]),
+    );
+    expect(absent.byKey.get(portA)?.cue).toBe("dash");
+  });
+
+  it("writes the glyph of each cued instance beside its Health_State icon", () => {
+    const { state, geometry } = cuedHall([
+      [portA, { linkState: "Up" }],
+      [portB, { linkState: "Down" }],
+    ]);
+    const cued = buildComponentInstances(state, geometry, [portA, portB], CUED).instances;
+    const plain = buildComponentInstances(state, geometry, [portA], PLAIN).instances;
+    const { groups, cues } = componentArrays([...cued, ...plain]);
+    expect(cues.count).toBe(2);
+    expect(cues.keys).toEqual([portA, portB]);
+    expect(Array.from(cues.glyphs)).toEqual([
+      CUE_SYMBOL_INDEX["chevron-up"],
+      CUE_SYMBOL_INDEX["chevron-down"],
+    ]);
+
+    // Along the face's `right`, the glyph sits right of the marker centre and the icon left of it.
+    const [a] = cued;
+    const group = groups.find((g) => g.shapeKey === markerShapeKey("rj45"));
+    if (a === undefined || group === undefined) throw new Error("no cued instance");
+    const along = (m: Float32Array) =>
+      (m[12] as number) * a.right.x + (m[13] as number) * a.right.y + (m[14] as number) * a.right.z;
+    const centre = a.center.x * a.right.x + a.center.y * a.right.y + a.center.z * a.right.z;
+    const offset = a.size * CUED_GLYPH_OFFSET_SHARE;
+    expect(along(cues.matrices.subarray(0, 16)) - centre).toBeCloseTo(offset, 5);
+    expect(along(group.iconMatrices.subarray(0, 16)) - centre).toBeCloseTo(-offset, 5);
+  });
+});
+
+// ---- Cue glyphs against the Health_State icon shapes -------------------------------------------
+
+/**
+ * `healthIconDistance` of `HEALTH_ICON_GLSL` on the CPU: the signed distance from `p`, in the
+ * square from -1 to 1, to the icon shape, negative inside. The test below ties its constants to
+ * the shader source.
+ */
+function healthIconDistance([x, y]: CuePoint, shape: HealthIconShape): number {
+  const c = Math.SQRT1_2;
+  const box = (px: number, py: number, bx: number, by: number) => {
+    const qx = Math.abs(px) - bx;
+    const qy = Math.abs(py) - by;
+    return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0);
+  };
+  switch (shape) {
+    case "circle":
+      return Math.hypot(x, y) - 0.8;
+    case "triangle": {
+      const k = Math.sqrt(3);
+      const r = 0.85;
+      let px = Math.abs(x) - r;
+      let py = y + 0.245 + r / k;
+      if (px + k * py > 0) [px, py] = [(px - k * py) / 2, (-k * px - py) / 2];
+      px -= Math.min(0, Math.max(-2 * r, px));
+      return -Math.hypot(px, py) * Math.sign(py);
+    }
+    case "cross": {
+      const rx = (x + y) * c;
+      const ry = (y - x) * c;
+      return Math.min(box(rx, ry, 0.9, 0.22), box(rx, ry, 0.22, 0.9));
+    }
+    case "diamond":
+      return (Math.abs(x) + Math.abs(y) - 0.85) * c;
+  }
+}
+
+/** The samples of the glyph square on which the shapes are compared. */
+const GRID = 161;
+const SAMPLES: CuePoint[] = Array.from({ length: GRID * GRID }, (_, i) => [
+  -1 + (2 * ((i % GRID) + 0.5)) / GRID,
+  -1 + (2 * (Math.floor(i / GRID) + 0.5)) / GRID,
+]);
+
+function mask(inside: (p: CuePoint) => boolean): boolean[] {
+  return SAMPLES.map(inside);
+}
+
+/** The share of the union of two shapes that only one of them covers: 0 for equal shapes. */
+function shapeDifference(a: readonly boolean[], b: readonly boolean[]): number {
+  let either = 0;
+  let one = 0;
+  a.forEach((inA, i) => {
+    const inB = b[i] === true;
+    if (inA || inB) either += 1;
+    if (inA !== inB) one += 1;
+  });
+  return either === 0 ? 0 : one / either;
+}
+
+/** The least shape difference that counts as a different shape. */
+const MIN_SHAPE_DIFFERENCE = 0.3;
+
+const CUE_MASKS = new Map<CueSymbol, boolean[]>(
+  CUE_SYMBOLS.map((symbol) => [symbol, mask((p) => cueGlyphDistance(p, symbol) < 0)]),
+);
+const ICON_MASKS = new Map<HealthIconShape, boolean[]>(
+  HEALTH_ICON_SHAPES.map((shape) => [shape, mask((p) => healthIconDistance(p, shape) < 0)]),
+);
+
+describe("cue glyphs", () => {
+  it("mirror the Health_State icon constants of the shader", () => {
+    expect(HEALTH_ICON_GLSL).toContain("return length(p) - 0.8;");
+    expect(HEALTH_ICON_GLSL).toContain("healthIconTriangle(p + vec2(0.0, 0.245), 0.85)");
+    expect(HEALTH_ICON_GLSL).toContain("healthIconBox(r, vec2(0.9, 0.22))");
+    expect(HEALTH_ICON_GLSL).toContain("healthIconBox(r, vec2(0.22, 0.9))");
+    expect(HEALTH_ICON_GLSL).toContain("(abs(p.x) + abs(p.y) - 0.85) * 0.70710678");
+  });
+
+  it("each cover part of the glyph square", () => {
+    for (const [symbol, cue] of CUE_MASKS) {
+      const share = cue.filter(Boolean).length / SAMPLES.length;
+      expect(share, symbol).toBeGreaterThan(0.05);
+      expect(share, symbol).toBeLessThan(0.9);
+    }
+  });
+
+  it("differ in shape from every Health_State icon shape (Req 10.4, 10.5)", () => {
+    for (const [symbol, cue] of CUE_MASKS) {
+      for (const [shape, icon] of ICON_MASKS) {
+        expect(shapeDifference(cue, icon), `${symbol} against ${shape}`).toBeGreaterThan(
+          MIN_SHAPE_DIFFERENCE,
+        );
+      }
+    }
+  });
+
+  it("differ in shape from each other, so each value of a cue has a distinct symbol", () => {
+    for (const [a, maskA] of CUE_MASKS) {
+      for (const [b, maskB] of CUE_MASKS) {
+        if (a === b) continue;
+        expect(shapeDifference(maskA, maskB), `${a} against ${b}`).toBeGreaterThan(
+          MIN_SHAPE_DIFFERENCE,
+        );
+      }
+    }
   });
 });
