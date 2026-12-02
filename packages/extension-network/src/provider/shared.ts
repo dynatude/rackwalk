@@ -16,6 +16,7 @@
 //   It extends the contract's `ProviderOperationError`, whose category and message the backend's
 //   operation-error classifiers pass through.
 import type {
+  FeatureId,
   KindName,
   OperationPermission,
   ProviderId,
@@ -26,21 +27,36 @@ import type {
 } from "@rackwalk/contract";
 import { NETWORK_STATE, ProviderOperationError } from "@rackwalk/contract";
 import { canonicalIp, canonicalMac } from "../addresses.js";
-import { NETWORK_FIELDS, NETWORK_KINDS, NETWORK_SIGNALS } from "../declaration.js";
+import {
+  NETWORK_FEATURES,
+  NETWORK_FIELDS,
+  NETWORK_KINDS,
+  NETWORK_SIGNALS,
+} from "../declaration.js";
 
 /**
  * The kinds that the reader of each Provider_Support reads: every kind of the `network-interfaces`
- * feature, so that the Provider_Support covers the feature (Req 5.1; hall-model Req 9.28). Neither
- * supported provider exposes Hosts, so the reader reads Network_Port and finds none: it reports
- * Virtual_Interfaces, Networks, and Network_Membership only (Req 5.3, 5.15). Without Network_Port
- * here, `network-interfaces` would leave the Capability_Set and the Inventory_Service would drop
- * every Virtual_Interface and Network that the reader reports.
+ * and `virtual-switches` features, so that the Provider_Support covers both (Req 1.8, 5.1;
+ * hall-model Req 9.28). Neither supported provider exposes Hosts, so the reader reports no
+ * Network_Port of a Host: its Network_Ports, Switches, Network_Cables, Virtual_Links, and
+ * Network_Representation are the derived items of `deriveVirtualSwitches` (Req 5.15, 5.21, 14.1).
+ * The reader's `features` names the two features, so these kinds do not cover `network-cabling`.
  */
 export const NETWORK_READER_KINDS: KindName[] = [
   NETWORK_KINDS.networkPort,
   NETWORK_KINDS.virtualInterface,
   NETWORK_KINDS.network,
   NETWORK_KINDS.networkMembership,
+  NETWORK_KINDS.switch,
+  NETWORK_KINDS.networkCable,
+  NETWORK_KINDS.virtualLink,
+  NETWORK_KINDS.networkRepresentation,
+];
+
+/** The features that the reader's kinds cover: never `network-cabling` (Req 5.15). */
+export const NETWORK_READER_FEATURES: FeatureId[] = [
+  NETWORK_FEATURES.interfaces,
+  NETWORK_FEATURES.virtualSwitches,
 ];
 
 /** The value of `availabilityZone` for an entity that belongs to no single Availability_Zone. */

@@ -310,6 +310,7 @@ describe("AwsClient.listNetworks", () => {
         region: "eu-west-1",
         zone: "eu-west-1a",
         kind: "subnet",
+        virtualNetworkId: `arn:aws:ec2:eu-west-1:${AWS_MOCK_ACCOUNT}:vpc/vpc-01`,
       },
       {
         id: `arn:aws:ec2:eu-west-1:${AWS_MOCK_ACCOUNT}:vpc/vpc-01`,
@@ -323,6 +324,7 @@ describe("AwsClient.listNetworks", () => {
         region: "us-east-1",
         zone: "us-east-1b",
         kind: "subnet",
+        virtualNetworkId: `arn:aws:ec2:us-east-1:${AWS_MOCK_ACCOUNT}:vpc/vpc-02`,
       },
       {
         id: `arn:aws:ec2:us-east-1:${AWS_MOCK_ACCOUNT}:vpc/vpc-02`,
@@ -331,5 +333,40 @@ describe("AwsClient.listNetworks", () => {
         kind: "virtual network",
       },
     ]);
+  });
+
+  it("gives each subnet the VPC ARN of the subnet's owner, no virtualNetworkId on a VPC, and sends no request beyond the lists", async () => {
+    const { mock, client } = setup({
+      subnets: [
+        {
+          region: "eu-west-1",
+          subnet: {
+            SubnetId: "subnet-shared",
+            VpcId: "vpc-shared",
+            OwnerId: SHARED_ACCOUNT,
+            AvailabilityZone: "eu-west-1a",
+          } satisfies Subnet,
+        },
+      ],
+      vpcs: [
+        { region: "eu-west-1", vpc: { VpcId: "vpc-01", OwnerId: AWS_MOCK_ACCOUNT } satisfies Vpc },
+      ],
+    });
+    const networks = await client.listNetworks();
+
+    const subnet = networks.find((network) => network.kind === "subnet");
+    expect(subnet?.virtualNetworkId).toBe(`arn:aws:ec2:eu-west-1:${SHARED_ACCOUNT}:vpc/vpc-shared`);
+    const vpcs = networks.filter((network) => network.kind === "virtual network");
+    expect(vpcs).toHaveLength(1);
+    for (const vpc of vpcs) {
+      expect(vpc).not.toHaveProperty("virtualNetworkId");
+    }
+
+    const operations = new Set(mock.requests.map((request) => request.operation));
+    expect([...operations].sort()).toEqual(["DescribeRegions", "DescribeSubnets", "DescribeVpcs"]);
+    expect(mock.requestsOf("DescribeRegions")).toHaveLength(1);
+    const regionCount = new Set(mock.requestsOf("DescribeSubnets").map((r) => r.region)).size;
+    expect(mock.requestsOf("DescribeSubnets")).toHaveLength(regionCount);
+    expect(mock.requestsOf("DescribeVpcs")).toHaveLength(regionCount);
   });
 });

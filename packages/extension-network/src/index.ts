@@ -31,6 +31,16 @@ export {
   NETWORK_SIMULATION,
   UPLINK_CABLE_SPEEDS_MBPS,
 } from "./simulation.js";
+export {
+  accessPortProviderId,
+  accessPortValues,
+  type DerivedNetworkItems,
+  deriveVirtualSwitches,
+  type PortValues,
+  UPLINK_PORT_VALUES,
+  type VirtualSwitchSource,
+  virtualNetworksOf,
+} from "./virtual-switches.js";
 
 /**
  * The Network_Extension module, compiled into the Rackwalk build (Req 1.1, 13.2). Its simulation

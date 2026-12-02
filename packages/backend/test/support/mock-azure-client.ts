@@ -111,7 +111,11 @@ export interface AzureMockWorld {
   zoneRows?: readonly AzureMockZoneRow[];
   /** The network interfaces of `Network Interfaces - List All`; by default none. */
   networkInterfaces?: readonly AzureNetworkInterface[];
-  /** The virtual networks, with their subnets, of `Virtual Networks - List All`; by default none. */
+  /**
+   * The virtual networks, with their subnets, of `Virtual Networks - List All`; by default none.
+   * Each subnet's `virtualNetworkId` is the id of the virtual network that lists it (network-topology
+   * design choice 15).
+   */
   virtualNetworks?: readonly AzureVirtualNetwork[];
   /** The network security groups of `Network Security Groups - List All`; by default none. */
   networkSecurityGroups?: readonly AzureNetworkSecurityGroup[];

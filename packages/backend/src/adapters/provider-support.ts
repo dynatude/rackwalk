@@ -64,7 +64,9 @@ export interface ExtensionProviderSupport {
  * Whether `support` covers the part of a feature that one declaration gives: the kinds and the
  * Operations that the declaration assigns to the feature (Req 9.28). A part with no kind and no
  * Operation is covered only where `support` lists the feature's id in `features`
- * (administration design choice 13).
+ * (administration design choice 13). The kinds of a reader that lists `features` count toward
+ * those features only; the kinds of a reader without `features` count toward every feature
+ * (network-topology design choice 17).
  */
 export function coversFeature(
   support: ProviderSupport,
@@ -73,7 +75,12 @@ export function coversFeature(
   if (part.kinds.length === 0 && part.operations.length === 0) {
     return support.features?.includes(part.id) ?? false;
   }
-  const readKinds = new Set(support.readers.flatMap((reader) => reader.kinds));
+  // A reader that lists `features` serves those features only (network-topology design choice 17).
+  const readKinds = new Set(
+    support.readers.flatMap((reader) =>
+      reader.features === undefined || reader.features.includes(part.id) ? reader.kinds : [],
+    ),
+  );
   const operations = new Set(support.operations.map((operation) => operation.operation));
   return (
     part.kinds.every((kind) => readKinds.has(kind)) &&

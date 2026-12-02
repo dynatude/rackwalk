@@ -205,8 +205,12 @@ describe("AWS and Azure Capability_Sets (Req 1.3, 4.1, 4.5)", () => {
   ];
   // The network features that the AWS and Azure Provider_Supports of the Network_Extension cover,
   // which the Capability_Set lists after the Generic feature in module order; neither provider
-  // reports cabling (network-topology Req 5.1, 5.8, 5.15, 5.16).
-  const NETWORK_COVERED = [NETWORK_FEATURES.interfaces, NETWORK_FEATURES.operations];
+  // reports cabling (network-topology Req 5.1, 5.8, 5.15, 5.16, 5.21).
+  const NETWORK_COVERED = [
+    NETWORK_FEATURES.interfaces,
+    NETWORK_FEATURES.operations,
+    NETWORK_FEATURES.virtualSwitches,
+  ];
   const capabilitySetOf = (
     registry: ExtensionRegistry,
     registration: (typeof registrations)[number],

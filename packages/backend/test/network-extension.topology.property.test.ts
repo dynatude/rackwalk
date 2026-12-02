@@ -1,9 +1,10 @@
 // Feature: network-topology, Property 10: Topology_Definitions change no Host, VM, Virtual_Interface,
-// or Network.
-// For all reported Inventories and Topology_Definitions in effect, with the Network_Extension the
-// only enabled Extension beside the Compute_Extension that it builds on (hall-model Req 9.4), the
-// Inventory of each Data_Hall holds the same Hosts, VMs, Virtual_Interfaces, and Networks as with
-// no Topology_Definition in effect.
+// Network, or derived item.
+// For all reported Inventories, including derived Virtual_Switch items, and Topology_Definitions in
+// effect, with the Network_Extension the only enabled Extension beside the Compute_Extension that
+// it builds on (hall-model Req 9.4), the Inventory of each Data_Hall holds the same Hosts, VMs,
+// Virtual_Interfaces, Networks, Virtual_Switches, Virtual_Links, and Network_Representation
+// memberships as with no Topology_Definition in effect.
 //
 // **Validates: Requirements 9.7**
 //
@@ -13,7 +14,11 @@
 //   Network_Cables, and memberships, reported with every feature of the registry or with a subset
 //   of them, so that a provider without `network-cabling` (as AWS and Azure) or without
 //   `network-interfaces` occurs, and with the memberships of some Virtual_Interfaces left out, so
-//   that a file's Network_Membership entry can be the one membership of a Virtual_Interface;
+//   that a file's Network_Membership entry can be the one membership of a Virtual_Interface. Some
+//   reported Networks become subnets and virtual networks, and the report then holds the items that
+//   `deriveVirtualSwitches` derives from them, as a Cloud_Adapter reports them: Virtual_Switches
+//   with their Network_Representation memberships, access and uplink ports, uplink
+//   Network_Cables, and Virtual_Links;
 // - one or two Topology_Definitions in effect, each for one Data_Hall (a reported Region, or a
 //   Region that the provider does not report). Each starts from administration's
 //   `arbTopologyDefinitionFileFor` over the same declarations, which gives Switches with their
@@ -23,14 +28,17 @@
 //   missing entities, Network_Cables between any Network_Ports, Virtual_Interfaces, and missing
 //   Components, and Network_Membership entries of Virtual_Interfaces and Network_Ports in reported
 //   Networks, in Switches, and in missing Group_Entities. Entries that repeat a reported provider
-//   identifier are superseded (administration Req 5.13). Every MAC address and management address
-//   is written in its text form (`canonicalMac`, `canonicalIp`), and every file must pass the
+//   identifier are superseded (administration Req 5.13). No entry names a derived
+//   identifier, since the upload rejects such a file (`checkDerivedReferences`, design choice 23).
+//   Every MAC address and management address is written in its text form (`canonicalMac`, `canonicalIp`), and every file must pass the
 //   Topology_Parser, whose definition becomes the items in effect through `toTopologyItems`, as the
 //   DefinitionStore makes them.
 //
 // The test runs the real Inventory_Service twice over the same report from a Cloud_Adapter that
 // returns it: once with no Topology_Definition in effect and once with the case's definitions.
-// For each Data_Hall it compares the Hosts, VMs, Networks, and Virtual_Interfaces by key and record.
+// For each Data_Hall it compares the Hosts, VMs, Networks, and Virtual_Interfaces by key and record,
+// and every derived item (the Virtual_Switches with their `groupEntities`, which hold the
+// Network_Representation memberships, their ports, and the uplink cables and Virtual_Links).
 // A Network_Membership entry may name a Virtual_Interface as its member (Req 9.5), which puts the
 // membership in the Virtual_Interface's `groupEntities`; the membership is a relationship of the
 // Association_Kind, not part of the Virtual_Interface, so `groupEntities` is compared apart: a
@@ -53,8 +61,10 @@ import {
   type FieldValues,
   type Inventory,
   type ItemKey,
+  isDerivedProviderId,
   type KindName,
   matchesTextForm,
+  NETWORK_STATE,
   type ProviderId,
   parseTopologyDefinitionFile,
   printTopologyDefinitionFile,
@@ -72,6 +82,7 @@ import {
 import {
   canonicalIp,
   canonicalMac,
+  deriveVirtualSwitches,
   NETWORK_EXTENSION_NAME,
   NETWORK_FIELDS,
   NETWORK_KINDS,
@@ -81,6 +92,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ADAPTER_CONSTRUCTORS } from "../src/adapters/factory.js";
 import { SIMULATED_CLOUD_SIGN_IN } from "../src/adapters/simulated/simulated-adapter.js";
+import { checkDerivedReferences } from "../src/administration/records.js";
 import { SecretResolver } from "../src/config/secrets.js";
 import { dataHallId } from "../src/core/keys.js";
 import { COMPUTE_EXTENSION_NAME, computeExtension } from "../src/extensions/compute.js";
@@ -302,21 +314,28 @@ interface ReportedPools {
   readonly zonesOf: (region: string) => readonly string[];
 }
 
+/** The identifiers that a file in effect can name: the reported ones that are not derived. */
+function notDerived(ids: readonly ProviderId[]): ProviderId[] {
+  return ids.filter((id) => !isDerivedProviderId(id));
+}
+
 function poolsOf(raw: RawInventory): ReportedPools {
   const entityIds = (kinds: readonly KindName[]) =>
-    raw.entities.filter(({ kind }) => kinds.includes(kind)).map(({ providerId }) => providerId);
+    notDerived(
+      raw.entities.filter(({ kind }) => kinds.includes(kind)).map(({ providerId }) => providerId),
+    );
   const componentIds = (kind: KindName) =>
-    raw.components.filter((c) => c.kind === kind).map(({ providerId }) => providerId);
+    notDerived(raw.components.filter((c) => c.kind === kind).map(({ providerId }) => providerId));
   return {
     regions: [
       ...new Set([...raw.regions.map(({ name }) => name), ...raw.entities.map((e) => e.region)]),
     ],
-    ids: [
+    ids: notDerived([
       ...raw.entities.map(({ providerId }) => providerId),
       ...raw.fallbackResources.map(({ providerId }) => providerId),
       ...raw.components.map(({ providerId }) => providerId),
       ...raw.links.map(({ providerId }) => providerId),
-    ],
+    ]),
     portOwners: entityIds([COMPUTE_KINDS.host, NETWORK_KINDS.switch]),
     vms: entityIds([COMPUTE_KINDS.vm]),
     networks: entityIds([NETWORK_KINDS.network]),
@@ -502,6 +521,51 @@ interface TopologyCase {
   readonly files: readonly TopologyDefinitionFile[];
 }
 
+const SUBNET = NETWORK_STATE.networkKind.subnet;
+const VNET = NETWORK_STATE.networkKind.virtualNetwork;
+type NetworkKindPick = typeof SUBNET | typeof VNET | "keep";
+
+/**
+ * The report with some Networks made subnets and virtual networks, each subnet in a virtual network
+ * where one is reported, and with the items that `deriveVirtualSwitches` derives from them
+ * appended, as a Cloud_Adapter reports them (design choice 15).
+ */
+function withDerivedItems(
+  raw: RawInventory,
+  kinds: readonly NetworkKindPick[],
+  vnetPicks: readonly number[],
+): RawInventory {
+  const entities = raw.entities.map((entity, at) => {
+    const pick = kinds[at % kinds.length];
+    if (entity.kind !== NETWORK_KINDS.network || pick === undefined || pick === "keep") {
+      return entity;
+    }
+    return { ...entity, fields: { ...entity.fields, [NETWORK_FIELDS.networkKind]: pick } };
+  });
+  const networks = entities.filter(({ kind }) => kind === NETWORK_KINDS.network);
+  const vnets = networks
+    .filter(({ fields }) => fields[NETWORK_FIELDS.networkKind] === VNET)
+    .map(({ providerId }) => providerId);
+  const virtualNetworkOf = new Map<ProviderId, ProviderId>();
+  networks.forEach((network, at) => {
+    const vnet = pickFrom(vnets, vnetPicks[at % vnetPicks.length] ?? 0);
+    if (network.fields[NETWORK_FIELDS.networkKind] === SUBNET && vnet !== undefined) {
+      virtualNetworkOf.set(network.providerId, vnet);
+    }
+  });
+  const derived = deriveVirtualSwitches({
+    networks,
+    interfaces: raw.components.filter(({ kind }) => kind === NETWORK_KINDS.virtualInterface),
+    virtualNetworkOf,
+  });
+  return {
+    ...raw,
+    entities: [...entities, ...derived.entities],
+    components: [...raw.components, ...derived.components],
+    links: [...raw.links, ...derived.links],
+  };
+}
+
 const arbTopologyCase: fc.Arbitrary<TopologyCase> = arbRawInventory({
   registry: REGISTRY,
   maxConnections: 1,
@@ -517,11 +581,16 @@ const arbTopologyCase: fc.Arbitrary<TopologyCase> = arbRawInventory({
       ),
       plans: fc.array(arbFilePlan, { minLength: 1, maxLength: 2 }),
       ungrouped: fc.array(fc.boolean(), { minLength: 1, maxLength: 8 }),
+      networkKinds: fc.array(fc.constantFrom<NetworkKindPick>(SUBNET, SUBNET, VNET, "keep"), {
+        minLength: 1,
+        maxLength: 8,
+      }),
+      vnetPicks: fc.array(fc.nat(), { minLength: 1, maxLength: 8 }),
     })
-    .map(({ capabilitySet, plans, ungrouped }): TopologyCase => {
+    .map(({ capabilitySet, plans, ungrouped, networkKinds, vnetPicks }): TopologyCase => {
       // Some reported Virtual_Interfaces report no membership, so that a Network_Membership entry
       // of the Topology_Definition is the one membership they have.
-      const raw: RawInventory = {
+      const ungroupedRaw: RawInventory = {
         ...connection.raw,
         components: connection.raw.components.map((component, at) => {
           if (
@@ -534,6 +603,7 @@ const arbTopologyCase: fc.Arbitrary<TopologyCase> = arbRawInventory({
           return rest;
         }),
       };
+      const raw = withDerivedItems(ungroupedRaw, networkKinds, vnetPicks);
       const pools = poolsOf(raw);
       const byRegion = new Map<string, TopologyDefinitionFile>();
       plans.forEach((plan, index) => {
@@ -637,6 +707,12 @@ interface HallItems {
   readonly interfaces: [DataHallId, string, Omit<Component, "groupEntities">][];
   /** The `groupEntities` of each Virtual_Interface, by key. */
   readonly interfaceGroups: ReadonlyMap<string, readonly string[]>;
+  /**
+   * Every derived item, as `[key, record]`, by key: the Virtual_Switches with their
+   * `groupEntities` (the Network_Representation memberships), their ports, the uplink
+   * Network_Cables, and the Virtual_Links.
+   */
+  readonly derived: [string, unknown][];
 }
 
 function byKey<T extends [DataHallId, string, unknown]>(a: T, b: T): number {
@@ -669,7 +745,11 @@ function hallItemsOf(inventory: Inventory): HallItems {
   const interfaceGroups = new Map(
     virtualInterfaces.map(({ key, groupEntities }) => [key as string, groupEntities]),
   );
-  return { entities, interfaces, interfaceGroups };
+  const derived = [...inventory.entities, ...inventory.components, ...inventory.links]
+    .filter(({ providerId }) => isDerivedProviderId(providerId))
+    .map((item): [string, unknown] => [item.key, item])
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return { entities, interfaces, interfaceGroups, derived };
 }
 
 /** The provider identifiers of the entries of the files. */
@@ -687,7 +767,7 @@ function entryIds(files: readonly TopologyDefinitionFile[]): Set<string> {
 // The property
 // ---------------------------------------------------------------------------------------------
 
-describe("Feature: network-topology, Property 10: Topology_Definitions change no Host, VM, Virtual_Interface, or Network", () => {
+describe("Feature: network-topology, Property 10: Topology_Definitions change no Host, VM, Virtual_Interface, Network, or derived item", () => {
   it("registers the Compute_Extension and the Network_Extension only", () => {
     expect(REGISTRY.declarations.map(({ declaration }) => declaration.name)).toEqual([
       COMPUTE_EXTENSION_NAME,
@@ -695,9 +775,11 @@ describe("Feature: network-topology, Property 10: Topology_Definitions change no
     ]);
   });
 
-  it("keeps the Hosts, VMs, Virtual_Interfaces, and Networks of each Data_Hall", async () => {
+  it("keeps the Hosts, VMs, Virtual_Interfaces, Networks, and derived items of each Data_Hall", async () => {
     const seen = {
       compared: 0,
+      virtualSwitches: 0,
+      virtualLinks: 0,
       applied: 0,
       superseded: 0,
       membershipsAdded: 0,
@@ -712,6 +794,8 @@ describe("Feature: network-topology, Property 10: Topology_Definitions change no
             DECLARATIONS,
           );
           expect(parsed).toEqual({ ok: true, definition: file });
+          // ... and that names no derived item, which the upload rejects (design choice 23).
+          expect(checkDerivedReferences(file)).toEqual([]);
           return parsed.ok ? toTopologyItems(parsed.definition) : [];
         });
 
@@ -723,6 +807,15 @@ describe("Feature: network-topology, Property 10: Topology_Definitions change no
         // The same Hosts, VMs, Networks, and Virtual_Interfaces in each Data_Hall.
         expect(after.entities).toEqual(before.entities);
         expect(after.interfaces).toEqual(before.interfaces);
+        // The same Virtual_Switches, Network_Representation memberships, and Virtual_Links.
+        expect(after.derived).toEqual(before.derived);
+        const derivedEntities = without.inventory.entities.filter(({ providerId }) =>
+          isDerivedProviderId(providerId),
+        );
+        if (derivedEntities.length > 0) seen.virtualSwitches += 1;
+        if (without.inventory.links.some(({ kind }) => kind === NETWORK_KINDS.virtualLink)) {
+          seen.virtualLinks += 1;
+        }
         // A Virtual_Interface with memberships of its own keeps exactly those.
         for (const [key, groups] of before.interfaceGroups) {
           const now = after.interfaceGroups.get(key) ?? [];
@@ -751,6 +844,8 @@ describe("Feature: network-topology, Property 10: Topology_Definitions change no
     // The property is not vacuous: the cases hold reported items, apply Topology_Definition items,
     // supersede some, and add memberships to Virtual_Interfaces.
     expect(seen.compared).toBeGreaterThan(NUM_RUNS / 2);
+    expect(seen.virtualSwitches).toBeGreaterThan(NUM_RUNS / 4);
+    expect(seen.virtualLinks).toBeGreaterThan(NUM_RUNS / 10);
     expect(seen.applied).toBeGreaterThan(NUM_RUNS / 2);
     expect(seen.superseded).toBeGreaterThan(NUM_RUNS / 10);
     expect(seen.memberships).toBeGreaterThan(NUM_RUNS / 4);

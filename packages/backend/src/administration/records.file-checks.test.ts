@@ -14,6 +14,7 @@ import { FIXTURE_KINDS } from "../../test/support/fixture-extension.js";
 import { componentKey, entityKey } from "../core/keys.js";
 import { resolveLayoutOptions } from "../layout/options.js";
 import {
+  checkDerivedReferences,
   checkLayoutFile,
   checkTopologyKeys,
   checkTopologyReferences,
@@ -387,6 +388,55 @@ describe("checkTopologyReferences (Req 5.9)", () => {
           'The entry memberships[0], a membership of the Association_Kind Fixture_Segment_Membership, names as its Group_Entity "seg-missing", which neither the Topology_Definition nor the reported Inventory of the Data_Hall holds',
         path: ["memberships", 0, "groupEntityId"],
       },
+    ]);
+  });
+});
+
+describe("checkDerivedReferences (network-topology design choice 23)", () => {
+  const derived = "rackwalk-derived:virtual-switch:subnet-1";
+
+  it("accepts a file without derived identifiers", () => {
+    const file = topology({
+      entities: [appliance("app-1"), appliance("seg-1")],
+      components: [port("p-1", "app-1"), port("p-2", "app-1")],
+      links: [cable("c-1", "p-1", "p-2")],
+      memberships: [membership("p-1", "seg-1")],
+    });
+    expect(checkDerivedReferences(file)).toEqual([]);
+  });
+
+  it("gives one error at each path that holds a derived identifier", () => {
+    const file = topology({
+      entities: [appliance(derived)],
+      components: [port("p-1", derived)],
+      links: [cable("c-1", "p-1", derived)],
+      memberships: [membership(derived, derived)],
+    });
+    const errors = checkDerivedReferences(file);
+    expect(errors.map((error) => error.path)).toEqual([
+      ["entities", 0, "id"],
+      ["components", 0, "entityId"],
+      ["links", 0, "componentIds", 1],
+      ["memberships", 0, "memberId"],
+      ["memberships", 0, "groupEntityId"],
+    ]);
+    for (const error of errors) {
+      expect(error.reason).toContain(JSON.stringify(derived));
+      expect(error.reason).toContain("a Cloud_Adapter derives");
+    }
+    expect(errors[1]?.reason).toContain("components[0], the");
+  });
+
+  it("gives an error at the own identifier of a Component entry and of a Link entry", () => {
+    const file = topology({
+      entities: [appliance("app-1")],
+      components: [port(derived, "app-1"), port("p-2", "app-1")],
+      links: [cable(`${derived}:cable`, "p-2", "p-2")],
+      memberships: [],
+    });
+    expect(checkDerivedReferences(file).map((error) => error.path)).toEqual([
+      ["components", 0, "id"],
+      ["links", 0, "id"],
     ]);
   });
 });

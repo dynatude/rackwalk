@@ -14,6 +14,8 @@
 //   a thin band outline, a shape that differs from the VM_Marker's diagonal hatch and the Generic
 //   marker's dot grid without colour. The letters "SW" beside it are face text that the layer
 //   draws.
+// - The `dashed-port-row-band` pattern of the Virtual_Switch marker: the same port outlines inside
+//   a dashed band outline, beside the letters "VSW" (design choice 21).
 // - The `port` marker of `network-port`: a square block with a notch cut into the middle of its
 //   lower edge, the outline of a network socket. The `interface` marker of `virtual-interface`: a
 //   square block with its four corners cut off. Both differ from the plain marker's box, and keep
@@ -54,6 +56,7 @@ import {
   PORT_MARKER_STYLE,
   SWITCH_FACE_STYLE,
   SWITCH_MARKER,
+  VIRTUAL_SWITCH_MARKER_VARIANT,
 } from "./appearances.js";
 
 /** The width of the light lines along the top and bottom edges of the switch face, in metres. */
@@ -66,6 +69,10 @@ export const PORT_OUTLINE_SIZE = 0.007;
 export const PORT_OUTLINE_WIDTH = 0.001;
 /** The width of the outline around the band, in metres. */
 export const PORT_ROW_BAND_OUTLINE_WIDTH = 0.001;
+/** The period of the dashes of the dashed band outline, in metres. */
+export const BAND_DASH_PERIOD = 0.004;
+/** The length of each dash of the dashed band outline, in metres. */
+export const BAND_DASH_LENGTH = 0.002;
 
 /** The notch of the `port` marker, as shares of the marker edge: its width and its depth. */
 export const PORT_NOTCH_WIDTH = 0.3;
@@ -111,11 +118,23 @@ void main() {
 
 // Each socket is its square less the square inset by the line, repeated along x with a socket
 // centred on the band's centre; the band's alpha is the union of the sockets and the outline.
-const PORT_ROW_FRAGMENT_SHADER = /* glsl */ `
+// The dashed form (`dashed-port-row-band`, the Virtual_Switch marker) cuts the band outline into
+// dashes along each edge: the top and bottom edges by x, the sides by y. The sockets stay whole.
+function portRowFragmentShader(dashed: boolean): string {
+  const edge = dashed
+    ? `vec2 e = 0.5 * vSize;
+  float across = 1.0 - rwCoverSpan(local.y, w.y, -e.y + outline, e.y - outline);
+  float along = 1.0 - rwCoverSpan(local.x, w.x, -e.x + outline, e.x - outline);
+  float dashX = rwCoverRepeatAll(local.x + e.x, w.x, dashPeriod, 0.0, dashLength);
+  float dashY = rwCoverRepeatAll(local.y + e.y, w.y, dashPeriod, 0.0, dashLength);
+  float edge = clamp(across * dashX + along * dashY, 0.0, 1.0);`
+    : "float edge = 1.0 - rwCoverInset(local, w, 0.5 * vSize, outline);";
+  return /* glsl */ `
 uniform float period;
 uniform float portSize;
 uniform float portLine;
 uniform float outline;
+${dashed ? "uniform float dashPeriod;\nuniform float dashLength;" : ""}
 varying vec2 vUv;
 varying vec2 vSize;
 varying vec3 vColor;
@@ -123,7 +142,7 @@ ${FACE_COVERAGE_GLSL}
 void main() {
   vec2 local = (vUv - 0.5) * vSize;
   vec2 w = rwFootprint(local);
-  float edge = 1.0 - rwCoverInset(local, w, 0.5 * vSize, outline);
+  ${edge}
   float halfSize = 0.5 * portSize;
   float x = local.x + 0.5 * period;
   float c = 0.5 * period;
@@ -138,6 +157,10 @@ void main() {
 #include <colorspace_fragment>
 }
 `;
+}
+
+const PORT_ROW_FRAGMENT_SHADER = portRowFragmentShader(false);
+const DASHED_PORT_ROW_FRAGMENT_SHADER = portRowFragmentShader(true);
 
 /**
  * The material of the `switch` face style, drawing the shape features of `shape` (the port
@@ -166,6 +189,27 @@ export function createPortRowBandMaterial(): Material {
     },
     vertexShader: INSTANCED_VERTEX_SHADER,
     fragmentShader: PORT_ROW_FRAGMENT_SHADER,
+    side: FrontSide,
+    transparent: true,
+  });
+}
+
+/**
+ * The material of the Virtual_Switch marker's `dashed-port-row-band`: the port outlines of the
+ * Switch marker inside a dashed band outline (network-topology design choice 21).
+ */
+export function createDashedPortRowBandMaterial(): Material {
+  return new ShaderMaterial({
+    uniforms: {
+      period: { value: PORT_ROW_PERIOD },
+      portSize: { value: PORT_OUTLINE_SIZE },
+      portLine: { value: PORT_OUTLINE_WIDTH },
+      outline: { value: PORT_ROW_BAND_OUTLINE_WIDTH },
+      dashPeriod: { value: BAND_DASH_PERIOD },
+      dashLength: { value: BAND_DASH_LENGTH },
+    },
+    vertexShader: INSTANCED_VERTEX_SHADER,
+    fragmentShader: DASHED_PORT_ROW_FRAGMENT_SHADER,
     side: FrontSide,
     transparent: true,
   });
@@ -235,7 +279,10 @@ export const NETWORK_CUE_GLYPHS: Readonly<Partial<Record<CueSymbol, CueGlyph>>> 
 export const NETWORK_THREE_PART: ThreeAppearancePart = {
   extension: NETWORK_EXTENSION_NAME,
   faceStyles: { [SWITCH_FACE_STYLE]: createSwitchFaceMaterial },
-  markerPatterns: { [SWITCH_MARKER.pattern]: createPortRowBandMaterial },
+  markerPatterns: {
+    [SWITCH_MARKER.pattern]: createPortRowBandMaterial,
+    [VIRTUAL_SWITCH_MARKER_VARIANT.marker.pattern]: createDashedPortRowBandMaterial,
+  },
   componentMarkers: {
     [PORT_MARKER_STYLE]: createPortMarkerGeometry,
     [INTERFACE_MARKER_STYLE]: createInterfaceMarkerGeometry,

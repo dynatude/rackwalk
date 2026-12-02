@@ -8,18 +8,20 @@
 // exactly the ports its cables need; reports every generated Network_Port with `linkState` Up,
 // `administrativeState` Up, `errorRate` 0, and `speed` equal to its cable's, and every generated
 // Virtual_Interface with `connectionState` Connected; makes each Virtual_Interface and each Host
-// Network_Port a member of exactly one zone Network with the per-Network counts differing by at
-// most one; and gives the Virtual_Interfaces the disconnect methods block and detach in the
-// configured percentages and the rest `disconnect`.
+// Network_Port a member of exactly one zone Network of kind VLAN with the per-Network counts
+// differing by at most one; and gives the Virtual_Interfaces the disconnect methods block and
+// detach in the configured percentages and the rest `disconnect`.
 //
 // **Validates: Requirements 11.2, 11.3, 11.4, 11.5, 11.6, 11.7, 11.8, 11.9, 11.11, 11.12, 11.13, 11.14, 11.24**
 //
 // The counts stay small so that inputs of several Regions and zones run fast; the rules do not
 // depend on the size. The arbitraries generate 0 ports per Host, 0 interfaces per VM, 0 spine
 // Switches, fewer leaf Switches than ports per Host, more Networks than members, and 0 and 100
-// percent often. `hideHosts` stays absent (Property 7 covers it). The test reads no structural
-// identifier: it tells leaf and spine Switches apart by their Availability_Zone, and the zone of a
-// Network by the zone of its members.
+// percent often, and the subnet and virtual-network counts of 2026-12-02 (0 included). `hideHosts`
+// stays absent (Property 7 covers it). The test reads no structural identifier: it tells leaf and
+// spine Switches apart by their Availability_Zone, and the zone of a Network by the zone of its
+// members. The checks run over the generator's own items; the trailing items that
+// `deriveVirtualSwitches` gives (Property 15 covers them) are checked to be exactly those.
 import {
   type AvailabilityZone,
   COMPUTE_KINDS,
@@ -35,6 +37,7 @@ import {
 } from "@rackwalk/contract";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { splitDerived } from "../test/support/simulated-derived.js";
 import { stubRandom } from "../test/support/stub-random.js";
 import { canonicalIp } from "./addresses.js";
 import {
@@ -79,6 +82,8 @@ interface Counts {
   readonly networks: number;
   readonly percentBlock: number;
   readonly percentDetach: number;
+  readonly virtualNetworks: number;
+  readonly subnets: number;
 }
 
 const arbPercent = fc.oneof(fc.constant(0), fc.constant(100), fc.integer({ min: 0, max: 100 }));
@@ -93,6 +98,9 @@ const arbCounts: fc.Arbitrary<Counts> = fc.record({
   networks: fc.oneof(fc.constant(1), fc.integer({ min: 1, max: 12 })),
   percentBlock: arbPercent,
   percentDetach: arbPercent,
+  virtualNetworks: fc.oneof(fc.constant(0), fc.integer({ min: 0, max: 3 })),
+  // Up to 20 subnets per zone, often more than a zone's Virtual_Interfaces.
+  subnets: fc.oneof(fc.constant(0), fc.integer({ min: 0, max: 20 })),
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -203,6 +211,8 @@ function countsInput(counts: Counts): Record<string, number> {
     [NETWORK_COUNTS.networksPerZone]: counts.networks,
     [NETWORK_COUNTS.percentBlock]: counts.percentBlock,
     [NETWORK_COUNTS.percentDetach]: counts.percentDetach,
+    [NETWORK_COUNTS.virtualNetworksPerDataHall]: counts.virtualNetworks,
+    [NETWORK_COUNTS.subnetsPerZone]: counts.subnets,
   };
 }
 
@@ -216,9 +226,12 @@ function checkGeneration(built: Built, counts: Counts, seed: number): void {
     counts: countsInput(counts),
     random: stubRandom(seed),
   });
-  const entities: RawEntity[] = result.entities ?? [];
-  const components: RawComponent[] = result.components ?? [];
-  const links: RawLink[] = result.links ?? [];
+  // The trailing items are exactly those of `deriveVirtualSwitches`; the rest are the generator's own.
+  const parts = splitDerived(result);
+  expect(parts.derived).toEqual(parts.expected);
+  const entities: RawEntity[] = parts.own.entities;
+  const components: RawComponent[] = parts.own.components;
+  const links: RawLink[] = parts.own.links;
 
   // Only the five generated kinds, each item once.
   for (const entity of entities) {
@@ -244,7 +257,16 @@ function checkGeneration(built: Built, counts: Counts, seed: number): void {
   );
 
   const switches = entities.filter((entity) => entity.kind === NETWORK_KINDS.switch);
-  const networks = entities.filter((entity) => entity.kind === NETWORK_KINDS.network);
+  // The membership clauses hold for the Networks of kind VLAN; the subnets and virtual networks are
+  // Property 15's.
+  const allNetworkIds = new Set(
+    entities.filter((entity) => entity.kind === NETWORK_KINDS.network).map((n) => n.providerId),
+  );
+  const networks = entities.filter(
+    (entity) =>
+      entity.kind === NETWORK_KINDS.network &&
+      entity.fields[NETWORK_FIELDS.networkKind] === NETWORK_STATE.networkKind.vlan,
+  );
   const ports = components.filter((component) => component.kind === NETWORK_KINDS.networkPort);
   const interfaces = components.filter(
     (component) => component.kind === NETWORK_KINDS.virtualInterface,
@@ -417,8 +439,11 @@ function checkGeneration(built: Built, counts: Counts, seed: number): void {
       .map((port) => ({ component: port, tally: portCount })),
   ];
   for (const { component, tally } of members) {
-    const groups = component.groupEntities ?? [];
-    expect(groups, `Networks of ${component.providerId}`).toHaveLength(1);
+    for (const id of component.groupEntities ?? []) {
+      expect(allNetworkIds.has(id), `Network ${id} is generated`).toBe(true);
+    }
+    const groups = (component.groupEntities ?? []).filter((id) => networkById.has(id));
+    expect(groups, `VLAN Networks of ${component.providerId}`).toHaveLength(1);
     const networkId = must(groups[0], "Network");
     const network = must(networkById.get(networkId), `Network ${networkId}`);
     const owner = must(built.info.get(component.entityProviderId), "owner");
@@ -433,7 +458,6 @@ function checkGeneration(built: Built, counts: Counts, seed: number): void {
       zoneOfNetwork.has(network.providerId),
       `Network ${network.providerId} has a member`,
     ).toBe(true);
-    expect(network.fields[NETWORK_FIELDS.networkKind]).toBe(NETWORK_STATE.networkKind.vlan);
   }
   for (const zones of built.zones.values()) {
     for (const zone of zones) {

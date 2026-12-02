@@ -12,6 +12,7 @@ import {
   type FeatureId,
   type ProviderSupport,
 } from "@rackwalk/contract";
+import { NETWORK_FEATURES } from "@rackwalk/extension-network";
 import { describe, expect, it } from "vitest";
 import { fakeAdapterRuntime } from "../../test/support/fake-runtime.js";
 import {
@@ -156,6 +157,58 @@ describe("coversFeature", () => {
       throw new Error("expected the fixture's aws Provider_Support and the segments feature");
     }
     expect(coversFeature({ ...support, features: [segments.id] }, segments)).toBe(false);
+  });
+
+  it("counts the kinds of a reader that lists `features` toward those features only (network-topology design choice 17)", () => {
+    const segments = registryOf(true).feature(FIXTURE_FEATURES.segments);
+    if (segments === undefined) throw new Error("expected the segments feature");
+    const read = async () => ({ entities: [], components: [], links: [] });
+    const reader = { kinds: [...segments.kinds], read };
+    const unlimited: ProviderSupport = { readers: [reader], operations: [] };
+    const limitedHere: ProviderSupport = {
+      readers: [{ ...reader, features: [segments.id] }],
+      operations: [],
+    };
+    const limitedElsewhere: ProviderSupport = {
+      readers: [{ ...reader, features: [COMPUTE_FEATURES.hostMaintenance] }],
+      operations: [],
+    };
+    expect(coversFeature(unlimited, segments)).toBe(true);
+    expect(coversFeature(limitedHere, segments)).toBe(true);
+    expect(coversFeature(limitedElsewhere, segments)).toBe(false);
+    // Two readers: the unlimited one still counts toward every feature.
+    expect(
+      coversFeature({ readers: [reader, ...limitedElsewhere.readers], operations: [] }, segments),
+    ).toBe(true);
+  });
+
+  it("a reader listing network-interfaces and virtual-switches covers both and not network-cabling (Req 1.8, 5.15)", () => {
+    const result = buildExtensionRegistry({});
+    if (!result.ok) throw new Error(result.faults.map((fault) => fault.message).join("\n"));
+    const featureOf = (id: FeatureId) => {
+      const feature = result.registry.feature(id);
+      if (feature === undefined) throw new Error(`expected the ${id} feature`);
+      return feature;
+    };
+    const interfaces = featureOf(NETWORK_FEATURES.interfaces);
+    const virtualSwitches = featureOf(NETWORK_FEATURES.virtualSwitches);
+    const cabling = featureOf(NETWORK_FEATURES.cabling);
+    // Every kind of virtual-switches, which holds every kind of network-cabling.
+    const kinds = [...new Set([...interfaces.kinds, ...virtualSwitches.kinds])];
+    expect(cabling.kinds.every((kind) => kinds.includes(kind))).toBe(true);
+    const read = async () => ({ entities: [], components: [], links: [] });
+    const limited: ProviderSupport = {
+      readers: [{ kinds, read, features: [interfaces.id, virtualSwitches.id] }],
+      operations: [],
+    };
+    expect(coversFeature(limited, interfaces)).toBe(true);
+    expect(coversFeature(limited, virtualSwitches)).toBe(true);
+    expect(coversFeature(limited, cabling)).toBe(false);
+    // The same reader without `features` covers network-cabling as before.
+    const unlimited: ProviderSupport = { readers: [{ kinds, read }], operations: [] };
+    expect(coversFeature(unlimited, interfaces)).toBe(true);
+    expect(coversFeature(unlimited, virtualSwitches)).toBe(true);
+    expect(coversFeature(unlimited, cabling)).toBe(true);
   });
 });
 

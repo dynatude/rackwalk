@@ -238,6 +238,41 @@ const networkHealthy: HealthCondition = (input) =>
   !networkUnknown(input);
 
 // ---------------------------------------------------------------------------------------------
+// Virtual_Link (Req 6.18 to 6.21; added 2026-12-02)
+// ---------------------------------------------------------------------------------------------
+
+/** The Health_Signals of the related Hall_Items that are Virtual_Interfaces. */
+function interfaceSignals(related: Related): Signals[] {
+  return related
+    .filter(({ kind }) => kind === NETWORK_KINDS.virtualInterface)
+    .map(({ signals }) => signals);
+}
+
+/** A Virtual_Interface that reports no fault and a known Connection_State (Req 6.10, 6.20). */
+function interfaceReportsState(signals: Signals): boolean {
+  const state = signals[NETWORK_SIGNALS.connectionState];
+  return (
+    signals[NETWORK_SIGNALS.faultStatus] !== FAULT.fault &&
+    (state === CONNECTION.connected ||
+      state === CONNECTION.disconnected ||
+      state === CONNECTION.pending)
+  );
+}
+
+const virtualLinkCritical: HealthCondition = ({ related }) =>
+  interfaceSignals(related).some(
+    (signals) => signals[NETWORK_SIGNALS.faultStatus] === FAULT.fault,
+  ) || portSignals(related).some(downWhileAdminUp);
+
+const virtualLinkHealthy: HealthCondition = ({ related }) =>
+  interfaceSignals(related).some(interfaceReportsState) &&
+  !portSignals(related).some(downWhileAdminUp);
+
+/** The catch-all, so that every Virtual_Link matches one rule (Req 6.21). */
+const virtualLinkUnknown: HealthCondition = (input) =>
+  !virtualLinkCritical(input) && !virtualLinkHealthy(input);
+
+// ---------------------------------------------------------------------------------------------
 // The conditions by name
 // ---------------------------------------------------------------------------------------------
 
@@ -277,6 +312,10 @@ export const NETWORK_CONDITIONS = {
   cableSpeedMismatch,
   cableHealthy,
   cableUnknown,
+  // Virtual_Link.
+  virtualLinkCritical,
+  virtualLinkHealthy,
+  virtualLinkUnknown,
   // Switch.
   switchFault: faultStatusIs(FAULT.fault),
   switchWarning: faultStatusIs(FAULT.warning),

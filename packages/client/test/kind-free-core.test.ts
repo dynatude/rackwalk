@@ -269,8 +269,9 @@ describe("the one kind-name comparison of the Hall_Renderer (hall-polish Req 1.3
     ]);
     // The appearance comes from the registry under the kind's appearance identifier.
     expect(body).toMatch(/resolveAppearance\(\{ category: "equipment", kind \}, registry\)/);
-    // The hostServer flag is read only to leave the VM_Marker off Host_Servers.
-    expect(body.match(/(?<!\.)\bhostServer\b/g)).toHaveLength(2);
+    // The hostServer flag is read only to leave face markers, and their variants
+    // (network-topology design choice 21), off Host_Servers.
+    expect(body.match(/(?<!\.)\bhostServer\b/g)).toHaveLength(3);
     expect(body).toMatch(
       /vmServer \? VM_MARKER : hostServer \? undefined : fromAppearance\?\.marker/,
     );

@@ -71,6 +71,64 @@ describe("NETWORK_CONDITIONS", () => {
     expect(Object.keys(NETWORK_CONDITIONS).sort()).toEqual([...named].sort());
   });
 
+  describe("Virtual_Link (Req 6.18 to 6.21)", () => {
+    check(NETWORK_KINDS.virtualLink, [
+      {
+        name: "a faulted interface makes the link Critical",
+        related: [
+          [VIF, { connectionState: "Connected", faultStatus: "fault" }],
+          [PORT, UP_UP],
+        ],
+        expected: "virtualLinkCritical",
+      },
+      {
+        name: "a port down while admin up makes the link Critical",
+        related: [
+          [VIF, { connectionState: "Connected" }],
+          [PORT, DOWN_UP],
+        ],
+        expected: "virtualLinkCritical",
+      },
+      {
+        name: "a connected interface without fault on an up port is Healthy",
+        related: [
+          [VIF, { connectionState: "Connected", faultStatus: "no-fault" }],
+          [PORT, UP_UP],
+        ],
+        expected: "virtualLinkHealthy",
+      },
+      {
+        name: "a disconnected interface without fault is Healthy",
+        related: [
+          [VIF, { connectionState: "Disconnected" }],
+          [PORT, UP_UP],
+        ],
+        expected: "virtualLinkHealthy",
+      },
+      {
+        name: "an admin-down port does not make the link Critical",
+        related: [
+          [VIF, { connectionState: "Pending", faultStatus: "no-fault" }],
+          [PORT, DOWN_DOWN],
+        ],
+        expected: "virtualLinkHealthy",
+      },
+      {
+        name: "an interface with Connection_State Unknown is Unknown",
+        related: [
+          [VIF, { connectionState: "Unknown" }],
+          [PORT, UP_UP],
+        ],
+        expected: "virtualLinkUnknown",
+      },
+      {
+        name: "an interface that reports no Connection_State is Unknown",
+        related: [[PORT, UP_UP]],
+        expected: "virtualLinkUnknown",
+      },
+    ]);
+  });
+
   describe("Network_Port (Req 6.2 to 6.7)", () => {
     check(PORT, [
       { name: "an admin-down port is Healthy", own: DOWN_DOWN, expected: "portAdminDown" },

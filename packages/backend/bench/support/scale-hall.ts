@@ -63,7 +63,16 @@
 // 23,275 Network_Cables, 4,000 Networks, and 20,000 Generic_Resources in at least 500
 // Generic_Racks, below the network scale of Assumption 7 where `ALL_SCALE` says why. Its rounds
 // turn 250 VMs to fault, 250 Network_Ports to `linkState` Down, 250 Virtual_Interfaces to
-// `connectionState` Disconnected, and 250 Generic_Resources to warning. A profile gives the
+// `connectionState` Disconnected, and 250 Generic_Resources to warning. The `virtual-switch`
+// profile (network-topology design choice 24; Requirement 11, criterion 29) enables the
+// Compute_Extension and the Network_Extension with the `network` profile's Hosts, VMs, Switches,
+// ports, and interfaces, but 1 Network per zone, 16 virtual networks, and 995 subnets per zone, so
+// 4,412 Switches (3,996 Virtual_Switches), 132,760 Network_Ports, 80,000 Virtual_Interfaces,
+// 26,380 Network_Cables, 80,000 Virtual_Links, 4,000 Networks, and 275,996 memberships (272,000
+// Network_Membership and 3,996 Network_Representation). Its rounds turn 500 Virtual_Interfaces to
+// `connectionState` Disconnected and their 500 access ports to `linkState` and
+// `administrativeState` Down, which is what 500 disconnects cause. The `network` and `all`
+// profiles set the virtual network and subnet counts to 0 to keep their totals. A profile gives the
 // module list, the count of Availability_Zones, the `extensions` section, the Simulated_Adapter counts, the counts that a benchmark
 // checks before it measures (`ScaleExpectation`), the line of its own counts that the benchmarks
 // report (`scaleCountsLine`), and the change mix of a round. Both benchmarks read the profile from
@@ -107,6 +116,7 @@ import {
   PROVIDER_TYPES,
 } from "@rackwalk/extension-generic";
 import {
+  accessPortProviderId,
   NETWORK_COUNTS,
   NETWORK_EXTENSION_NAME,
   NETWORK_FIELDS,
@@ -163,13 +173,14 @@ export const CLIENT_ASSETS_DIR = fileURLToPath(
 // ---------------------------------------------------------------------------------------------
 
 /** What the scale hall enables and generates (file header, "The profiles"). */
-export type ScaleHallProfile = "fixture" | "generic" | "network" | "all";
+export type ScaleHallProfile = "fixture" | "generic" | "network" | "all" | "virtual-switch";
 
 export const SCALE_HALL_PROFILES: readonly ScaleHallProfile[] = [
   "fixture",
   "generic",
   "network",
   "all",
+  "virtual-switch",
 ];
 
 /** The environment variable from which both benchmarks read the profile. */
@@ -204,10 +215,13 @@ export interface HallScale {
   readonly genericResources: number;
   readonly genericRacks: number;
   readonly switches: number;
+  /** The Switches that report `represents`: the Virtual_Switches (network-topology Req 14). */
+  readonly virtualSwitches: number;
   readonly networkRacks: number;
   readonly networkPorts: number;
   readonly virtualInterfaces: number;
   readonly networkCables: number;
+  readonly virtualLinks: number;
   readonly networks: number;
   readonly racks: number;
   readonly rows: number;
@@ -241,6 +255,9 @@ const NETWORK_SCALE_COUNTS = {
   [NETWORK_COUNTS.networkPortsPerHost]: 8,
   [NETWORK_COUNTS.virtualInterfacesPerVm]: 4,
   [NETWORK_COUNTS.networksPerZone]: 1_000,
+  // No subnets or virtual networks, so the totals stay those of criterion 21 (design choice 24).
+  [NETWORK_COUNTS.virtualNetworksPerDataHall]: 0,
+  [NETWORK_COUNTS.subnetsPerZone]: 0,
 } as const;
 
 /** What the `network` profile generates (network-topology Requirement 11, criterion 21). */
@@ -272,6 +289,8 @@ const ALL_EXTENSION_COUNTS = {
     [NETWORK_COUNTS.networkPortsPerHost]: 8,
     [NETWORK_COUNTS.virtualInterfacesPerVm]: 4,
     [NETWORK_COUNTS.networksPerZone]: 800,
+    [NETWORK_COUNTS.virtualNetworksPerDataHall]: 0,
+    [NETWORK_COUNTS.subnetsPerZone]: 0,
   },
   [GENERIC_EXTENSION_NAME]: {
     [GENERIC_COUNTS.resourcesPerAvailabilityZone]: 3_600,
@@ -314,15 +333,62 @@ const ALL_SCALE = {
 const ALL_MIN_GENERIC_RACKS = 500;
 
 /**
- * One part of a round: `count` items of the candidates, each with one Health_Signal set to the
- * value and, where `field` is given, the declared field of that name set to the same value.
+ * The network counts of the `virtual-switch` profile (network-topology design choice 24;
+ * Requirement 11, criterion 29).
+ */
+const VIRTUAL_SWITCH_SCALE_COUNTS = {
+  [NETWORK_COUNTS.leafSwitchesPerZone]: 100,
+  [NETWORK_COUNTS.spineSwitchesPerDataHall]: 16,
+  [NETWORK_COUNTS.networkPortsPerHost]: 8,
+  [NETWORK_COUNTS.virtualInterfacesPerVm]: 4,
+  [NETWORK_COUNTS.networksPerZone]: 1,
+  [NETWORK_COUNTS.virtualNetworksPerDataHall]: 16,
+  [NETWORK_COUNTS.subnetsPerZone]: 995,
+} as const;
+
+/** What the `virtual-switch` profile generates (design choice 24; Requirement 11, criterion 29). */
+const VIRTUAL_SWITCH_SCALE = {
+  hosts: SCALE_TARGET.hosts,
+  vms: SCALE_TARGET.vms,
+  /** 416 physical Switches and 3,996 Virtual_Switches. */
+  switches: 4_412,
+  /** One for each of the 16 virtual networks and the 995 × 4 = 3,980 subnets. */
+  virtualSwitches: 3_996,
+  /** 44,800 physical, 80,000 access ports, and 2 × 3,980 uplink ports. */
+  networkPorts: 132_760,
+  /** 4 × 20,000 VMs. */
+  virtualInterfaces: 80_000,
+  /** 22,400 physical and 3,980 subnet-to-virtual-network uplinks. */
+  networkCables: 26_380,
+  /** One for each Virtual_Interface. */
+  virtualLinks: 80_000,
+  /** 4 VLANs, 16 virtual networks, and 3,980 subnets. */
+  networks: 4_000,
+  /**
+   * 272,000 Network_Membership (each Virtual_Interface in its VLAN, its subnet, and its virtual
+   * network, and 16,000 Host ports and 16,000 leaf-switch ports in a VLAN) and 3,996
+   * Network_Representation memberships.
+   */
+  memberships: 272_000 + 3_996,
+} as const;
+
+/** One value that a change sets: the Health_Signal and, where `field` is given, that field too. */
+interface SignalChange {
+  readonly signal: string;
+  readonly value: FieldValue;
+  readonly field?: string;
+}
+
+/**
+ * One part of a round: `count` items of the candidates, spread evenly (`spread`), each with every
+ * change applied. Two groups whose candidate lists have the same length take the items at the same
+ * positions, which the `virtual-switch` profile uses to change each Virtual_Interface together with
+ * its access port.
  */
 interface ChangeGroup {
   readonly count: number;
   readonly candidates: readonly RawItem[];
-  readonly signal: string;
-  readonly value: FieldValue;
-  readonly field?: string;
+  readonly changes: readonly SignalChange[];
 }
 
 interface ProfileSetup {
@@ -339,6 +405,25 @@ interface ProfileSetup {
   /** The change mix of a round, from the full read; the counts add up to CHANGED_ITEMS. */
   readonly groups: (raw: RawInventory) => readonly ChangeGroup[];
 }
+
+/** A Virtual_Interface to Disconnected, in the declared field and the Health_Signal. */
+const DISCONNECTED: SignalChange = {
+  signal: NETWORK_SIGNALS.connectionState,
+  field: NETWORK_FIELDS.connectionState,
+  value: NETWORK_STATE.connectionState.disconnected,
+};
+/** A Network_Port's `linkState` to Down, in the declared field and the Health_Signal. */
+const LINK_DOWN: SignalChange = {
+  signal: NETWORK_SIGNALS.linkState,
+  field: NETWORK_FIELDS.linkState,
+  value: NETWORK_STATE.linkState.down,
+};
+/** A Network_Port's `administrativeState` to Down, in the declared field and the Health_Signal. */
+const ADMIN_DOWN: SignalChange = {
+  signal: NETWORK_SIGNALS.administrativeState,
+  field: NETWORK_FIELDS.administrativeState,
+  value: NETWORK_STATE.administrativeState.down,
+};
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const formatCount = (value: number): string => integer.format(value);
@@ -373,34 +458,29 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
         {
           count: 400,
           candidates: asEntities(vmsOf(raw)),
-          signal: STATUS_SIGNAL,
-          value: "fault",
+          changes: [{ signal: STATUS_SIGNAL, value: "fault" }],
         },
         {
           count: 250,
           candidates: asComponents(components(FIXTURE_KINDS.port)),
-          signal: FIXTURE_SIGNALS.errorRate,
-          value: 100,
+          changes: [{ signal: FIXTURE_SIGNALS.errorRate, value: 100 }],
         },
         {
           count: 200,
           candidates: asComponents(components(FIXTURE_KINDS.interface)),
-          signal: FIXTURE_SIGNALS.status,
-          value: "warning",
+          changes: [{ signal: FIXTURE_SIGNALS.status, value: "warning" }],
         },
         {
           count: 100,
           candidates: asResources(
             raw.fallbackResources.filter(({ providerType }) => resourceTypes.has(providerType)),
           ),
-          signal: FIXTURE_SIGNALS.status,
-          value: "warning",
+          changes: [{ signal: FIXTURE_SIGNALS.status, value: "warning" }],
         },
         {
           count: 50,
           candidates: asLinks(raw.links.filter(({ kind }) => kind === FIXTURE_KINDS.cable)),
-          signal: FIXTURE_SIGNALS.signalLoss,
-          value: 10,
+          changes: [{ signal: FIXTURE_SIGNALS.signalLoss, value: 10 }],
         },
       ];
     },
@@ -427,16 +507,14 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
         {
           count: 500,
           candidates: asEntities(vmsOf(raw)),
-          signal: STATUS_SIGNAL,
-          value: "fault",
+          changes: [{ signal: STATUS_SIGNAL, value: "fault" }],
         },
         {
           count: 500,
           candidates: asResources(
             raw.fallbackResources.filter(({ providerType }) => resourceTypes.has(providerType)),
           ),
-          signal: STATUS_SIGNAL,
-          value: "warning",
+          changes: [{ signal: STATUS_SIGNAL, value: "warning" }],
         },
       ];
     },
@@ -462,16 +540,12 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
         {
           count: 500,
           candidates: asComponents(components(NETWORK_KINDS.virtualInterface)),
-          signal: NETWORK_SIGNALS.connectionState,
-          field: NETWORK_FIELDS.connectionState,
-          value: NETWORK_STATE.connectionState.disconnected,
+          changes: [DISCONNECTED],
         },
         {
           count: 500,
           candidates: asComponents(components(NETWORK_KINDS.networkPort)),
-          signal: NETWORK_SIGNALS.linkState,
-          field: NETWORK_FIELDS.linkState,
-          value: NETWORK_STATE.linkState.down,
+          changes: [LINK_DOWN],
         },
       ];
     },
@@ -504,31 +578,63 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
         {
           count: 250,
           candidates: asEntities(vmsOf(raw)),
-          signal: STATUS_SIGNAL,
-          value: "fault",
+          changes: [{ signal: STATUS_SIGNAL, value: "fault" }],
         },
         {
           count: 250,
           candidates: asComponents(components(NETWORK_KINDS.networkPort)),
-          signal: NETWORK_SIGNALS.linkState,
-          field: NETWORK_FIELDS.linkState,
-          value: NETWORK_STATE.linkState.down,
+          changes: [LINK_DOWN],
         },
         {
           count: 250,
           candidates: asComponents(components(NETWORK_KINDS.virtualInterface)),
-          signal: NETWORK_SIGNALS.connectionState,
-          field: NETWORK_FIELDS.connectionState,
-          value: NETWORK_STATE.connectionState.disconnected,
+          changes: [DISCONNECTED],
         },
         {
           count: 250,
           candidates: asResources(
             raw.fallbackResources.filter(({ providerType }) => resourceTypes.has(providerType)),
           ),
-          signal: STATUS_SIGNAL,
-          value: "warning",
+          changes: [{ signal: STATUS_SIGNAL, value: "warning" }],
         },
+      ];
+    },
+  },
+  "virtual-switch": {
+    modules: [computeExtension, networkExtension],
+    zones: ZONES,
+    extensions: { [NETWORK_EXTENSION_NAME]: { enabled: true } },
+    extensionCounts: { [NETWORK_EXTENSION_NAME]: VIRTUAL_SWITCH_SCALE_COUNTS },
+    expected: { exact: { ...VIRTUAL_SWITCH_SCALE }, atLeast: {} },
+    countsLine: (scale) =>
+      `${formatCount(scale.switches)} Switches (${formatCount(scale.virtualSwitches)} Virtual_Switches) ` +
+      `in ${formatCount(scale.networkRacks)} Network_Racks, ` +
+      `${formatCount(scale.networkPorts)} Network_Ports, ` +
+      `${formatCount(scale.virtualInterfaces)} Virtual_Interfaces, ` +
+      `${formatCount(scale.networkCables)} Network_Cables, ` +
+      `${formatCount(scale.virtualLinks)} Virtual_Links, ${formatCount(scale.networks)} Networks, ` +
+      `${formatCount(scale.memberships)} Network memberships`,
+    groups: (raw) => {
+      // Each Virtual_Interface with an access port, and that access port at the same position, so
+      // that the two groups change the same 500 interfaces and their ports (design choice 24).
+      const ports = new Map<string, RawComponent>();
+      for (const component of raw.components) {
+        if (component.kind === NETWORK_KINDS.networkPort) {
+          ports.set(component.providerId, component);
+        }
+      }
+      const interfaces: RawComponent[] = [];
+      const accessPorts: RawComponent[] = [];
+      for (const component of raw.components) {
+        if (component.kind !== NETWORK_KINDS.virtualInterface) continue;
+        const port = ports.get(accessPortProviderId(component.providerId));
+        if (port === undefined) continue;
+        interfaces.push(component);
+        accessPorts.push(port);
+      }
+      return [
+        { count: 500, candidates: asComponents(interfaces), changes: [DISCONNECTED] },
+        { count: 500, candidates: asComponents(accessPorts), changes: [LINK_DOWN, ADMIN_DOWN] },
       ];
     },
   },
@@ -561,6 +667,7 @@ export function scaleOf(state: WorldState, id: DataHallId): HallScale {
   let vms = 0;
   let genericResources = 0;
   let switches = 0;
+  let virtualSwitches = 0;
   let networks = 0;
   let memberships = 0;
   for (const entity of contents.entities.values()) {
@@ -572,6 +679,9 @@ export function scaleOf(state: WorldState, id: DataHallId): HallScale {
       genericResources += 1;
     } else if (entity.kind === NETWORK_KINDS.switch) {
       switches += 1;
+      if (entity.fields[NETWORK_FIELDS.represents] !== undefined) {
+        virtualSwitches += 1;
+      }
     } else if (entity.kind === NETWORK_KINDS.network) {
       networks += 1;
     }
@@ -588,9 +698,12 @@ export function scaleOf(state: WorldState, id: DataHallId): HallScale {
     memberships += component.groupEntities?.length ?? 0;
   }
   let networkCables = 0;
+  let virtualLinks = 0;
   for (const link of contents.links.values()) {
     if (link.kind === NETWORK_KINDS.networkCable) {
       networkCables += 1;
+    } else if (link.kind === NETWORK_KINDS.virtualLink) {
+      virtualLinks += 1;
     }
     memberships += link.groupEntities?.length ?? 0;
   }
@@ -614,10 +727,12 @@ export function scaleOf(state: WorldState, id: DataHallId): HallScale {
     genericResources,
     genericRacks,
     switches,
+    virtualSwitches,
     networkRacks,
     networkPorts,
     virtualInterfaces,
     networkCables,
+    virtualLinks,
     networks,
     racks: contents.racks.size,
     rows: contents.rows.size,
@@ -861,14 +976,16 @@ export class ScaleChanges {
 
   /** The CHANGED_ITEMS Change_Events of one round, each giving new values of one distinct item. */
   round(round: number): ChangeEvent[] {
-    const items: RawItem[] = this.groups.flatMap(({ count, candidates, signal, value, field }) =>
-      spread(candidates, count, round).map(
-        (item): RawItem => ({
-          ...item,
-          healthSignals: withSignal(item.healthSignals, signal, value),
-          ...(field === undefined ? {} : { fields: { ...item.fields, [field]: value } }),
-        }),
-      ),
+    const items: RawItem[] = this.groups.flatMap(({ count, candidates, changes }) =>
+      spread(candidates, count, round).map((item): RawItem => {
+        let healthSignals = item.healthSignals;
+        const fields = { ...item.fields };
+        for (const { signal, value, field } of changes) {
+          healthSignals = withSignal(healthSignals, signal, value);
+          if (field !== undefined) fields[field] = value;
+        }
+        return { ...item, healthSignals, fields };
+      }),
     );
     return items.map((item) => ({
       key: keyOfRawItem(CONNECTION, item),

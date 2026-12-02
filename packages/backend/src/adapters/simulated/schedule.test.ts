@@ -3,6 +3,7 @@ import {
   CHANGE_EVENTS_FEATURE,
   COMPUTE_KINDS,
   type ConnectionId,
+  derivedProviderId,
   type ProviderId,
   type RawHealthSignal,
   type RawVm,
@@ -849,5 +850,55 @@ describe("advance: the spread of a Critical fault along Links (network-topology 
     expect(keptDownBySpread).toBeGreaterThan(0);
     expect(keptDownOwn).toBeGreaterThan(0);
     expect(cleared).toBeGreaterThan(0);
+  });
+});
+
+describe("advance: derived items stay out of the fault pool (network-topology Req 11.16, 11.17)", () => {
+  /**
+   * The spread declaration's world with the two Fixture_Ports of one Fixture_Cable, the second
+   * renamed to a derived provider identifier, as the access port that mirrors a Virtual_Interface
+   * is (design choice 19). Both report the port signals, so only the derived identifier keeps the
+   * second out of the pool.
+   */
+  function derivedPairRun() {
+    const generated = spreadWorld();
+    const [a, b] = cabledPair(generated);
+    const derived = derivedProviderId("access-port", b);
+    const rename = (id: ProviderId): ProviderId => (id === b ? derived : id);
+    const pair = onlyPorts(generated, [a, b]);
+    const world: SimWorld = {
+      ...pair,
+      components: pair.components.map((item) => ({ ...item, providerId: rename(item.providerId) })),
+      links: pair.links.map((link) => ({
+        ...link,
+        endpoints: [rename(link.endpoints[0]), rename(link.endpoints[1])],
+      })),
+    };
+    const { changes } = advance(
+      spreadSchedule(world, { faultRate: 1, faultDuration: 30_000 }),
+      START + 60 * MINUTE + 30_000,
+    );
+    return { a, derived, changes };
+  }
+
+  it("never faults a derived Component", () => {
+    const { a, derived, changes } = derivedPairRun();
+    const faults = ofType(changes, "fault");
+    expect(faults.length).toBeGreaterThan(0);
+    expect(faults.every((change) => change.fault.providerId === a)).toBe(true);
+    for (const change of changes) {
+      expect(change.event.key).not.toBe(componentKey(CONNECTION, derived));
+    }
+  });
+
+  it("never spreads a critical fault along a Link to a derived Component", () => {
+    const { changes } = derivedPairRun();
+    const critical = ofType(changes, "fault").filter(
+      (change) => change.fault.severity === "Critical",
+    );
+    expect(critical.length).toBeGreaterThan(0);
+    expect(critical.every((change) => change.fault.spread === undefined)).toBe(true);
+    expect(ofType(changes, "spread")).toEqual([]);
+    expect(ofType(changes, "spread-recovery")).toEqual([]);
   });
 });

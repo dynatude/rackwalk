@@ -6,6 +6,12 @@
 // **Validates: Requirements 7.1, 7.2, 7.3** (generic-resources)
 // **Validates: Requirements 12.1, 12.2, 12.3** (network-topology)
 //
+// The `virtual-switch` profile (network-topology tasks.md, task 19.2; design choice 24) is checked
+// like the `all` profile: on its configuration, and on the totals and change round of one full
+// read of its world.
+//
+// **Validates: Requirements 11.21, 11.29, 12.5** (network-topology)
+//
 // The `all` profile (hall-polish tasks.md, task 34.5; decisions item 47) is checked on its
 // configuration, and its counts and change round on the full world: the configuration passes
 // `validateConfig`, a Simulated_Adapter generates the world from it once, and the test counts the
@@ -16,6 +22,7 @@ import {
   ACTIVITY_INTERVAL_RANGES,
   COMPUTE_KINDS,
   CORE_SETTING_RANGES,
+  NETWORK_STATE,
   type RawInventory,
 } from "@rackwalk/contract";
 import {
@@ -25,9 +32,12 @@ import {
   genericExtension,
 } from "@rackwalk/extension-generic";
 import {
+  accessPortProviderId,
   NETWORK_COUNTS,
   NETWORK_EXTENSION_NAME,
+  NETWORK_FIELDS,
   NETWORK_KINDS,
+  NETWORK_SIGNALS,
   networkExtension,
 } from "@rackwalk/extension-network";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -154,6 +164,8 @@ describe("the network profile", () => {
           [NETWORK_COUNTS.networkPortsPerHost]: 8,
           [NETWORK_COUNTS.virtualInterfacesPerVm]: 4,
           [NETWORK_COUNTS.networksPerZone]: 1_000,
+          [NETWORK_COUNTS.virtualNetworksPerDataHall]: 0,
+          [NETWORK_COUNTS.subnetsPerZone]: 0,
         },
       },
     });
@@ -193,6 +205,166 @@ describe("the network profile", () => {
       networkCables: countOf(world.links, NETWORK_KINDS.networkCable),
       networks: countOf(world.entities, NETWORK_KINDS.network),
     }).toEqual(scaleExpectation("network").exact);
+    // No subnets or virtual networks, so no derived items (network-topology design choice 24).
+    expect(countOf(world.links, NETWORK_KINDS.virtualLink)).toBe(0);
+    expect(
+      world.entities.filter((entity) => entity.fields[NETWORK_FIELDS.represents] !== undefined),
+    ).toHaveLength(0);
+  });
+});
+
+/** Reads the profile's world once through a Simulated_Adapter, as the benchmarks' probe does. */
+async function fullRead(profile: (typeof SCALE_HALL_PROFILES)[number]): Promise<RawInventory> {
+  const loaded = validateConfig(scaleHallConfig({ profile }), scaleHallModules(profile), {
+    plainHttpForTests: true,
+  });
+  if (!loaded.ok) {
+    throw new Error(`config faults: ${JSON.stringify(loaded.faults)}`);
+  }
+  const [connection] = loaded.config.cloudConnections;
+  if (connection === undefined) {
+    throw new Error("expected one Cloud_Connection");
+  }
+  const adapter = new SimulatedAdapter({
+    connection,
+    registry: loaded.config.registry,
+    clock: { now: () => Date.UTC(2026, 10, 25, 12, 0, 0) },
+  });
+  const read = await adapter.retrieveInventory();
+  if (read.outcome !== "ok") {
+    throw new Error(`expected a successful full read, got ${read.outcome}`);
+  }
+  return read.value;
+}
+
+describe("the virtual-switch profile", () => {
+  const config = scaleHallConfig({ profile: "virtual-switch" });
+  const WORLD_TIMEOUT_MS = 120_000;
+  let raw: RawInventory;
+
+  beforeAll(async () => {
+    raw = await fullRead("virtual-switch");
+  }, WORLD_TIMEOUT_MS);
+
+  it("enables exactly the Compute_Extension and the Network_Extension", () => {
+    expect(config.extensions).toEqual({ [NETWORK_EXTENSION_NAME]: { enabled: true } });
+    expect(scaleHallModules("virtual-switch")).toEqual([computeExtension, networkExtension]);
+    expect(enabledExtensions("virtual-switch").declarations.map(({ name }) => name)).toEqual([
+      COMPUTE_EXTENSION_NAME,
+      NETWORK_EXTENSION_NAME,
+    ]);
+  });
+
+  it("generates one Region of 4 zones with the counts of design choice 24", () => {
+    expect(simulatedOf(config)).toEqual({
+      seed: 170_301,
+      regionCount: 1,
+      availabilityZonesPerRegion: 4,
+      hostsPerAvailabilityZone: 500,
+      vmsPerAvailabilityZone: 5_000,
+      migrationRate: 0,
+      faultRate: 0,
+      extensionCounts: {
+        [NETWORK_EXTENSION_NAME]: {
+          [NETWORK_COUNTS.leafSwitchesPerZone]: 100,
+          [NETWORK_COUNTS.spineSwitchesPerDataHall]: 16,
+          [NETWORK_COUNTS.networkPortsPerHost]: 8,
+          [NETWORK_COUNTS.virtualInterfacesPerVm]: 4,
+          [NETWORK_COUNTS.networksPerZone]: 1,
+          [NETWORK_COUNTS.virtualNetworksPerDataHall]: 16,
+          [NETWORK_COUNTS.subnetsPerZone]: 995,
+        },
+      },
+    });
+  });
+
+  it("expects the totals of design choice 24", () => {
+    expect(scaleExpectation("virtual-switch")).toEqual({
+      exact: {
+        hosts: 2_000,
+        vms: 20_000,
+        switches: 4_412,
+        virtualSwitches: 3_996,
+        networkPorts: 132_760,
+        virtualInterfaces: 80_000,
+        networkCables: 26_380,
+        virtualLinks: 80_000,
+        networks: 4_000,
+        memberships: 275_996,
+      },
+      atLeast: {},
+    });
+  });
+
+  it("generates a world whose full read holds the expected totals", () => {
+    const countOf = (items: readonly { readonly kind: string }[], kind: string) =>
+      items.filter((item) => item.kind === kind).length;
+    const membershipsOf = (items: readonly { readonly groupEntities?: readonly unknown[] }[]) =>
+      items.reduce((sum, item) => sum + (item.groupEntities?.length ?? 0), 0);
+    const virtualSwitches = raw.entities.filter(
+      (entity) =>
+        entity.kind === NETWORK_KINDS.switch &&
+        entity.fields[NETWORK_FIELDS.represents] !== undefined,
+    );
+    expect({
+      hosts: countOf(raw.entities, COMPUTE_KINDS.host),
+      vms: countOf(raw.entities, COMPUTE_KINDS.vm),
+      switches: countOf(raw.entities, NETWORK_KINDS.switch),
+      virtualSwitches: virtualSwitches.length,
+      networkPorts: countOf(raw.components, NETWORK_KINDS.networkPort),
+      virtualInterfaces: countOf(raw.components, NETWORK_KINDS.virtualInterface),
+      networkCables: countOf(raw.links, NETWORK_KINDS.networkCable),
+      virtualLinks: countOf(raw.links, NETWORK_KINDS.virtualLink),
+      networks: countOf(raw.entities, NETWORK_KINDS.network),
+      memberships:
+        membershipsOf(raw.entities) + membershipsOf(raw.components) + membershipsOf(raw.links),
+    }).toEqual(scaleExpectation("virtual-switch").exact);
+    // The Network_Representation memberships: each Virtual_Switch in the Network it represents.
+    expect(membershipsOf(virtualSwitches)).toBe(3_996);
+  });
+
+  it("changes 500 Virtual_Interfaces and their 500 access ports in each round, every change set", () => {
+    const changes = new ScaleChanges(raw, "virtual-switch");
+    for (const round of [0, 1]) {
+      const events = changes.round(round);
+      expect(events).toHaveLength(CHANGED_ITEMS);
+      expect(new Set(events.map(({ key }) => key)).size).toBe(CHANGED_ITEMS);
+      const items = events.map((event) => {
+        if (event.change !== "values") throw new Error("expected values");
+        return event.item;
+      });
+      const signalOf = (item: (typeof items)[number], name: string) =>
+        item.healthSignals.find((signal) => signal.name === name)?.value;
+      const ofKind = (kind: string) =>
+        items.filter((item) => item.category === "component" && item.kind === kind);
+      const interfaces = ofKind(NETWORK_KINDS.virtualInterface);
+      const ports = ofKind(NETWORK_KINDS.networkPort);
+      expect(interfaces.length + ports.length).toBe(CHANGED_ITEMS);
+      expect(interfaces).toHaveLength(500);
+      expect(ports).toHaveLength(500);
+      for (const item of interfaces) {
+        expect(item.fields[NETWORK_FIELDS.connectionState]).toBe(
+          NETWORK_STATE.connectionState.disconnected,
+        );
+        expect(signalOf(item, NETWORK_SIGNALS.connectionState)).toBe(
+          NETWORK_STATE.connectionState.disconnected,
+        );
+      }
+      for (const item of ports) {
+        expect(item.fields[NETWORK_FIELDS.linkState]).toBe(NETWORK_STATE.linkState.down);
+        expect(signalOf(item, NETWORK_SIGNALS.linkState)).toBe(NETWORK_STATE.linkState.down);
+        expect(item.fields[NETWORK_FIELDS.administrativeState]).toBe(
+          NETWORK_STATE.administrativeState.down,
+        );
+        expect(signalOf(item, NETWORK_SIGNALS.administrativeState)).toBe(
+          NETWORK_STATE.administrativeState.down,
+        );
+      }
+      // Each changed port is the access port of a changed interface, at the same position.
+      expect(ports.map(({ providerId }) => providerId)).toEqual(
+        interfaces.map(({ providerId }) => accessPortProviderId(providerId)),
+      );
+    }
   });
 });
 
@@ -253,6 +425,8 @@ describe("the all profile", () => {
           [NETWORK_COUNTS.networkPortsPerHost]: 8,
           [NETWORK_COUNTS.virtualInterfacesPerVm]: 4,
           [NETWORK_COUNTS.networksPerZone]: 800,
+          [NETWORK_COUNTS.virtualNetworksPerDataHall]: 0,
+          [NETWORK_COUNTS.subnetsPerZone]: 0,
         },
         [GENERIC_EXTENSION_NAME]: {
           [GENERIC_COUNTS.resourcesPerAvailabilityZone]: 3_600,
@@ -297,6 +471,10 @@ describe("the all profile", () => {
       networks: countOf(raw.entities, NETWORK_KINDS.network),
       genericResources: raw.fallbackResources.length,
     }).toEqual(scaleExpectation("all").exact);
+    expect(countOf(raw.links, NETWORK_KINDS.virtualLink)).toBe(0);
+    expect(
+      raw.entities.filter((entity) => entity.fields[NETWORK_FIELDS.represents] !== undefined),
+    ).toHaveLength(0);
   });
 
   it("mixes the three Extensions in each change round: 250 VMs, Network_Ports, Virtual_Interfaces, and Generic_Resources", () => {
@@ -388,10 +566,12 @@ describe("benchProfile", () => {
     expect(benchProfile({ [BENCH_PROFILE_VARIABLE]: "NETWORK " })).toBe("network");
     expect(benchProfile({ [BENCH_PROFILE_VARIABLE]: "all" })).toBe("all");
     expect(benchProfile({ [BENCH_PROFILE_VARIABLE]: " ALL " })).toBe("all");
+    expect(benchProfile({ [BENCH_PROFILE_VARIABLE]: "virtual-switch" })).toBe("virtual-switch");
+    expect(benchProfile({ [BENCH_PROFILE_VARIABLE]: " Virtual-Switch " })).toBe("virtual-switch");
   });
 
-  it("knows exactly the four profiles", () => {
-    expect(SCALE_HALL_PROFILES).toEqual(["fixture", "generic", "network", "all"]);
+  it("knows exactly the five profiles", () => {
+    expect(SCALE_HALL_PROFILES).toEqual(["fixture", "generic", "network", "all", "virtual-switch"]);
   });
 
   it("throws on an unknown profile", () => {
@@ -413,10 +593,12 @@ describe("scaleMismatches", () => {
     genericResources: 20_000,
     genericRacks: 502,
     switches: 0,
+    virtualSwitches: 0,
     networkRacks: 0,
     networkPorts: 0,
     virtualInterfaces: 0,
     networkCables: 0,
+    virtualLinks: 0,
     networks: 0,
     racks: 1_102,
     rows: 56,

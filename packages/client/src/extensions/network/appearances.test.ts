@@ -7,12 +7,20 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   buildAppearanceRegistry,
+  markerOf,
   PLAIN_OVERVIEW_LOOK,
   resolveRackLook,
   shapeFeaturesOf,
 } from "../../render-model/appearances.js";
 import { cueSymbolOf } from "../../render-model/component-instances.js";
-import { linkDashed } from "../../render-model/link-instances.js";
+import {
+  LINK_HEALTH_PATTERNS,
+  type LinkPattern,
+  linkBeadLit,
+  linkBeadsOf,
+  linkDashed,
+  linkPatternLit,
+} from "../../render-model/link-instances.js";
 import {
   COMPUTE_APPEARANCE_IDS,
   COMPUTE_CLIENT_PART,
@@ -35,6 +43,7 @@ import {
   PORT_MARKER_STYLE,
   SWITCH_FACE_STYLE,
   SWITCH_MARKER,
+  VIRTUAL_SWITCH_MARKER_VARIANT,
 } from "./appearances.js";
 
 const LINK = NETWORK_STATE.linkState;
@@ -125,6 +134,7 @@ describe("the Network client part", () => {
       ["component", NETWORK_APPEARANCE_IDS.networkPort],
       ["component", NETWORK_APPEARANCE_IDS.virtualInterface],
       ["link", NETWORK_APPEARANCE_IDS.networkCable],
+      ["link", NETWORK_APPEARANCE_IDS.virtualLink],
       ["overview", NETWORK_APPEARANCE_IDS.networkRack],
     ] as const) {
       expect(registry.registeredBy(category, id)).toBe(NETWORK_EXTENSION_NAME);
@@ -236,6 +246,84 @@ describe("the Network client part", () => {
     expect(linkDashed(downField, [up, up], false)).toBe(false);
     expect(linkDashed(downField, [up, unreported], false)).toBe(false);
     expect(linkDashed(downField, [undefined, up], false)).toBe(false);
+  });
+
+  const virtualLink = () =>
+    required(registry.link(NETWORK_APPEARANCE_IDS.virtualLink), NETWORK_APPEARANCE_IDS.virtualLink);
+
+  it("draws a Virtual_Switch marker that differs from the Switch marker, the VM_Marker, and the Generic marker on both faces (Req 10.12)", () => {
+    const marker = VIRTUAL_SWITCH_MARKER_VARIANT.marker;
+    expect(marker).toEqual({
+      pattern: "dashed-port-row-band",
+      weight: "bold",
+      text: "VSW",
+      faces: ["front", "rear"],
+    });
+    for (const other of [SWITCH_MARKER, VM_MARKER, GENERIC_MARKER]) {
+      expect(marker.pattern).not.toBe(other.pattern);
+      expect(marker.text).not.toBe(other.text);
+      expect(other.faces).toEqual(marker.faces);
+    }
+  });
+
+  it("resolves a Switch reporting represents to the VSW marker and one without to SW (Req 10.12)", () => {
+    const appearance = switchEquipment();
+    expect(appearance.markerVariants).toEqual([VIRTUAL_SWITCH_MARKER_VARIANT]);
+    expect(markerOf(appearance, { represents: "subnet" })?.text).toBe("VSW");
+    expect(markerOf(appearance, { represents: "virtual network" })?.text).toBe("VSW");
+    expect(markerOf(appearance, {})?.text).toBe("SW");
+    expect(markerOf(appearance, undefined)?.text).toBe("SW");
+  });
+
+  it("dashes a Virtual_Link exactly while its Virtual_Interface reports Disconnected (Req 10.13)", () => {
+    const downField = virtualLink().downField;
+    expect(downField).toEqual({
+      field: NETWORK_CUE_FIELDS.connectionState,
+      value: CONNECTION.disconnected,
+    });
+    expect(virtualLink().widthBy).toBeUndefined();
+    expect(virtualLink().tierCue).toBeUndefined();
+    const vif = (state?: string) => port(state === undefined ? {} : { connectionState: state });
+    expect(linkDashed(downField, [port({}), vif(CONNECTION.disconnected)], false)).toBe(true);
+    for (const state of [CONNECTION.connected, CONNECTION.pending, CONNECTION.unknown, undefined]) {
+      expect(linkDashed(downField, [port({}), vif(state)], false)).toBe(false);
+    }
+  });
+
+  it("draws each Health_State, dashed or solid, of a Network_Cable and a Virtual_Link distinctly (Req 10.14)", () => {
+    // A drawing, sampled along 3 m of route: where the line is lit, and where a bead is lit just
+    // outside the ribbon's half width (only a bead reaches there).
+    const halfWidth = 0.003;
+    const side = 0.005;
+    const drawing = (id: string, pattern: LinkPattern, dashed: boolean): string => {
+      const appearance = required(registry.link(id), id);
+      const beads = linkBeadsOf(
+        { category: "link", kindName: id as KindName, source: "appearance", appearance },
+        false,
+      );
+      let out = "";
+      for (let i = 0; i < 1200; i += 1) {
+        const along = i * 0.0025;
+        const line = linkPatternLit(pattern, dashed, along);
+        const bead =
+          beads !== undefined &&
+          linkBeadLit(pattern, dashed, beads.spacing, beads.radius, along, side, halfWidth);
+        out += `${line ? 1 : 0}${bead ? 1 : 0}`;
+      }
+      return out;
+    };
+    const drawings = new Set<string>();
+    let count = 0;
+    for (const id of [NETWORK_APPEARANCE_IDS.networkCable, NETWORK_APPEARANCE_IDS.virtualLink]) {
+      for (const pattern of Object.values(LINK_HEALTH_PATTERNS)) {
+        for (const dashed of [false, true]) {
+          drawings.add(drawing(id, pattern, dashed));
+          count += 1;
+        }
+      }
+    }
+    expect(count).toBe(16);
+    expect(drawings.size).toBe(count);
   });
 });
 

@@ -1,14 +1,16 @@
 // Feature: network-topology, Property 2: Switch and Network health is total and single-ruled.
 // For all Switches and Networks, and all values of their input Health_Signals in which each
-// Network_Port reports both `linkState` and `administrativeState` or no Health_Signal and each
-// Virtual_Interface reports a `connectionState` or no Health_Signal, with no configured
+// Network_Port reports both `linkState` and `administrativeState` or no Health_Signal, each
+// Virtual_Interface reports a `connectionState` or no Health_Signal, and each Network has at most
+// one Switch_Equipment item that belongs to it through Network_Representation, with no configured
 // Health_Rule for the Network_Extension's kinds, the Health_Aggregator assigns the Health_State of
 // exactly one of the Network_Extension's default rules for the item's kind, or Unknown where no
 // input Health_Signal arrived, and records no input Health_Signal value as unmatched.
 //
 // The test generates Switches and Networks with any own fault status (or none), Switch ports and
-// Host ports cabled to each other at random, VM interfaces, and memberships of ports and
-// interfaces in the Networks, with some Health_Signals older than the Staleness_Threshold. A model
+// Host ports cabled to each other at random, VM interfaces, memberships of ports and interfaces in
+// the Networks, and for each Network at most one Switch whose Switch_Equipment belongs to it
+// through Network_Representation, with some Health_Signals older than the Staleness_Threshold. A model
 // written from Requirement 7 names the one default rule that applies to each Switch and Network;
 // the test checks that exactly that default rule matches the inputs that the Health_Aggregator
 // assembles, that the Health_Aggregator assigns its result (or Unknown where no input
@@ -125,6 +127,11 @@ interface OwnFaultCase {
 
 interface SwitchCase extends OwnFaultCase {
   readonly ports: readonly PortCase[];
+  /**
+   * The index of the Network that the Switch stands for, whose member its Switch_Equipment is
+   * through Network_Representation; each Network has at most one such Switch.
+   */
+  readonly represents: number | undefined;
 }
 
 interface Scenario {
@@ -208,12 +215,25 @@ const scenarioArb: fc.Arbitrary<Scenario> = fc
           faultStatus: faultStatusArb,
           fresh: freshArb,
           ports: fc.array(portArb, { maxLength: 4 }),
+          represents: fc.option(fc.nat({ max: networkCount - 1 }), { nil: undefined }),
         }),
         { minLength: 1, maxLength: 4 },
       ),
       hosts: fc.array(fc.array(portArb, { maxLength: 3 }), { maxLength: 2 }),
       vms: fc.array(fc.array(interfaceArb, { maxLength: 3 }), { maxLength: 2 }),
     });
+  })
+  .map((base) => {
+    // Keep at most one representing Switch per Network: the first that claims it.
+    const claimed = new Set<number>();
+    const switches = base.switches.map((item): SwitchCase => {
+      if (item.represents === undefined || claimed.has(item.represents)) {
+        return { ...item, represents: undefined };
+      }
+      claimed.add(item.represents);
+      return item;
+    });
+    return { ...base, switches };
   })
   .chain((base) => {
     const portCount =
@@ -244,6 +264,7 @@ interface BuiltOwner extends OwnFaultCase {
 
 interface BuiltSwitch extends BuiltOwner {
   readonly portKeys: readonly ComponentKey[];
+  readonly represents: number | undefined;
 }
 
 interface Built {
@@ -355,10 +376,28 @@ function buildScenario(scenario: Scenario): Built {
   };
 
   const switches: BuiltSwitch[] = scenario.switches.map((item, index) => {
-    const entity = entityOf(`switch-${index}`, NETWORK_KINDS.switch, faultSignals(item), ZONE);
+    const switchEntity = entityOf(
+      `switch-${index}`,
+      NETWORK_KINDS.switch,
+      faultSignals(item),
+      ZONE,
+    );
+    // Network_Representation: the Switch_Equipment is a member of the Network it stands for. Its
+    // own fault status is an input of the Network (hall-model Req 4.20, Req 11.23), so it counts
+    // toward staleness, while the Network's rules (Req 7.12 to 7.14) read only ports and interfaces.
+    const entity: Entity =
+      item.represents === undefined
+        ? switchEntity
+        : { ...switchEntity, groupEntities: groupsOf([item.represents]) };
     entities.push(entity);
     const portKeys = item.ports.map((port, portIndex) => addPort(entity, portIndex, port));
-    return { faultStatus: item.faultStatus, fresh: item.fresh, key: entity.key, portKeys };
+    return {
+      faultStatus: item.faultStatus,
+      fresh: item.fresh,
+      key: entity.key,
+      portKeys,
+      represents: item.represents,
+    };
   });
   scenario.hosts.forEach((hostPorts, index) => {
     const host = entityOf(`host-${index}`, COMPUTE_KINDS.host, [], ZONE);
@@ -481,12 +520,18 @@ function expectedSwitch(item: BuiltSwitch, built: Built): Expected {
   return { rule, anyRecent };
 }
 
-/** Req 7.9 to 7.15. The members are the ports and interfaces that list the Network. */
+/**
+ * Req 7.9 to 7.15. The members are the ports and interfaces that list the Network. The Switch that
+ * represents the Network is an input too (hall-model Req 4.20), so its recent fault status keeps
+ * the Network from Unknown, but no rule of criteria 12 to 14 reads it.
+ */
 function expectedNetwork(item: BuiltOwner, index: number, built: Built): Expected {
   const memberPorts = built.ports.filter((port) => port.case.networks.includes(index));
   const memberInterfaces = built.interfaces.filter((vif) => vif.case.networks.includes(index));
+  const representing = built.switches.filter((sw) => sw.represents === index);
   const anyRecent =
     (item.faultStatus !== undefined && item.fresh) ||
+    representing.some((sw) => sw.faultStatus !== undefined && sw.fresh) ||
     [...memberPorts, ...memberInterfaces].some(
       (member) => member.case.report !== undefined && member.case.fresh,
     );
@@ -571,7 +616,7 @@ describe("Property 2: Switch and Network health is total and single-ruled", () =
           // The Health_Aggregator assigns that rule's result, or Unknown without recent signals.
           const entry = result.items.get(key);
           const state: HealthState = expected.anyRecent ? RULE_RESULTS[expected.rule] : "Unknown";
-          expect(entry?.state).toBe(state);
+          expect(entry?.state, key).toBe(state);
           expect(entry?.reason?.rule).toBe(
             expected.anyRecent && state !== "Healthy" ? expected.rule : undefined,
           );

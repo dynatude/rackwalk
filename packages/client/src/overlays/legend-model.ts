@@ -6,7 +6,7 @@
 // no change here:
 // - the appearance registry, resolved per kind with `resolveAppearance`, `resolveRackLook`, and
 //   `faceContentOf` (the face markers, the plain fallbacks, the state cues, the Link down-dash,
-//   widths, and tier cue, the Rack_Looks, and the Quantity_Gauges of the active Color_By_Mode);
+//   widths, tier cue, and beads, the Rack_Looks, and the Quantity_Gauges of the active Color_By_Mode);
 // - `HEALTH_COLOURS`, `HEALTH_ICON_SHAPE` and `HEALTH_ICON`, and `LINK_HEALTH_PATTERNS`;
 // - the state-cue glyph table `CUE_GLYPHS` and the Power_Indicator table `POWER_INDICATORS`;
 // - the highlight style table of `highlight-instances.ts` (`SELECTED_STYLE`, `HOVER_STYLE`,
@@ -46,6 +46,7 @@ import { POWER_INDICATORS, POWER_STATES, type PowerIndicator } from "../panels/p
 import {
   type AppearanceRegistry,
   type FaceMarker,
+  type LinkBeads,
   type OverviewOutline,
   type OverviewPattern,
   type PlainLine,
@@ -137,6 +138,7 @@ export type LegendSample =
   | { readonly kind: "plain-line"; readonly plain: PlainLine; readonly pixelWidth: number }
   | { readonly kind: "link-width"; readonly width: number; readonly minPixels: number }
   | { readonly kind: "tier-cue"; readonly sleeve: typeof LINK_TIER_SLEEVE }
+  | { readonly kind: "link-beads"; readonly beads: LinkBeads }
   | {
       readonly kind: "rack-look";
       readonly look: RackLook;
@@ -226,6 +228,7 @@ const MARKER_WORDS: Readonly<Record<FaceMarker["pattern"], string>> = {
   "diagonal-hatch-band": "diagonal hatch band",
   "dot-grid-band": "dot grid band",
   "port-row-band": "band of port outlines",
+  "dashed-port-row-band": "band of port outlines with dashed edges",
 };
 
 function ordinal(n: number): string {
@@ -367,6 +370,18 @@ function equipmentEntries(
         sample: { kind: "face-marker", marker: content.marker, plate: content.plateColour },
       });
     }
+    // Each marker variant is its own entry with its field condition (network-topology design
+    // choice 21).
+    for (const variant of content.markerVariants) {
+      const { marker } = variant;
+      const values = variant.values.map((v) => `"${v}"`).join(" or ");
+      equipment.push({
+        group: "equipment",
+        sampleId: `marker:${kind.name}:${variant.name}`,
+        name: `${label} whose ${variant.field} is ${values}: "${marker.text}" with a ${MARKER_WORDS[marker.pattern]}`,
+        sample: { kind: "face-marker", marker, plate: content.plateColour },
+      });
+    }
     if (content.powerFaces.length > 0) powerShown = true;
   }
   const power: LegendEntry[] = powerShown
@@ -431,7 +446,7 @@ function linkEntries(
       });
       continue;
     }
-    const { downField, widthBy, tierCue } = resolved.appearance;
+    const { downField, widthBy, tierCue, beads } = resolved.appearance;
     if (downField !== undefined) {
       entries.push({
         group: "link",
@@ -473,6 +488,15 @@ function linkEntries(
           sample: { kind: "tier-cue", sleeve: LINK_TIER_SLEEVE },
         });
       }
+    }
+    // The beads (network-topology design choice 22).
+    if (beads !== undefined) {
+      entries.push({
+        group: "link",
+        sampleId: `link-beads:${kind.name}`,
+        name: `${label}: round beads along the line`,
+        sample: { kind: "link-beads", beads },
+      });
     }
   }
   return entries;

@@ -94,6 +94,8 @@ import { chooseSimulationSeed, resolveSimulationSeed } from "./seed.js";
 import { SIMULATED_CLOUD_SIGN_IN } from "./sign-in.js";
 import {
   applyItemChange,
+  type ChangeableCollection,
+  type ChangeablePosition,
   createSimulatedOperations,
   type OperableCollection,
   type OperablePosition,
@@ -144,6 +146,12 @@ const OPERABLE: ReadonlySet<SimCollection> = new Set<OperableCollection>([
   "vms",
   "entities",
   "components",
+]);
+
+/** The lists whose items a related change of a simulated Operation can change (design choice 18). */
+const CHANGEABLE: ReadonlySet<SimCollection> = new Set<ChangeableCollection>([
+  ...(OPERABLE as ReadonlySet<OperableCollection>),
+  "links",
 ]);
 
 /** The lists of the world in the order in which a read on request looks for a provider identifier. */
@@ -255,6 +263,7 @@ export class SimulatedAdapter implements CloudAdapter {
         world: {
           targetOf: (target) => this.#operationTarget(target),
           apply: (target, change) => this.#applyOperationChange(target, change),
+          applyTo: (providerId, change) => this.#applyRelatedChange(providerId, change),
         },
         ...(options.timers === undefined ? {} : { timers: options.timers }),
       });
@@ -446,12 +455,30 @@ export class SimulatedAdapter implements CloudAdapter {
     if (position === undefined) {
       return false;
     }
+    this.#commitChange(position, change);
+    return true;
+  }
+
+  /** Applies a related change to the entity, Component, or Link with the provider identifier (design choice 18). */
+  #applyRelatedChange(providerId: ProviderId, change: SimulatedItemChange): boolean {
+    this.#advance();
+    const position = this.#position(providerId);
+    if (position === undefined || !CHANGEABLE.has(position.collection)) {
+      return false;
+    }
+    this.#commitChange(
+      { collection: position.collection as ChangeableCollection, index: position.index },
+      change,
+    );
+    return true;
+  }
+
+  #commitChange(position: ChangeablePosition, change: SimulatedItemChange): void {
     const { state, event } = applyItemChange(this.#state, position, change);
     this.#state = state;
     if (this.subscribeChangeEvents !== undefined) {
       this.#deliver([event]);
     }
-    return true;
   }
 
   /** Where the world holds the item of `key`, or undefined where it does not report the item. */

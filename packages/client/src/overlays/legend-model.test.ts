@@ -12,7 +12,11 @@ import {
   SWITCH_MARKER,
 } from "../extensions/network/appearances.js";
 import { POWER_INDICATORS, POWER_STATES } from "../panels/panel-content.js";
-import { buildAppearanceRegistry, EMPTY_APPEARANCE_REGISTRY } from "../render-model/appearances.js";
+import {
+  buildAppearanceRegistry,
+  type ClientExtensionPart,
+  EMPTY_APPEARANCE_REGISTRY,
+} from "../render-model/appearances.js";
 import {
   AVAILABILITY_ZONE_TINTS,
   type ResolvedColorBy,
@@ -191,7 +195,11 @@ describe("legendModel (Req 12.2, 12.3, 12.6)", () => {
 
   it("lists the Network_Extension's state cues, down-dash, widths, tier cue, and highlights", () => {
     const entries = legendModel([...COMPUTE, NETWORK], BOTH_REGISTRY, NONE);
-    expect(ids(entries, "equipment")).toEqual(["marker:VM_Server", "marker:Switch_Equipment"]);
+    expect(ids(entries, "equipment")).toEqual([
+      "marker:VM_Server",
+      "marker:Switch_Equipment",
+      "marker:Switch_Equipment:virtual-switch",
+    ]);
     expect(byId(entries, "marker:Switch_Equipment").sample).toMatchObject({
       marker: SWITCH_MARKER,
     });
@@ -243,6 +251,71 @@ describe("legendModel (Req 12.2, 12.3, 12.6)", () => {
       "highlight:association:association:Network_Membership",
       "highlight:association:link:Network_Cable",
     ]);
+  });
+});
+
+describe("legendModel marker variants (network-topology task 18.5; Req 10.12)", () => {
+  it("lists each marker variant as its own face-marker entry with its field condition", () => {
+    const variant = {
+      name: "virtual-switch",
+      field: "represents",
+      values: ["subnet", "virtual network"],
+      marker: {
+        pattern: "dashed-port-row-band",
+        weight: "bold",
+        text: "VSW",
+        faces: ["front", "rear"],
+      },
+    } as const;
+    const part: ClientExtensionPart = {
+      ...NETWORK_CLIENT_PART,
+      appearances: {
+        ...NETWORK_CLIENT_PART.appearances,
+        equipment: (NETWORK_CLIENT_PART.appearances.equipment ?? []).map((a) =>
+          a.id === NETWORK_APPEARANCE_IDS.switchEquipment
+            ? { ...a, marker: SWITCH_MARKER, markerVariants: [variant] }
+            : a,
+        ),
+      },
+    };
+    const registry = buildAppearanceRegistry([COMPUTE_CLIENT_PART, part]).registry;
+    const entries = legendModel([...COMPUTE, NETWORK], registry, NONE);
+    expect(ids(entries, "equipment")).toEqual([
+      "marker:VM_Server",
+      "marker:Switch_Equipment",
+      "marker:Switch_Equipment:virtual-switch",
+    ]);
+    const entry = byId(entries, "marker:Switch_Equipment:virtual-switch");
+    expect(entry.sample).toMatchObject({ kind: "face-marker", marker: variant.marker });
+    expect(entry.name).toContain('whose represents is "subnet" or "virtual network"');
+    expect(entry.name).toContain('"VSW" with a band of port outlines with dashed edges');
+    expect(byId(entries, "marker:Switch_Equipment").sample).toMatchObject({
+      marker: SWITCH_MARKER,
+    });
+  });
+});
+
+describe("legendModel Link beads (network-topology task 18.6; Req 10.13, 10.14)", () => {
+  it("lists the beads as an entry of the Link_Kind, and none for a Link without beads", () => {
+    const beads = { spacing: 0.15, radius: 2 } as const;
+    const part: ClientExtensionPart = {
+      ...NETWORK_CLIENT_PART,
+      appearances: {
+        ...NETWORK_CLIENT_PART.appearances,
+        link: (NETWORK_CLIENT_PART.appearances.link ?? []).map((a) =>
+          a.id === NETWORK_APPEARANCE_IDS.networkCable ? { ...a, beads } : a,
+        ),
+      },
+    };
+    const registry = buildAppearanceRegistry([COMPUTE_CLIENT_PART, part]).registry;
+    const entries = legendModel([...COMPUTE, NETWORK], registry, NONE);
+    const entry = byId(entries, "link-beads:Network_Cable");
+    expect(entry.group).toBe("link");
+    expect(entry.sample).toEqual({ kind: "link-beads", beads });
+    expect(entry.name).toBe("Network Cable: round beads along the line");
+
+    const plain = legendModel([...COMPUTE, NETWORK], BOTH_REGISTRY, NONE);
+    expect(ids(plain, "link").some((id) => id.startsWith("link-beads:"))).toBe(false);
   });
 });
 

@@ -313,6 +313,15 @@ function reference(setupValue: Setup): Expected[] {
         nameHas: [label, content.marker.text],
       });
     }
+    // Each marker variant: its own entry with its field condition.
+    for (const variant of content.markerVariants) {
+      out.push({
+        group: "equipment",
+        sampleId: `marker:${kind.name}:${variant.name}`,
+        sample: { kind: "face-marker", marker: variant.marker, plate: content.plateColour },
+        nameHas: [label, variant.field, variant.marker.text, ...variant.values],
+      });
+    }
     if (content.powerFaces.length > 0) power = true;
   }
   if (power) {
@@ -366,7 +375,7 @@ function reference(setupValue: Setup): Expected[] {
       });
       continue;
     }
-    const { downField, widthBy, tierCue } = resolved.appearance;
+    const { downField, widthBy, tierCue, beads } = resolved.appearance;
     if (downField !== undefined) {
       out.push({
         group: "link",
@@ -401,6 +410,14 @@ function reference(setupValue: Setup): Expected[] {
         sampleId: `tier-cue:${kind.name}`,
         sample: { kind: "tier-cue", sleeve: LINK_TIER_SLEEVE },
         nameHas: [label, ...ends.map((k) => kindLabel(k.name))],
+      });
+    }
+    if (beads !== undefined) {
+      out.push({
+        group: "link",
+        sampleId: `link-beads:${kind.name}`,
+        sample: { kind: "link-beads", beads },
+        nameHas: [label],
       });
     }
   }

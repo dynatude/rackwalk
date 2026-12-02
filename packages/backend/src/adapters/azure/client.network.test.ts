@@ -257,8 +257,20 @@ describe("AzureClient.listNetworks", () => {
 
     expect(networks).toEqual([
       { id: VNET_ID, name: "vnet-a", region: "westeurope", kind: "virtual network" },
-      { id: frontend, name: "frontend", region: "westeurope", kind: "subnet" },
-      { id: unnamed, name: "unnamed", region: "westeurope", kind: "subnet" },
+      {
+        id: frontend,
+        name: "frontend",
+        region: "westeurope",
+        kind: "subnet",
+        virtualNetworkId: VNET_ID,
+      },
+      {
+        id: unnamed,
+        name: "unnamed",
+        region: "westeurope",
+        kind: "subnet",
+        virtualNetworkId: VNET_ID,
+      },
       {
         id: recasedResourceGroup(azureNetworkResourceId("rg-Net", "virtualNetworks", "vnet-c")),
         name: "vnet-c",
@@ -269,6 +281,27 @@ describe("AzureClient.listNetworks", () => {
     for (const network of networks) {
       expect(network).not.toHaveProperty("zone");
     }
+  });
+
+  it("gives a virtual network no virtualNetworkId and reads nothing beyond the virtual network list", async () => {
+    const { client, mock } = clientOver({
+      virtualNetworks: [
+        {
+          id: VNET_ID,
+          name: "vnet-a",
+          location: "westeurope",
+          subnets: [{ id: SUBNET_ID, name: "frontend" }],
+        },
+      ],
+    });
+
+    const networks = await client.listNetworks();
+
+    for (const network of networks.filter((item) => item.kind === "virtual network")) {
+      expect(network).not.toHaveProperty("virtualNetworkId");
+    }
+    expect(networks.find((item) => item.kind === "subnet")?.virtualNetworkId).toBe(VNET_ID);
+    expect(mock.requests.map((request) => request.api)).toEqual(["virtualNetworks.listAll"]);
   });
 
   it("rejects with a refused read where the virtual network list is refused", async () => {

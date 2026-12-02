@@ -805,9 +805,40 @@ function healthRuleSummariesOf(
   return summaries.size > 0 ? Object.fromEntries(summaries) : undefined;
 }
 
+/** The entity kind that each Equipment_Kind of the enabled declarations represents. */
+function equipmentEntityKindsOf(
+  resolved: readonly ResolvedDeclaration[],
+): ReadonlyMap<KindName, KindName> {
+  const entityKinds = new Map<KindName, KindName>();
+  for (const declaration of resolved) {
+    for (const { decl } of declaration.equipmentKinds) {
+      entityKinds.set(decl.name, decl.entityKind);
+    }
+  }
+  return entityKinds;
+}
+
+/**
+ * The record kinds of the members of a membership Association_Kind (network-topology design
+ * choice 20): each listed Component_Kind and Link_Kind as it is, and for each listed
+ * Equipment_Kind the entity kind it represents, because the client's Equipment records are entity
+ * records. The order follows `memberKinds`, without repeats.
+ */
+function memberRecordKindsOf(
+  memberKinds: readonly KindName[],
+  equipmentEntityKinds: ReadonlyMap<KindName, KindName>,
+): KindName[] {
+  const recordKinds = new Set<KindName>();
+  for (const kind of memberKinds) {
+    recordKinds.add(equipmentEntityKinds.get(kind) ?? kind);
+  }
+  return [...recordKinds];
+}
+
 function publicPartsOf(
   resolved: ResolvedDeclaration,
   configured: readonly RegistryHealthRuleConfig[],
+  equipmentEntityKinds: ReadonlyMap<KindName, KindName>,
 ): ExtensionDeclarationPublic {
   const { declaration } = resolved;
   const healthRuleSummaries = healthRuleSummariesOf(resolved, configured);
@@ -846,7 +877,10 @@ function publicPartsOf(
     associationKinds: resolved.associationKinds.map((kind) => ({
       name: kind.name,
       ...(kind.decl.membershipGroupEntityKind !== undefined
-        ? { membershipGroupEntityKind: kind.decl.membershipGroupEntityKind }
+        ? {
+            membershipGroupEntityKind: kind.decl.membershipGroupEntityKind,
+            memberRecordKinds: memberRecordKindsOf(kind.decl.memberKinds, equipmentEntityKinds),
+          }
         : {}),
       features: features(kind),
     })),
@@ -914,8 +948,11 @@ function createRegistry(
     }
   }
 
+  const equipmentEntityKinds = equipmentEntityKindsOf(resolved);
   const publicParts = deepFreeze(
-    resolved.map((declaration) => publicPartsOf(declaration, configuredRules)),
+    resolved.map((declaration) =>
+      publicPartsOf(declaration, configuredRules, equipmentEntityKinds),
+    ),
   );
 
   return {

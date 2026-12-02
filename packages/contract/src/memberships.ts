@@ -21,6 +21,11 @@ import type { EntityKey, ItemKey, KindName } from "./keys.js";
  */
 export interface MemberRecord {
   readonly key: ItemKey;
+  /**
+   * The record kind: the entity kind, Component_Kind, or Link_Kind. Read only where the
+   * Association_Kind lists `memberRecordKinds`, and a record without it is then no member.
+   */
+  readonly kind?: KindName | undefined;
   /** The group entities of which the item is a member; absent or empty for an item that is none. */
   readonly groupEntities?: readonly EntityKey[] | undefined;
 }
@@ -39,6 +44,12 @@ export interface MembershipKind {
   readonly name: KindName;
   /** The entity kind of the group entities, such as Network. */
   readonly membershipGroupEntityKind: KindName;
+  /**
+   * The kinds of the records that may be members (network-topology design choice 20). Where
+   * given, a record whose kind it does not list is no member of this Association_Kind; where
+   * absent, every record is.
+   */
+  readonly memberRecordKinds?: readonly KindName[] | undefined;
 }
 
 /**
@@ -84,7 +95,8 @@ interface MemberEntry {
  * hold, or whose kind is another, makes no pair. A client passes the entities of the hall data,
  * which hold the group entities of the Data_Hall, and the entities, Components, and Links of the
  * Data_Hall as `members`. Records that repeat a key count as one member with the group entities
- * of all of them.
+ * of all of them. Where the Association_Kind lists `memberRecordKinds`, only the records whose
+ * `kind` it lists are members.
  *
  * The order of the result depends only on the order of `members` and of each member's
  * `groupEntities`, so the same input always gives the same list: the pairs come in the order in
@@ -109,7 +121,14 @@ export function membershipPairs(
   // of the Association_Kind that all records of the key name.
   const entries: MemberEntry[] = [];
   const entryOf = new Map<ItemKey, MemberEntry>();
+  const recordKinds =
+    associationKind.memberRecordKinds === undefined
+      ? undefined
+      : new Set<KindName>(associationKind.memberRecordKinds);
   for (const record of members) {
+    if (recordKinds !== undefined && (record.kind === undefined || !recordKinds.has(record.kind))) {
+      continue;
+    }
     for (const group of record.groupEntities ?? []) {
       if (!groupsOfKind.has(group)) {
         continue;

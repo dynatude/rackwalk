@@ -67,9 +67,14 @@ export interface FaceLabel {
  * The pattern of a face marker: the VM_Marker's diagonal hatch band, a band filled with a square
  * grid of round dots inside a thin outline (generic-resources design choice 12), or the
  * Switch_Equipment cue, a band holding a row of small square port outlines (network-topology
- * Requirement 10, criterion 2).
+ * Requirement 10, criterion 2), or the Virtual_Switch cue, the same row of port outlines with
+ * dashed edges (network-topology design choice 21; Requirement 10, criterion 12).
  */
-export type MarkerPattern = "diagonal-hatch-band" | "dot-grid-band" | "port-row-band";
+export type MarkerPattern =
+  | "diagonal-hatch-band"
+  | "dot-grid-band"
+  | "port-row-band"
+  | "dashed-port-row-band";
 
 /**
  * A shape-and-text cue drawn across the named faces of each Equipment item, readable without
@@ -80,6 +85,18 @@ export interface FaceMarker {
   readonly weight: "bold" | "regular";
   readonly text: string;
   readonly faces: readonly PanelFace[];
+}
+
+/**
+ * A variant of an appearance's face marker for the Equipment items whose entity has, in `field`, a
+ * text value equal to one of `values` without regard to letter case, such as the Virtual_Switch
+ * marker of `network-switch` (network-topology design choice 21). Matched as `ShapeVariant` is.
+ */
+export interface MarkerVariant {
+  readonly name: string;
+  readonly field: string;
+  readonly values: readonly string[];
+  readonly marker: FaceMarker;
 }
 
 /**
@@ -191,6 +208,23 @@ export interface EquipmentAppearance {
   readonly features?: readonly ShapeFeature[];
   /** Variants of `features` chosen by a field value; the first that matches applies. */
   readonly shapeVariants?: readonly ShapeVariant[];
+  /** Variants of `marker` chosen by a field value; the first that matches applies. */
+  readonly markerVariants?: readonly MarkerVariant[];
+}
+
+/** The first of `variants` whose field holds one of its values, letter case aside, if any. */
+function firstMatching<V extends { readonly field: string; readonly values: readonly string[] }>(
+  variants: readonly V[] | undefined,
+  fields: Readonly<Record<string, FieldValue>> | undefined,
+): V | undefined {
+  if (fields === undefined) return undefined;
+  for (const variant of variants ?? []) {
+    const value = Object.hasOwn(fields, variant.field) ? fields[variant.field] : undefined;
+    if (typeof value !== "string") continue;
+    const key = value.toLowerCase();
+    if (variant.values.some((v) => v.toLowerCase() === key)) return variant;
+  }
+  return undefined;
 }
 
 /** The variant of `appearance` that applies to an entity with `fields`, or undefined for none. */
@@ -198,14 +232,21 @@ export function shapeVariantOf(
   appearance: Pick<EquipmentAppearance, "shapeVariants">,
   fields: Readonly<Record<string, FieldValue>> | undefined,
 ): ShapeVariant | undefined {
-  if (fields === undefined) return undefined;
-  for (const variant of appearance.shapeVariants ?? []) {
-    const value = Object.hasOwn(fields, variant.field) ? fields[variant.field] : undefined;
-    if (typeof value !== "string") continue;
-    const key = value.toLowerCase();
-    if (variant.values.some((v) => v.toLowerCase() === key)) return variant;
-  }
-  return undefined;
+  return firstMatching(appearance.shapeVariants, fields);
+}
+
+/**
+ * The face marker of the Equipment item of an entity with `fields`: that of the first marker
+ * variant that matches, else the appearance's (network-topology design choice 21).
+ */
+export function markerOf(
+  appearance: {
+    readonly marker?: FaceMarker | undefined;
+    readonly markerVariants?: readonly MarkerVariant[] | undefined;
+  },
+  fields: Readonly<Record<string, FieldValue>> | undefined,
+): FaceMarker | undefined {
+  return firstMatching(appearance.markerVariants, fields)?.marker ?? appearance.marker;
 }
 
 /**
@@ -312,6 +353,18 @@ export function linkHasTierCue(
   return ends.every((id) => id !== undefined && tierCue.betweenEquipment.includes(id));
 }
 
+/**
+ * Round beads centred on a Link's line (network-topology design choice 22): one every `spacing`
+ * metres along the line, of `radius` times the ribbon's half width. The shader lights a bead only
+ * where the line itself is lit, so a dashed Link stays dashed through its beads.
+ */
+export interface LinkBeads {
+  /** The distance between bead centres, in metres; greater than 0. */
+  readonly spacing: number;
+  /** The bead radius as a multiple of the ribbon's half width; greater than 0. */
+  readonly radius: number;
+}
+
 /** The appearance of the Links of a Link_Kind while the Reduced_Detail_Mode is inactive. */
 export interface LinkAppearance {
   readonly id: string;
@@ -323,6 +376,8 @@ export interface LinkAppearance {
   readonly widthBy?: LinkWidthBy;
   /** The tier cue by the Equipment appearances at the Link's two ends; absent for none. */
   readonly tierCue?: LinkTierCue;
+  /** Round beads along the line; absent for none. Dropped in the Reduced_Detail_Mode. */
+  readonly beads?: LinkBeads;
 }
 
 /** The outline of an Overview_Map cell. */

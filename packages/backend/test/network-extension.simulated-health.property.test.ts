@@ -3,8 +3,8 @@
 // Rate_Limit_Rate of 0 and no Authentication_Failure_Period, all random seeds, and all sequences of
 // simulated Connect_Interface and Disconnect_Interface Operations, with no configured Health_Rule
 // for the Network_Extension's kinds, the Health_Aggregator assigns Healthy to every generated
-// Switch, Network_Port, Virtual_Interface, and Network_Cable and to every generated Network that has
-// at least one member.
+// Switch, Network_Port, Virtual_Interface, Network_Cable, and Virtual_Link, to every generated
+// Network that has at least one member, and to every generated subnet and virtual network.
 //
 // **Validates: Requirements 11.23**
 //
@@ -19,7 +19,8 @@
 // chosen by index, is applied through the `operationChanges` of the registry's simulation
 // definitions as the Simulated_Adapter applies a completed simulated Operation
 // (`applyItemChange`: the change's fields merged into the target's, its Health_Signals in place of
-// the target's). The world is then reported as the SimulatedAdapter's full read reports it and goes
+// the target's), followed by each of its `applyRelated` changes to the item that the world reports
+// under the change's provider identifier (the access port of the Virtual_Switch). The world is then reported as the SimulatedAdapter's full read reports it and goes
 // through the real `normalize`, `mapLayout`, and `computeHealth` with no configured Health_Rule.
 import type {
   Inventory,
@@ -28,10 +29,18 @@ import type {
   OperationName,
   RawEntity,
   RawInventory,
+  SimulatedItemChange,
   SimulatedOperationChange,
   SimulatedSettingsConfig,
 } from "@rackwalk/contract";
-import { NETWORK_KINDS, NETWORK_OPERATIONS, networkExtension } from "@rackwalk/extension-network";
+import { NETWORK_STATE } from "@rackwalk/contract";
+import {
+  NETWORK_FEATURES,
+  NETWORK_FIELDS,
+  NETWORK_KINDS,
+  NETWORK_OPERATIONS,
+  networkExtension,
+} from "@rackwalk/extension-network";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { simulatedCapabilitySet } from "../src/adapters/simulated/capabilities.js";
@@ -67,6 +76,13 @@ const ITEM_KINDS: ReadonlySet<KindName> = new Set([
   NETWORK_KINDS.networkPort,
   NETWORK_KINDS.virtualInterface,
   NETWORK_KINDS.networkCable,
+  NETWORK_KINDS.virtualLink,
+]);
+
+/** The kinds of Network that must be Healthy with or without members. */
+const ALWAYS_HEALTHY_NETWORK_KINDS: ReadonlySet<unknown> = new Set([
+  NETWORK_STATE.networkKind.subnet,
+  NETWORK_STATE.networkKind.virtualNetwork,
 ]);
 
 /** The case without faults, read failures, rate limits, or an Authentication_Failure_Period. */
@@ -161,13 +177,36 @@ function afterOperations(world: SimWorld, operations: readonly InterfaceOperatio
       fields: { ...item.fields },
       healthSignals: [...item.healthSignals],
     });
-    components[index] = {
-      ...item,
-      ...(applied.fields === undefined ? {} : { fields: { ...item.fields, ...applied.fields } }),
-      ...(applied.healthSignals === undefined ? {} : { healthSignals: [...applied.healthSignals] }),
-    };
+    const changed = merged(item, applied);
+    components[index] = changed;
+    for (const { providerId, ...related } of change.applyRelated?.({
+      providerId: changed.providerId,
+      kind: changed.kind,
+      fields: { ...changed.fields },
+      healthSignals: [...changed.healthSignals],
+    }) ?? []) {
+      // An item that the world does not report is skipped, as the Simulated_Adapter skips it.
+      const relatedIndex = components.findIndex((c) => c.providerId === providerId);
+      const relatedItem = components[relatedIndex];
+      if (relatedItem !== undefined) {
+        components[relatedIndex] = merged(relatedItem, related);
+        seenRelated.count += 1;
+      }
+    }
   }
   return { ...world, components };
+}
+
+/** Counts the related changes applied, so that the property is not vacuous for them. */
+const seenRelated = { count: 0 };
+
+/** The item with the change applied: fields merged, Health_Signals replaced. */
+function merged<T extends SimWorld["components"][number]>(item: T, change: SimulatedItemChange): T {
+  return {
+    ...item,
+    ...(change.fields === undefined ? {} : { fields: { ...item.fields, ...change.fields } }),
+    ...(change.healthSignals === undefined ? {} : { healthSignals: [...change.healthSignals] }),
+  };
 }
 
 /** The full read of the world, as `SimulatedAdapter.retrieveInventory` reports it. */
@@ -222,8 +261,17 @@ function groupsWithMembers(inventory: Inventory): Set<ItemKey> {
 }
 
 describe("Feature: network-topology, Property 9: A faultless simulated network is Healthy", () => {
-  it("rates every generated Switch, Network_Port, Virtual_Interface, Network_Cable, and Network with a member Healthy", () => {
-    const seen = { switches: 0, ports: 0, cables: 0, networks: 0, disconnected: 0 };
+  it("rates every generated Switch, Network_Port, Virtual_Interface, Network_Cable, Virtual_Link, Network with a member, subnet, and virtual network Healthy", () => {
+    const seen = {
+      switches: 0,
+      ports: 0,
+      cables: 0,
+      virtualLinks: 0,
+      networks: 0,
+      memberlessSubnetsOrVnets: 0,
+      disconnected: 0,
+    };
+    seenRelated.count = 0;
     fc.assert(
       fc.property(arbCase, ({ sim: c, options, operations }) => {
         expect(c.settings.faultRate ?? 0).toBe(0);
@@ -247,8 +295,17 @@ describe("Feature: network-topology, Property 9: A faultless simulated network i
         });
 
         const withMembers = groupsWithMembers(inventory);
+        // A subnet or virtual network is Healthy without Virtual_Interfaces because its
+        // Virtual_Switch is an input (hall-model Req 4.20, decisions item 54). A Cloud_Connection
+        // whose Capability_Set removes the virtual switches feature has no Virtual_Switch, so such
+        // a Network has no input and is Unknown (hall-model Req 4); only its members count then.
+        const virtualSwitches = !c.capabilityRemovals.includes(NETWORK_FEATURES.virtualSwitches);
         const networks = inventory.entities.filter(
-          ({ kind, key }) => kind === NETWORK_KINDS.network && withMembers.has(key),
+          ({ kind, key, fields }) =>
+            kind === NETWORK_KINDS.network &&
+            (withMembers.has(key) ||
+              (virtualSwitches &&
+                ALWAYS_HEALTHY_NETWORK_KINDS.has(fields[NETWORK_FIELDS.networkKind]))),
         );
         const items = [
           ...inventory.entities.filter(({ kind }) => ITEM_KINDS.has(kind)),
@@ -275,6 +332,22 @@ describe("Feature: network-topology, Property 9: A faultless simulated network i
         if (networks.length > 0) {
           seen.networks += 1;
         }
+        if (items.some(({ kind }) => kind === NETWORK_KINDS.virtualLink)) {
+          seen.virtualLinks += 1;
+        }
+        // A subnet or virtual network without Network_Membership members (no Virtual_Interface or
+        // Network_Port lists it); its Virtual_Switch, a member through Network_Representation, is
+        // its only input (decisions item 54).
+        const withComponentMembers = groupsWithMembers({ ...inventory, entities: [], links: [] });
+        if (
+          networks.some(
+            ({ key, fields }) =>
+              !withComponentMembers.has(key) &&
+              ALWAYS_HEALTHY_NETWORK_KINDS.has(fields[NETWORK_FIELDS.networkKind]),
+          )
+        ) {
+          seen.memberlessSubnetsOrVnets += 1;
+        }
         if (
           inventory.components.some(
             (component) =>
@@ -293,5 +366,8 @@ describe("Feature: network-topology, Property 9: A faultless simulated network i
     expect(seen.cables).toBeGreaterThan(NUM_RUNS / 10);
     expect(seen.networks).toBeGreaterThan(NUM_RUNS / 10);
     expect(seen.disconnected).toBeGreaterThan(NUM_RUNS / 10);
+    expect(seen.virtualLinks).toBeGreaterThan(NUM_RUNS / 10);
+    expect(seen.memberlessSubnetsOrVnets).toBeGreaterThan(0);
+    expect(seenRelated.count).toBeGreaterThan(NUM_RUNS / 10);
   });
 });

@@ -15,7 +15,9 @@
 // sub-stream of the connection's seeded `pure-rand` source, `fork("operations").fork("<n>")`,
 // decides failure: the draw times 100 below the Operation_Failure_Percentage fails the Operation
 // with Provider_Error. A success applies the declared `SimulatedOperationChange` to the current
-// target, which the world turns into one Change_Event, and resolves `completed`.
+// target, which the world turns into one Change_Event, then each of its `applyRelated` changes
+// whose item the world reports, each as its own Change_Event (design choice 18), and resolves
+// `completed`. A failed run applies none.
 //
 // Defaults (design choice 10): Operation_Delay 3 seconds, Operation_Failure_Percentage 0, and every
 // simulated Cloud_Identity permitted.
@@ -29,6 +31,7 @@ import type {
   OperationName,
   OperationPermission,
   OperationTarget,
+  ProviderId,
   RandomSource,
   SimSettings,
   SimulatedItemChange,
@@ -72,12 +75,29 @@ export interface OperablePosition {
   readonly index: number;
 }
 
+/**
+ * The lists of the world whose items a simulated Operation can change: the Operation targets and
+ * the Links, which an `applyRelated` change can name (design choice 18).
+ */
+export type ChangeableCollection = OperableCollection | "links";
+
+/** Where the world holds an item that a simulated Operation can change. */
+export interface ChangeablePosition {
+  readonly collection: ChangeableCollection;
+  readonly index: number;
+}
+
 /** The access to the world that the simulated Operations need; the adapter implements it. */
 export interface SimulatedOperationWorld {
   /** The target's current state, or undefined where the world does not report the target. */
   targetOf(target: OperationTarget): SimulatedOperationTarget | undefined;
   /** Applies the change to the target and sends its Change_Event; false where the target is gone. */
   apply(target: OperationTarget, change: SimulatedItemChange): boolean;
+  /**
+   * Applies the change to the entity, Component, or Link with the provider identifier and sends
+   * its Change_Event; false where the world does not report such an item (design choice 18).
+   */
+  applyTo(providerId: ProviderId, change: SimulatedItemChange): boolean;
 }
 
 export interface SimulatedOperationsOptions {
@@ -116,10 +136,10 @@ export function simulatedPermission(
  */
 export function applyItemChange(
   state: ScheduleState,
-  position: OperablePosition,
+  position: ChangeablePosition,
   change: SimulatedItemChange,
 ): { state: ScheduleState; event: ChangeEventValues } {
-  const list: readonly SimWorld[OperableCollection][number][] = state.world[position.collection];
+  const list: readonly SimWorld[ChangeableCollection][number][] = state.world[position.collection];
   const item = list[position.index];
   if (item === undefined) {
     throw new RangeError(`No item at ${position.collection}[${position.index}]`);
@@ -173,9 +193,16 @@ export function createSimulatedOperations(options: SimulatedOperationsOptions): 
     if (current === undefined || change === undefined) {
       return failed("Not_Found", "The simulated provider no longer reports the target.");
     }
-    return world.apply(request.target, change.apply(current))
-      ? { outcome: "completed" }
-      : failed("Not_Found", "The simulated provider no longer reports the target.");
+    if (!world.apply(request.target, change.apply(current))) {
+      return failed("Not_Found", "The simulated provider no longer reports the target.");
+    }
+    // The items that mirror the target follow it, each with its own Change_Event one provider
+    // order after the previous one; an item that the world does not report is skipped (Req 11.19,
+    // 11.20; design choice 18).
+    for (const { providerId, ...related } of change.applyRelated?.(current) ?? []) {
+      world.applyTo(providerId, related);
+    }
+    return { outcome: "completed" };
   }
 
   return {

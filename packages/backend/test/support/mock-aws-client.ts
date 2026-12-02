@@ -143,6 +143,11 @@ export interface AwsMockNetworkInterface {
 /** One subnet that the fake serves. */
 export interface AwsMockSubnet {
   readonly region: string;
+  /**
+   * The `DescribeSubnets` record as given. Its `VpcId` and `OwnerId` are what the client reads for
+   * the subnet's `virtualNetworkId` (network-topology design choice 15), as for the
+   * subnet ARNs of interfaces; a test gives both for the VPC ARN to carry the owning account.
+   */
   readonly subnet: Subnet;
 }
 

@@ -6,6 +6,7 @@ export * from "./capability.js";
 export * from "./compute-operation-rules.js";
 export * from "./connection.js";
 export * from "./console-link.js";
+export * from "./derived-ids.js";
 export * from "./extension.js";
 export * from "./health.js";
 export * from "./inventory.js";

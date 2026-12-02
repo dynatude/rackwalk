@@ -58,6 +58,7 @@ const ALL_NETWORK_FEATURES: readonly FeatureId[] = [
   NETWORK_FEATURES.interfaces,
   NETWORK_FEATURES.cabling,
   NETWORK_FEATURES.operations,
+  NETWORK_FEATURES.virtualSwitches,
 ];
 
 /** A configuration that sets the Port_Error_Threshold. */
@@ -316,27 +317,29 @@ describe("Capability_Sets (Req 5.1, 5.8, 5.15, 5.16)", () => {
     simulatedCapabilitySet(registry, { capabilityRemovals: [] });
 
   it.each(registrations)(
-    "$adapterType includes network-interfaces and interface-operations and not network-cabling",
+    "$adapterType includes network-interfaces, interface-operations, and virtual-switches and not network-cabling",
     (registration) => {
       const set = capabilitySetOf(registryOf(buildExtensionRegistry({})), registration);
 
       expect(set).toContain(NETWORK_FEATURES.interfaces);
       expect(set).toContain(NETWORK_FEATURES.operations);
+      expect(set).toContain(NETWORK_FEATURES.virtualSwitches);
       expect(set).not.toContain(NETWORK_FEATURES.cabling);
       // The network features follow the Generic feature, in module order.
-      expect(set.slice(-3)).toEqual([
+      expect(set.slice(-4)).toEqual([
         GENERIC_FEATURE,
         NETWORK_FEATURES.interfaces,
         NETWORK_FEATURES.operations,
+        NETWORK_FEATURES.virtualSwitches,
       ]);
     },
   );
 
-  it("the Simulated_Adapter's includes all three network features and interface-activity", () => {
+  it("the Simulated_Adapter's includes all four network features and interface-activity", () => {
     const set = simulatedSetOf(registryOf(buildExtensionRegistry({})));
 
     expect(set[0]).toBe(CHANGE_EVENTS_FEATURE);
-    expect(set.slice(-4)).toEqual([...ALL_NETWORK_FEATURES, ACTIVITY_FEATURES.interfaceActivity]);
+    expect(set.slice(-5)).toEqual([...ALL_NETWORK_FEATURES, ACTIVITY_FEATURES.interfaceActivity]);
   });
 
   it("the Simulated_Adapter's holds neither activity feature while the Activity_Interval is 0", () => {
@@ -347,7 +350,7 @@ describe("Capability_Sets (Req 5.1, 5.8, 5.15, 5.16)", () => {
 
     expect(set).not.toContain(ACTIVITY_FEATURES.vmActivity);
     expect(set).not.toContain(ACTIVITY_FEATURES.interfaceActivity);
-    expect(set.slice(-3)).toEqual(ALL_NETWORK_FEATURES);
+    expect(set.slice(-4)).toEqual(ALL_NETWORK_FEATURES);
   });
 
   it("none includes a network feature with the Network_Extension disabled", () => {
@@ -363,5 +366,21 @@ describe("Capability_Sets (Req 5.1, 5.8, 5.15, 5.16)", () => {
       }
       expect(set).toContain(GENERIC_FEATURE);
     }
+  });
+});
+
+describe("membership Association_Kinds in the public parts (Req 4.15; design choice 20)", () => {
+  it("give Network_Membership its Component_Kinds and Network_Representation the Switch entity kind", () => {
+    const network = registryOf(buildExtensionRegistry({}))
+      .publicParts()
+      .find(({ name }) => name === NETWORK_EXTENSION_NAME);
+    const byName = new Map((network?.associationKinds ?? []).map((kind) => [kind.name, kind]));
+    expect(byName.get(NETWORK_KINDS.networkMembership)?.memberRecordKinds).toEqual([
+      NETWORK_KINDS.networkPort,
+      NETWORK_KINDS.virtualInterface,
+    ]);
+    expect(byName.get(NETWORK_KINDS.networkRepresentation)?.memberRecordKinds).toEqual([
+      NETWORK_KINDS.switch,
+    ]);
   });
 });

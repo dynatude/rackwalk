@@ -26,8 +26,10 @@ import {
   SWITCH_FACE_STYLE,
   SWITCH_MARKER,
   SWITCH_PORT_OUTLINES,
+  VIRTUAL_SWITCH_MARKER_VARIANT,
 } from "./appearances.js";
 import {
+  createDashedPortRowBandMaterial,
   createPortRowBandMaterial,
   createSwitchFaceMaterial,
   NETWORK_CUE_GLYPHS,
@@ -46,6 +48,20 @@ describe("NETWORK_THREE_PART", () => {
     expect((face as ShaderMaterial).fragmentShader).not.toContain("discard");
     face?.dispose();
     band?.dispose();
+  });
+
+  it("resolves the Virtual_Switch marker's dashed-port-row-band to a dashed band material (Req 10.12)", () => {
+    const pattern = VIRTUAL_SWITCH_MARKER_VARIANT.marker.pattern;
+    expect(pattern).toBe("dashed-port-row-band");
+    const factory = NETWORK_THREE_PART.markerPatterns?.[pattern];
+    expect(factory).toBe(createDashedPortRowBandMaterial);
+    const dashed = factory?.() as ShaderMaterial;
+    const solid = createPortRowBandMaterial() as ShaderMaterial;
+    expect(dashed).toBeInstanceOf(ShaderMaterial);
+    expect(dashed.fragmentShader).toContain("dashPeriod");
+    expect(solid.fragmentShader).not.toContain("dashPeriod");
+    dashed.dispose();
+    solid.dispose();
   });
 
   it("draws the switch's port outlines behind the Reduced_Detail branch, from coverage (Req 3.3, 3.11, 9.9)", () => {

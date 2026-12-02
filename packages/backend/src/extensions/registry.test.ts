@@ -372,6 +372,8 @@ const FIXTURE_PUBLIC_PARTS: ExtensionDeclarationPublic = {
     {
       name: FIXTURE_KINDS.segmentMembership,
       membershipGroupEntityKind: FIXTURE_KINDS.segment,
+      // network-topology design choice 20: the listed Component_Kinds and Link_Kinds as they are.
+      memberRecordKinds: [FIXTURE_KINDS.port, FIXTURE_KINDS.interface, FIXTURE_KINDS.cable],
       features: [FIXTURE_FEATURES.segments],
     },
     { name: FIXTURE_KINDS.dependency, features: [FIXTURE_FEATURES.dependencies] },

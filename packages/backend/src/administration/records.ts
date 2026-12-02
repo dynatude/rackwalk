@@ -40,6 +40,7 @@ import {
   type Entity,
   type EntityKey,
   type ExpectTrue,
+  isDerivedProviderId,
   type KindName,
   type LayoutDefinition,
   type LayoutDefinitionEntry,
@@ -484,6 +485,50 @@ export function checkTopologyReferences(
         entry.groupEntityId,
       );
     }
+  });
+  return errors;
+}
+
+/**
+ * The errors of network-topology design choice 23 (Requirement 9, criteria 7 to 9): one for each
+ * entry identifier, Component entity identifier, Link Component identifier, membership member, and
+ * membership Group_Entity that `isDerivedProviderId` accepts, at that value's path. A Cloud_Adapter
+ * derives such items, so a Topology_Definition cannot claim or add to them. Names no kind and
+ * reads no Inventory.
+ */
+export function checkDerivedReferences(file: TopologyDefinitionFile): TopologyFileError[] {
+  const errors: TopologyFileError[] = [];
+  const check = (path: Path, entryText: string, what: string, id: ProviderId): void => {
+    if (!isDerivedProviderId(id)) return;
+    errors.push({
+      reason: `The entry ${pathText(path.slice(0, 2))}, ${entryText}, names as ${what} ${quoted(id)}, which is the identifier of an item that a Cloud_Adapter derives, so a Topology_Definition cannot add to it`,
+      path,
+    });
+  };
+  file.entities.forEach((entry, index) => {
+    check(
+      ["entities", index, "id"],
+      `the ${entry.kind} ${quoted(entry.id)}`,
+      "its identifier",
+      entry.id,
+    );
+  });
+  file.components.forEach((entry, index) => {
+    const text = `the ${entry.kind} ${quoted(entry.id)}`;
+    check(["components", index, "id"], text, "its identifier", entry.id);
+    check(["components", index, "entityId"], text, "its entity", entry.entityId);
+  });
+  file.links.forEach((entry, index) => {
+    const text = `the ${entry.kind} ${quoted(entry.id)}`;
+    check(["links", index, "id"], text, "its identifier", entry.id);
+    entry.componentIds.forEach((id, end) => {
+      check(["links", index, "componentIds", end], text, "one of its two Components", id);
+    });
+  });
+  file.memberships.forEach((entry, index) => {
+    const text = `a membership of the Association_Kind ${entry.associationKind}`;
+    check(["memberships", index, "memberId"], text, "its member", entry.memberId);
+    check(["memberships", index, "groupEntityId"], text, "its Group_Entity", entry.groupEntityId);
   });
   return errors;
 }

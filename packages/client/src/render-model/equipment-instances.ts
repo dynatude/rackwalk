@@ -111,6 +111,7 @@ import {
   type FaceLabel,
   type FaceMarker,
   type MarkerPattern,
+  markerOf,
   type ResolvedAppearance,
   type ShapeFeature,
   shapeFeaturesOf,
@@ -852,6 +853,7 @@ export function equipmentInstance(
     appearance,
     vmServer,
     marker,
+    markerVariants,
     faceLabel,
     style,
     plateColour: firstShade,
@@ -874,7 +876,10 @@ export function equipmentInstance(
     style,
     plateColour,
     colorByFace: colorBy !== undefined,
-    marker,
+    // The marker of the first marker variant that the entity's fields pick, else the base marker
+    // (network-topology design choice 21). Face markers are not fine detail, so the
+    // Reduced_Detail_Mode keeps them.
+    marker: markerOf({ marker, markerVariants }, entity?.fields),
     label,
     // The shape features of the appearance or of the variant that the entity's fields pick
     // (hall-polish Requirement 3, criterion 5); the plain unit has none.

@@ -44,7 +44,7 @@ import {
   type StateSyncUpdate,
 } from "@rackwalk/contract";
 import { GENERIC_KINDS } from "@rackwalk/extension-generic";
-import { NETWORK_KINDS } from "@rackwalk/extension-network";
+import { NETWORK_FIELDS, NETWORK_KINDS } from "@rackwalk/extension-network";
 import { afterAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { callbackQuery, FakeIdentityProvider } from "../test/support/fake-identity-provider.js";
@@ -337,11 +337,18 @@ describe("smoke test of the example Backend_Configuration", () => {
           expect(hosting.length).toBeGreaterThan(0);
         } else {
           // The hide-Hosts setting: VM_Racks only, and no Hosting_Association (Req 1.14). The
-          // Simulated_Adapter then reports no Switch (network-topology decisions item 31), so no
-          // Network_Rack stands in the Data_Hall.
-          expect(rackKinds).toEqual(new Set([COMPUTE_KINDS.vmRack, GENERIC_KINDS.rack]));
+          // Simulated_Adapter then reports no leaf or spine Switch (network-topology decisions
+          // item 31), but the default subnets and virtual network still give Virtual_Switches in
+          // Network_Racks (network-topology Req 11.25 to 11.28).
+          expect(rackKinds).toEqual(
+            new Set([COMPUTE_KINDS.vmRack, GENERIC_KINDS.rack, NETWORK_KINDS.networkRack]),
+          );
           expect(kinds.has(COMPUTE_KINDS.host)).toBe(false);
-          expect(kinds.has(NETWORK_KINDS.switch)).toBe(false);
+          const switches = body.entities.filter(({ kind }) => kind === NETWORK_KINDS.switch);
+          expect(switches.length).toBeGreaterThan(0);
+          for (const { fields } of switches) {
+            expect(fields[NETWORK_FIELDS.represents]).toBeDefined();
+          }
           expect(hosting).toEqual([]);
         }
       }

@@ -78,10 +78,10 @@ describe("faceFurnitureTable", () => {
     }
   });
 
-  it("takes the Switch marker text from SWITCH_APPEARANCE", () => {
+  it("reserves the widest Switch marker text of SWITCH_APPEARANCE and its variants (VSW)", () => {
     const t = faceFurnitureTable(DECLARATIONS, FULL, BOUND_TEXT_MEASURE);
-    expect(t.of(SWITCH, "front").marker).toBe("SW");
-    expect(t.of(SWITCH, "rear").marker).toBe("SW");
+    expect(t.of(SWITCH, "front").marker).toBe("VSW");
+    expect(t.of(SWITCH, "rear").marker).toBe("VSW");
   });
 
   it("labels missing appearances and undeclared kinds as the plain unit", () => {
@@ -114,6 +114,71 @@ describe("faceFurnitureTable", () => {
     expect(faceFurnitureTable(DECLARATIONS, FULL, other)).not.toBe(a);
     expect(faceFurnitureTable(DECLARATIONS, FULL, other).measure).toBe(other);
     expect(faceFurnitureTable([...DECLARATIONS], FULL, BOUND_TEXT_MEASURE)).not.toBe(a);
+  });
+});
+
+/** A Switch appearance with a base marker and one marker variant of the given texts. */
+function variantRegistry(base: string, variant: string, variantFaces: ("front" | "rear")[]) {
+  const part: ClientExtensionPart = {
+    extension: "Network",
+    appearances: {
+      equipment: [
+        {
+          id: "network-switch",
+          faceStyle: "generic",
+          statusLed: true,
+          marker: {
+            pattern: "port-row-band",
+            weight: "bold",
+            text: base,
+            faces: ["front", "rear"],
+          },
+          markerVariants: [
+            {
+              name: "virtual",
+              field: "represents",
+              values: ["subnet"],
+              marker: {
+                pattern: "dashed-port-row-band",
+                weight: "bold",
+                text: variant,
+                faces: variantFaces,
+              },
+            },
+          ],
+        },
+      ],
+    },
+  };
+  return buildAppearanceRegistry([COMPUTE_CLIENT_PART, part]).registry;
+}
+
+describe("faceFurnitureTable with marker variants (network-topology Req 10.12)", () => {
+  it("reserves the wider of the base marker and the variant marker on each face", () => {
+    const wideVariant = faceFurnitureTable(
+      DECLARATIONS,
+      variantRegistry("SW", "VSWITCH", ["front"]),
+      BOUND_TEXT_MEASURE,
+    );
+    expect(wideVariant.of(SWITCH, "front").marker).toBe("VSWITCH");
+    // The variant is not on the rear, so the rear reserves the base marker.
+    expect(wideVariant.of(SWITCH, "rear").marker).toBe("SW");
+
+    const wideBase = faceFurnitureTable(
+      DECLARATIONS,
+      variantRegistry("SWITCH", "V", ["front", "rear"]),
+      BOUND_TEXT_MEASURE,
+    );
+    expect(wideBase.of(SWITCH, "front").marker).toBe("SWITCH");
+    expect(wideBase.of(SWITCH, "rear").marker).toBe("SWITCH");
+  });
+
+  it("gives the Compute Servers no marker variants", () => {
+    const registry = variantRegistry("SW", "VSW", ["front"]);
+    expect(faceContentOf(COMPUTE_KINDS.vmServer, DECLARATIONS, registry).markerVariants).toEqual(
+      [],
+    );
+    expect(faceContentOf(SWITCH, DECLARATIONS, registry).markerVariants).toHaveLength(1);
   });
 });
 

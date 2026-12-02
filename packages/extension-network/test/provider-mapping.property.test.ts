@@ -6,9 +6,11 @@
 // VPC/virtual-network Network; map every subnet to a Network of kind `subnet` and every VPC or
 // virtual network to a Network of kind `virtual network`; and report `connectionState`
 // Disconnected exactly for an interface in the isolation state the second table of Requirement 8
-// names.
+// names; and each reader's whole output equals those mapped items together with
+// `deriveVirtualSwitches` of them, with the subnet-to-virtual-network relation of the records'
+// `virtualNetworkId`.
 //
-// **Validates: Requirements 5.2, 5.6, 5.7, 5.18, 5.19, 8.13**
+// **Validates: Requirements 5.2, 5.6, 5.7, 5.17, 5.18, 5.19, 5.21, 8.13**
 //
 // The records come from `test/support/provider-network.ts` through a fake read client. The `mac`
 // and `ipAddresses` are the record's in the text forms of Requirement 10, criterion 11: a MAC
@@ -24,6 +26,7 @@ import { NETWORK_FIELDS, NETWORK_KINDS, NETWORK_SIGNALS } from "../src/declarati
 import { AWS_NETWORK_READER, AWS_NETWORK_SUPPORT } from "../src/provider/aws.js";
 import { AZURE_NETWORK_READER, AZURE_NETWORK_SUPPORT } from "../src/provider/azure.js";
 import { NETWORK_READER_KINDS } from "../src/provider/shared.js";
+import { deriveVirtualSwitches } from "../src/virtual-switches.js";
 import {
   arbAwsNetworkWorld,
   arbAzureNetworkWorld,
@@ -33,14 +36,25 @@ import {
 
 /** Checks the reader's items against the Requirement 5 table for the world's records. */
 function expectTableMapping(items: RawExtensionItems, world: ProviderNetworkWorld): void {
-  // Of the Network_Extension's kinds, Virtual_Interfaces, Networks, and their memberships only:
-  // no Network_Port, Switch, or Network_Cable (Req 5.15, 5.19).
-  expect(items.links ?? []).toEqual([]);
+  // No fallback resource or compute relationship (Req 5.15, 5.19).
   expect(items.fallbackResources ?? []).toEqual([]);
   expect(items.computeRelationships ?? []).toEqual([]);
 
+  // The mapped Virtual_Interfaces and Networks come first; the rest is derived (Req 5.21).
+  const allComponents = items.components ?? [];
+  const allEntities = items.entities ?? [];
+  const components = allComponents.slice(0, world.interfaces.length);
+  const entities = allEntities.slice(0, world.expectedNetworks.length);
+  const derived = deriveVirtualSwitches({
+    networks: entities,
+    interfaces: components,
+    virtualNetworkOf: world.virtualNetworkOf,
+  });
+  expect(allComponents.slice(components.length)).toStrictEqual(derived.components);
+  expect(allEntities.slice(entities.length)).toStrictEqual(derived.entities);
+  expect(items.links ?? []).toStrictEqual(derived.links);
+
   // One Virtual_Interface per listed interface, also where the MAC address is left out (Req 5.2).
-  const components = items.components ?? [];
   expect(components).toHaveLength(world.interfaces.length);
   for (const [index, sample] of world.interfaces.entries()) {
     const { record } = sample;
@@ -70,7 +84,6 @@ function expectTableMapping(items: RawExtensionItems, world: ProviderNetworkWorl
 
   // Each subnet a Network of kind `subnet`, each VPC or virtual network one of kind
   // `virtual network`, without VLAN identifier or fault status (Req 5.6, 5.19).
-  const entities = items.entities ?? [];
   expect(entities).toStrictEqual(
     world.expectedNetworks.map((network) => ({
       providerId: network.id,

@@ -1,7 +1,11 @@
-// Feature: network-topology, Property 7: Hidden Hosts leave only interfaces and networks.
+// Feature: network-topology, Property 7: Hidden Hosts leave only interfaces, networks, and the
+// derived items.
 // For all simulation counts within their ranges with the hide-Hosts setting enabled, the generated
-// data holds, of the Network_Extension's kinds, only Virtual_Interfaces, Networks, and the
-// memberships of Virtual_Interfaces in Networks, and no Switch, Network_Port, or Network_Cable.
+// data holds, of the Network_Extension's kinds, only Virtual_Interfaces, Networks, the memberships
+// of Virtual_Interfaces in Networks, and the Virtual_Switches, access ports, uplink ports, uplink
+// Network_Cables, Virtual_Links, and Network_Representation memberships that
+// `deriveVirtualSwitches` gives for the generated Networks and Virtual_Interfaces, and no other
+// Switch, Network_Port, or Network_Cable.
 //
 // **Validates: Requirements 11.15**
 //
@@ -11,27 +15,44 @@
 // Regions, Regions without zones, and VMs in configured zones, in zones only the VM names, or with
 // no zone, some carrying IP addresses in their fields. Beyond the kinds, the test checks that the
 // memberships are those of Virtual_Interfaces in generated Networks only, that every Virtual_Interface
-// is still generated, and that every generated Network has a Virtual_Interface member.
+// is still generated, and that every generated Network of kind VLAN has a Virtual_Interface
+// member (subnets and virtual networks are kept without members, Req 11.27).
 import {
   type AvailabilityZone,
   COMPUTE_KINDS,
   type ComputeEntity,
   type ComputeItems,
+  NETWORK_STATE,
   type Region,
 } from "@rackwalk/contract";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { splitDerived } from "../test/support/simulated-derived.js";
 import { stubRandom } from "../test/support/stub-random.js";
-import { NETWORK_COUNTS, NETWORK_DECLARATION, NETWORK_KINDS } from "./declaration.js";
+import {
+  NETWORK_COUNTS,
+  NETWORK_DECLARATION,
+  NETWORK_FIELDS,
+  NETWORK_KINDS,
+} from "./declaration.js";
 import { NETWORK_SIMULATION } from "./simulation.js";
+
+/**
+ * The subnet and virtual-network counts stay small: at their maximums one run derives tens of
+ * thousands of items, and the rules do not depend on the size. Their minimum 0 stays in.
+ */
+const SMALL_MAX: Readonly<Record<string, number>> = {
+  [NETWORK_COUNTS.virtualNetworksPerDataHall]: 3,
+  [NETWORK_COUNTS.subnetsPerZone]: 12,
+};
 
 /** One value from each declared count's range, its bounds generated often. */
 const arbCounts: fc.Arbitrary<Record<string, number>> = fc.record(
   Object.fromEntries(
-    (NETWORK_DECLARATION.simulation?.counts ?? []).map(({ name, min, max }) => [
-      name,
-      fc.oneof(fc.constant(min), fc.constant(max), fc.integer({ min, max })),
-    ]),
+    (NETWORK_DECLARATION.simulation?.counts ?? []).map(({ name, min, max: declared }) => {
+      const max = Math.min(declared, SMALL_MAX[name] ?? declared);
+      return [name, fc.oneof(fc.constant(min), fc.constant(max), fc.integer({ min, max }))];
+    }),
   ),
 );
 
@@ -95,8 +116,8 @@ const arbCompute: fc.Arbitrary<ComputeItems> = fc
       }),
   );
 
-describe("Property 7: Hidden Hosts leave only interfaces and networks", () => {
-  it("generates only Virtual_Interfaces, Networks, and their memberships with hide-Hosts on", () => {
+describe("Property 7: Hidden Hosts leave only interfaces, networks, and the derived items", () => {
+  it("generates only Virtual_Interfaces, Networks, their memberships, and the derived items with hide-Hosts on", () => {
     fc.assert(
       fc.property(arbCompute, arbCounts, fc.integer(), (compute, counts, seed) => {
         const items = NETWORK_SIMULATION.generate({
@@ -105,15 +126,20 @@ describe("Property 7: Hidden Hosts leave only interfaces and networks", () => {
           random: stubRandom(seed),
           hideHosts: true,
         });
-        const entities = items.entities ?? [];
-        const components = items.components ?? [];
+        // The trailing items are exactly what `deriveVirtualSwitches` gives for the generated
+        // Networks and Virtual_Interfaces; every other Switch, Network_Port, or Network_Cable is
+        // ruled out below.
+        const parts = splitDerived(items);
+        expect(parts.derived).toEqual(parts.expected);
+        const entities = parts.own.entities;
+        const components = parts.own.components;
 
         // Of the Network_Extension's kinds, only Networks and Virtual_Interfaces; no Network_Cable.
         expect(entities.every((entity) => entity.kind === NETWORK_KINDS.network)).toBe(true);
         expect(
           components.every((component) => component.kind === NETWORK_KINDS.virtualInterface),
         ).toBe(true);
-        expect(items.links ?? []).toEqual([]);
+        expect(parts.own.links).toEqual([]);
         expect(items.computeRelationships ?? []).toEqual([]);
         expect(items.fallbackResources ?? []).toEqual([]);
 
@@ -135,7 +161,10 @@ describe("Property 7: Hidden Hosts leave only interfaces and networks", () => {
         // Hiding Hosts keeps every Virtual_Interface and every Network that has a member.
         const perVm = counts[NETWORK_COUNTS.virtualInterfacesPerVm] ?? 0;
         expect(components).toHaveLength(compute.entities.length * perVm);
-        expect([...networkIds].every((network) => members.has(network))).toBe(true);
+        const vlans = entities.filter(
+          (entity) => entity.fields[NETWORK_FIELDS.networkKind] === NETWORK_STATE.networkKind.vlan,
+        );
+        expect(vlans.every((network) => members.has(network.providerId))).toBe(true);
       }),
     );
   });

@@ -85,6 +85,19 @@ describe("membershipPairs", () => {
     ]);
   });
 
+  it("keeps to the member record kinds where the Association_Kind lists them", () => {
+    const records: MemberRecord[] = [
+      { key: itemKey("c:port"), kind: kind("Port"), groupEntities: [s1] },
+      { key: itemKey("c:switch"), kind: kind("Switch"), groupEntities: [s1] },
+      { key: itemKey("c:port2"), kind: kind("Port"), groupEntities: [s1] },
+      { key: itemKey("c:nokind"), groupEntities: [s1] },
+    ];
+    const portsOnly: MembershipKind = { ...segmentMembership, memberRecordKinds: [kind("Port")] };
+    expect(keysOf(membershipPairs(records, segments, portsOnly))).toEqual([["c:port", "c:port2"]]);
+    // Without the list, every record is a member.
+    expect(membershipPairs(records, segments, segmentMembership)).toHaveLength(6);
+  });
+
   it("makes no pair through a group entity whose record it is not given", () => {
     const records = [member("c:a", s1), member("c:b", s1)];
     expect(membershipPairs(records, [], segmentMembership)).toEqual([]);

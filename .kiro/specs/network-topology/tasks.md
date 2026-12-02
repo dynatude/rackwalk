@@ -275,6 +275,232 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
 - [x] 11. Final checkpoint - Ensure all tests pass
   - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order. Ensure all tests pass, ask the user if questions arise.
 
+### Amendment of 2026-12-02: Virtual_Switches and Virtual_Links
+
+Tasks 1 to 11 are complete and stay as written. Tasks 12 to 22 add the amendment of 2026-12-02: Requirement 14, the changes it makes to Requirements 1 to 13, design decisions 7 to 10, design choices 15 to 24, the amended Properties 1, 2, and 4 to 10, and the new Properties 12 to 20. Where the amendment changes the behavior that a completed task built or tested, a new task changes the code or the test, and the completed task keeps its text and status. The order is: the contract and declaration changes with the four core corrections (task 12), the pure derivation (task 13), the provider reads (task 14), the simulation (task 15), the Topology_Definition check (task 16), a checkpoint, the client (task 18), the `virtual-switch` bench profile (task 19), a final checkpoint, the measurement (task 21), and the open decision of decisions item 63 (task 22). The build and the tests pass at the end of each top-level task.
+
+- [x] 12. Add the virtual switches kinds to the contract and the declaration, and make the four core corrections
+  - [x] 12.1 Add the derived identifiers and the generic contract fields
+    - New `packages/contract/src/derived-ids.ts`: `DERIVED_ID_PREFIX = "rackwalk-derived:"`, `derivedProviderId(role, sourceId)` returning `${DERIVED_ID_PREFIX}${role}:${sourceId}` and throwing `RangeError` for a role that does not match `/^[a-z][a-z-]*$/`, and `isDerivedProviderId(id)` (design choice 16); export it from `packages/contract/src/index.ts`
+    - `packages/contract/src/extension.ts`: `ProviderKindReader.features?: FeatureId[]` (design choice 17); `SimulatedRelatedChange` (a `SimulatedItemChange` with `providerId`) and `SimulatedOperationChange.applyRelated?(target)` (design choice 18); `AssociationKindPublic.memberRecordKinds?: KindName[]` (design choice 20), each with the doc comment of the design's Data Models
+    - `packages/contract/src/memberships.ts`: `membershipPairs` takes the same optional member-kind filter, so that it and the client agree (design choice 20)
+    - _Requirements: 1.8, 4.15, 5.15, 11.19, 14.9_
+  - [x] 12.2 Declare the virtual switches feature, the represents field, the Virtual_Link, Network_Representation, and the Virtual_Link Health_Rules
+    - `packages/extension-network/src/declaration.ts`: `NETWORK_FEATURES.virtualSwitches = "virtual-switches"` with the kinds Switch, Network_Port, Network_Cable, Virtual_Link, and Network_Representation and no Operation; `NETWORK_KINDS.virtualLink` and `NETWORK_KINDS.networkRepresentation`; the Switch field `represents` (`string`, marked for display, no search mark, not in the Switch topology entry); the Link_Kind Virtual_Link (`componentKinds: [Virtual_Interface, Network_Port]`, `route: "overhead-trays"`, no fields, no Health_Signals, `healthInputs: { connectedComponents: true }`, `appearanceId: "virtual-link"`); the Association_Kind Network_Representation (`membershipGroupEntityKind: Network`, `memberKinds: [Switch_Equipment]`); the three Virtual_Link rules after the Network_Cable rules ("The Extension_Declaration", additions of 2026-12-02). The topology entries stay unchanged
+    - `packages/extension-network/src/health.ts`: the conditions `virtualLinkCritical`, `virtualLinkHealthy`, and `virtualLinkUnknown` of "The Health_Rule conditions", telling the related Virtual_Interface and Network_Port apart by their kind
+    - Update the existing tests that assert the exact feature list of the declaration or the exact Simulated_Adapter Capability_Set under `EXTENSION_MODULES`, which now holds `virtual-switches`; run the whole suite once to find them
+    - _Requirements: 1.3, 1.8, 2.9, 4.13, 4.14, 4.15, 6.18, 6.19, 6.20, 6.21, 9.8, 9.9, 10.1, 10.16_
+  - [x] 12.3 Let a reader limit the features it covers
+    - `packages/backend/src/adapters/provider-support.ts`: `coversFeature` counts the kinds of a reader that lists `features` toward those features only, and the kinds of a reader without `features` toward every feature as before (design choice 17); the Compute and Generic Provider_Supports are unchanged
+    - _Requirements: 1.8, 5.15, 5.17, 5.20_
+  - [x] 12.4 Let a simulated Operation change the items that mirror its target
+    - `packages/backend/src/adapters/simulated/simulated-operations.ts` and the simulated world: `SimulatedOperationWorld.applyTo(providerId, change): boolean`; on a successful run `createSimulatedOperations` applies the target's change and then each `applyRelated` change whose item the world reports, each with its own Change_Event one provider order after the previous one, skipping an item that the world does not report; a failed run applies none (design choice 18)
+    - _Requirements: 11.19, 11.20_
+  - [x] 12.5 Keep the fault pool off derived items
+    - `packages/backend/src/adapters/simulated/schedule.ts`: the fault pool never picks, and never spreads a critical fault to, an item whose provider identifier `isDerivedProviderId` accepts (design choice 19)
+    - Record the amendment in the code comment of the fault pool and in hall-model `design.md`, design choice 12, as task 3.2 did for the spread
+    - _Requirements: 11.16, 11.17_
+  - [x] 12.6 Keep membership Association_Kinds to their member kinds
+    - `packages/backend/src/extensions/registry.ts`: the public projection gives each membership Association_Kind its `memberRecordKinds`: each listed Component_Kind and Link_Kind and, for each listed Equipment_Kind, the entity kind that the Equipment_Kind represents
+    - `packages/client/src/selection/associations.ts`: `addGroupMembers` adds a member under a membership Association_Kind only where the member's record kind is in that kind's `memberRecordKinds`, or where the list is absent, for a Selected_Item and for a Selected_Group_Entity (design choice 20)
+    - Record the correction in hall-view `design.md` beside its "Selection and associations" section
+    - _Requirements: 4.15_
+  - [x] 12.7 Write unit tests for the derived identifiers, the declaration additions, and the Virtual_Link conditions
+    - New `packages/contract/src/derived-ids.test.ts`: the prefix, two (role, source) pairs never giving one identifier, `isDerivedProviderId` on derived, `arn:`, `/subscriptions/`, and `sim:` identifiers, and a role with a colon throwing `RangeError`
+    - `packages/extension-network/src/declaration.test.ts` additions: the four features and the kinds of `virtual-switches`; the `represents` field with its display mark, without a search mark, and absent from the Switch topology entry; the Virtual_Link route and health inputs; the Network_Representation member kinds; the `virtual-link` appearance identifier
+    - `packages/extension-network/src/health.test.ts` additions: a Virtual_Link with a faulty interface, a Connected, a Disconnected, a Pending, and an Unknown interface, and a port down while administratively up
+    - _Requirements: 1.3, 1.8, 2.9, 4.13, 4.14, 4.15, 6.18, 6.19, 6.20, 6.21, 9.8, 9.9, 10.1, 10.16, 14.9_
+  - [x] 12.8 Write unit tests for the reader features, the related changes, the fault pool, and the member kinds
+    - `packages/backend/src/adapters/provider-support.test.ts` additions: a reader listing `network-interfaces` and `virtual-switches` covers both and not `network-cabling`; a reader without `features` covers as before
+    - `packages/backend/src/adapters/simulated/simulated-operations.test.ts` additions: an `applyRelated` change applied after the target's with its own Change_Event; a change for an item the world does not report skipped; none applied on a failure
+    - `packages/backend/src/adapters/simulated/schedule.test.ts` additions, with a declaration of the test's own so the fixture's other tests see no change: a derived Component is never faulted, and a critical fault never spreads along a Link to a derived Component
+    - Registry test additions: `memberRecordKinds` of Switch for Network_Representation and of Network_Port and Virtual_Interface for Network_Membership
+    - `packages/client/src/selection/associations.test.ts` additions: selecting a subnet lists its Virtual_Interfaces under Network_Membership and its Virtual_Switch under Network_Representation; selecting a Virtual_Interface lists no Virtual_Switch under Network_Membership
+    - _Requirements: 1.8, 4.15, 5.15, 11.16, 11.17, 11.19, 11.20_
+  - [x] 12.9 Write property test for the reader features
+    - `packages/backend/src/adapters/provider-support.reader-features.property.test.ts`, over generated declarations and Provider_Supports whose readers list or omit `features`
+    - **Property 17: A reader counts toward the features it lists only**
+    - **Validates: Requirements 1.8, 5.15, 5.17, 5.20**
+  - [x] 12.10 Write property test for the membership member kinds
+    - `packages/client/src/selection/associations.member-kinds.property.test.ts`, with its arbitraries in `packages/client/test/support/`: displayed states with group entities whose members are of several kinds and declarations with two membership Association_Kinds over one group entity kind
+    - **Property 18: Membership Association_Kinds keep to their member kinds**
+    - **Validates: Requirements 4.15**
+  - [x] 12.11 Update the Property 1 and Property 2 tests to the amended properties
+    - `packages/backend/test/network-extension.health.property.test.ts` (task 7.3): generate Virtual_Links with their connected Virtual_Interface and Network_Port and compare them with a model of Requirement 6, criteria 19 to 21; update the property text in the tag
+    - `packages/backend/test/network-extension.switch-network-health.property.test.ts` (task 7.4): give each generated Network at most one Switch_Equipment member through Network_Representation with any `faultStatus`; update the property text in the tag
+    - **Property 1: Network_Port, Virtual_Interface, Network_Cable, and Virtual_Link health is total and single-ruled**
+    - **Validates: Requirements 6.2, 6.3, 6.4, 6.5, 6.6, 6.7, 6.9, 6.10, 6.11, 6.13, 6.14, 6.15, 6.16, 6.17, 6.19, 6.20, 6.21**
+    - **Property 2: Switch and Network health is total and single-ruled**
+    - **Validates: Requirements 7.2, 7.3, 7.4, 7.5, 7.6, 7.7, 7.9, 7.10, 7.11, 7.12, 7.13, 7.14, 7.15, 7.16**
+
+- [x] 13. Implement the virtual-switch derivation
+  - [x] 13.1 Implement `deriveVirtualSwitches`
+    - New `packages/extension-network/src/virtual-switches.ts`, importing only `@rackwalk/contract` and `declaration.ts`: `deriveVirtualSwitches({ networks, interfaces, virtualNetworkOf })` by the rules of design choice 15, with the identifiers of the role table of design choice 16; `accessPortValues(connectionState)` (Requirement 14, criterion 6); `UPLINK_PORT_VALUES` (criterion 7); and `virtualNetworksOf(networks, idOf?)`
+    - One Virtual_Switch per subnet and virtual network and none for other kinds, with the Network's name and Region, `represents`, `faultStatus` `no-fault`, no model or management address, the subnet's zone or none, and `groupEntities: [network]`; one access port and one Virtual_Link for each Virtual_Interface whose first subnet membership has a Virtual_Switch, kept while Disconnected; one uplink port pair and one Network_Cable without speed for each subnet whose virtual network has a Virtual_Switch; repeated identifiers counted once; output in the order of the inputs
+    - Export the functions from `packages/extension-network/src/index.ts`
+    - _Requirements: 2.9, 5.21, 14.1, 14.2, 14.3, 14.4, 14.5, 14.6, 14.7, 14.8, 14.9, 14.10, 14.11_
+  - [x] 13.2 Write unit tests for the derivation
+    - New `packages/extension-network/src/virtual-switches.test.ts`: `accessPortValues` for Connected, Pending, Disconnected, Unknown, and none; `UPLINK_PORT_VALUES`; a VLAN, port group, and other Network without a Virtual_Switch; a subnet whose virtual network is not reported without an uplink; a Virtual_Interface without a subnet without an access port; a Virtual_Interface in two subnets taking the first; `virtualNetworksOf` with an `idOf` that changes letter case
+    - _Requirements: 14.1, 14.2, 14.4, 14.5, 14.6, 14.7, 14.10, 14.11_
+  - [x] 13.3 Write property test for the derivation
+    - `packages/extension-network/src/virtual-switches.derive.property.test.ts`, with the model of Requirement 14 in the new `packages/extension-network/test/support/virtual-switch-model.ts` and the `VirtualSwitchSource` arbitrary in the new `packages/extension-network/test/support/virtual-switch-source.ts` (Networks of all five kinds with and without zones; interfaces with zero, one, or several memberships and any Connection_State; relations to reported, unreported, and non-virtual-network identifiers)
+    - **Property 12: The derivation follows Requirement 14**
+    - **Validates: Requirements 2.9, 5.21, 14.1, 14.2, 14.3, 14.4, 14.5, 14.6, 14.7, 14.8, 14.10, 14.11**
+  - [x] 13.4 Write property test for the derived identifiers
+    - `packages/extension-network/src/virtual-switches.ids.property.test.ts`, with the arbitrary of `test/support/virtual-switch-source.ts`: two derivations from the same identifiers, the second with shuffled inputs and changed names, Connection_States, and fault statuses
+    - **Property 13: Derived identifiers are stable, distinct, and never a provider's**
+    - **Validates: Requirements 14.9**
+  - [x] 13.5 Write property test for the health of the derived items
+    - `packages/backend/test/network-extension.virtual-switch-health.property.test.ts`: derive with the built `@rackwalk/extension-network`, normalize with the Compute and Network modules, and aggregate, over generated sources with any interface Connection_State and fault status, every Health_Signal received within the Staleness_Threshold
+    - **Property 14: Virtual_Switches stay Healthy whatever the interfaces do**
+    - **Validates: Requirements 14.12, 6.19, 6.20, 6.21**
+
+- [x] 14. Derive the Virtual_Switches in the AWS and Azure readers
+  - [x] 14.1 Report the virtual network of each subnet
+    - `packages/contract/src/provider-resource.ts`: `ProviderNetwork.virtualNetworkId?: ProviderId`, documented as the virtual network that holds a subnet and absent otherwise (design choice 15)
+    - `packages/backend/src/adapters/aws/client.ts`: `awsSubnetNetworkOf` sets `virtualNetworkId` to the VPC ARN built from the subnet's `VpcId` and `OwnerId`, as `subnetArnsOf` builds it for interfaces; `packages/backend/src/adapters/azure/client.ts`: `azureProviderNetworks` sets it to the id of the virtual network that lists the subnet. Neither client sends a new request
+    - `packages/backend/test/support/mock-aws-client.ts` and `mock-azure-client.ts`: the fake subnets carry the owner and virtual-network data that the clients read
+    - _Requirements: 5.20, 5.21_
+  - [x] 14.2 Derive the virtual switches items in both Provider_Supports
+    - `packages/extension-network/src/provider/aws.ts` and `provider/azure.ts`: `NETWORK_READER_KINDS` becomes the kinds of `network-interfaces` and `virtual-switches`; the reader gives `features: [network-interfaces, virtual-switches]`; after mapping, it appends `deriveVirtualSwitches({ networks, interfaces, virtualNetworkOf: virtualNetworksOf(listed) })` to its output; a refused or failed read reports nothing, derived items included
+    - Azure: `regionWide` copies `virtualNetworkId` through `networkId`, as it copies `subnetId` and `vpcId`, and `virtualNetworksOf` gets the `idOf` that gives ids in the casing of the Networks
+    - Update the existing tests that assert the exact AWS and Azure Capability_Sets (task 7.2 and the production-adapter capability tests among them): both now include `network-interfaces`, `virtual-switches`, and `interface-operations`, and still not `network-cabling`
+    - _Requirements: 1.8, 5.15, 5.17, 5.19, 5.20, 5.21, 14.1, 14.2_
+  - [x] 14.3 Write unit tests for the virtual network of each subnet
+    - `packages/backend/src/adapters/aws/client.network.test.ts` and `packages/backend/src/adapters/azure/client.network.test.ts` additions: each subnet carries its `virtualNetworkId`, a virtual network carries none, and the mock SDKs see no request beyond the existing lists
+    - _Requirements: 5.20, 5.21_
+  - [x] 14.4 Write unit tests for the reader derivation
+    - New `packages/extension-network/src/provider/aws.read.test.ts` and `provider/azure.read.test.ts` with fake clients that count calls: one `listNetworkInterfaces` and one `listNetworks` per read whatever the derived output; AWS subnet Virtual_Switches in the subnet's zone and VPC Virtual_Switches in none; every Azure Virtual_Switch in no single zone; the Azure reader keeping `virtualNetworkId` through `regionWide`, so each subnet gets its uplink; a refused list reporting no derived item
+    - _Requirements: 5.15, 5.21, 14.2, 14.5_
+  - [x] 14.5 Update the Property 4 test to the amended property
+    - `packages/extension-network/test/provider-mapping.property.test.ts` (task 6.4): the arbitraries of `test/support/provider-network.ts` gain `virtualNetworkId` on subnets, pointing to listed and unlisted virtual networks; each reader's whole output equals the mapped items together with `deriveVirtualSwitches` of them; update the property text in the tag
+    - **Property 4: The provider mapping follows the Requirement 5 table**
+    - **Validates: Requirements 5.2, 5.6, 5.7, 5.17, 5.18, 5.19, 5.21, 8.13**
+  - [x] 14.6 Write integration tests for the AWS and Azure virtual switches
+    - New `packages/backend/test/network-virtual-switches.integration.test.ts`: a Production_Adapter read with the mock SDKs whose lists hold a VPC or virtual network with two subnets, one without interfaces, and an AWS subnet shared from another account whose VPC is not listed; the Data_Hall holds one Virtual_Switch per subnet and VPC or virtual network, an uplink for each subnet whose VPC is listed and none for the shared one, one Virtual_Link per interface, and no record for a missing item; the mock SDKs see no request beyond the existing lists
+    - `packages/backend/test/network-read.integration.test.ts` (task 7.10) additions: with the Generic_Extension enabled no derived item appears as a Generic_Resource
+    - _Requirements: 5.15, 5.20, 5.21, 14.1, 14.2, 14.3, 14.4, 14.5, 14.9_
+
+- [x] 15. Generate subnets, virtual networks, and Virtual_Switches in the simulation
+  - [x] 15.1 Add the two counts and the generator steps
+    - `packages/extension-network/src/declaration.ts`: the counts `virtualNetworksPerDataHall` (default 1, 0 to 100) and `subnetsPerZone` (default 2, 0 to 1,000), named in `NETWORK_COUNTS`
+    - `packages/extension-network/src/simulation.ts`, by "The simulation definition" (additions of 2026-12-02): per Data_Hall the virtual networks in no single zone (`sim:network:vnet:${region}:${index}`, `${region}-vnet-${index + 1}`); where there is at least one, per zone the subnets (`sim:network:subnet:${region}:${zone}:${index}`, `${zone}-subnet-${index + 1}`) assigned to the virtual networks in turn; each Virtual_Interface of a zone with a subnet joins one subnet by a third `Rotation` from a new `subnets` fork and that subnet's virtual network after its VLAN; every subnet and virtual network kept with or without members; last, `deriveVirtualSwitches` over the generated Networks and Virtual_Interfaces with the subnet-to-virtual-network map, also with hide-Hosts on. The new forks depend only on the seed and their labels, so every item of the earlier counts stays the same for a seed
+    - `operationChanges`: Connect_Interface and Disconnect_Interface gain `applyRelated`, giving the access port `accessPortValues` of the new Connection_State, and nothing for a target without an access port
+    - _Requirements: 11.1, 11.15, 11.19, 11.25, 11.26, 11.27, 11.28_
+  - [x] 15.2 Keep the existing totals of the `network` and `all` profiles and of count tests
+    - `packages/backend/bench/support/scale-hall.ts`: the `network` and `all` profiles set `virtualNetworksPerDataHall` and `subnetsPerZone` to 0, so their expected totals stay as they are (design choice 24)
+    - `packages/extension-network/src/simulation.test.ts`: the example of Requirement 11, criterion 21 sets both counts to 0
+    - Update the tests whose exact counts under default settings change with the new defaults (`packages/backend/src/example.smoke.test.ts` among them), and re-pin any seed-pinned fault test whose scenario moves because the world now holds derived items that the fault pool skips; run the whole suite once to find them
+    - _Requirements: 11.21_
+  - [x] 15.3 Write unit tests for the generated subnets and virtual networks
+    - `packages/extension-network/src/simulation.test.ts` additions: the example of Requirement 11, criterion 29 (4,412 Switches, 3,996 of them Virtual_Switches, 132,760 Network_Ports, 80,000 Virtual_Interfaces, 26,380 Network_Cables, 80,000 Virtual_Links, 4,000 Networks); with 0 virtual networks no subnet; for one seed, the items of the earlier counts equal with the new counts at 0 and at their defaults; the related change of a Disconnect sets the access port Down and Down
+    - _Requirements: 11.25, 11.26, 11.28, 11.29_
+  - [x] 15.4 Write property test for the generated subnets and virtual networks
+    - `packages/extension-network/src/simulation.subnets.property.test.ts`, over generated counts (0 virtual networks, 0 subnets, and more subnets than interfaces included) and `compute` inputs of several Regions and zones, with hide-Hosts on and off, with the stub of `test/support/stub-random.ts`
+    - **Property 15: The simulation generates the configured subnets and virtual networks**
+    - **Validates: Requirements 11.25, 11.26, 11.27, 11.28, 2.9**
+  - [x] 15.5 Update the Property 5, 6, and 7 tests to the amended properties
+    - `packages/extension-network/src/simulation.generate.property.test.ts` (task 2.7): the membership clause holds for Networks of kind VLAN, and the generated counts include the two new counts
+    - `packages/extension-network/src/simulation.operation-changes.property.test.ts` (task 2.8): the related changes are exactly one access-port change with `accessPortValues` where the target has an access port and none otherwise
+    - `packages/extension-network/src/simulation.hidden-hosts.property.test.ts` (task 2.9): the derived items of the generated Networks and Virtual_Interfaces are allowed, and no other Switch, Network_Port, or Network_Cable
+    - Update the property text in each tag
+    - **Property 5: The simulation generates the configured leaf-and-spine network**
+    - **Validates: Requirements 11.2, 11.3, 11.4, 11.5, 11.6, 11.7, 11.8, 11.9, 11.11, 11.12, 11.13, 11.14, 11.24**
+    - **Property 6: A simulated Connect or Disconnect changes only the Connection_State and the access port**
+    - **Validates: Requirements 11.19, 11.20, 14.6**
+    - **Property 7: Hidden Hosts leave only interfaces, networks, and the derived items**
+    - **Validates: Requirements 11.15**
+  - [x] 15.6 Update the Property 8 and Property 9 tests to the amended properties
+    - `packages/backend/test/network-extension.structure.property.test.ts` (task 7.6): generated settings include the two new counts; no Virtual_Link or Network_Representation membership is skipped
+    - `packages/backend/test/network-extension.simulated-health.property.test.ts` (task 7.7): every Virtual_Link and every generated subnet and virtual network is Healthy, after sequences of simulated Connect and Disconnect with their related changes
+    - Update the property text in each tag
+    - **Property 8: The Inventory_Service skips no generated network item**
+    - **Validates: Requirements 11.22**
+    - **Property 9: A faultless simulated network is Healthy**
+    - **Validates: Requirements 11.23**
+  - [x] 15.7 Write property test for faults on derived items
+    - `packages/backend/test/network-extension.fault-pool.property.test.ts`: `generateWorld` with the Network module and the fault pool over generated settings, seeds, Fault_Rates, and Fault_Durations, collecting every applied and spread fault
+    - **Property 16: Faults never touch a derived item**
+    - **Validates: Requirements 11.16, 11.17**
+  - [x] 15.8 Update the interface-Operation and end-to-end integration tests
+    - `packages/backend/test/network-interface-operations.integration.test.ts` (task 7.12) additions: on the Simulated_Adapter the access port follows a Disconnect and a Connect with its own Change_Event; the Virtual_Interface end of the Virtual_Link reports `connectionState` Disconnected while disconnected, which the down-dash reads; the Virtual_Switch stays Healthy throughout
+    - `packages/backend/test/network.end-to-end.integration.test.ts` (task 7.13) additions: the Virtual_Switch of each subnet in a Network_Rack of the subnet's zone and that of each virtual network in a Row without an Availability_Zone; each Virtual_Switch's Network_Ports on the rear; a search for a subnet's name giving the Network and its Virtual_Switch as two results of the kinds Network and Switch; the Virtual_Switch's `groupEntities` naming its Network and `represents` among its displayed fields
+    - _Requirements: 3.2, 8.9, 8.10, 10.16, 11.19, 14.1, 14.2, 14.3, 14.6, 14.11, 14.12_
+
+- [x] 16. Reject Topology_Definition entries that name derived items
+  - [x] 16.1 Implement `checkDerivedReferences`
+    - `packages/backend/src/administration/records.ts`: `checkDerivedReferences(file)` gives one error for each entry identifier, Component entity identifier, Link Component identifier, membership member, and membership Group_Entity that `isDerivedProviderId` accepts, at that value's path, naming the entry and the identifier and saying that a Cloud_Adapter derives the item (design choice 23)
+    - The upload path of `packages/backend/src/administration/administration-service.ts` runs it beside `checkTopologyReferences` and rejects the file where either gives an error
+    - Record the check in administration `design.md` beside Requirement 5, criterion 9
+    - _Requirements: 9.7, 9.8, 9.9_
+  - [x] 16.2 Write unit and integration tests for the Topology_Definition rules of the amendment
+    - Contract topology-file test additions: a Switch entry that gives `represents` and entries of the kinds Virtual_Link and Network_Representation are rejected
+    - `packages/backend/test/network-topology-entries.integration.test.ts` (task 7.14) additions: an upload with a Network_Port on a Virtual_Switch, a Network_Cable to an access port, and a membership naming a Virtual_Switch is rejected with one error each; a Switch entry with a Virtual_Switch's identifier is rejected at upload, not superseded
+    - _Requirements: 9.7, 9.8, 9.9_
+  - [x] 16.3 Write property test for the derived-item check
+    - `packages/backend/src/administration/records.derived.property.test.ts`, over generated Topology_Definition files with derived identifiers placed at random paths
+    - **Property 20: Topology_Definition entries that name derived items are rejected**
+    - **Validates: Requirements 9.7**
+  - [x] 16.4 Update the Property 10 test to the amended property
+    - `packages/backend/test/network-extension.topology.property.test.ts` (task 7.8): the reported Inventories include derived Virtual_Switch items, and the comparison covers the Virtual_Switches, Virtual_Links, and Network_Representation memberships; update the property text in the tag
+    - **Property 10: Topology_Definitions change no Host, VM, Virtual_Interface, Network, or derived item**
+    - **Validates: Requirements 9.7**
+
+- [x] 17. Checkpoint - Ensure all tests pass
+  - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order. Ensure all tests pass, ask the user if questions arise.
+
+- [x] 18. Draw the Virtual_Switches and Virtual_Links in the client
+  - [x] 18.1 Add marker variants chosen by a field value
+    - `packages/client/src/render-model/appearances.ts`: `MarkerVariant`, `EquipmentAppearance.markerVariants?`, `markerOf(appearance, fields)` matched as `ShapeVariant` is (first variant whose field holds one of its values without regard to letter case, else the base marker), and the `MarkerPattern` member `dashed-port-row-band` (design choice 21)
+    - `packages/client/src/render-model/face-furniture.ts` reserves the marker band where the base marker or any variant is on the face, and the text extent of the widest marker text among them; `packages/client/src/render-model/equipment-instances.ts` draws the marker that `markerOf` gives for the represented entity's fields; `packages/client/src/overlays/legend-model.ts` lists each variant as its own face-marker entry with its field condition. The Reduced_Detail_Mode keeps face markers
+    - Cover the new `MarkerPattern` member wherever a switch over it must be exhaustive
+    - _Requirements: 10.12_
+  - [x] 18.2 Add beads to the Link appearance
+    - `packages/client/src/render-model/appearances.ts`: `LinkBeads` and `LinkAppearance.beads?` (design choice 22)
+    - `packages/client/src/render-model/link-instances.ts` passes the bead spacing as one more segment float (0 for none) and drops it in the Reduced_Detail_Mode; the Link shader in `packages/client/src/renderer/link-layer.ts` lights a bead only where the line itself is lit, with a TypeScript bead function beside `linkPatternLit` that the GLSL text matches; `legend-model.ts` lists the beads as an entry of the Link_Kind
+    - _Requirements: 10.13, 10.14_
+  - [x] 18.3 Add the Virtual_Switch marker and the virtual-link appearance to the Network client part
+    - `packages/client/src/extensions/network/appearances.ts`: `NETWORK_APPEARANCE_IDS.virtualLink = "virtual-link"`, `NETWORK_CUE_FIELDS.represents = "represents"`, `VIRTUAL_SWITCH_MARKER_VARIANT` (field `represents`, values `subnet` and `virtual network`, marker `{ pattern: "dashed-port-row-band", weight: "bold", text: "VSW" }`) on `SWITCH_APPEARANCE`, and `VIRTUAL_LINK_APPEARANCE` (`lineStyle: "virtual-link"`, `downField: { field: "connectionState", value: "Disconnected" }`, `beads: { spacing: 0.15, radius: 2 }`, no `widthBy`, no `tierCue`) after `NETWORK_CABLE_APPEARANCE`
+    - `packages/client/src/extensions/network/three-appearances.ts`: the `dashed-port-row-band` marker material under `markerPatterns`
+    - _Requirements: 10.1, 10.12, 10.13, 10.14_
+  - [x] 18.4 Write property test for the marker variants
+    - `packages/client/src/render-model/appearances.marker-variants.property.test.ts`, over generated appearances, variants, and field values, letter case included
+    - **Property 19: The face marker follows the first matching variant**
+    - **Validates: Requirements 10.12**
+  - [x] 18.5 Write unit tests for the marker variants
+    - `face-furniture.test.ts`, `equipment-instances.test.ts`, and `legend-model.test.ts` additions: the face layout reserves room for the wider of two markers; an item whose entity's field matches draws the variant and others the base marker; the Legend lists each variant with its field condition; the Reduced_Detail_Mode keeps the variant marker
+    - _Requirements: 10.12_
+  - [x] 18.6 Write unit tests for the beads
+    - `packages/client/src/render-model/link-instances.test.ts` additions: a bead spacing for a Link with `beads` and none for one without; none in the Reduced_Detail_Mode; beads lit only where the line is lit, so a dashed Link stays dashed; the TypeScript bead function compared with its GLSL text, as `linkPatternLit` is; `legend-model.test.ts` additions: the beads entry of the Link_Kind
+    - _Requirements: 10.13, 10.14_
+  - [x] 18.7 Write unit tests for the Network client part additions
+    - `packages/client/src/extensions/network/appearances.test.ts` additions: the part still registers with the Compute and Generic parts without conflicts; the `VSW` marker differs from the Switch marker (`SW`), the VM_Marker (`VM`), and the Generic marker (`RES`) by pattern and by text on front and rear; a Switch reporting `represents` resolves to the `VSW` marker and one without to `SW`; a Virtual_Link is dashed exactly while its Virtual_Interface reports Disconnected; each combination of Health_State, dashed or solid, and Link_Kind of Network_Cable and Virtual_Link is a distinct drawing
+    - `packages/client/src/extensions/network/three-appearances.test.ts` additions: the `dashed-port-row-band` pattern resolves to a material
+    - _Requirements: 10.1, 10.12, 10.13, 10.14_
+
+- [x] 19. Add the `virtual-switch` profile to the bench harness
+  - [x] 19.1 Add the profile and its counts
+    - `packages/backend/bench/support/scale-hall.ts`: `ScaleHallProfile` and `SCALE_HALL_PROFILES` gain `virtual-switch` (design choice 24): modules `[computeExtension, networkExtension]`; one Region of 4 zones with 500 Hosts and 5,000 VMs each, Migration_Rate and Fault_Rate 0; 100 leaf Switches per zone, 16 spine Switches, 8 Network_Ports per Host, 4 Virtual_Interfaces per VM, 1 Network per zone, 16 virtual networks, and 995 subnets per zone; the expected totals of design choice 24, with 272,000 Network_Membership and 3,996 Network_Representation memberships; `HallScale` gains `virtualSwitches` (Switches that report `represents`) and `virtualLinks`; a `ChangeGroup` takes a list of signal-and-field changes, so the round of 1,000 changes sets 500 Virtual_Interfaces to `connectionState` Disconnected and their 500 access ports to `linkState` Down and `administrativeState` Down
+    - `packages/backend/bench/hall-data.perf.ts` and `packages/backend/bench/client/benchmark-walk.walk.ts` accept `RACKWALK_BENCH_PROFILE=virtual-switch`, check the counts before they measure, turn the Network_Layer on in the walk, and, for this profile, report the average frame rate of the slowest 60 consecutive seconds of the Benchmark_Walk with the Reduced_Detail_Mode inactive and active; the bounds stay those of hall-model Requirement 7, criteria 1 to 3 and hall-view Requirement 8, criteria 1 to 3
+    - _Requirements: 12.1, 12.2, 12.3, 12.5_
+  - [x] 19.2 Write unit tests for the `virtual-switch` profile
+    - `packages/backend/test/scale-hall-profile.test.ts` additions: `scaleHallConfig` with `virtual-switch` enables exactly the Compute_Extension and the Network_Extension with the counts above; `benchProfile` reads `virtual-switch`; a change group with several changes sets each; the `fixture`, `generic`, `network`, and `all` profiles keep their totals with the two new counts at 0
+    - _Requirements: 11.21, 11.29, 12.5_
+
+- [x] 20. Final checkpoint - Ensure all tests pass
+  - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order. Ensure all tests pass, ask the user if questions arise.
+
+- [x] 21. Measure the `virtual-switch` profile and record the results
+  - On the Reference_Hardware, run `npm run bench` and `npm run bench:client` once each with `RACKWALK_BENCH_PROFILE=virtual-switch` (both are single `vitest run` executions, not watch mode)
+  - Record in `.kiro/specs/hall-view/rendering-spike.md`: the machine, its GPU, and the browser; the counts that the benchmark checked; the Layout-and-state response time, the 1,000-change update delivery time to 50 clients, and the first full refresh time against hall-model Requirement 7, criteria 1 to 3; the frame rate over the Benchmark_Walk, the time to a navigable Hall_View, and the time to show the 1,000-change update against hall-view Requirement 8, criteria 1 to 3; and the average frame rate of the slowest 60 consecutive seconds with the Reduced_Detail_Mode inactive and active
+  - Where the run is not on the Reference_Hardware, record it with its machine, as `rendering-spike.md` records its earlier runs, and state that the Reference_Hardware measurement is still owed
+  - _Requirements: 12.1, 12.2, 12.3, 12.5_
+
+- [x] 22. Bring the measurement to the user for decisions item 63
+  - Present the results of task 21 against each bound, and the options of decisions item 63 as "Open Items and Dependencies on Other Specs" lists them: A (a draw distance for Virtual_Links), B (Virtual_Links on demand), C (bundled drawing), D (one shared access port), E (a View_Layer of their own), and F (a lower bound at the new scale), with the part of the design each would change and item 63's suggestion to try C before A and to avoid B
+  - Ask the user to choose; record the choice in `decisions.md`, item 63. Implement no option in this task: the chosen option needs its own change to requirements, design, and tasks
+  - _Requirements: 12.3, 12.5_
+
 ## Notes
 
 - Every task is required, including every property, unit, and integration test, as in the other Rackwalk task lists. No sub-task carries the optional marker.
@@ -284,6 +510,10 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
 - Task 3.2 amends hall-model design choice 12 and records the amendment there, as the design requires. Task 7.1 can move seed-pinned fault scenarios, because the fault pool then holds network items, so it re-pins them.
 - Requirement 5, criteria 3 to 5 and 9 to 14 state how a Production_Adapter reports the Network_Ports of Hosts, Neighbor_Data, Switches, and Network_Cables. Neither supported provider exposes Hosts or Neighbor_Data, so Requirement 5, criterion 15 applies to both and no task writes a reader for those criteria. They take effect with a later Production_Adapter for a provider that exposes Hosts. Tasks 6.3, 7.2, and 7.10 check that AWS and Azure leave the network cabling feature out and report no such items.
 - The Fallback_View entries and Requirement 12, criterion 4 wait for fallback-view and have no task here. Task 10 builds the `network` profile; the benchmark runs (`npm run bench` and `npm run bench:client` with `RACKWALK_BENCH_PROFILE=network`) are manual runs on Reference_Hardware that produce the measurements that `rendering-spike.md` says are still owed.
+- Amendment of 2026-12-02 (tasks 12 to 22). Tasks 12.11, 14.5, 15.5, 15.6, and 16.4 change the tests of the completed tasks 7.3, 7.4, 6.4, 2.7, 2.8, 2.9, 7.6, 7.7, and 7.8 to the amended Properties 1, 2, 4 to 10; the completed tasks keep their text, status, and recorded PBT results. Property 3 and Property 11 are unchanged. Properties 12, 13, and 15 run in `@rackwalk/extension-network`; Properties 14, 16, 17, and 20 in `@rackwalk/backend`; Properties 18 and 19 in `@rackwalk/client`.
+- Tasks 12.5, 12.6, and 16.1 record their amendments of shared code in the hall-model, hall-view, and administration designs, as task 3.2 did.
+- Requirement 10, criterion 15 (the control in the details of a Virtual_Switch's Switch_Equipment that selects its Network) waits for hall-view to list the Group_Entities of an Equipment item in its details (Dependencies, item 23). No task builds the control; task 15.8 checks that the hall data already carries what it needs.
+- Task 21 runs on the Reference_Hardware, and task 22 is a decision for the user. Neither implements any option of decisions item 63.
 
 ## Task Dependency Graph
 
@@ -306,7 +536,24 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
     { "id": 13, "tasks": ["9.2", "9.3", "10.2"] },
     { "id": 14, "tasks": ["9.4", "9.5", "9.6"] },
     { "id": 15, "tasks": ["9.7"] },
-    { "id": 16, "tasks": ["11"] }
+    { "id": 16, "tasks": ["11"] },
+    { "id": 17, "tasks": ["12.1"] },
+    { "id": 18, "tasks": ["12.2", "12.3", "12.4", "12.5", "12.6"] },
+    { "id": 19, "tasks": ["12.7", "12.8", "12.9", "12.10", "12.11"] },
+    { "id": 20, "tasks": ["13.1", "14.1"] },
+    { "id": 21, "tasks": ["13.2", "13.3", "13.5", "14.2", "14.3"] },
+    { "id": 22, "tasks": ["13.4", "14.4", "14.5", "14.6"] },
+    { "id": 23, "tasks": ["15.1", "16.1"] },
+    { "id": 24, "tasks": ["15.2"] },
+    { "id": 25, "tasks": ["15.3", "15.4", "15.5", "15.6", "15.7", "15.8", "16.2", "16.3", "16.4"] },
+    { "id": 26, "tasks": ["17"] },
+    { "id": 27, "tasks": ["18.1", "19.1"] },
+    { "id": 28, "tasks": ["18.2", "18.4", "18.5", "19.2"] },
+    { "id": 29, "tasks": ["18.3", "18.6"] },
+    { "id": 30, "tasks": ["18.7"] },
+    { "id": 31, "tasks": ["20"] },
+    { "id": 32, "tasks": ["21"] },
+    { "id": 33, "tasks": ["22"] }
   ]
 }
 ```

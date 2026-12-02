@@ -1,12 +1,14 @@
 import {
   type AdapterResult,
   CAN_SUSPEND_FIELD,
+  CHANGE_EVENTS_FEATURE,
   type ChangeEvent,
   COMPUTE_FEATURES,
   COMPUTE_KINDS,
   type ConnectionId,
   type OperationName,
   type OperationTarget,
+  type ProviderId,
   type RawInventory,
   type SimSettings,
 } from "@rackwalk/contract";
@@ -14,8 +16,12 @@ import { describe, expect, it } from "vitest";
 import { FIXTURE_REGISTRY } from "../../../test/support/arb/inventory.js";
 import { CloudCredentials } from "../../auth/cloud-identity/credentials.js";
 import { SimulatedCloudCredentials } from "../../auth/cloud-identity/simulated-flow.js";
+import { generateWorld } from "./generate.js";
+import { createSchedule } from "./schedule.js";
 import { SimulatedAdapter } from "./simulated-adapter.js";
 import {
+  applyItemChange,
+  createSimulatedOperations,
   DEFAULT_OPERATION_DELAY_MS,
   SIMULATED_PROVIDER_ERROR,
   type SimulationTimers,
@@ -186,5 +192,120 @@ describe("SimulatedAdapter.operations (Req 1.1, 1.3, 6.7)", () => {
     });
     expect(missing).toMatchObject({ outcome: "failed", category: "Not_Found" });
     expect(timers.pending).toEqual([]);
+  });
+});
+
+describe("createSimulatedOperations related changes (Req 11.19, 11.20; design choice 18)", () => {
+  const CONNECT = "Connect_Interface" as OperationName;
+  const target: OperationTarget = {
+    kind: "Virtual_Interface" as OperationTarget["kind"],
+    providerId: "vif-1" as OperationTarget["providerId"],
+    fields: { connectionState: "Disconnected" },
+  };
+
+  function run(failurePercentage: number) {
+    const timers = new FakeTimers();
+    const applied: string[] = [];
+    const reported = new Set(["port-1", "port-2"]);
+    const operations = createSimulatedOperations({
+      settings: { operationDelay: 0, operationFailurePercentage: failurePercentage },
+      seed: 1,
+      changes: [
+        {
+          operation: CONNECT,
+          apply: () => ({ fields: { connectionState: "Connected" } }),
+          applyRelated: () => [
+            { providerId: "port-1" as ProviderId, fields: { linkState: "Up" } },
+            { providerId: "gone" as ProviderId, fields: { linkState: "Up" } },
+            { providerId: "port-2" as ProviderId, fields: { linkState: "Up" } },
+          ],
+        },
+      ],
+      world: {
+        targetOf: (t) => ({
+          providerId: t.providerId,
+          kind: t.kind,
+          fields: {},
+          healthSignals: [],
+        }),
+        apply: (t, change) => {
+          applied.push(`${t.providerId}:${String(change.fields?.connectionState)}`);
+          return true;
+        },
+        applyTo: (providerId, change) => {
+          if (!reported.has(providerId)) return false;
+          expect(change).not.toHaveProperty("providerId");
+          applied.push(`${providerId}:${String(change.fields?.linkState)}`);
+          return true;
+        },
+      },
+      timers,
+    });
+    return { operations, timers, applied };
+  }
+
+  it("applies the target's change, then each reported related item in order", async () => {
+    const { operations, timers, applied } = run(0);
+    const result = await operations.submit({
+      operation: CONNECT,
+      target,
+      credentials: credentialsWith([]),
+    });
+    if (result.outcome !== "accepted") throw new Error("Expected acceptance");
+    timers.fireAll();
+    expect(await result.completion).toEqual({ outcome: "completed" });
+    expect(applied).toEqual(["vif-1:Connected", "port-1:Up", "port-2:Up"]);
+  });
+
+  it("applies no change on a failed run", async () => {
+    const { operations, timers, applied } = run(100);
+    const result = await operations.submit({
+      operation: CONNECT,
+      target,
+      credentials: credentialsWith([]),
+    });
+    if (result.outcome !== "accepted") throw new Error("Expected acceptance");
+    timers.fireAll();
+    expect(await result.completion).toMatchObject({ outcome: "failed" });
+    expect(applied).toEqual([]);
+  });
+});
+
+describe("applyItemChange (Req 1.13, 11.19; design choice 18)", () => {
+  it("gives the target's change and a related change each its own Change_Event, one order apart", () => {
+    const settings: SimSettings = {
+      regionCount: 1,
+      availabilityZonesPerRegion: 1,
+      hostsPerAvailabilityZone: 1,
+      vmsPerAvailabilityZone: 2,
+      extensionCounts: {},
+    };
+    const extensions = FIXTURE_REGISTRY.declarations;
+    const features = extensions.flatMap((declaration) => declaration.features);
+    const world = generateWorld(settings, extensions, 7, {
+      capabilitySet: [CHANGE_EVENTS_FEATURE, ...new Set(features)],
+      excludedResourceTypes: [],
+      startTime: START,
+    });
+    const initial = createSchedule(world, settings, extensions, "sim-ops" as ConnectionId);
+    const target = applyItemChange(
+      initial,
+      { collection: "vms", index: 0 },
+      { fields: { powerState: "Stopped" } },
+    );
+    const related = applyItemChange(
+      target.state,
+      { collection: "links", index: 0 },
+      { fields: { note: "related" } },
+    );
+    const vm = world.vms[0];
+    const link = world.links[0];
+    if (vm === undefined || link === undefined) throw new Error("Expected a VM and a Link");
+    expect(target.event.item.providerId).toBe(vm.providerId);
+    expect(related.event.item.providerId).toBe(link.providerId);
+    expect(target.event.order).toEqual({ basis: "sequence", value: initial.sequence + 1 });
+    expect(related.event.order).toEqual({ basis: "sequence", value: initial.sequence + 2 });
+    expect(related.state.world.links[0]?.fields.note).toBe("related");
+    expect(related.state.world.vms[0]?.fields.powerState).toBe("Stopped");
   });
 });

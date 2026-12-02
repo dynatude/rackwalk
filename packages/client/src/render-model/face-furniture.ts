@@ -28,6 +28,7 @@ import {
   type AppearanceRegistry,
   type FaceLabel,
   type FaceMarker,
+  type MarkerVariant,
   type ResolvedAppearance,
   resolveAppearance,
   type ShapeFeature,
@@ -77,6 +78,11 @@ export interface KindFaceContent {
   appearance: ResolvedAppearance<"equipment">;
   vmServer: boolean;
   marker: FaceMarker | undefined;
+  /**
+   * The appearance's marker variants, which `markerOf` picks from by the entity's fields
+   * (network-topology design choice 21); empty for the Compute Servers and the plain unit.
+   */
+  markerVariants: readonly MarkerVariant[];
   /** The appearance's face label, or the plain unit's. */
   faceLabel: FaceLabel | undefined;
   style: string;
@@ -90,6 +96,7 @@ export interface KindFaceContent {
 
 const FRONT_ONLY: readonly PanelFace[] = ["front"];
 const NO_FACES: readonly PanelFace[] = [];
+const NO_VARIANTS: readonly MarkerVariant[] = [];
 
 /** Resolves what the faces of Equipment of `kindName` show. */
 export function faceContentOf(
@@ -106,12 +113,15 @@ export function faceContentOf(
   // Every VM_Server carries the VM_Marker, even where its appearance is missing, and no
   // Host_Server does (Requirement 1, criterion 4).
   const marker = vmServer ? VM_MARKER : hostServer ? undefined : fromAppearance?.marker;
+  const markerVariants =
+    vmServer || hostServer ? NO_VARIANTS : (fromAppearance?.markerVariants ?? NO_VARIANTS);
   const faceLabel =
     appearance.source === "appearance" ? appearance.appearance.label : appearance.plain.label;
   return {
     appearance,
     vmServer,
     marker,
+    markerVariants,
     faceLabel,
     style: fromAppearance?.faceStyle ?? PLAIN_FACE_STYLE,
     plateColour: fromAppearance === undefined ? PLATE_COLOURS.plain : PLATE_COLOURS.appearance,
@@ -150,11 +160,37 @@ function shapeRects(content: KindFaceContent, face: PanelFace): FaceRect[] {
   return rects;
 }
 
-function furnitureOf(content: KindFaceContent, face: PanelFace): FaceFurniture {
-  const { marker, faceLabel } = content;
+/**
+ * The marker text that the face reserves: the widest, by `measure`, of the texts of the base
+ * marker and of every marker variant on the face, because the table is per Equipment_Kind and a
+ * variant depends on the entity (network-topology design choice 21). Undefined where none is on
+ * the face. An extent grows in proportion to the em height, so one em height compares them.
+ */
+function reservedMarkerText(
+  content: KindFaceContent,
+  face: PanelFace,
+  measure: TextMeasure,
+): string | undefined {
+  const markers = [content.marker, ...content.markerVariants.map((v) => v.marker)];
+  let widest: { text: string; width: number } | undefined;
+  for (const marker of markers) {
+    if (marker === undefined || !marker.faces.includes(face)) continue;
+    const { left, right } = measure.extent(marker.text, 1, "start");
+    const width = right - left;
+    if (widest === undefined || width > widest.width) widest = { text: marker.text, width };
+  }
+  return widest?.text;
+}
+
+function furnitureOf(
+  content: KindFaceContent,
+  face: PanelFace,
+  measure: TextMeasure,
+): FaceFurniture {
+  const { faceLabel } = content;
   const shapes = shapeRects(content, face);
   return {
-    marker: marker?.faces.includes(face) ? marker.text : undefined,
+    marker: reservedMarkerText(content, face, measure),
     power: content.powerFaces.includes(face),
     label: faceLabel?.faces.includes(face) ? furnitureLabel(faceLabel) : undefined,
     ...(shapes.length > 0 ? { shapes } : {}),
@@ -178,7 +214,10 @@ function buildTable(
     let faces = byKind.get(kind);
     if (faces === undefined) {
       const content = faceContentOf(kind, declarations, registry);
-      faces = { front: furnitureOf(content, "front"), rear: furnitureOf(content, "rear") };
+      faces = {
+        front: furnitureOf(content, "front", measure),
+        rear: furnitureOf(content, "rear", measure),
+      };
       byKind.set(kind, faces);
     }
     return faces;

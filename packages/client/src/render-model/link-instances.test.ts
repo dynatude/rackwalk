@@ -26,6 +26,7 @@ import {
 import {
   buildLinkInstances,
   cumulativeLengths,
+  LINK_BEAD_GLSL,
   LINK_BRIGHTNESS_RANGE,
   LINK_DOWN_DASH,
   LINK_HEALTH_PATTERNS,
@@ -39,6 +40,7 @@ import {
   type LinkInstance,
   type LinkInstanceContext,
   type LinkPattern,
+  linkBeadLit,
   linkBrightness,
   linkDashed,
   linkInstance,
@@ -635,5 +637,114 @@ describe("linkShade (hall-polish Requirement 8, criteria 6 and 11)", () => {
     );
     expect(LINK_SHADE_GLSL).toContain("0.35 * s * s");
     expect(LINK_SHADE_GLSL).toContain("< 3.0");
+  });
+});
+
+// ---- Beads (network-topology task 18.2; design choice 22) --------------------------------------
+
+const BEAD_REGISTRY = buildAppearanceRegistry([
+  {
+    extension: "net",
+    appearances: {
+      link: [
+        {
+          id: "cable",
+          lineStyle: "patch",
+          downField: { field: "linkState", value: "Down" },
+          beads: { spacing: 0.15, radius: 2 },
+        },
+      ],
+    },
+  },
+]).registry;
+
+describe("Link beads (network-topology design choice 22)", () => {
+  it("passes the bead spacing and radius per segment, and drops them in the Reduced_Detail_Mode", () => {
+    const { state, routes } = hall();
+    const points = routes.get(cableA) ?? [];
+    const read = (instance: LinkInstance | undefined) => {
+      const segments = instance?.segments ?? new Float32Array();
+      const count = segments.length / LINK_SEGMENT_STRIDE;
+      expect(count).toBeGreaterThan(0);
+      return Array.from({ length: count }, (_, i) => [
+        segments[i * LINK_SEGMENT_STRIDE + SEGMENT_OFFSETS.beadSpacing],
+        segments[i * LINK_SEGMENT_STRIDE + SEGMENT_OFFSETS.beadRadius],
+      ]);
+    };
+    const beaded = linkInstance(state, cableA, points, context({ registry: BEAD_REGISTRY }));
+    expect(beaded?.beads).toEqual({ spacing: 0.15, radius: 2 });
+    for (const [s, r] of read(beaded)) {
+      expect(s).toBeCloseTo(0.15, 6);
+      expect(r).toBe(2);
+    }
+    const reduced = linkInstance(
+      state,
+      cableA,
+      points,
+      context({ registry: BEAD_REGISTRY, reducedDetail: true }),
+    );
+    expect(reduced?.beads).toBeUndefined();
+    for (const pair of read(reduced)) expect(pair).toEqual([0, 0]);
+    const plain = linkInstance(state, cableA, points, downContext());
+    for (const pair of read(plain)) expect(pair).toEqual([0, 0]);
+  });
+
+  it("lights a bead inside its disc only where the line itself is lit", () => {
+    const solid = LINK_HEALTH_PATTERNS.Healthy;
+    // Centres at 0.075 + k·0.15; radius 2 × half width 0.003 = 0.006 m.
+    expect(linkBeadLit(solid, false, 0.15, 2, 0.075, 0, 0.003)).toBe(true);
+    expect(linkBeadLit(solid, false, 0.15, 2, 0.075, 0.0055, 0.003)).toBe(true);
+    expect(linkBeadLit(solid, false, 0.15, 2, 0.075, 0.0065, 0.003)).toBe(false);
+    expect(linkBeadLit(solid, false, 0.15, 2, 0.1, 0.004, 0.003)).toBe(false);
+    expect(linkBeadLit(solid, false, 0, 2, 0.075, 0, 0.003)).toBe(false);
+    // In a gap of the down-dash (0.36 on, 0.12 off) the bead at 0.375 is dark.
+    expect(linkPatternLit(solid, true, 0.375)).toBe(false);
+    expect(linkBeadLit(solid, true, 0.15, 2, 0.375, 0, 0.003)).toBe(false);
+    expect(linkBeadLit(solid, true, 0.15, 2, 0.225, 0, 0.003)).toBe(true);
+    // Every lit bead point is a lit line point, for every Health_State pattern.
+    for (const pattern of LINK_PATTERN_TABLE) {
+      for (const dashed of [false, true]) {
+        for (let along = 0; along < 1; along += 0.0013) {
+          if (linkBeadLit(pattern, dashed, 0.15, 2, along, 0.002, 0.003)) {
+            expect(linkPatternLit(pattern, dashed, along)).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it("keeps a dashed beaded Link dashed: line and beads together draw as the line alone", () => {
+    const { state, routes } = hall();
+    reportLinkState(state, p2, "Down");
+    const instance = linkInstance(
+      state,
+      cableA,
+      routes.get(cableA) ?? [],
+      context({ registry: BEAD_REGISTRY }),
+    );
+    if (instance?.beads === undefined) throw new Error("no beads");
+    expect(instance.dashed).toBe(true);
+    const { spacing, radius } = instance.beads;
+    const halfWidth = 0.003;
+    const withBeads = drawing(
+      (along) =>
+        linkPatternLit(instance.pattern, instance.dashed, along) ||
+        linkBeadLit(instance.pattern, instance.dashed, spacing, radius, along, 0, halfWidth),
+    );
+    expect(withBeads).toBe(instanceDrawing(instance));
+    expect(longestGap(withBeads)).toBeGreaterThan(0);
+    // Some bead centres fall in the down-dash's gaps and stay dark there.
+    const dark = Array.from({ length: 16 }, (_, k) => spacing * (k + 0.5)).filter(
+      (c) => !linkBeadLit(instance.pattern, true, spacing, radius, c, 0, halfWidth),
+    );
+    expect(dark.length).toBeGreaterThan(0);
+  });
+
+  it("states the same bead function in GLSL", () => {
+    expect(LINK_BEAD_GLSL).toContain(
+      "bool linkBeadLit(vec4 p, float dashed, float spacing, float radius, float along, float side, float halfWidth)",
+    );
+    expect(LINK_BEAD_GLSL).toContain("spacing * (floor(along / spacing) + 0.5)");
+    expect(LINK_BEAD_GLSL).toContain("return linkPatternLit(p, dashed, along);");
   });
 });

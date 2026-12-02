@@ -54,6 +54,7 @@ import {
   type LinkAppearance,
   type LinkTierCue,
   type LinkWidthBy,
+  type MarkerVariant,
   type OverviewAppearance,
   type QuantityScale,
   type ShapeFeature,
@@ -72,6 +73,7 @@ export const NETWORK_APPEARANCE_IDS = {
   virtualInterface: "virtual-interface",
   networkCable: "network-cable",
   networkRack: "network-rack",
+  virtualLink: "virtual-link",
 } as const;
 
 /** The declared fields that the cues read (`NETWORK_FIELDS` in `@rackwalk/extension-network`). */
@@ -80,6 +82,8 @@ export const NETWORK_CUE_FIELDS = {
   linkState: "linkState",
   /** Virtual_Interface. */
   connectionState: "connectionState",
+  /** Switch: what a Virtual_Switch stands for, such as `subnet` or `virtual network`. */
+  represents: "represents",
 } as const;
 
 /** The face style of `network-switch`, which `three-appearances.ts` turns into a material. */
@@ -144,11 +148,24 @@ export const SWITCH_PORT_OUTLINES: ShapeFeature = {
   fineDetail: true,
 };
 
+/**
+ * The Virtual_Switch marker: a Switch whose `represents` field names a subnet or a virtual network
+ * draws a bold dashed band of port outlines and the letters "VSW" on both faces in place of the
+ * Switch marker (network-topology design choice 21; Requirement 10, criterion 12).
+ */
+export const VIRTUAL_SWITCH_MARKER_VARIANT: MarkerVariant = {
+  name: "virtual-switch",
+  field: NETWORK_CUE_FIELDS.represents,
+  values: ["subnet", "virtual network"],
+  marker: { pattern: "dashed-port-row-band", weight: "bold", text: "VSW", faces: BOTH_FACES },
+};
+
 export const SWITCH_APPEARANCE: EquipmentAppearance = {
   id: NETWORK_APPEARANCE_IDS.switchEquipment,
   faceStyle: SWITCH_FACE_STYLE,
   statusLed: true,
   marker: SWITCH_MARKER,
+  markerVariants: [VIRTUAL_SWITCH_MARKER_VARIANT],
   features: [SWITCH_PORT_OUTLINES],
 };
 
@@ -220,6 +237,21 @@ export const NETWORK_CABLE_APPEARANCE: LinkAppearance = {
   tierCue: CABLE_TIER_CUE,
 };
 
+/** The line style of `virtual-link`. */
+export const VIRTUAL_LINK_LINE_STYLE = "virtual-link";
+
+/**
+ * A Virtual_Link: a beaded line in the Health_State colour and dash pattern, dashed as well while
+ * its Virtual_Interface reports `connectionState` Disconnected, with no width by speed and no
+ * tier cue (network-topology design choice 22; Requirement 10, criteria 13 and 14).
+ */
+export const VIRTUAL_LINK_APPEARANCE: LinkAppearance = {
+  id: NETWORK_APPEARANCE_IDS.virtualLink,
+  lineStyle: VIRTUAL_LINK_LINE_STYLE,
+  downField: { field: NETWORK_CUE_FIELDS.connectionState, value: CONNECTION.disconnected },
+  beads: { spacing: 0.15, radius: 2 },
+};
+
 export const NETWORK_RACK_OVERVIEW: OverviewAppearance = {
   id: NETWORK_APPEARANCE_IDS.networkRack,
   outline: "thick",
@@ -234,7 +266,7 @@ export const NETWORK_CLIENT_PART: ClientExtensionPart = {
   appearances: {
     equipment: [SWITCH_APPEARANCE],
     component: [NETWORK_PORT_APPEARANCE, VIRTUAL_INTERFACE_APPEARANCE],
-    link: [NETWORK_CABLE_APPEARANCE],
+    link: [NETWORK_CABLE_APPEARANCE, VIRTUAL_LINK_APPEARANCE],
     overview: [NETWORK_RACK_OVERVIEW],
   },
 };

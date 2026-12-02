@@ -155,6 +155,46 @@ export function buildHealthInputIndex(
     }
   }
 
+  /** The entity kind that each Equipment_Kind represents: an Equipment member is an entity record. */
+  const entityKindOfEquipment = new Map<KindName, KindName>();
+  for (const declaration of declarations) {
+    for (const { decl } of declaration.equipmentKinds) {
+      entityKindOfEquipment.set(decl.name, decl.entityKind);
+    }
+  }
+
+  /**
+   * The record kinds of the members that the named membership Association_Kinds of a group entity
+   * kind relate, or undefined where no names are given and every member counts (Req 4.20).
+   */
+  const memberRecordKindsCache = new Map<KindName, ReadonlySet<KindName> | undefined>();
+  const memberRecordKindsOf = (
+    groupKind: KindName,
+    names: readonly KindName[] | undefined,
+  ): ReadonlySet<KindName> | undefined => {
+    if (names === undefined) {
+      return undefined;
+    }
+    if (memberRecordKindsCache.has(groupKind)) {
+      return memberRecordKindsCache.get(groupKind);
+    }
+    const recordKinds = new Set<KindName>();
+    for (const name of names) {
+      const association = kinds.get(name);
+      if (
+        association?.category !== "association" ||
+        association.decl.membershipGroupEntityKind !== groupKind
+      ) {
+        continue;
+      }
+      for (const memberKind of association.decl.memberKinds ?? []) {
+        recordKinds.add(entityKindOfEquipment.get(memberKind) ?? memberKind);
+      }
+    }
+    memberRecordKindsCache.set(groupKind, recordKinds);
+    return recordKinds;
+  };
+
   const items = new Map<ItemKey, InventoryItem>();
   /** The Host of each VM that has a Hosting_Association. */
   const hostOfVm = new Map<EntityKey, EntityKey>();
@@ -323,8 +363,15 @@ export function buildHealthInputIndex(
         }
       }
       if (inputs?.members === true) {
+        const recordKinds = memberRecordKindsOf(item.kind, inputs.memberAssociationKinds);
         for (const member of memberships.byGroupEntity.get(found.item.key) ?? []) {
-          add(member);
+          const memberKind = recordKinds === undefined ? undefined : items.get(member)?.item.kind;
+          if (
+            recordKinds === undefined ||
+            (memberKind !== undefined && recordKinds.has(memberKind))
+          ) {
+            add(member);
+          }
         }
       }
     }

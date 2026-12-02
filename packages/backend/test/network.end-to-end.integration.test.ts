@@ -11,7 +11,9 @@
 //
 // After the first refresh, an Administrator signed in through the sign-in routes fetches over real
 // HTTP the Data_Hall list, the Layout and state of the Data_Hall, and searches for a MAC address,
-// an IP address, a management address, and a VLAN identifier.
+// an IP address, a management address, and a VLAN identifier. Task 15.8 adds the Virtual_Switches
+// of the default subnets and virtual network: their placement, rear ports, `groupEntities`, the
+// displayed `represents` field, and a search for a subnet's name.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -237,7 +239,12 @@ describe("the Network_Extension end to end on the Simulated_Adapter", () => {
       // Req 2.3, 3.2 with hall-model Req 3.26 and 3.28: each Switch is Switch_Equipment of height 1
       // in a Network_Rack; a leaf Switch stands in a Row of its zone, a spine Switch in a Row that
       // holds no Availability_Zone.
-      const switches = hall.entities.filter((e) => e.kind === NETWORK_KINDS.switch);
+      // The Virtual_Switches, which carry `represents`, are checked further below (task 15.8).
+      const allSwitches = hall.entities.filter((e) => e.kind === NETWORK_KINDS.switch);
+      const switches = allSwitches.filter((s) => s.fields[NETWORK_FIELDS.represents] === undefined);
+      const virtualSwitches = allSwitches.filter(
+        (s) => s.fields[NETWORK_FIELDS.represents] !== undefined,
+      );
       const leaves = switches.filter((s) => s.availabilityZone !== "none");
       const spines = switches.filter((s) => s.availabilityZone === "none");
       expect(leaves).toHaveLength(ZONES * LEAVES_PER_ZONE);
@@ -265,12 +272,15 @@ describe("the Network_Extension end to end on the Simulated_Adapter", () => {
       const ports = hall.components.filter((c) => c.kind === NETWORK_KINDS.networkPort);
       const interfaces = hall.components.filter((c) => c.kind === NETWORK_KINDS.virtualInterface);
       const ownerKind = (component: WireComponent) => entities.get(component.entityKey)?.kind;
+      const physicalSwitchKeys = new Set(switches.map((s) => s.key));
+      const virtualSwitchKeys = new Set(virtualSwitches.map((s) => s.key));
       const hostPorts = ports.filter((port) => ownerKind(port) === COMPUTE_KINDS.host);
-      const switchPorts = ports.filter((port) => ownerKind(port) === NETWORK_KINDS.switch);
+      const switchPorts = ports.filter((port) => physicalSwitchKeys.has(port.entityKey));
+      const virtualPorts = ports.filter((port) => virtualSwitchKeys.has(port.entityKey));
       expect(hostPorts).toHaveLength(HOST_PORTS);
       expect(switchPorts).toHaveLength(SWITCH_PORTS);
       expect(interfaces).toHaveLength(INTERFACES);
-      for (const port of ports) {
+      for (const port of [...hostPorts, ...switchPorts]) {
         expect(port.panelFace, port.name).toBe("rear");
         expect([COMPUTE_KINDS.hostServer, NETWORK_KINDS.switchEquipment]).toContain(
           placed.get(port.entityKey)?.equipmentKind,
@@ -291,25 +301,42 @@ describe("the Network_Extension end to end on the Simulated_Adapter", () => {
       // port and every Virtual_Interface belongs to one Network of the Data_Hall, the leaf port
       // cabled to a Host port to the same Network, an uplink port to none, and every Network has a
       // member.
-      const networks = hall.entities.filter((e) => e.kind === NETWORK_KINDS.network);
-      const networkKeys = new Set(networks.map((n) => n.key));
+      // Since task 15.1 the Networks also hold subnets and virtual networks, each represented by
+      // its Virtual_Switch; the VLANs keep the earlier counts.
+      const allNetworks = hall.entities.filter((e) => e.kind === NETWORK_KINDS.network);
+      const isVirtualKind = (n: WireEntity) =>
+        n.fields[NETWORK_FIELDS.networkKind] === NETWORK_STATE.networkKind.subnet ||
+        n.fields[NETWORK_FIELDS.networkKind] === NETWORK_STATE.networkKind.virtualNetwork;
+      const networks = allNetworks.filter((n) => !isVirtualKind(n));
+      const virtualNetworks = allNetworks.filter(isVirtualKind);
+      const networkKeys = new Set(allNetworks.map((n) => n.key));
+      const vlanKeys = new Set(networks.map((n) => n.key));
       expect(networks.length).toBeGreaterThan(0);
       expect(networks.length).toBeLessThanOrEqual(ZONES * NETWORKS_PER_ZONE);
       const members = new Map<EntityKey, number>();
-      for (const component of [...ports, ...interfaces]) {
-        for (const key of component.groupEntities) {
-          expect(networkKeys.has(key), `${component.name} names ${key}`).toBe(true);
+      for (const member of [...ports, ...interfaces, ...virtualSwitches]) {
+        for (const key of member.groupEntities ?? []) {
+          expect(networkKeys.has(key), `${member.name} names ${key}`).toBe(true);
           members.set(key, (members.get(key) ?? 0) + 1);
         }
       }
       for (const component of [...hostPorts, ...interfaces]) {
-        expect(component.groupEntities, component.name).toHaveLength(1);
+        expect(
+          component.groupEntities.filter((key) => vlanKeys.has(key)),
+          component.name,
+        ).toHaveLength(1);
       }
+      expect(hostPorts.every((p) => p.groupEntities.every((key) => vlanKeys.has(key)))).toBe(true);
       for (const key of networkKeys) {
         expect(members.get(key) ?? 0, key).toBeGreaterThan(0);
       }
       const byKey = new Map(hall.components.map((c) => [c.key, c]));
-      const cables = hall.links.filter((link) => link.kind === NETWORK_KINDS.networkCable);
+      const virtualPortKeys = new Set(virtualPorts.map((p) => p.key));
+      const cables = hall.links.filter(
+        (link) =>
+          link.kind === NETWORK_KINDS.networkCable &&
+          !link.endpoints.some((key) => virtualPortKeys.has(key)),
+      );
       expect(cables).toHaveLength(HOST_PORTS + ZONES * LEAVES_PER_ZONE * SPINES);
       for (const cable of cables) {
         const [a, b] = cable.endpoints.map((key) => byKey.get(key));
@@ -376,6 +403,54 @@ describe("the Network_Extension end to end on the Simulated_Adapter", () => {
       expect(networkRecord?.category).toBe("entity");
       expect(networkRecord?.kind).toBe(NETWORK_KINDS.network);
       expect(networkRecord?.searchFields[NETWORK_FIELDS.vlanId]).toBe(vlanId);
+
+      // Task 15.8: one Virtual_Switch per subnet and virtual network (Req 2.9), each the
+      // Switch_Equipment of a Network_Rack; a subnet's in a Row of the subnet's zone, a virtual
+      // network's in a Row without an Availability_Zone (Req 3.2); its groupEntities name its
+      // Network (Req 4.15), and its Network_Ports are on the rear (Req 4.1).
+      expect(virtualSwitches).toHaveLength(virtualNetworks.length);
+      expect(virtualNetworks.length).toBeGreaterThan(0);
+      const networkByKey = new Map(allNetworks.map((n) => [n.key, n]));
+      for (const vswitch of virtualSwitches) {
+        expect(vswitch.groupEntities ?? [], vswitch.name).toHaveLength(1);
+        const represented = networkByKey.get((vswitch.groupEntities ?? [])[0] as EntityKey);
+        expect(represented, vswitch.name).toBeDefined();
+        if (represented === undefined) continue;
+        expect(vswitch.name).toBe(represented.name);
+        const kind = represented.fields[NETWORK_FIELDS.networkKind];
+        expect(vswitch.fields[NETWORK_FIELDS.represents]).toBe(kind);
+        const at = placed.get(vswitch.key);
+        expect(at?.equipmentKind, vswitch.name).toBe(NETWORK_KINDS.switchEquipment);
+        expect(at?.rack.rackKind).toBe(NETWORK_KINDS.networkRack);
+        expect(at?.row.availabilityZone ?? null, vswitch.name).toBe(
+          kind === NETWORK_STATE.networkKind.subnet ? represented.availabilityZone : null,
+        );
+      }
+      expect(virtualPorts.length).toBeGreaterThan(0);
+      for (const vport of virtualPorts) {
+        expect(vport.panelFace, vport.name).toBe("rear");
+      }
+      // `represents` is a displayed field of the Switch kind (Req 10.16).
+      expect(marked(switchKind?.fields ?? [], "forDisplay")).toContain(NETWORK_FIELDS.represents);
+
+      // A search for a subnet's name gives the Network and its Virtual_Switch (Req 10.10).
+      const subnet = first(
+        virtualNetworks.filter(
+          (n) => n.fields[NETWORK_FIELDS.networkKind] === NETWORK_STATE.networkKind.subnet,
+        ),
+        "subnet",
+      );
+      const subnetSwitch = virtualSwitches.find((s) => s.groupEntities?.includes(subnet.key));
+      const bySubnet = await search(subnet.name);
+      const named = bySubnet.results.filter(
+        (r) => r.key === subnet.key || r.key === subnetSwitch?.key,
+      );
+      expect(named.map((r) => [r.category, r.kind]).sort()).toEqual(
+        [
+          ["entity", NETWORK_KINDS.network],
+          ["entity", NETWORK_KINDS.switch],
+        ].sort(),
+      );
 
       expect(problems).toEqual([]);
     } finally {

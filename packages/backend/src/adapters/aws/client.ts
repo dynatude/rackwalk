@@ -1691,6 +1691,9 @@ export function awsSubnetNetworkOf(region: string, subnet: Subnet): ProviderNetw
     region,
     ...(zone !== undefined && zone !== "" ? { zone } : {}),
     kind: NETWORK_STATE.networkKind.subnet,
+    ...(subnet.VpcId !== undefined && subnet.VpcId !== ""
+      ? { virtualNetworkId: ec2Arn(region, subnet.OwnerId, "vpc", subnet.VpcId) }
+      : {}),
   };
 }
 

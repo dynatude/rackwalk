@@ -17,6 +17,8 @@
 // dash and gap is at least 3 pixels long (hall-polish Requirement 8, criterion 10; decisions
 // item 3). A Link with the tier cue has its quad widened by the sleeve flanks, which the fragment
 // shader keeps only inside the sleeve bands (`LINK_SLEEVE_GLSL`; Requirement 8, criteria 8, 9).
+// A Link with beads has its quad widened to the bead radius, and the fragment shader keeps a bead
+// pixel only where the line itself is lit (`LINK_BEAD_GLSL`; network-topology design choice 22).
 // The core of each Link at least 3 px wide is shaded across its width, the edge at 65 percent of
 // the centre's luminance (`LINK_SHADE_GLSL`; criterion 6); the `shading` uniform turns this off
 // while the Reduced_Detail_Mode is active (criterion 11). The material takes the hall fog
@@ -48,6 +50,7 @@ import { type Dimming, type DimSource, dimSourceOf, NO_DIMMING } from "../render
 import { rowReduced, visibleLinkRoutes } from "../render-model/draw-set.js";
 import {
   buildLinkInstances,
+  LINK_BEAD_GLSL,
   LINK_DOWN_DASH,
   LINK_PATTERN_GLSL,
   LINK_PATTERN_TABLE,
@@ -92,6 +95,8 @@ attribute float segMinPixels;
 attribute float segDashed;
 attribute float segTier;
 attribute float segShortest;
+attribute float segBeadSpacing;
+attribute float segBeadRadius;
 uniform vec2 viewport;
 varying vec3 vColor;
 varying float vPattern;
@@ -99,6 +104,8 @@ varying float vAlong;
 varying float vDashed;
 varying float vTier;
 varying float vShortest;
+varying float vBeadSpacing;
+varying float vBeadRadius;
 varying float vSidePixels;
 varying float vCorePixels;
 varying float vPixelsAtUnitW;
@@ -140,7 +147,9 @@ void main() {
   float flankPixels = segTier > 0.5
     ? max(${glslFloat(LINK_TIER_SLEEVE.flankRatio)} * 2.0 * halfPixels, ${glslFloat(LINK_TIER_SLEEVE.minFlankPixels)})
     : 0.0;
-  float quadPixels = halfPixels + flankPixels;
+  // A Link with beads is widened to hold them; the fragment shader keeps only the beads there.
+  float beadPixels = segBeadSpacing > 0.0 ? max(segBeadRadius - 1.0, 0.0) * halfPixels : 0.0;
+  float quadPixels = halfPixels + max(flankPixels, beadPixels);
   c.xy += normal * corner.y * quadPixels / halfViewport * c.w;
   gl_Position = c;
   vColor = segColor;
@@ -149,6 +158,8 @@ void main() {
   vDashed = segDashed;
   vTier = segTier;
   vShortest = segShortest;
+  vBeadSpacing = segBeadSpacing;
+  vBeadRadius = segBeadRadius;
   vSidePixels = corner.y * quadPixels;
   vCorePixels = halfPixels;
   vPixelsAtUnitW = projectionMatrix[1][1] * halfViewport.y;
@@ -164,11 +175,14 @@ varying float vAlong;
 varying float vDashed;
 varying float vTier;
 varying float vShortest;
+varying float vBeadSpacing;
+varying float vBeadRadius;
 varying float vSidePixels;
 varying float vCorePixels;
 varying float vPixelsAtUnitW;
 ${LINK_PATTERN_GLSL}
 ${LINK_SLEEVE_GLSL}
+${LINK_BEAD_GLSL}
 ${LINK_SHADE_GLSL}
 // The lit length of the dashes p (on1, off1, on2, off2) in [0, t], repeated with p's period.
 float linkDashIntegral(vec4 p, float t) {
@@ -193,7 +207,8 @@ float linkPatternCoverage(vec4 p, float dashed, float along, float w) {
 void main() {
   // Pixels per metre at this fragment's depth, as the vertex shader measures the width.
   float pixelsPerMetre = vPixelsAtUnitW * gl_FragCoord.w;
-  float along = vAlong / linkPatternScale(vShortest, pixelsPerMetre);
+  float scale = linkPatternScale(vShortest, pixelsPerMetre);
+  float along = vAlong / scale;
   // The pixel's footprint along the route, taken outside the branches below.
   float footprint = max(fwidth(along), 1e-6);
   float shade = 1.0;
@@ -205,8 +220,12 @@ void main() {
     if (cover < 0.004) discard;
     // The shading across the Link's core (hall-polish Requirement 8, criterion 6).
     shade = linkShade(vSidePixels, vCorePixels, shading);
-  } else if (vTier < 0.5 || !linkSleeveLit(vDashed, along)) {
-    discard;
+  } else if (!(vTier > 0.5 && linkSleeveLit(vDashed, along))) {
+    // Outside the core: the sleeve flanks, else the beads (network-topology design choice 22),
+    // in the lengthened drawing's metres, lit only where the line itself is lit.
+    float metresPerPixel = 1.0 / (pixelsPerMetre * scale);
+    if (!linkBeadLit(patterns[int(vPattern + 0.5)], vDashed, vBeadSpacing, vBeadRadius, along,
+        vSidePixels * metresPerPixel, vCorePixels * metresPerPixel)) discard;
   }
   gl_FragColor = vec4(vColor * shade, cover);
 #include <colorspace_fragment>
@@ -234,6 +253,8 @@ const SEGMENT_ATTRIBUTES = [
   ["segDashed", 1, SEGMENT_OFFSETS.dashed],
   ["segTier", 1, SEGMENT_OFFSETS.tier],
   ["segShortest", 1, SEGMENT_OFFSETS.shortest],
+  ["segBeadSpacing", 1, SEGMENT_OFFSETS.beadSpacing],
+  ["segBeadRadius", 1, SEGMENT_OFFSETS.beadRadius],
 ] as const;
 
 export class LinkLayer implements RenderLayer {

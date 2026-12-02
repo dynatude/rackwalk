@@ -137,6 +137,7 @@ import type { Definition, DefinitionStore } from "./definition-store.js";
 import {
   type AdministratorRecords,
   type ConsoleLinkRecords,
+  checkDerivedReferences,
   checkLayoutFile,
   checkTopologyKeys,
   checkTopologyReferences,
@@ -1382,7 +1383,8 @@ export class AdministrationService {
    * 3 to 6 and 8), then, for a parsed file, the duplicate keys (criterion 7, `checkTopologyKeys`),
    * then, for a file without those, whether the Data_Hall that it names exists (criterion 10), and
    * then the references that neither the file nor the reported Inventory of that Data_Hall holds
-   * (criterion 9, `checkTopologyReferences`). A valid file waits in the `DefinitionStore` under the
+   * (criterion 9, `checkTopologyReferences`), together with each identifier that names a derived
+   * item (network-topology design choice 23, `checkDerivedReferences`). A valid file waits in the `DefinitionStore` under the
    * returned token for the Session (design choice 6). No Inventory changes.
    */
   uploadTopology(file: string, session: SessionKey): AdminUploadResult {
@@ -1398,10 +1400,10 @@ export class AdministrationService {
     if (this.#dataHall(connectionId, regionName) === undefined) {
       return { valid: false, errors: [{ reason: noDataHallText(connectionId, regionName) }] };
     }
-    const referenceErrors = checkTopologyReferences(
-      definition,
-      this.#reportedHallItems(connectionId, regionName),
-    );
+    const referenceErrors = [
+      ...checkDerivedReferences(definition),
+      ...checkTopologyReferences(definition, this.#reportedHallItems(connectionId, regionName)),
+    ];
     if (referenceErrors.length > 0) return { valid: false, errors: referenceErrors };
     const token = this.#definitions.upload({ kind: "topology", definition }, session);
     return { valid: true, token };

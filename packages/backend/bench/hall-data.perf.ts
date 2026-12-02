@@ -28,7 +28,12 @@
 // Network_Extension, 2,000 Hosts, 20,000 VMs, 416 Switches, 44,800 Network_Ports, 80,000
 // Virtual_Interfaces, 22,400 Network_Cables, and 4,000 Networks, which the benchmark checks before
 // it measures, and rounds of 500 Virtual_Interfaces to `connectionState` Disconnected and 500
-// Network_Ports to `linkState` Down. The report names the profile and the profile's own counts
+// Network_Ports to `linkState` Down. `RACKWALK_BENCH_PROFILE=virtual-switch` runs them against the
+// `virtual-switch` profile (network-topology design choice 24; Requirement 12, criterion 5): the
+// same Hosts, VMs, and physical network, plus 3,996 Virtual_Switches, 132,760 Network_Ports in
+// all, 80,000 Virtual_Links, and 275,996 memberships, which the benchmark checks before it
+// measures, and rounds of 500 Virtual_Interfaces to Disconnected with their 500 access ports to
+// `linkState` and `administrativeState` Down. The report names the profile and the profile's own counts
 // (`scaleCountsLine`). The bounds are the same for every profile.
 //
 // 7.1 ("WHEN the Rackwalk_Client requests the Layout and state of a Data_Hall within the scale

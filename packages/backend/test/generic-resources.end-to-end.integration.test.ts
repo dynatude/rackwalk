@@ -228,11 +228,15 @@ describe("the Generic_Extension end to end on the Simulated_Adapter", () => {
         if (connectionId === RESOURCES) {
           expect(genericEntities).toHaveLength(ONLY_PER_ZONE + ONLY_WITHOUT_ZONE);
           // No Host and no VM. The Network_Extension's default counts still give the Region's
-          // configured zones their leaf and spine Switches; Networks without members are left out
-          // (network-topology Req 11.2, 11.3, 11.23).
+          // configured zones their leaf and spine Switches; VLAN Networks without members are left
+          // out, while the default subnets and virtual network stay, with their Virtual_Switches
+          // (network-topology Req 11.2, 11.3, 11.23, 11.25 to 11.28).
           expect(
             hall.entities.every(
-              (e) => e.kind === GENERIC_KINDS.resource || e.kind === NETWORK_KINDS.switch,
+              (e) =>
+                e.kind === GENERIC_KINDS.resource ||
+                e.kind === NETWORK_KINDS.switch ||
+                e.kind === NETWORK_KINDS.network,
             ),
           ).toBe(true);
           expect(hall.dataHall.rows.some((row) => row.availabilityZone === null)).toBe(true);

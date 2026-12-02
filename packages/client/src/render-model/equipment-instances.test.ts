@@ -28,6 +28,7 @@ import {
 import { placeHall, RACK_FRAME } from "../geometry/place-hall.js";
 import { dot3, type PlaneRect, sub3, vec3 } from "../geometry/vec.js";
 import { HALL_COLOURS, HEALTH_COLOURS, LABEL_BACKING } from "../overlays/palette.js";
+import { setFaceReducedDetail } from "../renderer/face-shapes.js";
 import {
   ATLAS_CHARSET,
   assembleAtlas,
@@ -744,6 +745,75 @@ describe("the plate's shape features (hall-polish task 14.1)", () => {
     setSwitchFields(input, { providerType: "rds:db" });
     const badge = buildEquipmentInstances(input).get(sw)?.front.plate.shape;
     expect(badge?.features).toEqual([GENERIC_BADGE]);
+  });
+});
+
+// ---- Network-topology task 18.5: marker variants (Requirement 10, criterion 12) ---------------
+
+const BASE_SWITCH_MARKER = {
+  pattern: "port-row-band",
+  weight: "bold",
+  text: "SW",
+  faces: ["front", "rear"],
+} as const;
+const VIRTUAL_MARKER = {
+  pattern: "dashed-port-row-band",
+  weight: "bold",
+  text: "VSW",
+  faces: ["front", "rear"],
+} as const;
+const VARIANT_PART: ClientExtensionPart = {
+  extension: "Network",
+  appearances: {
+    equipment: [
+      {
+        id: "network-switch",
+        faceStyle: "generic",
+        statusLed: true,
+        marker: BASE_SWITCH_MARKER,
+        markerVariants: [
+          { name: "virtual", field: "represents", values: ["subnet"], marker: VIRTUAL_MARKER },
+        ],
+      },
+    ],
+  },
+};
+const VARIANT_REGISTRY = buildAppearanceRegistry([COMPUTE_CLIENT_PART, VARIANT_PART]).registry;
+
+describe("marker variants (network-topology task 18.5)", () => {
+  it("draws the variant marker for an entity whose field matches, and the base marker otherwise", () => {
+    const input = hall({}, "Stopped", VARIANT_REGISTRY);
+    setSwitchFields(input, { represents: "SubNet" });
+    const virtual = buildEquipmentInstances(input).get(sw);
+    for (const face of [virtual?.front, virtual?.rear]) {
+      expect(face?.marker).toMatchObject({
+        pattern: "dashed-port-row-band",
+        text: { text: "VSW" },
+      });
+    }
+    setSwitchFields(input, { represents: "vlan" });
+    expect(buildEquipmentInstances(input).get(sw)?.front.marker).toMatchObject({
+      pattern: "port-row-band",
+      text: { text: "SW" },
+    });
+    setSwitchFields(input, {});
+    expect(buildEquipmentInstances(input).get(sw)?.rear.marker?.text.text).toBe("SW");
+  });
+
+  it("keeps the variant marker band in the Reduced_Detail_Mode", () => {
+    const input = hall({}, "Stopped", VARIANT_REGISTRY);
+    setSwitchFields(input, { represents: "subnet" });
+    const shown: FaceIndicator[] = [
+      { entityKey: sw, face: "front", statusLed: true, vmMarker: false },
+    ];
+    setFaceReducedDetail(true);
+    try {
+      const batches = equipmentFrameBatches(buildEquipmentInstances(input), shown);
+      expect(batches.markerBands.get("dashed-port-row-band")).toHaveLength(1);
+      expect(batches.labels.map((l) => l.text)).toContain("VSW");
+    } finally {
+      setFaceReducedDetail(false);
+    }
   });
 });
 

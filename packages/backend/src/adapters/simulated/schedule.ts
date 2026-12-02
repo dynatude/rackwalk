@@ -62,6 +62,12 @@
 // `spread-recovery` after the recovery, with its own Change_Event, so every Change_Event still
 // carries one item's whole value.
 //
+// Derived items (network-topology design.md, design choice 19, which amends design choice 12 again;
+// network-topology Req 11.16, 11.17). An item whose provider identifier `isDerivedProviderId`
+// accepts, such as the access port that mirrors a Virtual_Interface, mirrors other items, so a fault
+// on it would show a failure that no reported item has. The fault pool never holds such an item,
+// and a Critical fault never spreads to one.
+//
 // Read requests (Req 1.10, 1.11, 1.25). Read requests are numbered from 1 in the order they come.
 // The answer to read request `n` at time `t` is, in this order of precedence:
 // 1. an authentication error while `t` lies in the Authentication_Failure_Period, which runs from
@@ -96,6 +102,7 @@ import {
   type ConnectionId,
   type FieldValue,
   type ItemKey,
+  isDerivedProviderId,
   type KindName,
   type ProviderId,
   type ProviderOrder,
@@ -853,7 +860,8 @@ class Run {
   /**
    * The positions in `components` of the other Components that a Link of a named Link_Kind
    * connects to a Component, each once, in the order of the Links, where the Component reports at
-   * least one of the signals named (the rule of generic-resources design choice 6).
+   * least one of the signals named (the rule of generic-resources design choice 6) and is no
+   * derived item (network-topology design choice 19).
    */
   #spreadTargets(id: ProviderId, along: readonly KindName[], names: ReadonlySet<string>): number[] {
     if (this.#linkEnds === undefined) {
@@ -877,7 +885,7 @@ class Run {
     const seen = new Set<ProviderId>([id]);
     const targets: number[] = [];
     for (const { kind, other } of this.#linkEnds.get(id) ?? []) {
-      if (!kinds.has(kind) || seen.has(other)) {
+      if (!kinds.has(kind) || seen.has(other) || isDerivedProviderId(other)) {
         continue;
       }
       seen.add(other);
@@ -904,7 +912,8 @@ class Run {
    * by kind counts the items in the pool (generic-resources design.md, design choice 6, amending
    * hall-model design choice 12). An item counts as faulted while any fault touches it, also a
    * Component that a Critical fault spread to (network-topology design.md, design choice 8, which
-   * amends hall-model design choice 12 again).
+   * amends hall-model design choice 12 again). A derived item, whose provider identifier
+   * `isDerivedProviderId` accepts, stays out (network-topology design choice 19).
    */
   #faultPool(): FaultPool {
     if (this.#pool !== undefined) {
@@ -928,7 +937,7 @@ class Run {
       for (const [index, item] of list.entries()) {
         const kind = this.#kindOf(collection, item);
         const faultType = kind === null ? undefined : typeOf.get(kind);
-        if (kind === null || faultType === undefined) {
+        if (kind === null || faultType === undefined || isDerivedProviderId(item.providerId)) {
           continue;
         }
         const named = signalsOf.get(kind);

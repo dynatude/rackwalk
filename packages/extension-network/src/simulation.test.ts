@@ -1,15 +1,25 @@
 // Unit tests of the Network_Extension's simulation generator: the scale example of Requirement 11,
-// criterion 21, and the same seed giving the same output (hall-model Req 1.6).
+// criteria 21 and 29, the subnets and virtual networks (criteria 25, 26, 28), and the same seed
+// giving the same output (hall-model Req 1.6).
 import {
   COMPUTE_KINDS,
   type ComputeEntity,
   type ComputeItems,
+  isDerivedProviderId,
+  NETWORK_STATE,
   type RawExtensionItems,
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { stubRandom } from "../test/support/stub-random.js";
-import { NETWORK_COUNTS, NETWORK_KINDS } from "./declaration.js";
+import {
+  NETWORK_COUNTS,
+  NETWORK_FIELDS,
+  NETWORK_KINDS,
+  NETWORK_OPERATIONS,
+  NETWORK_SIGNALS,
+} from "./declaration.js";
 import { NETWORK_SIMULATION } from "./simulation.js";
+import { accessPortProviderId } from "./virtual-switches.js";
 
 interface RegionPlan {
   readonly region: string;
@@ -76,6 +86,8 @@ describe("NETWORK_SIMULATION", () => {
         [NETWORK_COUNTS.networkPortsPerHost]: 8,
         [NETWORK_COUNTS.virtualInterfacesPerVm]: 4,
         [NETWORK_COUNTS.networksPerZone]: 1_000,
+        [NETWORK_COUNTS.virtualNetworksPerDataHall]: 0,
+        [NETWORK_COUNTS.subnetsPerZone]: 0,
       },
       random: stubRandom(2026),
     });
@@ -98,6 +110,128 @@ describe("NETWORK_SIMULATION", () => {
       expect(switches.filter((s) => s.availabilityZone === zone)).toHaveLength(100);
     }
     expect(switches.filter((s) => s.availabilityZone === "none")).toHaveLength(16);
+  });
+
+  it("generates the network of Requirement 11, criterion 29 in one Data_Hall", () => {
+    const zones = ["eu-1a", "eu-1b", "eu-1c", "eu-1d"];
+    const result = NETWORK_SIMULATION.generate({
+      compute: computeOf([{ region: "eu-1", zones, hostsPerZone: 500, vmsPerZone: 5_000 }]),
+      counts: {
+        [NETWORK_COUNTS.leafSwitchesPerZone]: 100,
+        [NETWORK_COUNTS.spineSwitchesPerDataHall]: 16,
+        [NETWORK_COUNTS.networkPortsPerHost]: 8,
+        [NETWORK_COUNTS.virtualInterfacesPerVm]: 4,
+        [NETWORK_COUNTS.networksPerZone]: 1,
+        [NETWORK_COUNTS.virtualNetworksPerDataHall]: 16,
+        [NETWORK_COUNTS.subnetsPerZone]: 995,
+      },
+      random: stubRandom(2026),
+    });
+
+    expect(countByKind(result.entities)).toEqual({
+      [NETWORK_KINDS.switch]: 4_412,
+      [NETWORK_KINDS.network]: 4_000,
+    });
+    const virtualSwitches = (result.entities ?? []).filter(
+      (entity) => entity.fields[NETWORK_FIELDS.represents] !== undefined,
+    );
+    expect(virtualSwitches).toHaveLength(3_996);
+    expect(countByKind(result.components)).toEqual({
+      [NETWORK_KINDS.networkPort]: 132_760,
+      [NETWORK_KINDS.virtualInterface]: 80_000,
+    });
+    expect(countByKind(result.links)).toEqual({
+      [NETWORK_KINDS.networkCable]: 26_380,
+      [NETWORK_KINDS.virtualLink]: 80_000,
+    });
+  });
+
+  it("generates no subnet and no Virtual_Switch with 0 virtual networks", () => {
+    const result = NETWORK_SIMULATION.generate({
+      compute: computeOf([{ region: "eu-1", zones: ["eu-1a"], hostsPerZone: 2, vmsPerZone: 6 }]),
+      counts: {
+        [NETWORK_COUNTS.virtualNetworksPerDataHall]: 0,
+        [NETWORK_COUNTS.subnetsPerZone]: 5,
+      },
+      random: stubRandom(3),
+    });
+    const kinds = (result.entities ?? []).map(
+      (entity) => entity.fields[NETWORK_FIELDS.networkKind],
+    );
+    expect(kinds).not.toContain(NETWORK_STATE.networkKind.subnet);
+    expect(kinds).not.toContain(NETWORK_STATE.networkKind.virtualNetwork);
+    expect(
+      (result.entities ?? []).some((e) => e.fields[NETWORK_FIELDS.represents] !== undefined),
+    ).toBe(false);
+    expect(countByKind(result.links)[NETWORK_KINDS.virtualLink]).toBeUndefined();
+  });
+
+  it("keeps every item of the earlier counts for a seed when the new counts are added", () => {
+    const compute = computeOf([
+      { region: "eu-1", zones: ["eu-1a", "eu-1b"], hostsPerZone: 4, vmsPerZone: 10 },
+      { region: "us-2", zones: ["us-2a"], hostsPerZone: 2, vmsPerZone: 5 },
+    ]);
+    const generate = (virtualNetworks: number, subnets: number): RawExtensionItems =>
+      NETWORK_SIMULATION.generate({
+        compute,
+        counts: {
+          [NETWORK_COUNTS.virtualNetworksPerDataHall]: virtualNetworks,
+          [NETWORK_COUNTS.subnetsPerZone]: subnets,
+        },
+        random: stubRandom(11),
+      });
+    const without = generate(0, 0);
+    const withDefaults = generate(1, 2);
+
+    // The new items: subnets, virtual networks, and everything derived from them.
+    const isNew = (id: string) =>
+      isDerivedProviderId(id) ||
+      id.startsWith("sim:network:vnet:") ||
+      id.startsWith("sim:network:subnet:");
+    expect((withDefaults.entities ?? []).some((e) => isNew(e.providerId))).toBe(true);
+
+    const earlier = {
+      entities: (withDefaults.entities ?? []).filter((e) => !isNew(e.providerId)),
+      components: (withDefaults.components ?? [])
+        .filter((c) => !isNew(c.providerId))
+        .map((c) =>
+          c.groupEntities === undefined
+            ? c
+            : { ...c, groupEntities: c.groupEntities.filter((id) => !isNew(id)) },
+        ),
+      links: (withDefaults.links ?? []).filter((l) => !isNew(l.providerId)),
+    };
+    expect(earlier.entities).toEqual(without.entities ?? []);
+    expect(earlier.components).toEqual(without.components ?? []);
+    expect(earlier.links).toEqual(without.links ?? []);
+  });
+
+  it("gives the access port Down and Down on a Disconnect, as a related change", () => {
+    const change = NETWORK_SIMULATION.operationChanges.find(
+      (c) => c.operation === NETWORK_OPERATIONS.disconnect,
+    );
+    const related = change?.applyRelated?.({
+      providerId: "sim:network:vif:1",
+      kind: NETWORK_KINDS.virtualInterface,
+      fields: {},
+      healthSignals: [],
+    });
+    expect(related).toEqual([
+      {
+        providerId: accessPortProviderId("sim:network:vif:1"),
+        fields: {
+          [NETWORK_FIELDS.linkState]: NETWORK_STATE.linkState.down,
+          [NETWORK_FIELDS.administrativeState]: NETWORK_STATE.administrativeState.down,
+        },
+        healthSignals: [
+          { name: NETWORK_SIGNALS.linkState, value: NETWORK_STATE.linkState.down },
+          {
+            name: NETWORK_SIGNALS.administrativeState,
+            value: NETWORK_STATE.administrativeState.down,
+          },
+        ],
+      },
+    ]);
   });
 
   describe("with the same seed", () => {

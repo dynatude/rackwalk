@@ -6,7 +6,9 @@
 // - for each interface, the MAC address and IP addresses in their text forms (Req 10.11), whether
 //   the interface is in the isolation state of the second table of Requirement 8, and the VM,
 //   subnet Network, and VPC/virtual-network Network that the Virtual_Interface names;
-// - for each Network, its kind and its Availability_Zone.
+// - for each Network, its kind and its Availability_Zone;
+// - for each reported subnet, the virtual network that its `virtualNetworkId` names, which is its
+//   own listed or unlisted virtual network or one that no record lists (Req 5.21).
 // The expected values follow from how each record was built, so the test does not run the
 // readers' own mapping to find them.
 //
@@ -203,7 +205,20 @@ export interface ProviderNetworkWorld {
   readonly interfaces: readonly InterfaceSample[];
   readonly networks: readonly ProviderNetwork[];
   readonly expectedNetworks: readonly ExpectedNetwork[];
+  /**
+   * From each reported subnet to the virtual network that its record's `virtualNetworkId` names,
+   * in the casing of the reported Network where that Network is listed (Req 5.21, 14.7).
+   */
+  readonly virtualNetworkOf: ReadonlyMap<ProviderId, ProviderId>;
 }
+
+/** Where a subnet record's `virtualNetworkId` points: to its own virtual network or an unlisted one. */
+export type VirtualNetworkLink = "own" | "unlisted";
+
+const arbVirtualNetworkLink: fc.Arbitrary<VirtualNetworkLink> = fc.oneof(
+  { weight: 3, arbitrary: fc.constant<VirtualNetworkLink>("own") },
+  { weight: 1, arbitrary: fc.constant<VirtualNetworkLink>("unlisted") },
+);
 
 /** A read client that lists the world's records, a fresh copy at each call. */
 export function fakeNetworkReadClient(
@@ -273,6 +288,7 @@ const arbAwsPlan = fc.record({
       subnets: fc.array(
         fc.record({
           zoneLetter: fc.option(fc.constantFrom("a", "b", "c"), { nil: undefined }),
+          link: arbVirtualNetworkLink,
         }),
         { minLength: 1, maxLength: 3 },
       ),
@@ -300,6 +316,7 @@ export const arbAwsNetworkWorld: fc.Arbitrary<ProviderNetworkWorld> = arbAwsPlan
   const networks: ProviderNetwork[] = [];
   const expectedNetworks: ExpectedNetwork[] = [];
   const subnets: { id: ProviderId; vpcId: ProviderId }[] = [];
+  const virtualNetworkOf = new Map<ProviderId, ProviderId>();
   for (const [v, vpcPlan] of plan.vpcs.entries()) {
     const region = pick(AWS_REGIONS, vpcPlan.region);
     const vpcId = `arn:aws:ec2:${region}:${AWS_ACCOUNT}:vpc/vpc-${v.toString(16).padStart(8, "0")}`;
@@ -310,14 +327,18 @@ export const arbAwsNetworkWorld: fc.Arbitrary<ProviderNetworkWorld> = arbAwsPlan
       const id = `arn:aws:ec2:${region}:${AWS_ACCOUNT}:subnet/subnet-${v}${s}aa`;
       const zone =
         subnetPlan.zoneLetter === undefined ? undefined : `${region}${subnetPlan.zoneLetter}`;
+      const virtualNetworkId =
+        subnetPlan.link === "own" ? vpcId : `arn:aws:ec2:${region}:${AWS_ACCOUNT}:vpc/vpc-ffffffff`;
       const subnet: ProviderNetwork = {
         id,
         name: `subnet-${v}-${s}`,
         region,
         kind: "subnet",
         ...(zone === undefined ? {} : { zone }),
+        virtualNetworkId,
       };
       networks.push(subnet);
+      virtualNetworkOf.set(id, virtualNetworkId);
       expectedNetworks.push({
         id,
         name: subnet.name,
@@ -368,7 +389,7 @@ export const arbAwsNetworkWorld: fc.Arbitrary<ProviderNetworkWorld> = arbAwsPlan
       });
     }
   }
-  return { compute: computeOf(vms), interfaces, networks, expectedNetworks };
+  return { compute: computeOf(vms), interfaces, networks, expectedNetworks, virtualNetworkOf };
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -401,6 +422,8 @@ const arbAzurePlan = fc.record({
         fc.record({
           network: arbAzureNetworkPlan,
           zone: fc.option(fc.constantFrom("1", "2", "3"), { nil: undefined }),
+          link: arbVirtualNetworkLink,
+          linkCasing: arbCasing,
         }),
         { minLength: 1, maxLength: 3 },
       ),
@@ -442,6 +465,7 @@ export const arbAzureNetworkWorld: fc.Arbitrary<ProviderNetworkWorld> = arbAzure
   /** Each network's id, and whether the reader finds it in the list. */
   const subnets: { id: ProviderId; listed: boolean; vnetId: ProviderId; vnetListed: boolean }[] =
     [];
+  const virtualNetworkOf = new Map<ProviderId, ProviderId>();
 
   const list = (network: ProviderNetwork, networkPlan: AzureNetworkPlan): void => {
     if (!networkPlan.listed) {
@@ -471,6 +495,12 @@ export const arbAzureNetworkWorld: fc.Arbitrary<ProviderNetworkWorld> = arbAzure
     );
     for (const [s, subnetPlan] of vnetPlan.subnets.entries()) {
       const id = `${vnetId}/subnets/Subnet-${s}`;
+      // The subnet's own virtual network in a generated casing, or one that is not listed.
+      const virtualNetworkId =
+        subnetPlan.link === "own"
+          ? recase(vnetId, subnetPlan.linkCasing)
+          : `/subscriptions/${AZURE_SUBSCRIPTION}/resourceGroups/Rg-Gone` +
+            `/providers/Microsoft.Network/virtualNetworks/VNet-Gone-${v}`;
       list(
         {
           id,
@@ -478,9 +508,17 @@ export const arbAzureNetworkWorld: fc.Arbitrary<ProviderNetworkWorld> = arbAzure
           region: location,
           kind: "subnet",
           ...(subnetPlan.zone === undefined ? {} : { zone: subnetPlan.zone }),
+          virtualNetworkId,
         },
         subnetPlan.network,
       );
+      if (subnetPlan.network.listed) {
+        // The reader names a listed virtual network as the list does (Req 14.7).
+        virtualNetworkOf.set(
+          id,
+          subnetPlan.link === "own" && vnetPlan.network.listed ? vnetId : virtualNetworkId,
+        );
+      }
       subnets.push({
         id,
         listed: subnetPlan.network.listed,
@@ -541,5 +579,6 @@ export const arbAzureNetworkWorld: fc.Arbitrary<ProviderNetworkWorld> = arbAzure
     interfaces,
     networks: [...first, ...again],
     expectedNetworks,
+    virtualNetworkOf,
   };
 });

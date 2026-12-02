@@ -51,6 +51,8 @@ const NETWORK_FEATURE_LITERALS = {
   cabling: "network-cabling",
   /** Connect_Interface and Disconnect_Interface (Req 1.6). */
   operations: "interface-operations",
+  /** Virtual_Switches, their ports and uplinks, Virtual_Links, and Network_Representation (Req 1.8). */
+  virtualSwitches: "virtual-switches",
 } as const;
 
 /** Each Capability_Set feature of the Network_Extension as a FeatureId that keeps its literal value. */
@@ -71,6 +73,8 @@ const NETWORK_KIND_LITERALS = {
   virtualInterface: "Virtual_Interface",
   networkCable: "Network_Cable",
   networkMembership: "Network_Membership",
+  virtualLink: "Virtual_Link",
+  networkRepresentation: "Network_Representation",
 } as const;
 
 /** Each kind of the Network_Extension as a KindName that keeps its literal value. */
@@ -108,6 +112,8 @@ export const NETWORK_FIELDS = {
   /** Switch. */
   model: "model",
   managementAddress: "managementAddress",
+  /** Switch: the kind of Network that a Virtual_Switch represents, `subnet` or `virtual network` (Req 2.9). */
+  represents: "represents",
   /** Network. */
   networkKind: "networkKind",
   vlanId: "vlanId",
@@ -162,6 +168,9 @@ export const NETWORK_COUNTS = {
   networksPerZone: "networksPerZone",
   percentBlock: "percentBlock",
   percentDetach: "percentDetach",
+  /** Since 2026-12-02 (Req 11.1, 11.25, 11.26; decisions item 61). */
+  virtualNetworksPerDataHall: "virtualNetworksPerDataHall",
+  subnetsPerZone: "subnetsPerZone",
 } as const;
 
 /**
@@ -189,6 +198,9 @@ const SWITCH_FIELDS: FieldDecl[] = [
     searchField: true,
     textForm: "ip-address",
   },
+  // Marked for display and not for search (Req 10.16; decisions item 58). The Switch topology
+  // entry does not list it, so the Topology_Parser rejects an entry that gives it (Req 9.8).
+  { name: NETWORK_FIELDS.represents, label: "Represents", valueType: "string", forDisplay: true },
 ];
 
 const NETWORK_ENTITY_FIELDS: FieldDecl[] = [
@@ -406,6 +418,28 @@ const HEALTH_RULES: ExtensionDeclaration["healthRules"] = [
     "Unknown",
     "Link state of the cable's ports is unknown",
   ),
+  // Virtual_Link (Req 6.18 to 6.21).
+  rule(
+    NETWORK_KINDS.virtualLink,
+    "vlink-critical",
+    "virtualLinkCritical",
+    "Critical",
+    "The interface reports a fault or the switch port is down",
+  ),
+  rule(
+    NETWORK_KINDS.virtualLink,
+    "vlink-healthy",
+    "virtualLinkHealthy",
+    "Healthy",
+    "The interface reports its connection state and no fault",
+  ),
+  rule(
+    NETWORK_KINDS.virtualLink,
+    "vlink-unknown",
+    "virtualLinkUnknown",
+    "Unknown",
+    "Connection state of the interface is unknown",
+  ),
   // Switch (Req 7.2 to 7.7).
   rule(NETWORK_KINDS.switch, "switch-fault", "switchFault", "Critical", "Switch reports a fault"),
   rule(
@@ -593,6 +627,18 @@ const CAPABILITY_FEATURES: FeatureDecl[] = [
     kinds: [],
     operations: [NETWORK_OPERATIONS.connect, NETWORK_OPERATIONS.disconnect],
   },
+  // Switch, Network_Port, and Network_Cable are also in the cabling feature (decisions item 50).
+  {
+    id: NETWORK_FEATURES.virtualSwitches,
+    kinds: [
+      NETWORK_KINDS.switch,
+      NETWORK_KINDS.networkPort,
+      NETWORK_KINDS.networkCable,
+      NETWORK_KINDS.virtualLink,
+      NETWORK_KINDS.networkRepresentation,
+    ],
+    operations: [],
+  },
   { id: ACTIVITY_FEATURES.interfaceActivity, kinds: [], operations: [] },
 ];
 
@@ -625,6 +671,8 @@ const COUNTS: SimulationCountDecl[] = [
   { name: NETWORK_COUNTS.networksPerZone, min: 1, max: 1_000, default: 4 },
   { name: NETWORK_COUNTS.percentBlock, min: 0, max: 100, default: 0 },
   { name: NETWORK_COUNTS.percentDetach, min: 0, max: 100, default: 0 },
+  { name: NETWORK_COUNTS.virtualNetworksPerDataHall, min: 0, max: 100, default: 1 },
+  { name: NETWORK_COUNTS.subnetsPerZone, min: 0, max: 1_000, default: 2 },
 ];
 
 // A port-down fault takes the cabled ports down too (Req 11.16); the cable fault lowers one port's
@@ -668,6 +716,10 @@ export const NETWORK_DECLARATION: ExtensionDeclaration = {
       name: NETWORK_KINDS.network,
       fields: NETWORK_ENTITY_FIELDS,
       healthSignals: [FAULT_STATUS_SIGNAL],
+      // Every member counts, including the Virtual_Switch that represents the Network through
+      // Network_Representation, whose fault status is an input of the Network (hall-model
+      // Req 4.20, Req 11.23, decisions item 54). The Network's own default Health_Rules
+      // (Req 7.8, criteria 12-14) still read only its Network_Ports and Virtual_Interfaces.
       healthInputs: { members: true },
     },
   ],
@@ -733,12 +785,28 @@ export const NETWORK_DECLARATION: ExtensionDeclaration = {
       healthInputs: { connectedComponents: true },
       appearanceId: "network-cable",
     },
+    {
+      // A Virtual_Interface and the access port of its Virtual_Switch (Req 4.13, 4.14, 6.18).
+      name: NETWORK_KINDS.virtualLink,
+      componentKinds: [NETWORK_KINDS.virtualInterface, NETWORK_KINDS.networkPort],
+      route: "overhead-trays",
+      fields: [],
+      healthSignals: [],
+      healthInputs: { connectedComponents: true },
+      appearanceId: "virtual-link",
+    },
   ],
   associationKinds: [
     {
       name: NETWORK_KINDS.networkMembership,
       membershipGroupEntityKind: NETWORK_KINDS.network,
       memberKinds: [NETWORK_KINDS.networkPort, NETWORK_KINDS.virtualInterface],
+    },
+    {
+      // The Virtual_Switch that represents a Network (Req 4.15).
+      name: NETWORK_KINDS.networkRepresentation,
+      membershipGroupEntityKind: NETWORK_KINDS.network,
+      memberKinds: [NETWORK_KINDS.switchEquipment],
     },
   ],
   healthRules: HEALTH_RULES,

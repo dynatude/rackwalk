@@ -64,7 +64,7 @@ describe("Feature: vm-operations, Property 15: Simulated permission rule", () =>
             },
             seed: 1,
             changes: [],
-            world: { targetOf: () => undefined, apply: () => false },
+            world: { targetOf: () => undefined, apply: () => false, applyTo: () => false },
             timers: { setTimeout: () => {} },
           });
           const answers = await simulated.checkPermissions(

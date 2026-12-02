@@ -36,6 +36,10 @@
 // the sleeve bands of `LINK_TIER_SLEEVE`. Both are kind-free, and both are dropped while the
 // Reduced_Detail_Mode is active (criterion 11).
 //
+// Beads (network-topology design choice 22): a ribbon whose appearance gives `beads` carries round
+// beads centred on its line every `spacing` metres, `radius` times its half width, lit only where
+// the line is lit (`linkBeadLit`); dropped while the Reduced_Detail_Mode is active.
+//
 // Shading (criterion 6): a Link at least 3 px wide is darkened across its width toward its edges
 // (`linkShade`, `LINK_SHADE`); while the Reduced_Detail_Mode is active the Link layer draws each
 // Link as a `pixel-line` with its brightness and Health_State pattern and no shading, width, or
@@ -73,6 +77,7 @@ import type { DisplayedState } from "../state/displayed-state.js";
 import {
   type AppearanceRegistry,
   type DownField,
+  type LinkBeads,
   linkHasTierCue,
   linkWidthOf,
   type ResolvedAppearance,
@@ -210,6 +215,47 @@ export function linkSleeveLit(dashed: boolean, along: number): boolean {
   const t = period - offset < SLEEVE_EPSILON ? 0 : offset;
   return t + band <= LINK_DOWN_DASH.on + SLEEVE_EPSILON;
 }
+
+// ---- Beads (network-topology design choice 22) ------------------------------------------------
+
+/**
+ * Whether the bead of a Link with `beads` covers the point at `along` metres along its route and
+ * `side` metres from its centre line, the ribbon's half width being `halfWidth` metres; and the
+ * line itself is lit there (`linkPatternLit`), so a bead is cut by the down-dash and by the
+ * Health_State pattern as the line is. Bead centres sit at `spacing / 2 + k · spacing`; a bead's
+ * radius is `radius · halfWidth`. `LINK_BEAD_GLSL` agrees.
+ */
+export function linkBeadLit(
+  pattern: LinkPattern,
+  dashed: boolean,
+  spacing: number,
+  radius: number,
+  along: number,
+  side: number,
+  halfWidth: number,
+): boolean {
+  if (!(spacing > 0)) return false;
+  const centre = spacing * (Math.floor(along / spacing) + 0.5);
+  const r = radius * halfWidth;
+  const d = along - centre;
+  if (d * d + side * side > r * r) return false;
+  return linkPatternLit(pattern, dashed, along);
+}
+
+/**
+ * GLSL: `bool linkBeadLit(vec4 p, float dashed, float spacing, float radius, float along,
+ * float side, float halfWidth)`, as `linkBeadLit`. Needs `LINK_PATTERN_GLSL`.
+ */
+export const LINK_BEAD_GLSL = /* glsl */ `
+bool linkBeadLit(vec4 p, float dashed, float spacing, float radius, float along, float side, float halfWidth) {
+  if (spacing <= 0.0) return false;
+  float centre = spacing * (floor(along / spacing) + 0.5);
+  float r = radius * halfWidth;
+  float d = along - centre;
+  if (d * d + side * side > r * r) return false;
+  return linkPatternLit(p, dashed, along);
+}
+`;
 
 // ---- Dash length on screen (decisions item 3) -------------------------------------------------
 
@@ -383,9 +429,11 @@ export interface LinkInstanceContext {
  * The floats of one segment: start (3), end (3), linear colour (3), pattern index (1), distance
  * along the route at the start and at the end (2), world width (1), least pixel width (1), 1
  * when the Link is dashed, else 0 (1), 1 when the Link carries the tier cue, else 0 (1), and the
- * shortest dash or gap of its drawing in metres, 0 for none (`linkShortestDash`) (1).
+ * shortest dash or gap of its drawing in metres, 0 for none (`linkShortestDash`) (1), the bead
+ * spacing in metres, 0 for none (1), and the bead radius as a multiple of the ribbon's half width
+ * (1) (network-topology design choice 22).
  */
-export const LINK_SEGMENT_STRIDE = 17;
+export const LINK_SEGMENT_STRIDE = 19;
 export const SEGMENT_OFFSETS = {
   start: 0,
   end: 3,
@@ -397,6 +445,8 @@ export const SEGMENT_OFFSETS = {
   dashed: 14,
   tier: 15,
   shortest: 16,
+  beadSpacing: 17,
+  beadRadius: 18,
 } as const;
 
 /** One drawn Link. */
@@ -422,6 +472,8 @@ export interface LinkInstance {
   tier: boolean;
   /** The shortest dash or gap of the Link's drawing, in metres (`linkShortestDash`). */
   shortestDash: number;
+  /** The beads drawn along the Link (`linkBeadsOf`); undefined for none. */
+  beads: LinkBeads | undefined;
   appearance: ResolvedAppearance<"link">;
   style: LinkDrawStyle;
   /** The world width, in metres; 0 for a line of constant pixel width. */
@@ -547,6 +599,19 @@ export function linkWidthAndTier(
   };
 }
 
+/**
+ * The beads of a Link (network-topology design choice 22): its appearance's `beads`; none for a
+ * Link drawn as a plain line or while the Reduced_Detail_Mode is active.
+ */
+export function linkBeadsOf(
+  appearance: ResolvedAppearance<"link">,
+  reducedDetail: boolean,
+): LinkBeads | undefined {
+  if (appearance.source !== "appearance" || reducedDetail) return undefined;
+  const beads = appearance.appearance.beads;
+  return beads !== undefined && beads.spacing > 0 && beads.radius > 0 ? beads : undefined;
+}
+
 /** The instance of one Link along its route, or undefined when the state does not hold the Link. */
 export function linkInstance(
   state: DisplayedState,
@@ -586,6 +651,7 @@ export function linkInstance(
     context.reducedDetail,
   );
   const shortestDash = linkShortestDash(pattern, dashed, tier);
+  const beads = linkBeadsOf(appearance, context.reducedDetail);
   const along = cumulativeLengths(points);
   const brightness = linkBrightness(key);
   const linear = scaledLinearColour(colour, brightness);
@@ -605,6 +671,8 @@ export function linkInstance(
     segments[o + SEGMENT_OFFSETS.dashed] = dashed ? 1 : 0;
     segments[o + SEGMENT_OFFSETS.tier] = tier ? 1 : 0;
     segments[o + SEGMENT_OFFSETS.shortest] = Number.isFinite(shortestDash) ? shortestDash : 0;
+    segments[o + SEGMENT_OFFSETS.beadSpacing] = beads?.spacing ?? 0;
+    segments[o + SEGMENT_OFFSETS.beadRadius] = beads?.radius ?? 0;
   }
   return {
     key,
@@ -618,6 +686,7 @@ export function linkInstance(
     dashed,
     tier,
     shortestDash,
+    beads,
     appearance,
     style,
     worldWidth,

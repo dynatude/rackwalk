@@ -8,7 +8,9 @@
 // Virtual_Interface of the instance it is attached to or, for a detached interface that carries
 // the record, of the instance that the record names (Req 8.17); each subnet a Network of kind
 // `subnet` in its zone; each VPC a Network of kind `virtual network` in no single zone. AWS exposes
-// no Hosts, so the reader reports no Network_Port, Switch, or Network_Cable (Req 5.15).
+// no Hosts, so the reader reports no Network_Port of a Host and no cabling (Req 5.15); its
+// Switches, Network_Ports, and Network_Cables are the Virtual_Switches that it appends through
+// `deriveVirtualSwitches` (Req 5.21, 14.1), which covers `virtual-switches`.
 //
 // The two Operation entries run under the operation client that the Production_Adapter builds
 // from the requesting User's Cloud_Identity (`ProviderOperationContext.client`). The disconnect
@@ -55,9 +57,11 @@ import type {
 } from "@rackwalk/contract";
 import { NETWORK_STATE } from "@rackwalk/contract";
 import { NETWORK_KINDS, NETWORK_OPERATIONS } from "../declaration.js";
+import { deriveVirtualSwitches, virtualNetworksOf } from "../virtual-switches.js";
 import {
   combinePermissions,
   InterfaceOperationError,
+  NETWORK_READER_FEATURES,
   NETWORK_READER_KINDS,
   networkEntity,
   trafficRulesNotRecorded,
@@ -101,18 +105,29 @@ function attachmentNotRecorded(): InterfaceOperationError {
 /** The reader of Virtual_Interface, Network, and Network_Membership. */
 export const AWS_NETWORK_READER: ProviderKindReader<AwsNetworkReadClient> = {
   kinds: NETWORK_READER_KINDS,
+  features: NETWORK_READER_FEATURES,
   async read({ client }) {
-    const [interfaces, networks] = await Promise.all([
+    // A refused or failed list rejects here, so nothing is reported, derived items included.
+    const [listedInterfaces, listed] = await Promise.all([
       client.listNetworkInterfaces(),
       client.listNetworks(),
     ]);
+    // The read client gives the instance ARN, which is the VM's provider identifier, and for a
+    // detached interface the ARN of the instance that the record names (Req 8.17).
+    const interfaces = listedInterfaces.map((record) =>
+      virtualInterfaceComponent(record, record.vmProviderId),
+    );
+    const networks = listed.map(networkEntity);
+    // The Virtual_Switches of the subnets and VPCs (Req 5.21, 14.1).
+    const derived = deriveVirtualSwitches({
+      networks,
+      interfaces,
+      virtualNetworkOf: virtualNetworksOf(listed),
+    });
     return {
-      // The read client gives the instance ARN, which is the VM's provider identifier, and for a
-      // detached interface the ARN of the instance that the record names (Req 8.17).
-      components: interfaces.map((record) =>
-        virtualInterfaceComponent(record, record.vmProviderId),
-      ),
-      entities: networks.map(networkEntity),
+      components: [...interfaces, ...derived.components],
+      entities: [...networks, ...derived.entities],
+      links: derived.links,
     };
   },
 };

@@ -434,6 +434,12 @@ function* referencesOf(declaration: ExtensionDeclaration): Generator<Reference> 
       expected: ["association"],
       names: inputs?.associationKinds,
     };
+    yield {
+      declared: self,
+      role: inputsRole,
+      expected: ["association"],
+      names: inputs?.memberAssociationKinds,
+    };
   }
   for (const kind of declaration.equipmentKinds) {
     const self = declared("equipment", kind.name);

@@ -679,6 +679,7 @@ export function azureProviderNetworks(vnet: AzureVirtualNetwork): ProviderNetwor
       name,
       region: vnet.location,
       kind: NETWORK_STATE.networkKind.subnet,
+      virtualNetworkId: vnet.id as ProviderId,
     });
   }
   return networks;

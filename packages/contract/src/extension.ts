@@ -165,6 +165,11 @@ export interface EntityKindHealthInputs {
   associationKinds?: KindName[];
   /** For a group entity kind: take the own Health_Signals of the members of each group entity. */
   members?: boolean;
+  /**
+   * With `members`: take only the members that these membership Association_Kinds of the group
+   * entity kind relate to the group entity. Absent: the members of every such Association_Kind.
+   */
+  memberAssociationKinds?: KindName[];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -578,6 +583,11 @@ export interface AssociationKindPublic {
   name: KindName;
   /** Present exactly for an Association_Kind declared as membership in a group entity. */
   membershipGroupEntityKind?: KindName;
+  /**
+   * For a membership Association_Kind: the kinds of the records that may be members, each listed
+   * Component_Kind and Link_Kind and, for each listed Equipment_Kind, the entity kind it represents.
+   */
+  memberRecordKinds?: KindName[];
   features: FeatureId[];
 }
 
@@ -823,6 +833,14 @@ export interface SimulatedOperationChange {
   operation: OperationName;
   /** The change that a successful run makes to the target. */
   apply(target: SimulatedOperationTarget): SimulatedItemChange;
+  /** Changes to other items that a successful run also makes, applied after the target's. */
+  applyRelated?(target: SimulatedOperationTarget): SimulatedRelatedChange[];
+}
+
+/** A change that a successful simulated Operation makes to an item other than its target. */
+export interface SimulatedRelatedChange extends SimulatedItemChange {
+  /** The provider identifier of the item to change; an item the world does not report is skipped. */
+  providerId: ProviderId;
 }
 
 /** The code of a simulation definition. */
@@ -911,6 +929,8 @@ export interface ProviderOperationResult {
 export interface ProviderKindReader<Client> {
   /** The entity kinds, Component_Kinds, Link_Kinds, and Association_Kinds that the reader reports. */
   kinds: KindName[];
+  /** Where given, the reader's kinds count toward the coverage of these features only. */
+  features?: FeatureId[];
   read(context: ProviderReadContext<Client>): Promise<RawExtensionItems>;
 }
 

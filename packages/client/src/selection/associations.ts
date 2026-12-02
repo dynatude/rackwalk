@@ -11,7 +11,9 @@
 // - Membership Association_Kinds: the other members of each group entity of the Selected_Item,
 //   read from `groupsByMember` and `membersByGroup` (criterion 20), and the members of a
 //   Selected_Group_Entity, read from `membersByGroup` (criteria 27, 34). A group entity's kind
-//   tells which membership Association_Kind relates its members (`membershipGroupEntityKind`).
+//   tells which membership Association_Kinds relate its members (`membershipGroupEntityKind`), and
+//   each of them relates only the members whose record kind its `memberRecordKinds` lists, where
+//   it lists them (network-topology design choice 20).
 // - Links: for a selected Equipment item, the other Component of each Link at one of its
 //   Components and that Component's Equipment unless it is the Selected_Item (criterion 21); for a
 //   selected Component, the other Component of each Link at it (criterion 22); for a selected
@@ -110,9 +112,11 @@ function resolveItem(state: DisplayedState, key: ItemKey, kinds: KindIndex, foun
     }
   }
 
-  // Membership Association_Kinds: the other members of the item's group entities (criterion 20).
+  // Membership Association_Kinds: the other members of the item's group entities (criterion 20),
+  // under the Association_Kinds that list the item's own record kind.
+  const ownKind = recordKindOf(state, key);
   for (const group of state.groupsByMember.get(key) ?? []) {
-    addGroupMembers(state, group, kinds, found);
+    addGroupMembers(state, group, kinds, found, ownKind ?? null);
   }
 
   // Links (criteria 21 to 23).
@@ -137,12 +141,19 @@ function resolveItem(state: DisplayedState, key: ItemKey, kinds: KindIndex, foun
   }
 }
 
-/** The members of one group entity under each counting membership Association_Kind of its kind. */
+/**
+ * The members of one group entity under each counting membership Association_Kind of its kind.
+ * Where an Association_Kind lists `memberRecordKinds`, it takes only the members whose record kind
+ * it lists, and, for a Selected_Item (`subjectKind` not `undefined`), only where it also lists the
+ * Selected_Item's record kind; `null` stands for a Selected_Item whose kind is unknown
+ * (network-topology design choice 20).
+ */
 function addGroupMembers(
   state: DisplayedState,
   group: EntityKey,
   kinds: KindIndex,
   found: Found,
+  subjectKind?: KindName | null,
 ): void {
   const record = state.entities.get(group);
   if (record === undefined) {
@@ -156,11 +167,33 @@ function addGroupMembers(
   if (members === undefined) {
     return;
   }
-  for (const kind of membershipKinds) {
+  for (const { name, memberRecordKinds } of membershipKinds) {
+    if (
+      memberRecordKinds !== undefined &&
+      subjectKind !== undefined &&
+      (subjectKind === null || !memberRecordKinds.has(subjectKind))
+    ) {
+      continue;
+    }
     for (const member of members) {
-      found.add("association", kind, member);
+      if (memberRecordKinds !== undefined) {
+        const memberKind = recordKindOf(state, member);
+        if (memberKind === undefined || !memberRecordKinds.has(memberKind)) {
+          continue;
+        }
+      }
+      found.add("association", name, member);
     }
   }
+}
+
+/** The kind of the entity, Component, or Link record that the state holds under the key. */
+function recordKindOf(state: DisplayedState, key: ItemKey): KindName | undefined {
+  return (
+    state.entities.get(key as EntityKey)?.kind ??
+    state.components.get(key as ComponentKey)?.kind ??
+    state.links.get(key as LinkKey)?.kind
+  );
 }
 
 /**
@@ -208,9 +241,15 @@ interface KindIndex {
   /** Whether the kind counts under the current View_Layers. */
   counts(category: AssociationCategory, kind: KindName): boolean;
   /** The counting membership Association_Kinds whose group entities are of the entity kind. */
-  membershipKindsOf(groupEntityKind: KindName): readonly KindName[];
+  membershipKindsOf(groupEntityKind: KindName): readonly MembershipKindEntry[];
   /** The position of the kind in declaration order; undefined for a kind no declaration names. */
   rank(category: AssociationCategory, kind: KindName): number | undefined;
+}
+
+/** A membership Association_Kind and the record kinds of its members; absent, every record is. */
+interface MembershipKindEntry {
+  name: KindName;
+  memberRecordKinds: ReadonlySet<KindName> | undefined;
 }
 
 function indexKinds(
@@ -218,18 +257,23 @@ function indexKinds(
   layersOn: ReadonlySet<string>,
 ): KindIndex {
   const declared = new Map<string, { rank: number; on: boolean }>();
-  const membershipByGroupKind = new Map<KindName, KindName[]>();
+  const membershipByGroupKind = new Map<KindName, MembershipKindEntry[]>();
   let rank = 0;
   for (const decl of decls) {
     const on = decl.viewLayer === undefined || layersOn.has(decl.name);
     for (const kind of decl.associationKinds) {
       declared.set(slot("association", kind.name), { rank: rank++, on });
       if (on && kind.membershipGroupEntityKind !== undefined) {
+        const entry: MembershipKindEntry = {
+          name: kind.name,
+          memberRecordKinds:
+            kind.memberRecordKinds === undefined ? undefined : new Set(kind.memberRecordKinds),
+        };
         const list = membershipByGroupKind.get(kind.membershipGroupEntityKind);
         if (list === undefined) {
-          membershipByGroupKind.set(kind.membershipGroupEntityKind, [kind.name]);
+          membershipByGroupKind.set(kind.membershipGroupEntityKind, [entry]);
         } else {
-          list.push(kind.name);
+          list.push(entry);
         }
       }
     }

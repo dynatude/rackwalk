@@ -31,6 +31,7 @@ import {
   type DataHallId,
   type DataHallListResponse,
   HALL_DATA_ROUTES,
+  isDerivedProviderId,
   type LayoutAndState,
   layoutAndStatePath,
   type ProviderId,
@@ -201,6 +202,9 @@ describe("Feature: network-topology, the Topology_Definition entries through adm
   let network: LayoutAndState["entities"][number];
   let reportedSwitch: LayoutAndState["entities"][number];
   let virtualInterface: LayoutAndState["components"][number];
+  /** A Switch that the Network_Extension derives from a Network, and one of its access ports. */
+  let virtualSwitch: LayoutAndState["entities"][number];
+  let accessPort: LayoutAndState["components"][number];
 
   beforeAll(async () => {
     hall = await labHall();
@@ -220,12 +224,35 @@ describe("Feature: network-topology, the Topology_Definition entries through adm
       "a reported Network",
     );
     reportedSwitch = defined(
-      reported.entities.find(({ kind }) => kind === NETWORK_KINDS.switch),
+      // A leaf or spine Switch: a derived Virtual_Switch carries `represents` and cannot be named
+      // by a Topology_Definition entry (network-topology Req 11.27, design choice 16).
+      reported.entities.find(
+        ({ kind, fields }) =>
+          kind === NETWORK_KINDS.switch && fields[NETWORK_FIELDS.represents] === undefined,
+      ),
       "a reported Switch",
     );
     virtualInterface = defined(
       reported.components.find(({ kind }) => kind === NETWORK_KINDS.virtualInterface),
       "a reported Virtual_Interface",
+    );
+    virtualSwitch = defined(
+      reported.entities.find(
+        ({ kind, fields, providerId }) =>
+          kind === NETWORK_KINDS.switch &&
+          fields[NETWORK_FIELDS.represents] !== undefined &&
+          isDerivedProviderId(providerId),
+      ),
+      "a reported Virtual_Switch",
+    );
+    accessPort = defined(
+      reported.components.find(
+        ({ kind, entityKey: owner, providerId }) =>
+          kind === NETWORK_KINDS.networkPort &&
+          owner === virtualSwitch.key &&
+          isDerivedProviderId(providerId),
+      ),
+      "an access port of the Virtual_Switch",
     );
   }, TEST_TIMEOUT_MS);
 
@@ -425,6 +452,89 @@ describe("Feature: network-topology, the Topology_Definition entries through adm
       switchFields({ [NETWORK_FIELDS.managementAddress]: "2001:DB8:0:0:0:0:0:10" }),
       ["entities", 0, "fields", NETWORK_FIELDS.managementAddress],
       "ip-address",
+    ],
+    [
+      "Req 9.8: a Switch entry that gives represents",
+      switchFields({ [NETWORK_FIELDS.represents]: "subnet" }),
+      ["entities", 0, "fields"],
+      `"${NETWORK_FIELDS.represents}"`,
+    ],
+    [
+      "Req 9.9: an entry of the Link_Kind Virtual_Link",
+      (file) => {
+        file.links.push({
+          kind: NETWORK_KINDS.virtualLink,
+          id: "topology-vlink-1" as ProviderId,
+          componentIds: [virtualInterface.providerId, PORT_2],
+        });
+      },
+      ["links", 1, "kind"],
+      "no enabled Extension_Declaration lists as a Topology_Definition entry",
+    ],
+    [
+      "Req 9.9: a membership of the Association_Kind Network_Representation",
+      (file) => {
+        file.memberships.push({
+          associationKind: NETWORK_KINDS.networkRepresentation,
+          memberId: SWITCH,
+          groupEntityId: network.providerId,
+        });
+      },
+      ["memberships", 1, "associationKind"],
+      "no enabled Extension_Declaration lists as a Topology_Definition entry",
+    ],
+    [
+      "Req 9.7: a Network_Port entry on a Virtual_Switch",
+      (file) => {
+        file.components.push({
+          kind: NETWORK_KINDS.networkPort,
+          id: "topology-vswitch-port" as ProviderId,
+          name: "eth9",
+          entityId: virtualSwitch.providerId,
+          fields: { [NETWORK_FIELDS.mac]: "02:00:5e:00:53:09" },
+        });
+      },
+      ["components", 2, "entityId"],
+      "a Cloud_Adapter derives",
+    ],
+    [
+      "Req 9.7: a Network_Cable entry to an access port",
+      (file) => {
+        file.links.push({
+          kind: NETWORK_KINDS.networkCable,
+          id: "topology-cable-to-access-port" as ProviderId,
+          componentIds: [PORT_2, accessPort.providerId],
+        });
+      },
+      ["links", 1, "componentIds", 1],
+      "a Cloud_Adapter derives",
+    ],
+    [
+      "Req 9.7: a membership that names a Virtual_Switch",
+      (file) => {
+        file.memberships.push({
+          associationKind: NETWORK_KINDS.networkMembership,
+          memberId: virtualSwitch.providerId,
+          groupEntityId: network.providerId,
+        });
+      },
+      ["memberships", 1, "memberId"],
+      "a Cloud_Adapter derives",
+    ],
+    [
+      "Req 9.7: a Switch entry with the identifier of a Virtual_Switch, rather than superseded",
+      (file) => {
+        file.entities.push({
+          kind: NETWORK_KINDS.switch,
+          id: virtualSwitch.providerId,
+          name: "Topology copy of a Virtual_Switch",
+          region: file.regionName,
+          availabilityZone: "none",
+          fields: { [NETWORK_FIELDS.model]: "copy" },
+        });
+      },
+      ["entities", 1, "id"],
+      "a Cloud_Adapter derives",
     ],
   ];
 

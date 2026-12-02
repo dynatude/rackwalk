@@ -373,3 +373,62 @@ describe("resolveAssociations", () => {
     expect(result.groups).toEqual([]);
   });
 });
+
+describe("resolveAssociations: membership member kinds (network-topology Req 4.15; design choice 20)", () => {
+  const representation = kind("Network_Representation");
+  /** The network declaration with Network_Membership and Network_Representation, as the registry projects them. */
+  const MEMBER_KINDS_DECLS = [
+    COMPUTE_PUBLIC_DECLARATION,
+    {
+      ...NETWORK_DECLARATION,
+      associationKinds: [
+        {
+          name: membership,
+          membershipGroupEntityKind: kind("Network"),
+          memberRecordKinds: [kind("Network_Port"), kind("Virtual_Interface")],
+          features: [feature],
+        },
+        {
+          name: representation,
+          membershipGroupEntityKind: kind("Network"),
+          memberRecordKinds: [kind("Switch")],
+          features: [feature],
+        },
+      ],
+    },
+  ];
+  /** A subnet holding two VMs' Virtual_Interfaces and represented by a Virtual_Switch. */
+  const subnetHall = () =>
+    hall({
+      entities: [
+        entity(host, COMPUTE_KINDS.host),
+        entity(vm1, COMPUTE_KINDS.vm),
+        entity(vm2, COMPUTE_KINDS.vm),
+        entity(vm3, COMPUTE_KINDS.vm),
+        entity(sw, "Switch", { groupEntities: [net] }),
+        entity(net, "Network"),
+      ],
+    });
+
+  it("lists a subnet's Virtual_Interfaces under Network_Membership and its Virtual_Switch under Network_Representation", () => {
+    const result = resolveAssociations(
+      subnetHall(),
+      { kind: "group", key: net },
+      ALL_ON,
+      MEMBER_KINDS_DECLS,
+    );
+    expect(summary(result)).toEqual({
+      [`association:${membership}`]: [nic1, nic2],
+      [`association:${representation}`]: [sw],
+    });
+  });
+
+  it("lists no Virtual_Switch under Network_Membership for a selected Virtual_Interface", () => {
+    const groups = summary(
+      resolveAssociations(subnetHall(), item(nic1), ALL_ON, MEMBER_KINDS_DECLS),
+    );
+    expect(groups[`association:${membership}`]).toEqual([nic2]);
+    expect(groups[`association:${representation}`]).toBeUndefined();
+    expect(Object.values(groups).flat()).not.toContain(sw);
+  });
+});

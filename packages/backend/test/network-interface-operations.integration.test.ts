@@ -59,6 +59,7 @@ import {
   type SessionOperationsResponse,
 } from "@rackwalk/contract";
 import {
+  accessPortValues,
   NETWORK_FEATURES,
   NETWORK_FIELDS,
   NETWORK_KINDS,
@@ -406,6 +407,52 @@ function withConnectionState(before: Snapshot, key: ComponentKey, value: string)
   };
 }
 
+/**
+ * The snapshot with the access port of a Virtual_Interface set to follow the Connection_State
+ * (Req 14.6; task 15.8): the values of `accessPortValues`, as fields and signals.
+ */
+function withAccessPort(before: Snapshot, key: ComponentKey, value: string): Snapshot {
+  const values = accessPortValues(value);
+  const signalValue = new Map(values.healthSignals.map((s) => [s.name, s.value]));
+  return {
+    ...before,
+    components: before.components.map((component) =>
+      component.key !== key
+        ? component
+        : {
+            ...component,
+            fields: { ...component.fields, ...values.fields },
+            healthSignals: component.healthSignals.map((signal) =>
+              signalValue.has(signal.name)
+                ? { ...signal, value: signalValue.get(signal.name) ?? signal.value }
+                : signal,
+            ),
+          },
+    ),
+  };
+}
+
+/** The access port and Virtual_Switch of a Virtual_Interface, through its Virtual_Link. */
+function accessPortOf(
+  run: Run,
+  connectionId: ConnectionId,
+  iface: ComponentKey,
+): { link: Link; port: Component } {
+  const { inventory } = world(run, connectionId);
+  const link = inventory.links.find(
+    (l) => l.kind === NETWORK_KINDS.virtualLink && l.endpoints.includes(iface),
+  );
+  const portKey = link?.endpoints.find((key) => key !== iface);
+  const port = inventory.components.find((c) => c.key === portKey);
+  if (link === undefined || port === undefined) throw new Error(`no access port of ${iface}`);
+  return { link, port };
+}
+
+/** The Health_State that the hall data shows for the Virtual_Switch, as entity and Equipment. */
+function switchHealth(data: LayoutAndState, switchKey: EntityKey): [unknown, unknown] {
+  return [data.health.items[switchKey]?.state, data.health.equipment[switchKey]?.state];
+}
+
 // ---------------------------------------------------------------------------------------------
 // The Simulated_Adapter
 // ---------------------------------------------------------------------------------------------
@@ -473,6 +520,11 @@ describe("the interface Operations on the Simulated_Adapter (task 7.12)", () => 
     const { iface, vm } = target;
     const hall = dataHallId(SIM, vm.region);
     const before = snapshot(run, SIM);
+    // Task 15.8: the access port of the interface's Virtual_Switch follows each Operation.
+    const { link: vlink, port: accessPort } = accessPortOf(run, SIM, iface.key);
+    const switchKey = accessPort.entityKey;
+    const healthy: [unknown, unknown] = ["Healthy", "Healthy"];
+    expect(switchHealth(await hallData(run, member, hall), switchKey)).toEqual(healthy);
 
     // Disconnect_Interface: accepted with the confirmation (Req 8.5, 8.6).
     const disconnect = await accepted(run, member, DISCONNECT, iface.key, true);
@@ -483,6 +535,7 @@ describe("the interface Operations on the Simulated_Adapter (task 7.12)", () => 
     // While it runs: Pending in the hall data, still Connected as the provider reports it.
     const during = await hallData(run, member, hall);
     expect(during.operations.map(({ id }) => id)).toEqual([disconnect.id]);
+    expect(switchHealth(during, switchKey)).toEqual(healthy);
     expect(await shownConnectionState(run, member, hall, iface.key)).toBe(PENDING);
     expect(componentOf(run, SIM, iface.key).fields[NETWORK_FIELDS.connectionState]).toBe(CONNECTED);
 
@@ -492,7 +545,23 @@ describe("the interface Operations on the Simulated_Adapter (task 7.12)", () => 
       async () => (await statusOf(run, member, disconnect.id)) === "Succeeded",
       "Disconnect_Interface Succeeded",
     );
-    expect(snapshot(run, SIM)).toEqual(withConnectionState(before, iface.key, DISCONNECTED));
+    // No full refresh runs within the Refresh_Interval of 300 seconds, so the access port's own
+    // Change_Event brought its Down values (Req 14.6).
+    expect(snapshot(run, SIM)).toEqual(
+      withAccessPort(
+        withConnectionState(before, iface.key, DISCONNECTED),
+        accessPort.key,
+        DISCONNECTED,
+      ),
+    );
+    // The Virtual_Interface end of the Virtual_Link reports Disconnected, which the down-dash
+    // reads; the Virtual_Switch stays Healthy.
+    const disconnected = await hallData(run, member, hall);
+    const vifEnd = disconnected.components.find(
+      (c) => vlink.endpoints.includes(c.key) && c.kind === NETWORK_KINDS.virtualInterface,
+    );
+    expect(vifEnd?.fields[NETWORK_FIELDS.connectionState]).toBe(DISCONNECTED);
+    expect(switchHealth(disconnected, switchKey)).toEqual(healthy);
     // The interface stays on the VM with its MAC address, IP addresses, and Networks (Req 8.9).
     expect(componentOf(run, SIM, iface.key)).toMatchObject({
       entityKey: vm.key,
@@ -522,6 +591,7 @@ describe("the interface Operations on the Simulated_Adapter (task 7.12)", () => 
     const after = await hallData(run, member, hall);
     expect(after.operations).toEqual([]);
     expect(await shownConnectionState(run, member, hall, iface.key)).toBe(CONNECTED);
+    expect(switchHealth(after, switchKey)).toEqual(healthy);
     expect(run.problems).toEqual([]);
   }, 60_000);
 

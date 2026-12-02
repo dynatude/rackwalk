@@ -187,6 +187,12 @@ export interface ProviderNetwork {
   kind: Extract<NetworkKind, "subnet" | "virtual network">;
   /** The VLAN number, only where the provider reports one (neither AWS nor Azure does for these). */
   vlanId?: number;
+  /**
+   * For a subnet, the provider identifier of the virtual network (the VPC on AWS, the virtual
+   * network on Azure) that holds it, as the provider reports it; absent for a virtual network
+   * (network-topology design choice 15).
+   */
+  virtualNetworkId?: ProviderId;
 }
 
 /**

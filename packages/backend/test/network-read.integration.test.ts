@@ -21,8 +21,10 @@
 import {
   COMPUTE_KINDS,
   type ConnectionId,
+  derivedProviderId,
   type Entity,
   type Inventory,
+  type ProviderId,
   type RecordedProblem,
 } from "@rackwalk/contract";
 import { GENERIC_FIELDS, GENERIC_KINDS } from "@rackwalk/extension-generic";
@@ -265,13 +267,50 @@ function incompleteData(problems: readonly RecordedProblem[]) {
   return problems.filter((problem) => problem.kind === "incomplete-data");
 }
 
-/** The kinds that each network reader reads, and so the kinds of a refused network read. */
+/**
+ * The kinds that each network reader reads, and so the kinds of a refused network read: those of
+ * the `network-interfaces` and `virtual-switches` features (task 14.2).
+ */
 const READER_KINDS = [
   NETWORK_KINDS.networkPort,
   NETWORK_KINDS.virtualInterface,
   NETWORK_KINDS.network,
   NETWORK_KINDS.networkMembership,
+  NETWORK_KINDS.switch,
+  NETWORK_KINDS.networkCable,
+  NETWORK_KINDS.virtualLink,
+  NETWORK_KINDS.networkRepresentation,
 ].sort();
+
+/**
+ * Every Switch is the derived Virtual_Switch of one of `networks` (one each), every Network_Port
+ * belongs to one of them, and every Link is a Network_Cable or a Virtual_Link with a derived
+ * identifier; none of them is a Generic_Resource, as only Switches are entities (task 14.6).
+ */
+function expectOnlyDerived(inventory: Inventory, networks: readonly string[]): void {
+  const norm = (id: string) => id.toLowerCase();
+  const switches = inventory.entities.filter(({ kind }) => kind === NETWORK_KINDS.switch);
+  expect(switches.map(({ providerId }) => norm(providerId)).sort()).toEqual(
+    networks.map((id) => norm(derivedProviderId("switch", id as ProviderId))).sort(),
+  );
+  const switchKeys = new Set(switches.map(({ key }) => key));
+  for (const port of inventory.components.filter(
+    ({ kind }) => kind === NETWORK_KINDS.networkPort,
+  )) {
+    expect(switchKeys.has(port.entityKey), port.providerId).toBe(true);
+  }
+  for (const link of inventory.links) {
+    expect([NETWORK_KINDS.networkCable, NETWORK_KINDS.virtualLink]).toContain(link.kind);
+  }
+  const derivedIds = new Set(
+    [...switches, ...inventory.components, ...inventory.links].map(({ providerId }) =>
+      norm(providerId),
+    ),
+  );
+  for (const resource of genericResources(inventory.entities)) {
+    expect(derivedIds.has(norm(resource.providerId)), resource.providerId).toBe(false);
+  }
+}
 
 /** A machine described for both providers; only the named provider's part is read. */
 function machine(
@@ -517,12 +556,9 @@ describe("the AWS Production_Adapter's network read (task 7.10)", () => {
         },
       ].sort(byProviderId),
     );
-    // No Network_Port, Switch, or Network_Cable on a provider without Hosts (Req 5.15).
-    expect(inventory.components.filter(({ kind }) => kind === NETWORK_KINDS.networkPort)).toEqual(
-      [],
-    );
-    expect(inventory.entities.filter(({ kind }) => kind === NETWORK_KINDS.switch)).toEqual([]);
-    expect(inventory.links).toEqual([]);
+    // Only derived Virtual_Switches, their ports, and their Links on a provider without Hosts
+    // (Req 5.15, 14.1); task 14.6 checks them in detail.
+    expectOnlyDerived(inventory, [subnetA, subnetB, vpc]);
 
     // Each network item once, as a network item; the security group stays generic.
     const counts = occurrences(inventory, (id) => id);
@@ -739,11 +775,7 @@ describe("the Azure Production_Adapter's network read (task 7.10)", () => {
         },
       ].sort(byProviderId),
     );
-    expect(inventory.components.filter(({ kind }) => kind === NETWORK_KINDS.networkPort)).toEqual(
-      [],
-    );
-    expect(inventory.entities.filter(({ kind }) => kind === NETWORK_KINDS.switch)).toEqual([]);
-    expect(inventory.links).toEqual([]);
+    expectOnlyDerived(inventory, [vnet, frontend, backend]);
 
     // ARM ids compare without case: each network item once; the NSG stays generic.
     const counts = occurrences(inventory, (id) => id.toLowerCase());

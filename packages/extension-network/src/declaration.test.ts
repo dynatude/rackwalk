@@ -72,11 +72,12 @@ describe("NETWORK_DECLARATION", () => {
     expect(decl.fallbackKind).toBeUndefined();
   });
 
-  it("declares the three features with their kinds and Operations, Network_Port in two of them (Req 1.3 to 1.6)", () => {
+  it("declares the four features with their kinds and Operations, Network_Port in three of them (Req 1.3 to 1.6, 1.8)", () => {
     expect(NETWORK_FEATURES).toEqual({
       interfaces: "network-interfaces",
       cabling: "network-cabling",
       operations: "interface-operations",
+      virtualSwitches: "virtual-switches",
     });
     expect(decl.capabilityFeatures).toEqual([
       {
@@ -90,13 +91,28 @@ describe("NETWORK_DECLARATION", () => {
         kinds: [],
         operations: ["Connect_Interface", "Disconnect_Interface"],
       },
+      {
+        id: "virtual-switches",
+        kinds: [
+          "Switch",
+          "Network_Port",
+          "Network_Cable",
+          "Virtual_Link",
+          "Network_Representation",
+        ],
+        operations: [],
+      },
       // The activity feature of hall-polish Req 26.4.
       { id: "interface-activity", kinds: [], operations: [] },
     ]);
     const withPort = decl.capabilityFeatures.filter((f) =>
       f.kinds.includes(NETWORK_KINDS.networkPort),
     );
-    expect(withPort.map((f) => f.id)).toEqual(["network-interfaces", "network-cabling"]);
+    expect(withPort.map((f) => f.id)).toEqual([
+      "network-interfaces",
+      "network-cabling",
+      "virtual-switches",
+    ]);
   });
 
   it("declares the entity kinds Switch and Network with their health inputs (Req 2.1, 2.2, 7.1, 7.8)", () => {
@@ -105,6 +121,7 @@ describe("NETWORK_DECLARATION", () => {
       componentKinds: ["Network_Port"],
       linkKinds: ["Network_Cable"],
     });
+    // No memberAssociationKinds: the representing Virtual_Switch is an input too (Req 11.23).
     expect(entityKind(NETWORK_KINDS.network).healthInputs).toEqual({ members: true });
     // A Network is a Group_Entity: no Equipment_Kind represents it.
     expect(decl.equipmentKinds.map((k) => k.entityKind)).toEqual(["Switch"]);
@@ -137,6 +154,7 @@ describe("NETWORK_DECLARATION", () => {
     expect(shape(entityKind(NETWORK_KINDS.switch).fields)).toEqual([
       ["model", "string"],
       ["managementAddress", "string"],
+      ["represents", "string"],
     ]);
     expect(shape(entityKind(NETWORK_KINDS.network).fields)).toEqual([
       ["networkKind", "string"],
@@ -162,6 +180,7 @@ describe("NETWORK_DECLARATION", () => {
     expect(Object.values(NETWORK_FIELDS)).toEqual([
       "model",
       "managementAddress",
+      "represents",
       "networkKind",
       "vlanId",
       "mac",
@@ -245,7 +264,8 @@ describe("NETWORK_DECLARATION", () => {
       "ipAddresses",
       "connectionState",
     ]);
-    expect(marked(entityKind(NETWORK_KINDS.switch).fields, "forDisplay")).toEqual([]);
+    // `represents` is the one display field of a Switch and no search field (Req 10.16).
+    expect(marked(entityKind(NETWORK_KINDS.switch).fields, "forDisplay")).toEqual(["represents"]);
     expect(marked(entityKind(NETWORK_KINDS.network).fields, "forDisplay")).toEqual([]);
 
     expect(marked(componentKind(NETWORK_KINDS.networkPort).fields, "searchField")).toEqual(["mac"]);
@@ -278,12 +298,35 @@ describe("NETWORK_DECLARATION", () => {
   });
 
   it("declares the Network_Cable between Network_Ports through the overhead trays, rated by its ports (Req 4.7, 4.8, 6.12)", () => {
-    expect(decl.linkKinds).toHaveLength(1);
+    expect(decl.linkKinds).toHaveLength(2);
     const cable = decl.linkKinds[0];
     expect(cable?.name).toBe("Network_Cable");
     expect(cable?.componentKinds).toEqual(["Network_Port"]);
     expect(cable?.route).toBe("overhead-trays");
     expect(cable?.healthInputs).toEqual({ connectedComponents: true });
+  });
+
+  it("declares the Virtual_Link between a Virtual_Interface and a Network_Port, rated by its ends (Req 4.13, 4.14, 6.18)", () => {
+    expect(decl.linkKinds[1]).toEqual({
+      name: "Virtual_Link",
+      componentKinds: ["Virtual_Interface", "Network_Port"],
+      route: "overhead-trays",
+      fields: [],
+      healthSignals: [],
+      healthInputs: { connectedComponents: true },
+      appearanceId: "virtual-link",
+    });
+    // Neither Virtual_Link nor Network_Representation has a Topology_Definition entry (Req 9.9).
+    expect(decl.topologyEntries.map((e) => e.kind)).toEqual([
+      "Switch",
+      "Network_Port",
+      "Network_Cable",
+      "Network_Membership",
+    ]);
+    expect(decl.topologyEntries[0]?.fields.map((f) => f.name)).toEqual([
+      "model",
+      "managementAddress",
+    ]);
   });
 
   it("declares Network_Membership as membership in a Network of ports and interfaces (Req 4.9, 4.10)", () => {
@@ -292,6 +335,12 @@ describe("NETWORK_DECLARATION", () => {
         name: "Network_Membership",
         membershipGroupEntityKind: "Network",
         memberKinds: ["Network_Port", "Virtual_Interface"],
+      },
+      // Network_Representation: the Virtual_Switch that represents a Network (Req 4.15).
+      {
+        name: "Network_Representation",
+        membershipGroupEntityKind: "Network",
+        memberKinds: ["Switch_Equipment"],
       },
     ]);
   });
@@ -340,6 +389,9 @@ describe("NETWORK_DECLARATION", () => {
       [["Network_Cable"], "cable-speed-mismatch", "cableSpeedMismatch", "Degraded"],
       [["Network_Cable"], "cable-healthy", "cableHealthy", "Healthy"],
       [["Network_Cable"], "cable-unknown", "cableUnknown", "Unknown"],
+      [["Virtual_Link"], "vlink-critical", "virtualLinkCritical", "Critical"],
+      [["Virtual_Link"], "vlink-healthy", "virtualLinkHealthy", "Healthy"],
+      [["Virtual_Link"], "vlink-unknown", "virtualLinkUnknown", "Unknown"],
       [["Switch"], "switch-fault", "switchFault", "Critical"],
       [["Switch"], "switch-warning", "switchWarning", "Degraded"],
       [["Switch"], "switch-no-fault", "switchNoFault", "Healthy"],
@@ -454,6 +506,7 @@ describe("NETWORK_DECLARATION", () => {
     ]);
     expect(decl.linkKinds.map((k) => [k.name, k.appearanceId])).toEqual([
       ["Network_Cable", "network-cable"],
+      ["Virtual_Link", "virtual-link"],
     ]);
   });
 
@@ -466,6 +519,8 @@ describe("NETWORK_DECLARATION", () => {
       { name: NETWORK_COUNTS.networksPerZone, min: 1, max: 1_000, default: 4 },
       { name: NETWORK_COUNTS.percentBlock, min: 0, max: 100, default: 0 },
       { name: NETWORK_COUNTS.percentDetach, min: 0, max: 100, default: 0 },
+      { name: NETWORK_COUNTS.virtualNetworksPerDataHall, min: 0, max: 100, default: 1 },
+      { name: NETWORK_COUNTS.subnetsPerZone, min: 0, max: 1_000, default: 2 },
     ]);
   });
 

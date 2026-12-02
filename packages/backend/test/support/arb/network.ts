@@ -224,6 +224,22 @@ export function networkCableOf(
   };
 }
 
+/** A Virtual_Link between a Virtual_Interface and a Network_Port, with no own Health_Signals (Req 4.13). */
+export function virtualLinkOf(
+  connectionId: ConnectionId,
+  id: string,
+  endpoints: [ComponentKey, ComponentKey],
+): Link {
+  return {
+    key: linkKey(connectionId, id as ProviderId),
+    providerId: id as ProviderId,
+    kind: NETWORK_KINDS.virtualLink,
+    endpoints,
+    healthSignals: [],
+    fields: {},
+  };
+}
+
 /**
  * The cables among `portCount` ports, as pairs of distinct port indices, each unordered pair at
  * most once, so a port may have no cable, one, or several.

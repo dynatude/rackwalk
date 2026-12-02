@@ -22,6 +22,7 @@ import type { AppStore } from "../app/store.js";
 import type { HallGeometry } from "../geometry/place-hall.js";
 import type {
   AppearanceRegistry,
+  MarkerPattern,
   OverviewLook,
   OverviewPattern,
 } from "../render-model/appearances.js";
@@ -217,6 +218,14 @@ function patternFill(id: string, pattern: OverviewPattern, stroke: string): JSX.
   }
 }
 
+/** The swatch look of each face marker pattern; the Virtual_Switch band has dashed edges. */
+const MARKER_SWATCH_LOOKS: Readonly<Record<MarkerPattern, OverviewLook>> = {
+  "diagonal-hatch-band": { outline: "solid", pattern: "diagonal-hatch" },
+  "dot-grid-band": { outline: "solid", pattern: "dots" },
+  "port-row-band": { outline: "solid", pattern: "horizontal-lines" },
+  "dashed-port-row-band": { outline: "dashed", pattern: "horizontal-lines" },
+};
+
 /** A Rack_Kind look over a footprint: fill, pattern, and outline strokes. */
 function LookCell({
   id,
@@ -379,22 +388,11 @@ function Sample({ sample, id }: { sample: LegendSample; id: string }): JSX.Eleme
         </Svg>
       );
     case "face-marker": {
-      const band =
-        sample.marker.pattern === "diagonal-hatch-band"
-          ? "diagonal-hatch"
-          : sample.marker.pattern === "dot-grid-band"
-            ? "dots"
-            : "horizontal-lines";
+      const look = MARKER_SWATCH_LOOKS[sample.marker.pattern];
       return (
         <Svg viewBox="0 0 2.8 1">
           <rect x={0} y={0} width={2.8} height={1} fill={sample.plate} />
-          <LookCell
-            id={id}
-            look={{ outline: "solid", pattern: band }}
-            fill={sample.plate}
-            minX={0.1}
-            maxX={1}
-          />
+          <LookCell id={id} look={look} fill={sample.plate} minX={0.1} maxX={1} />
           <text
             x={1.9}
             y={0.72}
@@ -490,6 +488,28 @@ function Sample({ sample, id }: { sample: LegendSample; id: string }): JSX.Eleme
           />
           {bands.map((x) => (
             <rect key={x} x={x} y={mid - 4} width={band} height={8} fill={TEXT_COLOURS.primary} />
+          ))}
+        </Svg>
+      );
+    }
+    case "link-beads": {
+      const spacing = sample.beads.spacing * LINK_PX_PER_M;
+      // A 2 px line (half width 1 px), so a bead's radius is `radius` px, kept apart from the next.
+      const r = Math.min(Math.max(1.5, sample.beads.radius), 0.4 * spacing);
+      const beads: number[] = [];
+      for (let x = spacing / 2; x < W - 2; x += spacing) beads.push(x);
+      return (
+        <Svg>
+          <line
+            x1={2}
+            y1={mid}
+            x2={W - 2}
+            y2={mid}
+            stroke={HEALTH_COLOURS.Healthy}
+            stroke-width={2}
+          />
+          {beads.map((x) => (
+            <circle key={x} cx={x} cy={mid} r={r} fill={HEALTH_COLOURS.Healthy} />
           ))}
         </Svg>
       );

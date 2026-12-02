@@ -15,8 +15,9 @@
 // - each subnet is a Network of kind `subnet` and each virtual network a Network of kind
 //   `virtual network`, both in no single zone, because Azure subnets and virtual networks span the
 //   zones of their Region.
-// Azure exposes no Hosts, so the reader reports no Network_Port, Switch, or Network_Cable
-// (Req 5.15). An interface without a MAC address keeps its other fields (`shared.ts`).
+// Azure exposes no Hosts, so the reader reports no Network_Port of a Host and no cabling (Req 5.15);
+// its Switches, Network_Ports, and Network_Cables are the Virtual_Switches that it appends through
+// `deriveVirtualSwitches` (Req 5.21, 14.1), which covers `virtual-switches`. An interface without a MAC address keeps its other fields (`shared.ts`).
 // `features` names `interface-activity`: the backend's Azure read client reads the traffic of each
 // Virtual_Interface's network interface through `metrics:getBatch` (hall-polish Req 26.7).
 //
@@ -62,9 +63,11 @@ import type {
 } from "@rackwalk/contract";
 import { ACTIVITY_FEATURES, COMPUTE_KINDS } from "@rackwalk/contract";
 import { NETWORK_KINDS, NETWORK_OPERATIONS } from "../declaration.js";
+import { deriveVirtualSwitches, virtualNetworksOf } from "../virtual-switches.js";
 import {
   combinePermissions,
   InterfaceOperationError,
+  NETWORK_READER_FEATURES,
   NETWORK_READER_KINDS,
   networkEntity,
   trafficRulesNotRecorded,
@@ -114,43 +117,64 @@ function vmIdsOf(compute: ComputeItems): Map<string, ProviderId> {
 }
 
 /** The network as a Network of no single zone: Azure subnets and virtual networks span the Region. */
-function regionWide(network: ProviderNetwork): ProviderNetwork {
+function regionWide(
+  network: ProviderNetwork,
+  networkId: (id: ProviderId) => ProviderId,
+): ProviderNetwork {
   return {
     id: network.id,
     name: network.name,
     region: network.region,
     kind: network.kind,
     ...(network.vlanId === undefined ? {} : { vlanId: network.vlanId }),
+    ...(network.virtualNetworkId === undefined
+      ? {}
+      : { virtualNetworkId: networkId(network.virtualNetworkId) }),
   };
 }
 
-/** The reader of Virtual_Interface, Network, and Network_Membership. */
+/** The reader of Virtual_Interface, Network, and Network_Membership, and the derived items. */
 export const AZURE_NETWORK_READER: ProviderKindReader<AzureNetworkReadClient> = {
   kinds: NETWORK_READER_KINDS,
+  features: NETWORK_READER_FEATURES,
   async read({ client, compute }) {
-    const [interfaces, listed] = await Promise.all([
+    // A refused or failed list rejects here, so nothing is reported, derived items included.
+    const [listedInterfaces, listed] = await Promise.all([
       client.listNetworkInterfaces(),
       client.listNetworks(),
     ]);
     // Each network once, by its lower-cased id, the first listing first.
-    const networks = new Map<string, ProviderNetwork>();
+    const firstListed = new Map<string, ProviderNetwork>();
     for (const network of listed) {
       const key = network.id.toLowerCase();
-      if (!networks.has(key)) {
-        networks.set(key, regionWide(network));
+      if (!firstListed.has(key)) {
+        firstListed.set(key, network);
       }
     }
-    const networkId = (id: ProviderId): ProviderId => networks.get(id.toLowerCase())?.id ?? id;
+    const networkId = (id: ProviderId): ProviderId => firstListed.get(id.toLowerCase())?.id ?? id;
+    const regionWideNetworks = [...firstListed.values()].map((network) =>
+      regionWide(network, networkId),
+    );
     const vmIds = vmIdsOf(compute);
-    return {
-      components: interfaces.map((record) =>
-        virtualInterfaceComponent(
-          { ...record, subnetId: networkId(record.subnetId), vpcId: networkId(record.vpcId) },
-          // The VM as the Cloud_Adapter reports it; the interface's own id of the VM otherwise.
-          vmIds.get(record.vmProviderId.toLowerCase()) ?? record.vmProviderId,
-        ),
+    const interfaces = listedInterfaces.map((record) =>
+      virtualInterfaceComponent(
+        { ...record, subnetId: networkId(record.subnetId), vpcId: networkId(record.vpcId) },
+        // The VM as the Cloud_Adapter reports it; the interface's own id of the VM otherwise.
+        vmIds.get(record.vmProviderId.toLowerCase()) ?? record.vmProviderId,
       ),
-      entities: [...networks.values()].map(networkEntity),
+    );
+    const networks = regionWideNetworks.map(networkEntity);
+    // The Virtual_Switches of the subnets and virtual networks (Req 5.21, 14.1), with every
+    // virtual network id in the casing of its Network.
+    const derived = deriveVirtualSwitches({
+      networks,
+      interfaces,
+      virtualNetworkOf: virtualNetworksOf(regionWideNetworks, networkId),
+    });
+    return {
+      components: [...interfaces, ...derived.components],
+      entities: [...networks, ...derived.entities],
+      links: derived.links,
     };
   },
 };

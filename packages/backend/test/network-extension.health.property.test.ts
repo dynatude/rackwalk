@@ -1,20 +1,22 @@
-// Feature: network-topology, Property 1: Network_Port, Virtual_Interface, and Network_Cable health is total and single-ruled.
-// For all Network_Ports, Virtual_Interfaces, and Network_Cables, and all values of their input
-// Health_Signals in which each Network_Port reports both `linkState` and `administrativeState` or
-// no Health_Signal and each Virtual_Interface reports a `connectionState` or no Health_Signal, with
-// no configured Health_Rule for the Network_Extension's kinds, the Health_Aggregator assigns the
-// Health_State of exactly one of the Network_Extension's default rules for the item's kind, or
+// Feature: network-topology, Property 1: Network_Port, Virtual_Interface, Network_Cable, and Virtual_Link health is total and single-ruled.
+// For all Network_Ports, Virtual_Interfaces, Network_Cables, and Virtual_Links, and all values of
+// their input Health_Signals in which each Network_Port reports both `linkState` and
+// `administrativeState` or no Health_Signal and each Virtual_Interface reports a `connectionState`
+// or no Health_Signal, with no configured Health_Rule for the Network_Extension's kinds, the
+// Health_Aggregator assigns the Health_State of exactly one of the Network_Extension's default
+// rules for the item's kind, which is the state that a direct model of Requirement 6 gives, or
 // Unknown where no input Health_Signal arrived, and records no input Health_Signal value as
 // unmatched.
 //
 // The expected state and rule of each item come from a model of Requirement 6 written here, apart
 // from the conditions in `health.ts`: criteria 2 to 7 for a Network_Port, 9 to 11 for a
-// Virtual_Interface, and 13 to 16 for a Network_Cable. A port with no Health_Signal takes its
+// Virtual_Interface, 13 to 16 for a Network_Cable, and 19 to 21 for a Virtual_Link, whose
+// Virtual_Interface and Network_Port are generated with it. A port with no Health_Signal takes its
 // state from its cabled ports (criterion 7), and every item whose input Health_Signals are all
 // older than the Staleness_Threshold, or that has none, is Unknown (hall-model Requirement 4,
 // criterion 9).
 //
-// **Validates: Requirements 6.2, 6.3, 6.4, 6.5, 6.6, 6.7, 6.9, 6.10, 6.11, 6.13, 6.14, 6.15, 6.16, 6.17**
+// **Validates: Requirements 6.2, 6.3, 6.4, 6.5, 6.6, 6.7, 6.9, 6.10, 6.11, 6.13, 6.14, 6.15, 6.16, 6.17, 6.19, 6.20, 6.21**
 import {
   COMPUTE_KINDS,
   type Component,
@@ -49,6 +51,7 @@ import {
   portHealthSignals,
   portSignalCaseArb,
   virtualInterfaceOf,
+  virtualLinkOf,
 } from "./support/arb/network.js";
 
 const conn = "conn-network-health" as ConnectionId;
@@ -121,7 +124,16 @@ interface Scenario {
   readonly interfaces: readonly InterfaceCase[];
   /** The Network_Cables as pairs of indices into `ports`. */
   readonly cables: readonly [number, number][];
+  /** The Virtual_Links, each with its own Virtual_Interface and access Network_Port of the Switch. */
+  readonly virtualLinks: readonly VirtualLinkCase[];
 }
+
+interface VirtualLinkCase {
+  readonly vif: InterfaceCase;
+  readonly port: { readonly signals: PortSignalCase; readonly recent: boolean };
+}
+
+const interfaceCaseArb = fc.record({ signals: interfaceSignalCaseArb, recent: recentArb });
 
 const scenarioArb: fc.Arbitrary<Scenario> = fc
   .record({
@@ -129,9 +141,14 @@ const scenarioArb: fc.Arbitrary<Scenario> = fc
       fc.record({ signals: portSignalCaseArb, recent: recentArb, onSwitch: fc.boolean() }),
       { maxLength: 12 },
     ),
-    interfaces: fc.array(fc.record({ signals: interfaceSignalCaseArb, recent: recentArb }), {
-      maxLength: 8,
-    }),
+    interfaces: fc.array(interfaceCaseArb, { maxLength: 8 }),
+    virtualLinks: fc.array(
+      fc.record({
+        vif: interfaceCaseArb,
+        port: fc.record({ signals: portSignalCaseArb, recent: recentArb }),
+      }),
+      { maxLength: 6 },
+    ),
   })
   .chain((partial) =>
     cablePairsArb(partial.ports.length, 16).map((cables) => ({ ...partial, cables })),
@@ -262,6 +279,22 @@ function expectedCable(a: PortCase, b: PortCase): Expected {
     : ruled("Unknown", "cable-unknown"); // criterion 16
 }
 
+/** Requirement 6, criteria 19 to 21, for a Virtual_Link between `vif` and `port`. */
+function expectedVirtualLink({ vif, port }: VirtualLinkCase): Expected {
+  if (!hasRecentSignal([vif, port])) {
+    return NO_RECENT_SIGNALS;
+  }
+  const own = vif.signals;
+  const portDown = isDownWhileAdminUp(port.signals);
+  if ((own.reports && own.faultStatus === FAULT.fault) || portDown) {
+    return ruled("Critical", "vlink-critical"); // criterion 19
+  }
+  const known = [CONNECTION.connected, CONNECTION.disconnected, CONNECTION.pending] as const;
+  return own.reports && (known as readonly string[]).includes(own.connectionState)
+    ? ruled("Healthy", "vlink-healthy") // criterion 20
+    : ruled("Unknown", "vlink-unknown"); // criterion 21
+}
+
 // ---------------------------------------------------------------------------------------------
 // The Inventory of a scenario
 // ---------------------------------------------------------------------------------------------
@@ -322,14 +355,40 @@ function inventoryOf(scenario: Scenario): Built {
     }),
   ];
 
+  // Each Virtual_Link connects a Virtual_Interface and an access port of its own, so the model of
+  // the link reads exactly the two generated endpoints.
+  const linkEnds = scenario.virtualLinks.map((link, index) => ({
+    vif: virtualInterfaceOf(
+      conn,
+      `vlink-vif-${index}`,
+      VM.key,
+      interfaceHealthSignals(link.vif.signals, receivedAt(link.vif.recent)),
+    ),
+    port: networkPortOf(
+      conn,
+      `vlink-port-${index}`,
+      SWITCH.key,
+      portHealthSignals(link.port.signals, receivedAt(link.port.recent)),
+    ),
+  }));
+  const virtualLinks = linkEnds.map(({ vif, port }, index) =>
+    virtualLinkOf(conn, `vlink-${index}`, [vif.key, port.key]),
+  );
+  expectations.push(
+    ...virtualLinks.map((item, index) => ({
+      item,
+      expected: expectedVirtualLink(scenario.virtualLinks[index] as VirtualLinkCase),
+    })),
+  );
+
   return {
     inventory: {
       connectionId: conn,
       regions: [{ name: REGION }],
       availabilityZones: [{ name: ZONE, region: REGION }],
       entities: [HOST, SWITCH, VM],
-      components: [...ports, ...interfaces],
-      links: cables,
+      components: [...ports, ...interfaces, ...linkEnds.flatMap(({ vif, port }) => [vif, port])],
+      links: [...cables, ...virtualLinks],
     },
     expectations,
   };
@@ -339,7 +398,7 @@ function inventoryOf(scenario: Scenario): Built {
 // The property
 // ---------------------------------------------------------------------------------------------
 
-describe("Property 1: Network_Port, Virtual_Interface, and Network_Cable health is total and single-ruled", () => {
+describe("Property 1: Network_Port, Virtual_Interface, Network_Cable, and Virtual_Link health is total and single-ruled", () => {
   it("assigns the state of exactly one default rule, or Unknown without recent signals, and records nothing as unmatched", () => {
     fc.assert(
       fc.property(scenarioArb, (scenario) => {

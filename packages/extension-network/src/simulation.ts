@@ -20,6 +20,12 @@
 //   of each differ by at most one. A leaf-switch port cabled to a Host port is a member of that Host
 //   port's Network; an uplink port is a member of none. A Network that ends up with no member is
 //   left out (decisions item 31).
+// - Since 2026-12-02 (Req 11.25 to 11.28): per Data_Hall `virtualNetworksPerDataHall` virtual
+//   networks (zone "none"); where there is one, per zone `subnetsPerZone` subnets, given to the
+//   virtual networks in turn; each Virtual_Interface of a zone with a subnet joins one subnet by a
+//   third rotation (fork `subnets`) and that subnet's virtual network, after its VLAN. Every subnet
+//   and virtual network is kept. Last, `deriveVirtualSwitches` adds the Virtual_Switches, their
+//   ports, the uplink cables, and the Virtual_Links, also with hide-Hosts on.
 //
 // Every generated Network_Port reports `linkState` Up, `administrativeState` Up, `errorRate` 0, and
 // `speed` equal to its cable's `speedMbps`; every cable speed lies above `FAULT_SPEED_MBPS`, so the
@@ -69,6 +75,7 @@ import {
   type RawLink,
   type SimulatedItemChange,
   type SimulatedOperationTarget,
+  type SimulatedRelatedChange,
   type SimulationGenerator,
   type SimulationInput,
   zoneOrRegion,
@@ -82,6 +89,11 @@ import {
   NETWORK_OPERATIONS,
   NETWORK_SIGNALS,
 } from "./declaration.js";
+import {
+  accessPortProviderId,
+  accessPortValues,
+  deriveVirtualSwitches,
+} from "./virtual-switches.js";
 
 // ---------------------------------------------------------------------------------------------
 // Constants
@@ -129,6 +141,8 @@ interface Counts {
   readonly networksPerZone: number;
   readonly percentBlock: number;
   readonly percentDetach: number;
+  readonly virtualNetworksPerDataHall: number;
+  readonly subnetsPerZone: number;
 }
 
 /** The value of one declared count: as given, else the declared default, else 0; whole, from 0. */
@@ -150,6 +164,8 @@ function readCounts(counts: SimulationInput["counts"]): Counts {
     networksPerZone: countValue(counts, NETWORK_COUNTS.networksPerZone),
     percentBlock: percent(NETWORK_COUNTS.percentBlock),
     percentDetach: percent(NETWORK_COUNTS.percentDetach),
+    virtualNetworksPerDataHall: countValue(counts, NETWORK_COUNTS.virtualNetworksPerDataHall),
+    subnetsPerZone: countValue(counts, NETWORK_COUNTS.subnetsPerZone),
   };
 }
 
@@ -449,7 +465,7 @@ function virtualInterface(
   mac: string,
   ipAddresses: string[],
   disconnectMethod: string,
-  network: ProviderId | undefined,
+  networks: readonly ProviderId[],
 ): RawComponent {
   return {
     providerId: `sim:network:vif:${vm.providerId}:${index}`,
@@ -466,7 +482,29 @@ function virtualInterface(
       [NETWORK_FIELDS.connectionState]: CONNECTED,
       [NETWORK_FIELDS.disconnectMethod]: disconnectMethod,
     },
-    ...(network === undefined ? {} : { groupEntities: [network] }),
+    ...(networks.length === 0 ? {} : { groupEntities: [...networks] }),
+  };
+}
+
+/** A Network of kind subnet or virtual network; zone `none` for a virtual network (Req 11.25, 11.26). */
+function subnetOrVnet(
+  providerId: ProviderId,
+  name: string,
+  region: string,
+  availabilityZone: string,
+  networkKind: string,
+): NetworkPlan {
+  return {
+    entity: {
+      providerId,
+      kind: NETWORK_KINDS.network,
+      name,
+      region,
+      availabilityZone,
+      healthSignals: [],
+      fields: { [NETWORK_FIELDS.networkKind]: networkKind },
+    },
+    members: 0,
   };
 }
 
@@ -536,6 +574,12 @@ interface HallContext {
   readonly hosts: ReadonlyMap<string, ComputeEntity[]>;
   readonly vms: ReadonlyMap<string, ComputeEntity[]>;
   readonly spines: readonly SwitchPlan[];
+  /** The virtual networks of the Data_Hall (Req 11.25). */
+  readonly virtualNetworks: readonly NetworkPlan[];
+  /** The number of subnets of the Data_Hall generated so far, which picks each one's virtual network. */
+  readonly subnetCount: { value: number };
+  /** From each generated subnet to its virtual network, for `deriveVirtualSwitches`. */
+  readonly virtualNetworkOf: Map<ProviderId, ProviderId>;
   readonly output: Output;
 }
 
@@ -552,6 +596,30 @@ function generateZone(context: HallContext, zone: string): void {
   const memberships = zoneRandom.fork("memberships");
   const portNetworks = new Rotation(networks, memberships);
   const interfaceNetworks = new Rotation(networks, memberships);
+
+  // Subnets, only where the Data_Hall has a virtual network, each given to the virtual networks
+  // in turn over the Data_Hall (Req 11.26).
+  const subnets: NetworkPlan[] = [];
+  if (context.virtualNetworks.length > 0) {
+    for (let index = 0; index < counts.subnetsPerZone; index += 1) {
+      const subnet = subnetOrVnet(
+        `sim:network:subnet:${hall.region}:${zone}:${index}`,
+        `${zone}-subnet-${index + 1}`,
+        hall.region,
+        zone,
+        NETWORK_STATE.networkKind.subnet,
+      );
+      const vnet =
+        context.virtualNetworks[context.subnetCount.value % context.virtualNetworks.length];
+      context.subnetCount.value += 1;
+      if (vnet !== undefined) {
+        context.virtualNetworkOf.set(subnet.entity.providerId, vnet.entity.providerId);
+      }
+      subnets.push(subnet);
+    }
+  }
+  const interfaceSubnets =
+    subnets.length === 0 ? undefined : new Rotation(subnets, zoneRandom.fork("subnets"));
 
   const leaves: SwitchPlan[] = [];
   if (context.cabling) {
@@ -614,6 +682,10 @@ function generateZone(context: HallContext, zone: string): void {
   for (const vm of context.vms.get(key) ?? []) {
     const ipAddresses = vmIpAddresses(vm);
     for (let index = 0; index < perVm; index += 1) {
+      const vlan = interfaceNetworks.next();
+      const subnet = interfaceSubnets?.next();
+      const vnet = subnet === undefined ? undefined : context.virtualNetworkOf.get(subnet);
+      const memberOf = [vlan, subnet, vnet].filter((id): id is ProviderId => id !== undefined);
       output.components.push(
         virtualInterface(
           vm,
@@ -621,7 +693,7 @@ function generateZone(context: HallContext, zone: string): void {
           addresses.nextMac(),
           ipAddresses.filter((_, position) => position % perVm === index),
           context.methods.next(),
-          interfaceNetworks.next(),
+          memberOf,
         ),
       );
     }
@@ -638,6 +710,10 @@ function generateZone(context: HallContext, zone: string): void {
       output.entities.push(network.entity);
     }
   }
+  // Every subnet is kept, with or without members (decisions item 61).
+  for (const subnet of subnets) {
+    output.entities.push(subnet.entity);
+  }
 }
 
 function generateNetwork({ compute, counts, random, hideHosts }: SimulationInput): Output {
@@ -651,6 +727,7 @@ function generateNetwork({ compute, counts, random, hideHosts }: SimulationInput
     methods: new DisconnectMethods(configured.percentBlock, configured.percentDetach),
     hosts,
     vms: byZone(compute, COMPUTE_KINDS.vm),
+    virtualNetworkOf: new Map<ProviderId, ProviderId>(),
     output,
   };
 
@@ -672,7 +749,27 @@ function generateNetwork({ compute, counts, random, hideHosts }: SimulationInput
         );
       }
     }
-    const context: HallContext = { ...base, hall, random: hallRandom, spines };
+    // The virtual networks of the Data_Hall, in no single zone (Req 11.25). Their names and
+    // identifiers are structural, so they draw nothing and leave every earlier draw as it was.
+    const virtualNetworks = Array.from(
+      { length: configured.virtualNetworksPerDataHall },
+      (_, index) =>
+        subnetOrVnet(
+          `sim:network:vnet:${hall.region}:${index}`,
+          `${hall.region}-vnet-${index + 1}`,
+          hall.region,
+          "none",
+          NETWORK_STATE.networkKind.virtualNetwork,
+        ),
+    );
+    const context: HallContext = {
+      ...base,
+      hall,
+      random: hallRandom,
+      spines,
+      virtualNetworks,
+      subnetCount: { value: 0 },
+    };
     for (const zone of hall.zones) {
       generateZone(context, zone);
     }
@@ -682,6 +779,29 @@ function generateNetwork({ compute, counts, random, hideHosts }: SimulationInput
         output.components.push(port);
       }
     }
+    // Every virtual network is kept, with or without members (decisions item 61).
+    for (const vnet of virtualNetworks) {
+      output.entities.push(vnet.entity);
+    }
+  }
+
+  // Last, the Virtual_Switches and their items, also with hide-Hosts on (Req 11.15, 11.28).
+  const derived = deriveVirtualSwitches({
+    networks: output.entities.filter((entity) => entity.kind === NETWORK_KINDS.network),
+    interfaces: output.components.filter(
+      (component) => component.kind === NETWORK_KINDS.virtualInterface,
+    ),
+    virtualNetworkOf: base.virtualNetworkOf,
+  });
+  // Appended one by one: tens of thousands of items are too many for one spread call.
+  for (const entity of derived.entities) {
+    output.entities.push(entity);
+  }
+  for (const component of derived.components) {
+    output.components.push(component);
+  }
+  for (const link of derived.links) {
+    output.links.push(link);
   }
   return output;
 }
@@ -712,14 +832,37 @@ function setConnectionState(value: ConnectionState) {
   };
 }
 
+/**
+ * The related change that gives the target's access port the values of the new Connection_State
+ * (Req 11.19; design choice 18). A target without an access port, such as a Virtual_Interface in a
+ * zone without subnets, names an item the world does not report, which the Simulated_Adapter skips.
+ */
+function setAccessPort(value: ConnectionState) {
+  return (target: SimulatedOperationTarget): SimulatedRelatedChange[] => {
+    const values = accessPortValues(value);
+    return [
+      {
+        providerId: accessPortProviderId(target.providerId),
+        fields: { ...values.fields },
+        healthSignals: values.healthSignals.map((signal) => ({ ...signal })),
+      },
+    ];
+  };
+}
+
 /** The simulation generator of the Network_Extension. */
 export const NETWORK_SIMULATION: SimulationGenerator = {
   generate: generateNetwork,
   operationChanges: [
-    { operation: NETWORK_OPERATIONS.connect, apply: setConnectionState(CONNECTED) },
+    {
+      operation: NETWORK_OPERATIONS.connect,
+      apply: setConnectionState(CONNECTED),
+      applyRelated: setAccessPort(CONNECTED),
+    },
     {
       operation: NETWORK_OPERATIONS.disconnect,
       apply: setConnectionState(NETWORK_STATE.connectionState.disconnected),
+      applyRelated: setAccessPort(NETWORK_STATE.connectionState.disconnected),
     },
   ],
 };

@@ -25,6 +25,13 @@
 // anything is measured, and the report names the profile and the profile's own counts
 // (`scaleCountsLine`). The bounds are the same for every profile.
 //
+// `RACKWALK_BENCH_PROFILE=virtual-switch` runs them against the `virtual-switch` profile
+// (network-topology design choice 24; Requirement 12, criterion 5): the `network` profile's walks
+// with the Network_Layer on, at 4,412 Switches (3,996 Virtual_Switches), 132,760 Network_Ports, and
+// 80,000 Virtual_Links, plus a `reduced` walk (`?bench=update,reduced`) with the
+// Reduced_Detail_Mode active, so the report gives the slowest 60-second window with the mode
+// inactive and active. The bounds stay those of Requirement 8, criteria 1 to 3, held by `main`.
+//
 // The `all` profile (hall-polish tasks.md, task 34.2; Requirement 27, criteria 1 to 5, 7, and 8):
 // `RACKWALK_BENCH_PROFILE=all` runs the walks against the Compute_Extension, the Network_Extension,
 // and the Generic_Extension together at the full scale target of Assumption 7 (task 34.1), with the
@@ -332,6 +339,7 @@ const PROFILE_VIEW_LAYERS: Readonly<Record<ScaleHallProfile, readonly string[]>>
   fixture: [],
   generic: [],
   network: [NETWORK_EXTENSION_NAME],
+  "virtual-switch": [NETWORK_EXTENSION_NAME],
   // Every View_Layer on (hall-polish Requirement 27, criterion 2): those of all three Extensions.
   all: [COMPUTE_EXTENSION_NAME, NETWORK_EXTENSION_NAME, GENERIC_EXTENSION_NAME],
 };
@@ -694,8 +702,40 @@ const REQUIREMENT_27_WALKS: readonly WalkSpec[] = [
   },
 ];
 
+/**
+ * The walks of the `virtual-switch` profile (network-topology design choice 24; Requirement 12,
+ * criterion 5): those of hall-view Requirement 8, and `reduced`, the Reduced_Detail_Mode active,
+ * with its own update halfway so that it compares with `main` like for like.
+ */
+const VIRTUAL_SWITCH_WALKS: readonly WalkSpec[] = [
+  ...REQUIREMENT_8_WALKS,
+  { name: "reduced", variants: ["update", "reduced"], throttle: false, deliverUpdate: true },
+];
+
 function walksOf(profile: ScaleHallProfile): readonly WalkSpec[] {
-  return profile === "all" ? REQUIREMENT_27_WALKS : REQUIREMENT_8_WALKS;
+  if (profile === "all") return REQUIREMENT_27_WALKS;
+  if (profile === "virtual-switch") return VIRTUAL_SWITCH_WALKS;
+  return REQUIREMENT_8_WALKS;
+}
+
+/**
+ * The rows of network-topology Requirement 12, criterion 5: the average frame rate of the slowest
+ * 60 consecutive seconds of the Benchmark_Walk with the Reduced_Detail_Mode inactive (`main`) and
+ * active (`reduced`). The bounds stay those of hall-view Requirement 8, which `main` carries.
+ */
+function virtualSwitchRows(runs: readonly WalkRun[], rows: Row[], notes: string[]): void {
+  const main = runNamed(runs, "main");
+  const reduced = runNamed(runs, "reduced");
+  rows.push(
+    {
+      measurement: "12.5 slowest 60 s window, Reduced_Detail_Mode inactive (main)",
+      value: main.snapshot.stats?.slowestWindow?.fps ?? Number.NaN,
+      unit: "fps",
+    },
+    ...walkRows("12.5 reduced: Reduced_Detail_Mode active", reduced.snapshot.stats, false),
+    ...updateRows("12.5 reduced:", reduced, false, false, notes),
+  );
+  notes.push("reduced is unthrottled, gets its own update halfway, and holds no bound of its own");
 }
 
 function runNamed(runs: readonly WalkRun[], name: string): WalkRun {
@@ -1025,6 +1065,7 @@ describe("hall-view Requirement 8 and hall-polish Requirement 27: client renderi
 
       if (requirement27) requirement27Rows(runs, choice, rows, notes);
       else requirement8Rows(runs, choice, rows, notes);
+      if (hall.profile === "virtual-switch") virtualSwitchRows(runs, rows, notes);
       if (hall.problems.length > 0) {
         notes.push(`The backend reported ${hall.problems.length} problem(s) during the run`);
       }
