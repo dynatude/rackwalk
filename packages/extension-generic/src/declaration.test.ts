@@ -97,3 +97,14 @@ describe("GENERIC_DECLARATION", () => {
     ]);
   });
 });
+
+describe("the Generic_Extension's Health_Rule summaries (hall-polish Req 11.18)", () => {
+  it("declares a summary of 1 to 80 characters for every default Health_Rule", () => {
+    expect(decl.healthRules.length).toBeGreaterThan(0);
+    for (const { id, summary } of decl.healthRules) {
+      expect(typeof summary, id).toBe("string");
+      expect(summary?.length, id).toBeGreaterThanOrEqual(1);
+      expect(summary?.length, id).toBeLessThanOrEqual(80);
+    }
+  });
+});

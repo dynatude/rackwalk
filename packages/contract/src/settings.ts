@@ -25,6 +25,16 @@ export interface RackwalkSettings {
   viewLayersOn: Record<string, boolean>;
   /** Whether the Reduced_Detail_Mode is on; only the User changes it (hall-view Req 8.5, 8.6). */
   reducedDetailMode: boolean;
+  /** The look sensitivity multiplier, 0.25 to 4, default 1 (hall-polish design choice 18). */
+  lookSensitivity: number;
+  /** Whether vertical look is inverted, default off (hall-polish decisions item 10). */
+  invertedLook: boolean;
+  /** The vertical field of view in degrees, 45 to 75, default 60 (hall-polish decisions item 11). */
+  fieldOfView: number;
+  /** Whether sound is on, default off (hall-polish design choice 18). */
+  sound: boolean;
+  /** The active Color_By_Mode, default `none` (hall-polish design choices 6 and 18). */
+  colorByMode: ColorByModeId;
 }
 
 /** A closed numeric range of one Rackwalk_Setting, inclusive at both ends. */
@@ -43,6 +53,16 @@ export const COMPONENT_DRAW_DISTANCE_RANGE: Readonly<RackwalkSettingsRange> = Ob
   min: 2,
   max: 40,
 });
+/** The look sensitivity range, a multiplier of the base look rate (hall-polish design choice 18). */
+export const LOOK_SENSITIVITY_RANGE: Readonly<RackwalkSettingsRange> = Object.freeze({
+  min: 0.25,
+  max: 4,
+});
+/** The vertical field of view range in degrees (hall-polish design choice 18). */
+export const FIELD_OF_VIEW_RANGE: Readonly<RackwalkSettingsRange> = Object.freeze({
+  min: 45,
+  max: 75,
+});
 /** The longest Focus_Switch_Key value accepted; `KeyboardEvent.key` values are short. */
 export const FOCUS_SWITCH_KEY_MAX_LENGTH = 32;
 
@@ -50,6 +70,23 @@ export const FOCUS_SWITCH_KEY_MAX_LENGTH = 32;
 export const VIEW_LAYERS_ON_MAX_ENTRIES = 256;
 /** The longest Extension name accepted as a `viewLayersOn` key (design choice 15). */
 export const VIEW_LAYER_KEY_MAX_LENGTH = 128;
+
+/**
+ * The identifiers of every Color_By_Mode (hall-polish design choices 6 and 18; Requirement 4,
+ * criteria 4 and 5). The core provides `none` and `availability-zone`; the Compute client part
+ * registers the others, and `vm-cpu-activity` needs the `vm-activity` Capability_Set feature.
+ */
+export const COLOR_BY_MODES = Object.freeze([
+  "none",
+  "vm-size",
+  "host-cpu",
+  "host-memory",
+  "availability-zone",
+  "vm-cpu-activity",
+] as const);
+
+/** One identifier of `COLOR_BY_MODES`. */
+export type ColorByModeId = (typeof COLOR_BY_MODES)[number];
 
 /** The defaults of hall-view design choice 27 and the glossary. */
 export const DEFAULT_SETTINGS: Readonly<RackwalkSettings> = Object.freeze({
@@ -59,7 +96,54 @@ export const DEFAULT_SETTINGS: Readonly<RackwalkSettings> = Object.freeze({
   componentDrawDistance: 10,
   viewLayersOn: Object.freeze({}) as Record<string, boolean>,
   reducedDetailMode: false,
+  lookSensitivity: 1,
+  invertedLook: false,
+  fieldOfView: 60,
+  sound: false,
+  colorByMode: "none",
 });
+
+/**
+ * The fields that hall-polish adds to `RackwalkSettings` (design choice 18). A `PUT
+ * /api/settings` body or a stored row written before they existed may leave each one out;
+ * `rackwalkSettingsSchema` accepts that, and the Rackwalk_Backend fills each missing field from
+ * the stored value or the default (Requirement 17, criteria 11 to 14).
+ */
+export const ADDED_SETTINGS_FIELDS = Object.freeze([
+  "lookSensitivity",
+  "invertedLook",
+  "fieldOfView",
+  "sound",
+  "colorByMode",
+] as const);
+
+/** One field of `ADDED_SETTINGS_FIELDS`. */
+export type AddedSettingsField = (typeof ADDED_SETTINGS_FIELDS)[number];
+
+/**
+ * What `rackwalkSettingsSchema` yields: every earlier field, and each added field where the
+ * input holds it.
+ */
+export type ParsedRackwalkSettings = Omit<RackwalkSettings, AddedSettingsField> &
+  Partial<Pick<RackwalkSettings, AddedSettingsField>>;
+
+/**
+ * Whole settings from parsed ones: each added field that `parsed` leaves out comes from `base`,
+ * the User's stored settings or `DEFAULT_SETTINGS`.
+ */
+export function completeSettings(
+  parsed: ParsedRackwalkSettings,
+  base: Readonly<RackwalkSettings> = DEFAULT_SETTINGS,
+): RackwalkSettings {
+  return {
+    ...parsed,
+    lookSensitivity: parsed.lookSensitivity ?? base.lookSensitivity,
+    invertedLook: parsed.invertedLook ?? base.invertedLook,
+    fieldOfView: parsed.fieldOfView ?? base.fieldOfView,
+    sound: parsed.sound ?? base.sound,
+    colorByMode: parsed.colorByMode ?? base.colorByMode,
+  };
+}
 
 function rangeNumber(range: Readonly<RackwalkSettingsRange>) {
   // Zod 4 numbers reject NaN and the infinities, so the value is finite.
@@ -113,6 +197,12 @@ export const rackwalkSettingsSchema = z.strictObject({
   componentDrawDistance: rangeNumber(COMPONENT_DRAW_DISTANCE_RANGE),
   viewLayersOn: viewLayersOnSchema,
   reducedDetailMode: z.boolean(),
+  // The added fields may be left out, but not set to `undefined` (`ADDED_SETTINGS_FIELDS`).
+  lookSensitivity: rangeNumber(LOOK_SENSITIVITY_RANGE).exactOptional(),
+  invertedLook: z.boolean().exactOptional(),
+  fieldOfView: rangeNumber(FIELD_OF_VIEW_RANGE).exactOptional(),
+  sound: z.boolean().exactOptional(),
+  colorByMode: z.enum(COLOR_BY_MODES).exactOptional(),
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -123,12 +213,22 @@ export const rackwalkSettingsSchema = z.strictObject({
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
 type SettingsIsJson = ExpectTrue<IsJson<RackwalkSettings>>;
 
-// The schema's output is exactly `RackwalkSettings`, so a parsed value needs no cast.
+// The schema's output is exactly `ParsedRackwalkSettings`, so a parsed value needs no cast.
 type SchemaOutput = z.output<typeof rackwalkSettingsSchema>;
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
 type SchemaMatchesSettings = ExpectTrue<
-  [SchemaOutput] extends [RackwalkSettings]
-    ? [RackwalkSettings] extends [SchemaOutput]
+  [SchemaOutput] extends [ParsedRackwalkSettings]
+    ? [ParsedRackwalkSettings] extends [SchemaOutput]
+      ? true
+      : false
+    : false
+>;
+
+// The schema covers every field of `RackwalkSettings`, and `ADDED_SETTINGS_FIELDS` names fields.
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type SchemaCoversSettings = ExpectTrue<
+  [keyof RackwalkSettings] extends [keyof SchemaOutput]
+    ? [AddedSettingsField] extends [keyof RackwalkSettings]
       ? true
       : false
     : false

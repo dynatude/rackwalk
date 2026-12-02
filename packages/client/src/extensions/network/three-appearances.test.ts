@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 import { buildAppearanceRegistry, resolveAppearance } from "../../render-model/appearances.js";
 import { LINK_PATTERN_GLSL, linkStyle } from "../../render-model/link-instances.js";
 import { CUE_GLYPH_GLSL, CUE_GLYPHS, CUE_SYMBOL_INDEX } from "../../render-model/state-cues.js";
+import { FACE_DETAIL_UNIFORMS } from "../../renderer/face-shapes.js";
 import { LinkLayer } from "../../renderer/link-layer.js";
 import {
   CONNECTION_STATE_SYMBOLS,
@@ -24,8 +25,14 @@ import {
   PORT_MARKER_STYLE,
   SWITCH_FACE_STYLE,
   SWITCH_MARKER,
+  SWITCH_PORT_OUTLINES,
 } from "./appearances.js";
-import { NETWORK_CUE_GLYPHS, NETWORK_THREE_PART } from "./three-appearances.js";
+import {
+  createPortRowBandMaterial,
+  createSwitchFaceMaterial,
+  NETWORK_CUE_GLYPHS,
+  NETWORK_THREE_PART,
+} from "./three-appearances.js";
 
 describe("NETWORK_THREE_PART", () => {
   it("provides the switch face style and the port-row-band marker as materials (Req 10.2)", () => {
@@ -39,6 +46,26 @@ describe("NETWORK_THREE_PART", () => {
     expect((face as ShaderMaterial).fragmentShader).not.toContain("discard");
     face?.dispose();
     band?.dispose();
+  });
+
+  it("draws the switch's port outlines behind the Reduced_Detail branch, from coverage (Req 3.3, 3.11, 9.9)", () => {
+    const features = [SWITCH_PORT_OUTLINES];
+    const face = createSwitchFaceMaterial({ features, variant: "" }) as ShaderMaterial;
+    const band = createPortRowBandMaterial() as ShaderMaterial;
+    // One rectangle of 16 × 2 outline cells, marked fine detail.
+    expect(face.uniforms.rwFeatureCount?.value).toBe(1);
+    expect((face.uniforms.rwFeatureCells?.value as number[] | undefined)?.slice(0, 4)).toEqual([
+      16, 2, 1, 1,
+    ]);
+    expect(face.uniforms.rwReducedDetail).toBe(FACE_DETAIL_UNIFORMS.rwReducedDetail);
+    for (const material of [face, band]) {
+      expect(material.fragmentShader).toContain("fwidth");
+      expect(material.fragmentShader).not.toMatch(/<\s*(lineWidth|outline|halfSize)\b/);
+      expect(material.fragmentShader).not.toMatch(/fromEdge|box\s*</);
+    }
+    expect(band.transparent).toBe(true);
+    face.dispose();
+    band.dispose();
   });
 
   it("gives the port and interface markers their own shapes within the unit box (Req 10.4, 10.5)", () => {

@@ -7,10 +7,14 @@
 //
 // Surface picking, in the order design choice 21 gives:
 // 1. Rack boxes: the Rack whose box the ray enters first. It hides everything behind it.
-// 2. Equipment: the ray must cross the facing face of that Rack, the front or rear face whose
-//    normal points against the ray. The Equipment item of that Rack whose face (its Rack_Slots on
-//    that face) holds the crossing point is hit. A crossing in an empty Rack_Slot, or through the
-//    Rack's side or top, hits the Rack only, which picks nothing but still hides what lies behind.
+// 2. Equipment (hall-polish design.md, "Shared geometry when units gain depth"): the ray must
+//    cross the facing face of that Rack, the front or rear face on the posts' outer plane whose
+//    normal points against the ray, inside the opening between the posts, the plinth, and the top
+//    cap, and outside every Blanking_Panel. It then goes on into the recess, and the Equipment item
+//    of that Rack whose face rectangle, 16 mm behind the outer plane, holds the ray's crossing with
+//    that face plane is hit. A crossing on a post, a side panel, the top cap, the plinth, a
+//    Blanking_Panel, the slot gap, or the side wall of the recess, or a ray through the Rack's side
+//    or top, hits the Rack only, which picks nothing but still hides what lies behind.
 // 3. Components: among the Components that the Equipment item holds on that face and that the draw
 //    set draws, the one whose grid cell (component-position.ts) holds the ray's crossing with the
 //    plane that the Components stand on. The cell is the Component's rectangle, so picking uses
@@ -24,6 +28,13 @@
 // - over a Component, only when it is nearer than the Component by more than LINK_DEPTH_SLACK,
 //   because a Link ends at its Components and a pointer on a drawn Component means the Component.
 //
+// Decoration (hall-polish Requirement 1, criterion 6; design choice 7): the floor, walls,
+// ceiling, door, Light_Fixtures, Cooling_Units, aisle markings, and aisle signs of
+// `HallGeometry.decoration` are never tested, so a ray passes through them to the Hall_Item
+// behind. Where the ray picks no Hall_Item, `pickPointer` goes on to the floor: the point where
+// the ray meets the floor plane is returned when it lies in the Walkable_Area and no Rack box
+// stands before it on the ray (hall-polish Requirement 15, criterion 10, walks to it).
+//
 // Interaction_Distance (Requirement 4, criterion 1): an Equipment or Component hit reports whether
 // the camera lies within INTERACTION_DISTANCE of the hit face, the Front_Panel or Rear_Panel of the
 // Equipment item (distance to the nearest point of that face). Only then may the panel enter
@@ -36,7 +47,14 @@ import {
   componentGrid,
   faceComponents,
 } from "../geometry/component-position.js";
-import type { EquipmentGeometry, HallGeometry, RackPlacement } from "../geometry/place-hall.js";
+import {
+  BETWEEN_POSTS_WIDTH,
+  type EquipmentGeometry,
+  type HallGeometry,
+  isWalkable,
+  RACK_FRAME,
+  type RackPlacement,
+} from "../geometry/place-hall.js";
 import {
   add3,
   distance3,
@@ -153,6 +171,52 @@ export function pickRay(
   return linkWins ? linkHit : surfaceHit;
 }
 
+/** A pointer pick on the floor of the Walkable_Area, under which no Hall_Item lies. */
+export interface FloorHit {
+  kind: "floor";
+  /** The point where the ray meets the floor plane, y = 0. */
+  point: Vec3;
+  /** The distance from the camera to `point`. */
+  distance: number;
+}
+
+/** The result of a pointer pick that may also land on the floor. */
+export type PointerPick = PickHit | FloorHit;
+
+/**
+ * The Hall_Item that a pointer ray picks (`pickRay`) or, where it picks none, the floor point of
+ * the Walkable_Area that the ray meets, if no Rack stands before it. Decoration is passed through
+ * (hall-polish Requirement 1, criterion 6), so a ray that meets only Decoration on its way returns
+ * the Hall_Item or the floor point behind it.
+ */
+export function pickPointer(
+  geometry: HallGeometry,
+  state: DisplayedState,
+  ray: Ray,
+  cameraPos: Vec3,
+  drawn: DrawnItems,
+  screen: PickScreen,
+): PointerPick | undefined {
+  return (
+    pickRay(geometry, state, ray, cameraPos, drawn, screen) ?? pickFloor(geometry, ray, cameraPos)
+  );
+}
+
+/**
+ * The point where the ray meets the floor plane from above, when it lies in the Walkable_Area and
+ * no Rack box stands on the ray before it. Decoration is not tested.
+ */
+function pickFloor(geometry: HallGeometry, ray: Ray, cameraPos: Vec3): FloorHit | undefined {
+  if (ray.origin.y <= 0 || ray.direction.y >= 0) return undefined;
+  const t = -ray.origin.y / ray.direction.y;
+  const point = rayAt(ray, t);
+  const floorPoint = { x: point.x, y: 0, z: point.z };
+  if (!isWalkable(geometry, { x: floorPoint.x, z: floorPoint.z })) return undefined;
+  const rack = nearestRack(geometry, ray);
+  if (rack !== undefined && rack.tNear <= t) return undefined;
+  return { kind: "floor", point: floorPoint, distance: distance3(cameraPos, floorPoint) };
+}
+
 // ---- Surfaces: Racks, Equipment, Components ---------------------------------------------------
 
 /** The nearest surface that the ray meets, with the Hall_Item hit there, if any. */
@@ -175,13 +239,20 @@ function pickSurface(
 
   const facing = facingFace(rack, ray);
   if (facing === undefined) return { point: rackPoint, hit: undefined };
-  const facePoint = rayAt(ray, facing.t);
+  const rackFacePoint = rayAt(ray, facing.t);
+  // A crossing of the Rack's outer plane on a post, a side panel, the top cap, the plinth, or a
+  // Blanking_Panel hits the Rack, which hides what lies behind it.
+  if (!inOpening(rack, facing.face, rackFacePoint)) return { point: rackFacePoint, hit: undefined };
 
-  // The Equipment item whose face holds the crossing point. On the edge between two Equipment
-  // items both hold it, and the entity key first in code-unit order wins.
+  // The ray goes on into the recess to the Equipment face plane behind the opening. The Equipment
+  // item whose face rectangle holds that crossing is hit; the recess between the opening and the
+  // face plane is a box that holds both ends of the ray's segment, so nothing lies between them.
+  // On the edge between two Equipment items both hold it, and the entity key first in code-unit
+  // order wins.
   let entityKey: EntityKey | undefined;
   let panel: PlaneRect | undefined;
   let hitEquipment: EquipmentGeometry | undefined;
+  let faceT = 0;
   for (const placement of layoutRack(state, rack.id)?.placements ?? []) {
     const key = placement.entityKey;
     if (entityKey !== undefined && key >= entityKey) continue;
@@ -189,15 +260,19 @@ function pickSurface(
     const equipment = geometry.equipment.get(key);
     if (equipment === undefined || equipment.rack !== rack.id) continue;
     const face = facing.face === "front" ? equipment.frontFace : equipment.rearFace;
-    if (Math.abs(planeRectLocal(face, facePoint).v) > face.height / 2) continue;
+    const t = rayPlaneRect(ray, face);
+    if (t === null) continue;
     entityKey = key;
     panel = face;
     hitEquipment = equipment;
+    faceT = t;
   }
-  // An empty Rack_Slot: the Rack face is hit, which hides what lies behind it.
+  // A crossing in the slot gap or on the side wall of the recess: the Rack is hit, which hides
+  // what lies behind it.
   if (entityKey === undefined || panel === undefined || hitEquipment === undefined) {
-    return { point: facePoint, hit: undefined };
+    return { point: rackFacePoint, hit: undefined };
   }
+  const facePoint = rayAt(ray, faceT);
 
   const withinInteractionDistance = distanceToPlaneRect(cameraPos, panel) <= INTERACTION_DISTANCE;
   const component = pickComponent(
@@ -266,6 +341,23 @@ function facingFace(rack: RackPlacement, ray: Ray): { face: PanelFace; t: number
   return undefined;
 }
 
+/**
+ * Whether `point`, on the outer plane of the Rack's `face`, lies in the opening between the posts,
+ * the plinth top, and the top-cap bottom, outside every Blanking_Panel. Each Blanking_Panel spans
+ * its Rack_Slot between the posts, flush with the outer plane.
+ */
+function inOpening(rack: RackPlacement, face: PanelFace, point: Vec3): boolean {
+  const outer = face === "front" ? rack.frontFace : rack.rearFace;
+  if (Math.abs(planeRectLocal(outer, point).u) > BETWEEN_POSTS_WIDTH / 2) return false;
+  if (point.y < RACK_FRAME.slotsBottom || point.y > RACK_FRAME.slotsTop) return false;
+  if (rack.blankingSlots.length === 0) return true;
+  const slot = Math.min(
+    rack.slotCount,
+    Math.floor((point.y - RACK_FRAME.slotsBottom) / rack.slotHeight) + 1,
+  );
+  return !rack.blankingSlots.includes(slot);
+}
+
 /** The Rack of the displayed Layout with the identifier. */
 function layoutRack(state: DisplayedState, rackId: RackId): Rack | undefined {
   for (const row of state.layout.rows) {
@@ -303,6 +395,7 @@ function pickComponent(
   const point = rayAt(ray, t);
   const { u, v } = planeRectLocal(plane, point);
   const area = componentArea(geometry, equipment, face);
+  if (area === undefined) return undefined;
   const { columns, rows } = componentGrid(keys.length, area.u1 - area.u0, area.v1 - area.v0);
   const cell = cellAt(area, columns, rows, u, v);
   if (cell === undefined) return undefined;

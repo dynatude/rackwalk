@@ -17,8 +17,16 @@
 // - It turns View_Layers on and off through the Settings (Req 10.13, 10.14) and applies the stored
 //   View_Layers on each receipt of the Data_Hall list (Req 10.15, 10.22).
 // - It records the Next_Issue cursor (design choice 20).
+// - It holds the Filter and its `Dimming` (hall-polish task 20.6), applies the Filter again at
+//   each change set that names Equipment, entities, or Racks (Req 14.8), and clears it when the
+//   current Data_Hall changes (Req 14.9).
 // - It closes the current Data_Hall when it leaves the Data_Hall list, with the message of design
 //   choice 18 (Req 6.11).
+// - It offers the Color_By_Modes of the open Data_Hall (`offeredColorByModes`: the enabled
+//   Extensions of the Data_Hall list and the Capability_Set of the displayed state; decisions item
+//   49), stores the User's choice in the Rackwalk_Settings, and resolves the stored mode, or None
+//   where the Data_Hall does not offer it, as `colorBy` (hall-polish task 32.3; Req 4.4, 4.5, 4.13).
+//   The stored mode is kept where it is not offered, so it applies again in a Data_Hall that does.
 //
 // The store does no I/O. The session controller fetches, applies the State_Sync reducers, and
 // reports to the store through `bootstrap.ts`, which also watches `currentDataHall` to send the
@@ -27,9 +35,10 @@
 // The session advances the `DisplayedState` in place (design choice 25), so its identity does not
 // change with an update: readers that depend on its content read `hallVersion`, which every
 // applied change set and every new state increments.
-import { batch, computed, type ReadonlySignal, signal } from "@preact/signals";
+import { batch, computed, type ReadonlySignal, type Signal, signal } from "@preact/signals";
 import type {
   CloudConnectionStatus,
+  ColorByModeId,
   ConnectionId,
   DataHallId,
   DataHallSummary,
@@ -54,8 +63,25 @@ import {
   type NextIssueTarget,
   nextIssue,
 } from "../navigation/next-issue.js";
+import type { ClientAppearanceRegistry } from "../render-model/appearances.js";
+import { ChangeBaseline, type EquipmentChanges } from "../render-model/change-pulse.js";
+import {
+  CORE_OFFERED_MODES,
+  type OfferedColorByMode,
+  offeredColorByModes,
+  type ResolvedColorBy,
+  resolveOfferedColorBy,
+} from "../render-model/color-by.js";
+import { type Dimming, NO_DIMMING } from "../render-model/dim.js";
 import { EMPTY_SEARCH_PANEL, type SearchPanelState } from "../search/search-panel.js";
 import { type AssociationResult, resolveAssociations } from "../selection/associations.js";
+import {
+  emptyFilter,
+  type Filter,
+  filterActive,
+  filterDimming,
+  sameDimming,
+} from "../selection/filter.js";
 import {
   clearSelection,
   NO_SELECTION,
@@ -74,6 +100,7 @@ import {
   isEquipmentResolved,
 } from "../state/displayed-state.js";
 import { type BannerModel, bannerModel, statusesOf } from "../status/banners.js";
+import { isActivityStale } from "../status/staleness.js";
 
 /** The interval of the banner timer, in milliseconds (design choice 19). */
 export const BANNER_TIMER_MS = 1_000;
@@ -98,7 +125,16 @@ export interface StoreDeps {
    * clock offset from the `Date` header of each response (design choice 19).
    */
   serverNow: () => number;
+  /**
+   * The Color_By_Modes that the client parts register (hall-polish task 32.3); absent: only the
+   * core modes None and Availability_Zone are offered.
+   */
+  colorByRegistry?: Pick<ClientAppearanceRegistry, "colorByModes">;
 }
+
+const NO_REGISTERED_MODES: Pick<ClientAppearanceRegistry, "colorByModes"> = {
+  colorByModes: () => [],
+};
 
 /** The Front_Panel or Rear_Panel in Interactive_Mode (design.md, UiState `interactive`). */
 export interface InteractivePanel {
@@ -169,6 +205,27 @@ export class AppStore {
   readonly hallVersion: ReadonlySignal<number>;
   /** The Extension names whose View_Layer is on (design choice 28). */
   readonly layersOn: ReadonlySignal<ReadonlySet<string>>;
+  /**
+   * The Equipment items whose Health_State or Power_State the last applied `hall` part changed,
+   * for the Change_Pulse and the change marks (hall-polish Req 16); null after each new displayed
+   * state, so a Data_Hall's opening or a reconnection marks nothing (criterion 5).
+   */
+  readonly equipmentChanges: ReadonlySignal<EquipmentChanges | null>;
+  /** The Filter of the current Data_Hall (hall-polish Req 14.1); empty when none is active. */
+  readonly filter: ReadonlySignal<Filter>;
+  /**
+   * The Dimmed_Items of the Filter, the Racks with a matching item, and the matching count
+   * (hall-polish Req 14.2 to 14.8). A new value only when one of them changed, so the layers
+   * rewrite their dim factors only then.
+   */
+  readonly dimming: ReadonlySignal<Dimming>;
+  /**
+   * The Color_By_Modes offered in the open Data_Hall, in menu order (hall-polish Req 4.4, 4.5).
+   * Without a displayed state the Capability_Set is taken as empty.
+   */
+  readonly colorByModes: ReadonlySignal<readonly OfferedColorByMode[]>;
+  /** The Color_By_Mode that applies in the open Data_Hall: the stored one, or None (Req 4.13). */
+  readonly colorBy: ReadonlySignal<ResolvedColorBy>;
 
   // ---- Derived ------------------------------------------------------------------------------
   /** The Associated_Items of the selection (Req 5.12, 6.1, 6.13). */
@@ -177,6 +234,13 @@ export class AppStore {
   readonly healthSummary: ReadonlySignal<SummaryCounts | null>;
   /** The indicators and banners of every Cloud_Connection whose status the client holds. */
   readonly bannerModel: ReadonlySignal<BannerModel>;
+  /**
+   * Whether the Activity_Values of the open Data_Hall's Cloud_Connection are stale at the
+   * estimated server time (`isActivityStale`; hall-polish Req 26.18). Evaluated with the banners,
+   * at each displayed state and applied part and on the banner timer, and a new value only when it
+   * flips, so the layers rebuild and the frame is drawn again only then.
+   */
+  readonly activityStale: ReadonlySignal<boolean>;
 
   // ---- Overlays -----------------------------------------------------------------------------
   readonly hallSelectorOpen: ReadonlySignal<boolean>;
@@ -197,7 +261,14 @@ export class AppStore {
   readonly #displayed = signal<DisplayedState | null>(null);
   readonly #hallVersion = signal(0);
   readonly #layersOn = signal<ReadonlySet<string>>(new Set());
+  readonly #equipmentChanges = signal<EquipmentChanges | null>(null);
+  readonly #changeBaseline = new ChangeBaseline();
+  #changeSequence = 0;
+  readonly #filter = signal<Filter>(emptyFilter());
+  readonly #dimming = signal<Dimming>(NO_DIMMING);
+  readonly #colorByStored: Signal<ColorByModeId>;
   readonly #bannerModel = signal<BannerModel>(EMPTY_BANNERS);
+  readonly #activityStale = signal(false);
   readonly #hallSelectorOpen = signal(true);
   readonly #removedMessage = signal<RemovedDataHallMessage | null>(null);
   readonly #connected = signal(false);
@@ -220,13 +291,43 @@ export class AppStore {
     this.displayed = this.#displayed;
     this.hallVersion = this.#hallVersion;
     this.layersOn = this.#layersOn;
+    this.equipmentChanges = this.#equipmentChanges;
+    this.filter = this.#filter;
+    this.dimming = this.#dimming;
     this.bannerModel = this.#bannerModel;
+    this.activityStale = this.#activityStale;
     this.hallSelectorOpen = this.#hallSelectorOpen;
     this.removedDataHallMessage = this.#removedMessage;
     this.connected = this.#connected;
     this.nextIssueCursor = this.#cursor;
 
     this.declarations = computed(() => this.#list.value?.declarations ?? NO_DECLARATIONS);
+
+    // The offered modes are a new value only when the modes themselves change, not at every
+    // applied `hall` part, so the Settings_Panel and the Legend render again only then.
+    const colorByRegistry = deps.colorByRegistry ?? NO_REGISTERED_MODES;
+    let lastModes: readonly OfferedColorByMode[] = CORE_OFFERED_MODES;
+    this.colorByModes = computed(() => {
+      void this.#hallVersion.value;
+      const next = offeredColorByModes(
+        colorByRegistry,
+        this.declarations.value.map((decl) => decl.name),
+        this.#displayed.value?.capabilitySet ?? [],
+      );
+      const same =
+        next.length === lastModes.length &&
+        next.every(
+          (mode, i) =>
+            mode.id === lastModes[i]?.id &&
+            mode.registered?.mode === lastModes[i]?.registered?.mode,
+        );
+      if (!same) lastModes = next;
+      return lastModes;
+    });
+    this.#colorByStored = signal(deps.settings.get().colorByMode);
+    this.colorBy = computed(() =>
+      resolveOfferedColorBy(this.#colorByStored.value, this.colorByModes.value),
+    );
     this.associations = computed(() => {
       void this.#hallVersion.value;
       const state = this.#displayed.value;
@@ -318,6 +419,9 @@ export class AppStore {
     batch(() => {
       this.#displayed.value = state;
       this.#hallVersion.value += 1;
+      this.#changeBaseline.reset(state);
+      this.#equipmentChanges.value = null;
+      this.#applyFilter(state);
       this.#reconcileAfterChange(state);
       this.#evaluateBanners();
     });
@@ -333,6 +437,21 @@ export class AppStore {
     if (state !== this.#displayed.peek()) return;
     batch(() => {
       this.#hallVersion.value += 1;
+      // Only the Equipment whose Health_State or Power_State changed gets the Change_Pulse:
+      // the change set also names items that only moved or were re-placed (hall-polish Req 16.1).
+      const changed = this.#changeBaseline.narrow(state, changes);
+      if (changed.length > 0) {
+        this.#changeSequence += 1;
+        this.#equipmentChanges.value = {
+          sequence: this.#changeSequence,
+          dataHallId: state.dataHallId,
+          equipment: changed,
+        };
+      }
+      // The Filter applies to the changed Equipment items at this update (hall-polish Req 14.8).
+      if (changes.equipment.size > 0 || changes.entities.size > 0 || changes.racks.size > 0) {
+        this.#applyFilter(state);
+      }
       this.#reconcileAfterChange(state);
       this.#evaluateBanners();
     });
@@ -482,6 +601,20 @@ export class AppStore {
   }
 
   /**
+   * The User chooses a Color_By_Mode (hall-polish Req 4.13): it is stored in the Rackwalk_Settings
+   * and applies in this and every later Data_Hall that offers it.
+   */
+  chooseColorBy(mode: ColorByModeId): void {
+    this.#deps.settings.update({ colorByMode: mode });
+    this.#colorByStored.value = this.#deps.settings.get().colorByMode;
+  }
+
+  /** Reads the stored Color_By_Mode again, after the Settings_Panel changed or reset the settings. */
+  settingsChanged(): void {
+    this.#colorByStored.value = this.#deps.settings.get().colorByMode;
+  }
+
+  /**
    * The Next_Issue_Control: the target after the cursor, which becomes the cursor (design choice
    * 20). Undefined, with the cursor unchanged, when the Data_Hall holds no Critical or Degraded
    * Equipment item or none is open.
@@ -511,6 +644,24 @@ export class AppStore {
     this.#reducedDetailOffered.value = true;
   }
 
+  /**
+   * Sets the Filter of the current Data_Hall (hall-polish Req 14.1). The Filter dims the
+   * non-matching Equipment items and changes neither the selection nor the order of Tab and of the
+   * Next_Issue_Control (Req 14.5).
+   */
+  setFilter(filter: Filter): void {
+    batch(() => {
+      this.#filter.value = filter;
+      this.#applyFilter(this.#displayed.peek());
+    });
+  }
+
+  /** The clear control of the Filter (hall-polish Req 14.6). */
+  clearFilter(): void {
+    if (!filterActive(this.#filter.peek())) return;
+    this.setFilter(emptyFilter());
+  }
+
   dismissNotification(id: string): void {
     const list = this.#notifications.peek();
     const next = list.filter((item) => item.id !== id);
@@ -518,6 +669,12 @@ export class AppStore {
   }
 
   // ---- Internals ----------------------------------------------------------------------------
+
+  /** The Filter applied to the drawable Equipment of `state`; the signal changes only on a change. */
+  #applyFilter(state: DisplayedState | null): void {
+    const next = state === null ? NO_DIMMING : filterDimming(state, this.#filter.peek());
+    if (!sameDimming(next, this.#dimming.peek())) this.#dimming.value = next;
+  }
 
   #emit(events: readonly HallEvent[]): void {
     for (const event of events) {
@@ -586,10 +743,15 @@ export class AppStore {
     if (current !== null) events.push({ kind: "closed", dataHallId: current });
     this.#current.value = null;
     this.#displayed.value = null;
+    this.#changeBaseline.reset(null);
+    this.#equipmentChanges.value = null;
     this.#selection.value = NO_SELECTION;
     this.#interactive.value = null;
     this.#pick.value = null;
     this.#cursor.value = null;
+    // Opening another Data_Hall clears the Filter (hall-polish Req 14.9).
+    if (filterActive(this.#filter.peek())) this.#filter.value = emptyFilter();
+    this.#dimming.value = NO_DIMMING;
   }
 
   /** The banners at the estimated server time; the signal changes only when the model does. */
@@ -601,6 +763,9 @@ export class AppStore {
     if (JSON.stringify(model) !== JSON.stringify(this.#bannerModel.peek())) {
       this.#bannerModel.value = model;
     }
+    const displayed = this.#displayed.peek();
+    this.#activityStale.value =
+      displayed !== null && isActivityStale(displayed.connectionStatus, this.serverNow());
   }
 }
 

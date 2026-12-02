@@ -87,9 +87,13 @@ describe("planHallChange", () => {
     expect(plan.geometry).toStrictEqual(placeHall(state.layout));
     const row2Id = row2.id as RowId;
     expect(plan.geometry.rows.get(row2Id)).toBe(geometry.rows.get(row2Id));
-    expect(plan.staticHall).toBe(false);
-    expect(plan.beacons).toEqual(new Set([r("rack-1")]));
-    expect(plan.equipment).toEqual(new Set([e("e1")]));
+    // The empty Rack_Slots of rack-1 changed, so its Blanking_Panels are drawn again, and e2 is
+    // now the first unit of rack-1, so its unit shade flips (hall-polish Requirement 2, 7 and 8).
+    // The static hall build draws every beacon again, so no beacon is named on its own.
+    expect(plan.staticHall).toBe(true);
+    expect(plan.beacons).toEqual(new Set());
+    expect(plan.equipment).toEqual(new Set([e("e1"), e("e2")]));
+    // A change of shade alone redraws e2's plate, not its Components.
     expect(plan.components).toEqual(new Set([e("e1")]));
     expect(plan.links).toEqual(new Set([l("l1")]));
   });

@@ -77,6 +77,128 @@ export const HEALTH_COLOURS = {
   Unknown: "#9aa0a6",
 } as const satisfies Readonly<Record<HealthState, string>>;
 
+/**
+ * The hall palette: the Base_Lighting surface colours of the Hall_View, distinct from the overlay
+ * palette above (hall-polish design.md, design choice 2 and the table of "The shading model and
+ * Base_Lighting"). Every value is an opaque `#rrggbb` sRGB base colour before the face shades of
+ * `render-model/shading.ts`. The frame tints of the Rack_Kinds live in their Rack_Looks (design
+ * choice 4), and the Availability_Zone tints in `render-model/color-by.ts` (design choice 6);
+ * Properties 3, 4, and 12 check these values together with those two sources.
+ */
+export const HALL_COLOURS = {
+  /** The plain Rack_Frame tint: a neutral grey at CIELAB L* about 22 (Req 2.3). */
+  rackFrame: "#333435",
+  /** The face plate of a unit drawn with its appearance (Req 2.4). */
+  unitFace: "#4f5761",
+  /** The alternate shade of an appearance face plate, 1.10:1 against `unitFace` (Req 2.5). */
+  unitFaceAlternate: "#555d68",
+  /** The face plate of a plain unit without an appearance (Req 2.4). */
+  unitFacePlain: "#5c6570",
+  /**
+   * The alternate shade of a plain face plate, 1.10:1 against `unitFacePlain` (Req 2.6): its
+   * linear RGB scaled by one factor, so the hue stays (hall-polish task 6.5).
+   */
+  unitFacePlainAlternate: "#626b77",
+  /** The Blanking_Panel over an empty Rack_Slot, darker than every frame front (Req 2.6, 2.8). */
+  blankingPanel: "#24272c",
+  /** The floor tile, a top face (Req 7.1). */
+  floorTile: "#2a2d31",
+  /** The Cable_Trays and the Rack_Beacon masts, darker than every frame front (Req 7.1, 7.2). */
+  cableTray: "#1c1f23",
+  /**
+   * The vertical power strip in each rear channel, a plain bar without Health_State lights
+   * (Req 7.5, 7.6). On a face along z, luminance 0.0210; 1.18 to 1.20 against the rear face of each
+   * of the five frame tints (at most 1.3).
+   */
+  powerStrip: "#26282b",
+  /**
+   * The vertical cable manager at each rear opening, a plain bar (Req 7.5, 7.6). On a face along
+   * z, luminance 0.0271; 1.09 to 1.10 against the rear face of each frame tint (at most 1.3).
+   */
+  cableManager: "#2c2e31",
+  /**
+   * The dark bezel window in which each Status_LED sits, the face around the LED in every
+   * Health_State and Color_By_Mode (Req 7.3). Measured with `onScreenContrast` (the LED emissive,
+   * the window on a face along z, luminance 0.0051), against the 357 face colours that a plate
+   * can take: the four neutral faces, `PLATE_COLOURS`, every colour of `stepPalette(1)` to
+   * `stepPalette(256)`, and the twelve `AVAILABILITY_ZONE_TINTS`. The Status_LED against its
+   * window: Healthy 6.86, Degraded 10.62, Critical 6.30, Unknown 7.22, so at least 6.30 whatever
+   * the plate colour (at least 3; the design's scratch check found at least 6). The window against
+   * the plate around it: at least 2.31. Without the window, the LED against the nearest plate colour
+   * would fall to 1.00 (Critical), 1.03 (Healthy), 1.09 (Unknown), and 1.60 (Degraded).
+   */
+  statusLedBezel: "#0e1012",
+  /**
+   * The cool tint of each Cold_Aisle floor (Req 5.3): CIELAB L* 19.7, chroma 7.5 (at most 12);
+   * on a top face, luminance 0.055, below the lightest Equipment face (Req 7.4).
+   */
+  coldAisle: "#26313a",
+  /** The warm tint of each Hot_Aisle floor (Req 5.3): CIELAB L* 20.4, chroma 6.5 (at most 12). */
+  hotAisle: "#3a2f2a",
+  /** The walls (Req 5.5): a neutral grey, CIELAB L* 26.5, chroma 4.2. */
+  wall: "#3b3f45",
+  /** The door behind the Hall_Entrance (Req 5.6), lighter than the wall: L* 32.1. */
+  door: "#474c53",
+  /**
+   * The Cooling_Units at the outer Row ends (Req 5.7): L* 30.0, chroma 3.6; on a top face,
+   * luminance 0.118, below the lightest Equipment face (Req 7.4).
+   */
+  coolingUnit: "#43474c",
+  /** The plate of each aisle sign (Req 5.4), dark behind its light text: L* 13.5. */
+  aisleSign: "#1e2329",
+  /** The ceiling, seen from below under the bottom shade (Req 7.2). */
+  ceiling: "#6a7079",
+  /** The Light_Fixtures, emissive: the one Decoration brighter than the faces (Req 7.4). */
+  lightFixture: "#f6f6f6",
+  /** The fog colour, which is also the clear colour of the Hall_View. */
+  fog: "#1b1f24",
+} as const;
+
+export type HallColourName = keyof typeof HALL_COLOURS;
+
+/**
+ * The text colours of the labels drawn over the hall surfaces (hall-polish task 10.6; Req 9.11):
+ * opaque `#rrggbb` colours, light on the dark hall palette, each at least 4.5:1 against the surface
+ * behind it under Base_Lighting with a margin (Property 18 measures them with `onScreenContrast`).
+ * Kept apart from `HALL_COLOURS`, whose entries are surface colours that the hierarchy and
+ * Decoration properties check.
+ */
+export const HALL_TEXT_COLOURS = {
+  /** The Rack label on the top cap, over the Rack_Frame tint of its Rack_Look. */
+  rackLabel: "#f2f4f7",
+  /** The title line of a Row sign, the Short_Row_Name, over the Cooling_Unit's end face. */
+  rowSign: "#f2f4f7",
+  /** The secondary line of a Row sign, such as the Availability_Zone, over the same face. */
+  rowSignDetail: "#d5dbe2",
+  /** The text of an aisle sign, over its plate (`HALL_COLOURS.aisleSign`). */
+  aisleSign: "#f2f4f7",
+  /** The Rack_Slot numbers on the Rack_Frame posts, over the Rack_Frame tint. */
+  slotNumber: "#c9d0d8",
+  /** The face labels of Equipment, over the face plates and their Color_By colours. */
+  faceLabel: "#ffffff",
+} as const;
+
+export type HallTextColourName = keyof typeof HALL_TEXT_COLOURS;
+
+/**
+ * The dark plate behind each face label while the face takes a Color_By face colour (hall-polish
+ * task 10.7, user decision: a dark backing, the `stepPalette` palettes kept). The lighter step
+ * colours, up to `#7c94ea`, leave white text at 2.88 (4.5 needed); over this plate, on a face
+ * along z, the face label `#ffffff` keeps 18.0 and `#f2f4f7` 16.3. Not a Health_State colour.
+ * Kept apart from `HALL_COLOURS`, whose entries the hierarchy and Decoration properties check.
+ */
+export const LABEL_BACKING = "#14171a";
+
+/**
+ * The dark rim of at least `OUTLINE_RIM_PIXELS` (`render-model/highlight-instances.ts`) on both
+ * sides of every highlight line, so each outline is seen against the rim whatever face, Color_By
+ * colour, or Rack_Frame lies around it (hall-polish task 10.7, user decision). Every highlight
+ * colour keeps at least 6.79 against it (the Health_Summary `#e070ff`; the outlines of Req 10.3
+ * at least 10.79, the Association_Highlight `#4fd8ff`); without it the Association_Highlight fell
+ * to 1.72 over the lightest step colour (3 needed). Not a Health_State colour.
+ */
+export const OUTLINE_RIM = "#14171a";
+
 /** One overlay text style: a text colour on an opaque background. */
 export interface OverlayTextStyle {
   /** A stable name by which overlays and tests refer to the style. */
@@ -148,6 +270,97 @@ export function overlayTextStyle(name: OverlayTextStyleName): OverlayTextStyle {
   }
   return style;
 }
+
+/**
+ * The increased-contrast surfaces (hall-polish task 22.8; Requirement 23, criterion 4), used in
+ * place of `SURFACES` by the Overlay_Panels while the browser reports `prefers-contrast: more`:
+ * darker panels, a lighter tooltip, and banners whose text keeps 7:1.
+ */
+export const SURFACES_HIGH_CONTRAST = {
+  panel: "#0b0d10",
+  panelRaised: "#15191e",
+  control: "#1c2128",
+  selectedRow: "#0a3a6b",
+  keyCap: "#2a323c",
+  tooltip: "#ffffff",
+  bannerWarning: "#ffd24d",
+  bannerError: "#6b0f0f",
+} as const satisfies Readonly<Record<SurfaceName, string>>;
+
+/** The increased-contrast text colours, used in place of `TEXT_COLOURS` (Req 23.4). */
+export const TEXT_COLOURS_HIGH_CONTRAST = {
+  primary: "#ffffff",
+  muted: "#d0d6de",
+  link: "#b8dcff",
+  error: "#ffbdbd",
+  focus: "#ffe08a",
+  onTooltip: "#000000",
+  onBannerWarning: "#000000",
+  onBannerError: "#ffffff",
+  onHealth: "#000000",
+} as const satisfies Readonly<Record<keyof typeof TEXT_COLOURS, string>>;
+
+/**
+ * The Health_State colours of the overlays under increased contrast: the same green, amber, red,
+ * and grey, lighter, so that black badge text and the colours as text on the panel keep 7:1 (Req
+ * 23.4). Only the Overlay_Panels use them: the Hall_View canvas and the Legend's samples keep
+ * `HEALTH_COLOURS` (Req 23.3, 23.7).
+ */
+export const HEALTH_COLOURS_HIGH_CONTRAST = {
+  Healthy: "#5fd068",
+  Degraded: "#ffc233",
+  Critical: "#ff8080",
+  Unknown: "#b8bec6",
+} as const satisfies Readonly<Record<HealthState, string>>;
+
+/**
+ * The colour of every control border and of the focus ring under increased contrast. It is held
+ * to 4.5:1 against every dark surface of `SURFACES_HIGH_CONTRAST` around a control (Req 23.4).
+ */
+export const CONTROL_BORDER_HIGH_CONTRAST = TEXT_COLOURS_HIGH_CONTRAST.muted;
+
+/** The width of the focus ring under increased contrast, in CSS pixels (Req 23.4: at least 3). */
+export const FOCUS_RING_WIDTH_HIGH_CONTRAST_PX = 3;
+
+const HC_SURFACE = SURFACES_HIGH_CONTRAST;
+const HC_TEXT = TEXT_COLOURS_HIGH_CONTRAST;
+const HC_HEALTH = HEALTH_COLOURS_HIGH_CONTRAST;
+
+/**
+ * The increased-contrast overlay palette (hall-polish design choice 23; Requirement 23, criteria 4
+ * and 5): one entry for each entry of `OVERLAY_TEXT_STYLES`, under the same name, each at least
+ * 7:1. `overlays/styles.ts` puts these colours in place of the plain ones while the browser reports
+ * `prefers-contrast: more`; Property 31 checks every entry against 7:1.
+ */
+export const OVERLAY_TEXT_STYLES_HIGH_CONTRAST = [
+  { name: "panel-text", text: HC_TEXT.primary, background: HC_SURFACE.panel },
+  { name: "panel-muted-text", text: HC_TEXT.muted, background: HC_SURFACE.panel },
+  { name: "panel-link-text", text: HC_TEXT.link, background: HC_SURFACE.panel },
+  { name: "panel-error-text", text: HC_TEXT.error, background: HC_SURFACE.panel },
+  { name: "notification-text", text: HC_TEXT.primary, background: HC_SURFACE.panelRaised },
+  { name: "notification-muted-text", text: HC_TEXT.muted, background: HC_SURFACE.panelRaised },
+  { name: "notification-link-text", text: HC_TEXT.link, background: HC_SURFACE.panelRaised },
+  { name: "control-text", text: HC_TEXT.primary, background: HC_SURFACE.control },
+  { name: "selected-row-text", text: HC_TEXT.primary, background: HC_SURFACE.selectedRow },
+  { name: "key-cap-text", text: HC_TEXT.primary, background: HC_SURFACE.keyCap },
+  { name: "tooltip-text", text: HC_TEXT.onTooltip, background: HC_SURFACE.tooltip },
+  {
+    name: "banner-warning-text",
+    text: HC_TEXT.onBannerWarning,
+    background: HC_SURFACE.bannerWarning,
+  },
+  { name: "banner-error-text", text: HC_TEXT.onBannerError, background: HC_SURFACE.bannerError },
+  { name: "focus-ring", text: HC_TEXT.focus, background: HC_SURFACE.panel },
+  { name: "focus-ring-raised", text: HC_TEXT.focus, background: HC_SURFACE.panelRaised },
+  { name: "health-badge-healthy-text", text: HC_TEXT.onHealth, background: HC_HEALTH.Healthy },
+  { name: "health-badge-degraded-text", text: HC_TEXT.onHealth, background: HC_HEALTH.Degraded },
+  { name: "health-badge-critical-text", text: HC_TEXT.onHealth, background: HC_HEALTH.Critical },
+  { name: "health-badge-unknown-text", text: HC_TEXT.onHealth, background: HC_HEALTH.Unknown },
+  { name: "health-healthy-text", text: HC_HEALTH.Healthy, background: HC_SURFACE.panel },
+  { name: "health-degraded-text", text: HC_HEALTH.Degraded, background: HC_SURFACE.panel },
+  { name: "health-critical-text", text: HC_HEALTH.Critical, background: HC_SURFACE.panel },
+  { name: "health-unknown-text", text: HC_HEALTH.Unknown, background: HC_SURFACE.panel },
+] as const satisfies readonly (OverlayTextStyle & { readonly name: OverlayTextStyleName })[];
 
 /** The text style of a Health_State badge: dark text on the Health_State colour. */
 export const HEALTH_BADGE_STYLE = {

@@ -15,13 +15,28 @@ import type {
   KindName,
   LayoutAndState,
   LinkKey,
+  ProviderId,
   RackId,
+  RowId,
   StateSyncUpdate,
 } from "@rackwalk/contract";
 import { afterEach, describe, expect, it } from "vitest";
-import { fixedComponent, fixedHallResponse, fixedLink } from "../../test/support/fixed-hall.js";
+import {
+  fixedComponent,
+  fixedHallResponse,
+  fixedLink,
+  perspectiveViewProjection,
+} from "../../test/support/fixed-hall.js";
 import { receiveHall, receiveList, receiveUpdate } from "../../test/support/store-feed.js";
+import { type HallFocusTarget, tabInHall } from "../a11y/focus-order.js";
+import { COMPUTE_CLIENT_PART } from "../extensions/compute/appearances.js";
 import { placeHall } from "../geometry/place-hall.js";
+import { add3, rayThrough, scale3 } from "../geometry/vec.js";
+import { pickRay } from "../navigation/pick.js";
+import { overviewCells } from "../overlays/overview-map-model.js";
+import { buildAppearanceRegistry } from "../render-model/appearances.js";
+import { routeSearchResult } from "../search/route-result.js";
+import { emptyFilter, type Filter } from "../selection/filter.js";
 import { LocalStorageSettings } from "../settings/settings.js";
 import { applyHallPart } from "../state/apply-hall-part.js";
 import { fromDataHallListResponse } from "../state/data-hall-list.js";
@@ -489,5 +504,164 @@ describe("removed Data_Hall (Req 6.11, design choice 18)", () => {
 
   it("names a Data_Hall without a known summary by its identifier", () => {
     expect(removedDataHallText(hall)).toBe("The data hall c1:region-1 is no longer available.");
+  });
+});
+
+// ---- The Filter (hall-polish tasks.md, task 20.7; Requirement 14, criteria 3, 5, 7, 8, 9) ------
+
+/** A Filter on the Health_State Critical only, which hostA matches and hostB does not. */
+function criticalOnly(): Filter {
+  const filter = emptyFilter();
+  filter.health.add("Critical");
+  return filter;
+}
+
+/** The Equipment items that Tab visits from no focus, in order. */
+function tabOrder(state: NonNullable<AppStore["displayed"]["value"]>): HallFocusTarget[] {
+  const order: HallFocusTarget[] = [];
+  let current: HallFocusTarget | null = null;
+  for (;;) {
+    const result = tabInHall(state, current, null);
+    if (result.kind === "leave") return order;
+    order.push(result.target);
+    current = result.target;
+  }
+}
+
+describe("the Filter in the store (hall-polish Req 14.3, 14.5, 14.7, 14.8, 14.9)", () => {
+  it("dims the non-matching items, counts the matches, and marks the Racks with a match", () => {
+    const h = openHarness();
+    h.store.setFilter(criticalOnly());
+    const dimming = h.store.dimming.value;
+    expect(dimming.active).toBe(true);
+    expect([...dimming.dimmed]).toEqual([hostB]);
+    expect(dimming.matching).toBe(1);
+    expect([...dimming.matchingRacks]).toEqual(["rack-1"]);
+
+    // The Overview_Map marks the Rack with a matching item (Req 14.7) and no other.
+    const state = h.store.displayed.value;
+    if (state === null) throw new Error("no state");
+    const geometry = placeHall(state.layout);
+    const registry = buildAppearanceRegistry([COMPUTE_CLIENT_PART]).registry;
+    const none = new Set<RackId>();
+    const cells = (racks: ReadonlySet<RackId>) =>
+      overviewCells(state, geometry, [], registry, none, none, none, racks).map((c) => c.matched);
+    expect(cells(dimming.matchingRacks)).toEqual([true]);
+
+    // A Filter that nothing matches dims every item and marks no Rack (Req 14.3).
+    const healthy = emptyFilter();
+    healthy.health.add("Healthy");
+    h.store.setFilter(healthy);
+    expect(h.store.dimming.value.matching).toBe(0);
+    expect(h.store.dimming.value.matchingRacks.size).toBe(0);
+    expect(cells(h.store.dimming.value.matchingRacks)).toEqual([false]);
+
+    h.store.clearFilter();
+    expect(h.store.dimming.value.active).toBe(false);
+    expect(h.store.dimming.value.dimmed.size).toBe(0);
+  });
+
+  it("keeps a Dimmed_Item selectable by pointer, keyboard, and search (Req 14.5)", () => {
+    const h = openHarness();
+    const state = h.store.displayed.value;
+    if (state === null) throw new Error("no state");
+    const geometry = placeHall(state.layout);
+    const tabBefore = tabOrder(state);
+    h.store.setFilter(criticalOnly());
+    expect(h.store.dimming.value.dimmed.has(hostB)).toBe(true);
+
+    // Pointer: a ray at hostB's Front_Panel picks the dimmed item.
+    const front = geometry.equipment.get(hostB)?.frontFace;
+    if (front === undefined) throw new Error("hostB is not placed");
+    const camera = add3(front.center, scale3(front.normal, 0.6));
+    const hit = pickRay(
+      geometry,
+      state,
+      rayThrough(camera, front.center),
+      camera,
+      { components: new Set(), links: new Map() },
+      {
+        viewProjection: perspectiveViewProjection(camera, scale3(front.normal, -1)),
+        width: 1920,
+        height: 1080,
+      },
+    );
+    expect(hit).toMatchObject({ kind: "equipment", entityKey: hostB });
+    if (hit?.kind !== "equipment") throw new Error("no Equipment hit");
+    h.store.selectItem(hit.entityKey);
+    expect(h.store.selection.value).toEqual({ kind: "item", key: hostB });
+    h.store.clearSelection();
+
+    // Keyboard: Tab visits the dimmed item, in the same order as without the Filter.
+    const tabAfter = tabOrder(state);
+    expect(tabAfter).toEqual(tabBefore);
+    const tabbed = tabAfter.find((t) => t.entityKey === hostB);
+    expect(tabbed).toBeDefined();
+    h.store.selectItem(tabbed?.entityKey ?? hostA);
+    expect(h.store.selection.value).toEqual({ kind: "item", key: hostB });
+    h.store.clearSelection();
+
+    // Search: the result of the dimmed item routes to its panel and selects it.
+    const route = routeSearchResult(
+      {
+        category: "entity",
+        key: hostB,
+        kind: k("Server"),
+        name: "host-b",
+        providerId: hostB as string as ProviderId,
+        dataHall: hall,
+        searchFields: {},
+        row: "row-1" as RowId,
+        rack: "rack-1" as RackId,
+        slots: [2, 2],
+      },
+      h.store.declarations.value,
+      hall,
+    );
+    expect(route).toMatchObject({ kind: "panel", equipment: hostB, select: hostB });
+    if (route.kind !== "panel") throw new Error("not a panel route");
+    h.store.selectItem(route.select);
+    expect(h.store.selection.value).toEqual({ kind: "item", key: hostB });
+    // Selecting changes no Dimmed_Item.
+    expect([...h.store.dimming.value.dimmed]).toEqual([hostB]);
+
+    // The Next_Issue_Control keeps its order: hostA (Critical), then the dimmed hostB (Degraded).
+    expect(h.store.nextIssue(geometry)?.entityKey).toBe(hostA);
+    expect(h.store.nextIssue(geometry)?.entityKey).toBe(hostB);
+  });
+
+  it("applies the Filter to the changed items at a change set (Req 14.8)", () => {
+    const h = openHarness();
+    h.store.setFilter(criticalOnly());
+    expect(h.store.dimming.value.matching).toBe(1);
+    receiveUpdate(
+      h.store,
+      hallPart([
+        {
+          change: "equipment-health",
+          entityKey: hostB,
+          health: { state: "Critical", reason: { inputs: [] } },
+        },
+      ]),
+    );
+    expect(h.store.dimming.value.dimmed.size).toBe(0);
+    expect(h.store.dimming.value.matching).toBe(2);
+    receiveUpdate(
+      h.store,
+      hallPart([{ change: "equipment-health", entityKey: hostA, health: { state: "Healthy" } }]),
+    );
+    expect([...h.store.dimming.value.dimmed]).toEqual([hostA]);
+    expect(h.store.dimming.value.matching).toBe(1);
+  });
+
+  it("clears the Filter when another Data_Hall opens (Req 14.9)", () => {
+    const h = openHarness();
+    h.store.setFilter(criticalOnly());
+    expect(h.store.dimming.value.active).toBe(true);
+    h.store.openDataHall(otherHall);
+    expect(h.store.filter.value.health.size).toBe(0);
+    expect(h.store.dimming.value.active).toBe(false);
+    expect(h.store.dimming.value.dimmed.size).toBe(0);
+    expect(h.store.dimming.value.matching).toBe(0);
   });
 });

@@ -2,8 +2,8 @@
 // 22; tasks.md, task 14.3; Requirement 4, criteria 1, 8, 15, and 17; Requirement 5, criterion 18;
 // Requirement 9, criterion 6).
 //
-// The panel is DOM docked to one side of the viewport, joined by a leader line to the projected
-// centre of the Equipment face (`placement.ts`). It renders the content of task 14.2 through the
+// The panel is DOM docked to one side of the viewport, clear of the Overlay_Panels in `avoid`,
+// joined by a leader line to the projected centre of the Equipment face (`placement.ts`). It renders the content of task 14.2 through the
 // model of `panel-model.ts` and reads the store's signals, so every value and Component it shows
 // follows each State_Sync update while it is open (4.8). Its text sits on the opaque panel surface
 // of `overlays/palette.ts` (9.6).
@@ -24,6 +24,17 @@
 // Cloud_Sign_In control) and, in the details and with each Component, the name and elapsed time of
 // active Operations. A pick is reported through `onOperation` and `onCloudSignIn`; the panel sends
 // no request itself.
+//
+// Copy identifier (hall-polish task 22.6; Req 19.1 to 19.3): with a `copy` context, a selected
+// Component's details show the identifier with the `CopyIdentifierControl` of
+// `overlays/EntityDetailsPanel.tsx`. The control is a panel control (`PANEL_CONTROLS.copyIdentifier`)
+// in the tab order of `panel-model.ts`, first in the Component's details.
+//
+// Open at the provider (hall-polish task 32.7; Req 19.4, 19.11): with a `consoleLink` context, the
+// open View_Details request the Console_Link of the Equipment item's entity and a selected
+// Component's details request that of the Component (`useConsoleLink`). Where an address returns,
+// `ConsoleLinkControl` shows first in the View_Details (`PANEL_CONTROLS.entityConsoleLink`) or
+// after the Copy identifier control (`PANEL_CONTROLS.componentConsoleLink`), in the tab order.
 import type { ReadonlySignal } from "@preact/signals";
 import { useComputed } from "@preact/signals";
 import {
@@ -44,6 +55,13 @@ import type {
 import type { AppStore } from "../app/store.js";
 import type { RecordedReason } from "../health/reasons.js";
 import { itemName } from "../health/reasons.js";
+import {
+  type ConsoleLinkContext,
+  ConsoleLinkControl,
+  type CopyIdentifierContext,
+  CopyIdentifierControl,
+  useConsoleLink,
+} from "../overlays/EntityDetailsPanel.js";
 import {
   HEALTH_BADGE_STYLE,
   HEALTH_TEXT_STYLE,
@@ -97,6 +115,7 @@ import {
   PANEL_MARGIN,
   PANEL_WIDTH,
   type Pixel,
+  type ScreenRect,
   type ViewportSize,
 } from "./placement.js";
 
@@ -106,6 +125,11 @@ export interface InteractivePanelProps {
   anchor: ReadonlySignal<Pixel | null>;
   /** The viewport size in CSS pixels. */
   viewport: ReadonlySignal<ViewportSize>;
+  /**
+   * The rectangles of the Overlay_Panels over the Hall_View, in its CSS pixels, that the panel
+   * docks clear of (`dockRect`); absent or empty docks at the viewport's edge.
+   */
+  avoid?: ReadonlySignal<readonly ScreenRect[]>;
   /** The Links that the Hall_Renderer draws, for the tab order (Req 9.14). */
   drawnLinks: ReadonlySignal<ReadonlySet<LinkKey>>;
   /** An entry of the panel to move keyboard focus to, such as on the Focus_Switch_Key. */
@@ -133,6 +157,16 @@ export interface InteractivePanelProps {
   onOperationTargets?: (targets: readonly OperationTargetKey[]) => (() => void) | undefined;
   /** The clock of the elapsed times of active Operations (Req 5.2). Default `Date.now`. */
   now?: () => number;
+  /**
+   * The clipboard, announcer, and timers of the Copy identifier control in a selected Component's
+   * details (hall-polish Req 19.1 to 19.3); absent shows none.
+   */
+  copy?: CopyIdentifierContext;
+  /**
+   * The request and opener of the open-at-the-provider control in the View_Details and in a
+   * selected Component's details (hall-polish Req 19.4, 19.11); absent shows none.
+   */
+  consoleLink?: ConsoleLinkContext;
 }
 
 /** The panel in Interactive_Mode, or nothing while no panel is in Interactive_Mode. */
@@ -148,21 +182,49 @@ export function InteractivePanel(props: InteractivePanelProps): JSX.Element | nu
   return <PanelFrame key={`${panel.face}:${panel.equipment}`} {...props} />;
 }
 
+const NO_AVOID: readonly ScreenRect[] = [];
+
+function sameRect(a: ScreenRect, b: ScreenRect): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
 function PanelFrame(props: InteractivePanelProps): JSX.Element | null {
-  const { store, anchor, viewport } = props;
+  const { store, anchor, viewport, avoid } = props;
   const sideRef = useRef<DockSide>("right");
-  const side = useComputed(() => {
-    const next = dockSide(anchor.value, viewport.value, sideRef.current);
-    sideRef.current = next;
+  const placementRef = useRef<{ side: DockSide; rect: ScreenRect; moved: boolean } | null>(null);
+  // The same object while the side and the rectangle stay, so only the leader line re-renders as
+  // the anchor follows the camera.
+  const placement = useComputed(() => {
+    const size = viewport.value;
+    const blocks = avoid?.value ?? NO_AVOID;
+    const side = dockSide(anchor.value, size, sideRef.current, blocks);
+    sideRef.current = side;
+    const rect = dockRect(side, size, blocks);
+    const last = placementRef.current;
+    if (last !== null && last.side === side && sameRect(last.rect, rect)) return last;
+    const next = { side, rect, moved: !sameRect(rect, dockRect(side, size)) };
+    placementRef.current = next;
     return next;
   });
-  const dock = side.value;
+  const { side: dock, rect, moved } = placement.value;
   const edge = `${PANEL_MARGIN}px`;
+  // At the viewport's edge the box sizes itself from its container; placed clear of the
+  // Overlay_Panels it takes the rectangle of `dockRect`.
+  const position: CSSProperties = moved
+    ? {
+        left: `${rect.x}px`,
+        top: `${rect.y}px`,
+        width: `${rect.width}px`,
+        maxHeight: `${rect.height}px`,
+      }
+    : dock === "left"
+      ? { left: edge }
+      : { right: edge };
   return (
     <div class="rw-interactive" data-focus-region="hall">
       <style>{PANEL_CSS}</style>
-      <Leader anchor={anchor} viewport={viewport} side={dock} />
-      <div style={{ ...PANEL_BOX, ...(dock === "left" ? { left: edge } : { right: edge }) }}>
+      <Leader anchor={anchor} viewport={viewport} side={dock} rect={rect} />
+      <div style={{ ...PANEL_BOX, ...position }}>
         <PanelBody {...props} store={store} />
       </div>
     </div>
@@ -174,9 +236,10 @@ function Leader(props: {
   anchor: ReadonlySignal<Pixel | null>;
   viewport: ReadonlySignal<ViewportSize>;
   side: DockSide;
+  rect: ScreenRect;
 }): JSX.Element | null {
   const size = props.viewport.value;
-  const line = leaderLine(props.anchor.value, props.side, dockRect(props.side, size));
+  const line = leaderLine(props.anchor.value, props.side, props.rect);
   if (line === null) return null;
   return (
     <svg
@@ -201,7 +264,7 @@ function Leader(props: {
 
 function PanelBody(props: InteractivePanelProps): JSX.Element | null {
   const { store, drawnLinks, focusRequest, onFocusTarget, onTabOrder, onGoToRearPanel } = props;
-  const { onOperation, onCloudSignIn, onOperationTargets } = props;
+  const { onOperation, onCloudSignIn, onOperationTargets, copy, consoleLink } = props;
   const [detailsOpen, setDetailsOpen] = useState(false);
   const rootRef = useRef<HTMLElement>(null);
 
@@ -214,10 +277,27 @@ function PanelBody(props: InteractivePanelProps): JSX.Element | null {
   const request = focusRequest?.value ?? null;
   const context = props.operations?.value ?? undefined;
 
+  // The Console_Links of the open View_Details and of the selected Component (Req 19.4).
+  const detailsEntity =
+    panel !== null && panel.face === "front" && detailsOpen && state?.entities.has(panel.equipment)
+      ? panel.equipment
+      : undefined;
+  const selectedComponentKey =
+    panel !== null && selection.kind === "item"
+      ? state?.components.get(selection.key as ComponentKey)?.entityKey === panel.equipment
+        ? (selection.key as ComponentKey)
+        : undefined
+      : undefined;
+  const entityLink = useConsoleLink(detailsEntity, consoleLink);
+  const componentLink = useConsoleLink(selectedComponentKey, consoleLink);
+
   const model =
     state === null
       ? undefined
-      : interactivePanelModel(state, panel, selection, detailsOpen, decls, context);
+      : interactivePanelModel(state, panel, selection, detailsOpen, decls, context, {
+          copyIdentifier: copy !== undefined,
+          consoleLink: { entity: entityLink !== null, component: componentLink !== null },
+        });
   const order =
     state === null || model === undefined ? [] : panelOrder(state, model, (key) => drawn.has(key));
   const signature = order.map(focusEntryId).join("\n");
@@ -409,6 +489,17 @@ function PanelBody(props: InteractivePanelProps): JSX.Element | null {
 
       {model.details !== undefined && (
         <DetailsView details={model.details}>
+          {entityLink !== null && consoleLink !== undefined && (
+            <ConsoleLinkControl
+              link={entityLink}
+              opener={consoleLink.opener}
+              button={{
+                class: "rw-control",
+                style: CONTROL,
+                ...focusProps({ ...ref, kind: "control", id: PANEL_CONTROLS.entityConsoleLink }),
+              }}
+            />
+          )}
           <ActiveOperations active={model.entityActive} now={now} style={MUTED} />
           {model.details.components.length > 0 && (
             <section aria-label="Components">
@@ -437,7 +528,34 @@ function PanelBody(props: InteractivePanelProps): JSX.Element | null {
       )}
 
       {model.componentDetails !== undefined && (
-        <ComponentDetailsView details={model.componentDetails}>
+        <ComponentDetailsView
+          details={model.componentDetails}
+          identifier={
+            copy === undefined ? undefined : (
+              <CopyIdentifierControl
+                key={model.componentDetails.key}
+                identifier={model.componentDetails.identifier}
+                copy={copy}
+                button={{
+                  class: "rw-control",
+                  style: COPY_CONTROL,
+                  ...focusProps({ ...ref, kind: "control", id: PANEL_CONTROLS.copyIdentifier }),
+                }}
+              />
+            )
+          }
+        >
+          {componentLink !== null && consoleLink !== undefined && (
+            <ConsoleLinkControl
+              link={componentLink}
+              opener={consoleLink.opener}
+              button={{
+                class: "rw-control",
+                style: CONTROL,
+                ...focusProps({ ...ref, kind: "control", id: PANEL_CONTROLS.componentConsoleLink }),
+              }}
+            />
+          )}
           {model.componentDetails.groupEntities.length > 0 && (
             <ul style={LIST} aria-label="Groups">
               {model.componentDetails.groupEntities.map((group) => (
@@ -577,13 +695,16 @@ function DetailsView({
 
 function ComponentDetailsView({
   details,
+  identifier,
   children,
 }: {
   details: ComponentDetails;
+  /** The identifier with its Copy identifier control (hall-polish Req 19.1); absent: the text. */
+  identifier?: JSX.Element | undefined;
   children?: ComponentChildren;
 }): JSX.Element {
   const rows: [string, JSX.Element | string][] = [
-    ["Identifier", details.identifier],
+    ["Identifier", identifier ?? details.identifier],
     ["Name", details.name],
     ["Component_Kind", details.componentKind],
     ["Belongs to", details.entityName],
@@ -748,6 +869,8 @@ const CONTROL: CSSProperties = {
   color: controlText.text,
   margin: "4px 4px 0 0",
 };
+/** The Copy identifier control, inline beside the identifier. */
+const COPY_CONTROL: CSSProperties = { ...CONTROL, margin: "0", padding: "0 6px" };
 /** A not-permitted Operation (vm-operations Req 2.9): muted text on the panel, not clickable. */
 const DISABLED_CONTROL: CSSProperties = {
   ...CONTROL,

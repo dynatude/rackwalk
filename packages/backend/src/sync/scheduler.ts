@@ -52,6 +52,14 @@
 // (`applyFullRefresh`, Req 8.10). After any other result, the status is set (`updateStatus`) only
 // where it or the errors of the mark changed, so an unchanged failure sends nothing.
 //
+// Activity updates (hall-polish Req 26.11; decisions item 50, option A). From `start()`, one
+// timer of its own fires once per second at fixed rate, `start + k × 1 s`, and calls the
+// State_Sync's `sendActivity` for every scheduled Cloud_Connection, which sends at most
+// MAX_ACTIVITY_ITEMS_PER_UPDATE items of each Data_Hall's `ActivityQueue` as that Data_Hall's
+// update. A Data_Hall with nothing pending sends nothing. The Inventory_Service offers the values
+// of its activity reads to the State_Sync (`offerActivity`) on its own timer, through
+// `activitySink`, which also sets `lastActivityRead` in the Cloud_Connection_Status.
+//
 // `stop()` cancels every timer, starts no new attempt, and resolves once the attempts in flight
 // have returned and their results have been applied; a result that arrives after `stop()` is
 // applied but not retried.
@@ -77,6 +85,7 @@
 import type { CloudConnectionError, CloudConnectionStatus, ConnectionId } from "@rackwalk/contract";
 import type { Clock, Timers } from "../adapters/runtime.js";
 import type {
+  ActivitySink,
   ConnectionAvailability,
   InventoryService,
   TickResult,
@@ -92,6 +101,35 @@ export const MAX_ATTEMPTS_PER_INTERVAL = 5;
 /** The wait before the retry that follows the given number of failed attempts: 1, 2, 4, 8 s. */
 export function retryDelay(failedAttempts: number): number {
   return FIRST_RETRY_DELAY_MS * 2 ** (failedAttempts - 1);
+}
+
+/** The period of the activity updates (hall-polish Req 26.11): 1 second. */
+export const ACTIVITY_SEND_INTERVAL_MS = 1_000;
+
+/** The most items with Activity_Values in one update of one Data_Hall (hall-polish Req 26.11). */
+export const MAX_ACTIVITY_ITEMS_PER_UPDATE = 1_000;
+
+/**
+ * The sink of the Inventory_Service's activity reads, where it meets the State_Sync (file header,
+ * "Activity updates"; hall-polish Req 26.11, 26.14): each successful read's values join the
+ * `ActivityQueue`s (`offerActivity`), which the activity timer above sends, and the
+ * Cloud_Connection_Status gains the read's time as `lastActivityRead`, with everything else of it
+ * and the errors of the Unavailable mark as they are. A Cloud_Connection that the State_Sync does
+ * not hold, such as one removed while its read ran, is left out.
+ */
+export function activitySink(
+  sync: Pick<StateSync, "offerActivity" | "updateStatus" | "state">,
+): ActivitySink {
+  return {
+    read(connectionId, values, at) {
+      const current = sync.state(connectionId)?.connectionStatus;
+      if (current === undefined) {
+        return;
+      }
+      sync.offerActivity(connectionId, values);
+      sync.updateStatus(connectionId, { status: { ...current, lastActivityRead: at } });
+    },
+  };
 }
 
 /** One Cloud_Connection that the scheduler refreshes. */
@@ -111,7 +149,10 @@ export interface SchedulerProblem {
 
 export interface RefreshSchedulerOptions {
   readonly inventory: Pick<InventoryService, "tick">;
-  readonly sync: Pick<StateSync, "applyFullRefresh" | "updateStatus" | "recomputeNow" | "state">;
+  readonly sync: Pick<
+    StateSync,
+    "applyFullRefresh" | "updateStatus" | "recomputeNow" | "state" | "sendActivity"
+  >;
   readonly clock: Clock;
   readonly timers: Timers;
   /** The Cloud_Connections to refresh, each of which the State_Sync holds. */
@@ -187,6 +228,8 @@ export class RefreshScheduler {
   readonly #running = new Set<Promise<void>>();
   #started = false;
   #stopped = false;
+  /** Cancels the timer of the next activity update; absent before `start()` and after `stop()`. */
+  #cancelActivity: (() => void) | undefined;
 
   /**
    * @throws RangeError when a Refresh_Interval is not a positive number of milliseconds.
@@ -217,11 +260,18 @@ export class RefreshScheduler {
     for (const entry of this.#entries.values()) {
       this.#onInterval(entry, now);
     }
+    const due = now + ACTIVITY_SEND_INTERVAL_MS;
+    this.#cancelActivity = this.#timers.setTimeout(
+      () => this.#onActivity(due),
+      ACTIVITY_SEND_INTERVAL_MS,
+    );
   }
 
   /** Cancels every timer and waits for the attempts in flight (file header). */
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#cancelActivity?.();
+    this.#cancelActivity = undefined;
     for (const entry of this.#entries.values()) {
       this.#cancelTimers(entry);
     }
@@ -335,6 +385,29 @@ export class RefreshScheduler {
     this.#attempt(entry, { deadline: next, attempts: 0 });
   }
 
+  /**
+   * One activity tick, standing for the boundary `due` (file header, "Activity updates"): each
+   * scheduled Cloud_Connection sends up to MAX_ACTIVITY_ITEMS_PER_UPDATE pending items of each of
+   * its Data_Halls.
+   */
+  #onActivity(due: number): void {
+    this.#cancelActivity = undefined;
+    if (this.#stopped) {
+      return;
+    }
+    const now = this.#clock.now();
+    let next = due + ACTIVITY_SEND_INTERVAL_MS;
+    while (next <= now) {
+      next += ACTIVITY_SEND_INTERVAL_MS;
+    }
+    this.#cancelActivity = this.#timers.setTimeout(() => this.#onActivity(next), next - now);
+    for (const entry of this.#entries.values()) {
+      this.#apply(entry, () =>
+        this.#sync.sendActivity(entry.connectionId, MAX_ACTIVITY_ITEMS_PER_UPDATE),
+      );
+    }
+  }
+
   /** Starts one attempt of the refresh. */
   #attempt(entry: Entry, refresh: Refresh): void {
     entry.cancelRetry = undefined;
@@ -426,6 +499,9 @@ export class RefreshScheduler {
       readRequestsFailing: failing ?? current.readRequestsFailing,
       unavailable,
       ...(unavailable && unavailableError !== undefined ? { unavailableError } : {}),
+      // The activity reads have a timer of their own (hall-polish Req 26.14); kept as they are.
+      lastActivityRead: current.lastActivityRead ?? null,
+      activityIntervalSeconds: current.activityIntervalSeconds ?? 0,
     };
     return availability === undefined
       ? { status }

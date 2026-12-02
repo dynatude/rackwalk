@@ -120,6 +120,9 @@ function fakeSdk(world: World) {
     resourceExplorer: () => ({
       send: () => Promise.reject(new Error("no Resource Explorer request in this test")),
     }),
+    cloudWatch: () => ({
+      send: () => Promise.reject(new Error("no CloudWatch request in this test")),
+    }),
     sts: () => ({
       send(command: AssumeRoleCommand) {
         assumed.push(command.input.RoleArn ?? "");
@@ -445,6 +448,7 @@ describe("awsInstanceVm and the instance ARN", () => {
         ipAddresses: [],
         lastPowerChange: 7,
         canSuspend: true,
+        tags: [],
       },
     });
     expect(awsInstanceVm({ ...base, stateName: "terminated" })).toBeUndefined();

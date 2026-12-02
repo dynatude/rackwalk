@@ -12,7 +12,7 @@
 // against the estimated server time, so each banner appears and clears without further work here.
 // Every Data_Hall of a Cloud_Connection shows that Cloud_Connection's banners; the Data_Hall shown
 // is the current one, so the banners are those of its Cloud_Connection.
-import type { JSX } from "preact";
+import type { CSSProperties, JSX } from "preact";
 import type { AppStore } from "../app/store.js";
 import { bannersOf, type LastRefresh, lastRefreshText } from "../status/banners.js";
 import { ERROR_BANNER_STYLE, NOTICE_STYLE, OVERLAY_CLASS, WARNING_BANNER_STYLE } from "./styles.js";
@@ -27,6 +27,14 @@ function defaultFormatTime(epochMs: number): string {
   return new Date(epochMs).toLocaleString();
 }
 
+/**
+ * While a banner shows, the banners take the free width of their line in the top bar and wrap
+ * their text there, so the search field stays on the first line beside them and the pinned
+ * controls below keep their room at 1366×768 (hall-polish task 22.11; Requirement 11, criterion 5).
+ * Narrower than 240 px, they take a line of their own.
+ */
+const SHOWN_STYLE: CSSProperties = { flex: "1 1 0", minWidth: "min(240px, 100%)" };
+
 /** The banners; see the file header. */
 export function Banners({ store, formatTime = defaultFormatTime }: BannersProps): JSX.Element {
   const connected = store.connected.value;
@@ -36,9 +44,14 @@ export function Banners({ store, formatTime = defaultFormatTime }: BannersProps)
   const banners = summary === undefined ? {} : bannersOf(model, summary.connectionId);
   const refreshed = (lastRefresh: LastRefresh): string =>
     `Last successful refresh: ${lastRefreshText(lastRefresh, formatTime)}.`;
+  const shown =
+    !connected ||
+    banners.unavailableBanner !== undefined ||
+    banners.staleIndicator !== undefined ||
+    banners.refreshNotice !== undefined;
 
   return (
-    <div class={OVERLAY_CLASS}>
+    <div class={OVERLAY_CLASS} style={shown ? SHOWN_STYLE : undefined}>
       <div role="alert">
         {connected ? null : (
           <p style={ERROR_BANNER_STYLE}>

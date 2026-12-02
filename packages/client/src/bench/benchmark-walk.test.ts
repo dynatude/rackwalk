@@ -27,11 +27,13 @@ import {
   BENCH_WALK_SPEED,
   type BenchmarkWalk,
   benchmarkWalk,
+  legIndexAt,
   mostComponentsRack,
   type StopSegment,
   segmentAt,
   type WalkLeg,
   type WalkSegment,
+  walkLegs,
   walkPoseAt,
 } from "./benchmark-walk.js";
 
@@ -379,5 +381,51 @@ describe("walkPoseAt and segmentAt", () => {
     expect(end.position.x).toBeCloseTo(geometry.entrance.position.x, 9);
     expect(end.position.z).toBeCloseTo(geometry.entrance.position.z, 9);
     expect(segmentAt(walk, walk.lapDuration + 1)).toBe(walk.segments[walk.segments.length - 1]);
+  });
+});
+
+// hall-polish task 22.7: the captions of the Guided_Walk (Requirement 20, criterion 6).
+describe("walkLegs", () => {
+  it("captions each leg with its aisle, the Row's short name, and what it shows", () => {
+    const { state, geometry } = fixedHall(must(CASES[0]).rows, must(CASES[0]).extras);
+    const walk = benchmarkWalk(geometry, state);
+    const legs = walkLegs(walk);
+    expect(legs.map((l) => l.leg)).toEqual([
+      "cross-aisle",
+      "front-aisle",
+      "stop",
+      "front-aisle",
+      "row-end",
+      "rear-aisle",
+      "cross-aisle",
+      "outer-aisle",
+    ]);
+    expect(legs.map((l) => l.caption)).toEqual([
+      "Cross aisle beside r2: the aisle between the ends of the rows, under the cross cable tray that carries cables between rows.",
+      "Front aisle of r2: the front panels, with their status lights, power indicators, and VM markers.",
+      "Stop in the front aisle of r2: the rack with the most components, facing its front panels.",
+      "Front aisle of r2: the front panels, with their status lights, power indicators, and VM markers.",
+      "End of r2: round the end of the row from its front aisle to its rear aisle.",
+      "Rear aisle of r2: the rear panels, with their ports and the cables that rise to the trays overhead.",
+      "Cross aisle beside r2: the aisle between the ends of the rows, under the cross cable tray that carries cables between rows.",
+      "Outer aisle from r2 back to the entrance: the rack beacons along the rows and the hall walls.",
+    ]);
+    // The legs cover the lap end to end, and each starts at the walk's pose at its start.
+    let clock = 0;
+    for (const [i, leg] of legs.entries()) {
+      expect(leg.start).toBeCloseTo(clock, 6);
+      expect(leg.pose).toEqual(walkPoseAt(walk, leg.start));
+      expect(legIndexAt(legs, leg.start + leg.duration / 2)).toBe(i);
+      clock += leg.duration;
+    }
+    expect(clock).toBeCloseTo(walk.lapDuration, 6);
+  });
+
+  it("is one entrance stop in a hall without Racks", () => {
+    const { state, geometry } = fixedHall([row("r1", 0)]);
+    const legs = walkLegs(benchmarkWalk(geometry, state));
+    expect(legs).toHaveLength(1);
+    expect(legs[0]?.caption).toBe("Hall entrance: this hall has no racks to walk past yet.");
+    expect(legs[0]?.pose).toEqual(geometry.entrance);
   });
 });

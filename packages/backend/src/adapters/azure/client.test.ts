@@ -121,6 +121,7 @@ function fakeApis(options: FakeOptions = {}) {
         networkSecurityGroups: { listAll: () => iterate([]) },
         publicIPAddresses: { listAll: () => iterate([]) },
       },
+      metrics: () => ({ queryResources: () => Promise.resolve([]) }),
     };
   };
   return { calls, createApis };
@@ -294,6 +295,7 @@ describe("AzureClient reads", () => {
             ipAddresses: [],
             lastPowerChange: 1_000,
             canSuspend: true,
+            tags: [],
           },
         },
       },

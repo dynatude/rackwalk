@@ -30,6 +30,10 @@
 //
 // The loop repeats until the walk lasts at least 60 seconds (`laps`). A hall without Racks has a
 // loop of zero length, and its walk is one stop at the Hall_Entrance for the whole minimum.
+//
+// The Guided_Walk (hall-polish Requirement 20, criteria 5 to 8; task 22.7) walks the same loop
+// and shows a caption for each leg (`walkLegs`, `legCaption`): the kind of aisle, the Row by its
+// Short_Row_Name, and what the leg shows. The captions leave the bench's walk itself unchanged.
 import type { DataHallId, EntityKey, PanelFace, RackId, RowId } from "@rackwalk/contract";
 import {
   EYE_HEIGHT,
@@ -38,6 +42,7 @@ import {
   type RowPlacement,
 } from "../geometry/place-hall.js";
 import { headingOf, type Vec2, vec2, vec3 } from "../geometry/vec.js";
+import { shortRowName } from "../render-model/short-names.js";
 import { type DisplayedState, isComponentResolved } from "../state/displayed-state.js";
 
 /** The default walking speed, in metres per second (Requirement 2, criterion 1). */
@@ -245,6 +250,83 @@ export function benchmarkWalk(
     row: row?.id ?? null,
     target: target !== null && targetRack !== undefined ? target : null,
   };
+}
+
+// ---- Captions of the Guided_Walk (hall-polish Requirement 20, criterion 6; task 22.7) -----------
+
+/**
+ * One leg of the walk: a run of consecutive walk segments of one `WalkLeg`, or one stop. The
+ * Guided_Walk shows and announces its caption while the camera walks it.
+ */
+export interface WalkLegCaption {
+  leg: WalkLeg | "stop";
+  /** Milliseconds from the start of the lap. */
+  start: number;
+  duration: number;
+  /** The pose at the start of the leg, where the reduced-motion Guided_Walk puts the camera. */
+  pose: Pose;
+  /** The kind of aisle, the Row, and what the leg shows. */
+  caption: string;
+}
+
+/** The caption of a leg of the walk along the Row named `row` (its Short_Row_Name). */
+export function legCaption(segment: BenchSegment, row: string | null): string {
+  if (segment.kind === "stop") {
+    if (segment.target === undefined || row === null) {
+      return "Hall entrance: this hall has no racks to walk past yet.";
+    }
+    return `Stop in the ${segment.target.face} aisle of ${row}: the rack with the most components, facing its ${segment.target.face} panels.`;
+  }
+  const name = row ?? "the hall";
+  switch (segment.leg) {
+    case "cross-aisle":
+      return `Cross aisle beside ${name}: the aisle between the ends of the rows, under the cross cable tray that carries cables between rows.`;
+    case "front-aisle":
+      return `Front aisle of ${name}: the front panels, with their status lights, power indicators, and VM markers.`;
+    case "row-end":
+      return `End of ${name}: round the end of the row from its front aisle to its rear aisle.`;
+    case "rear-aisle":
+      return `Rear aisle of ${name}: the rear panels, with their ports and the cables that rise to the trays overhead.`;
+    case "outer-aisle":
+      return `Outer aisle from ${name} back to the entrance: the rack beacons along the rows and the hall walls.`;
+  }
+}
+
+/** The legs of one lap with their captions, in order; the Row is named by its Short_Row_Name. */
+export function walkLegs(walk: BenchmarkWalk): WalkLegCaption[] {
+  const row = walk.row === null ? null : shortRowName(walk.row, walk.dataHallId);
+  const legs: WalkLegCaption[] = [];
+  let previous: BenchSegment | undefined;
+  for (const segment of walk.segments) {
+    const last = legs[legs.length - 1];
+    const continues =
+      last !== undefined &&
+      previous?.kind === "walk" &&
+      segment.kind === "walk" &&
+      previous.leg === segment.leg;
+    if (continues) {
+      last.duration = segment.start + segment.duration - last.start;
+    } else {
+      legs.push({
+        leg: segment.kind === "stop" ? "stop" : segment.leg,
+        start: segment.start,
+        duration: segment.duration,
+        pose: walkPoseAt(walk, segment.start),
+        caption: legCaption(segment, row),
+      });
+    }
+    previous = segment;
+  }
+  return legs;
+}
+
+/** The index of the leg of `legs` at `lapTime`, clamped into the lap. */
+export function legIndexAt(legs: readonly WalkLegCaption[], lapTime: number): number {
+  for (let i = 0; i < legs.length; i++) {
+    const leg = legs[i] as WalkLegCaption;
+    if (lapTime < leg.start + leg.duration) return i;
+  }
+  return Math.max(0, legs.length - 1);
 }
 
 /** The segment of the lap at `lapTime`, clamped into the lap. */

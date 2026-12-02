@@ -12,7 +12,9 @@ import {
   beaconSightLinesClear,
   beaconViewpoints,
   checkBeaconSightLines,
+  linkRiseBoxes,
   segmentCrossesCylinder,
+  segmentCrossesPlate,
   sightLineBlocked,
   visibleBandPoint,
 } from "./beacons.js";
@@ -70,8 +72,8 @@ function withRackBox(g: HallGeometry, id: string, maxY: number): HallGeometry {
 
 describe("beaconViewpoints", () => {
   it("puts four viewpoints on the aisle centres, 0.5 m beyond each end Rack, at 1.6 m", () => {
-    // Two Racks, default 3.0 m aisles: row-1 footprint is x 3.0..4.2, z 3.0..4.2; front aisle
-    // z 0..3.0, rear 4.2..7.2.
+    // Two Racks, default 3.0 m aisles, and a 0.6 m Cooling_Unit at the outer end: row-1
+    // footprint is x 3.6..4.8, z 3.0..4.2; front aisle z 0..3.0, rear 4.2..7.2.
     const g = placeHall(hallOf([2]));
     const row = g.rows.get("row-1" as RowId);
     expect(row).toBeDefined();
@@ -82,10 +84,10 @@ describe("beaconViewpoints", () => {
       Number(v.position.z.toFixed(9)),
     ]);
     expect(points).toEqual([
-      ["front-start", 2.5, 1.6, 1.5],
-      ["front-end", 4.7, 1.6, 1.5],
-      ["rear-start", 2.5, 1.6, 5.7],
-      ["rear-end", 4.7, 1.6, 5.7],
+      ["front-start", 3.1, 1.6, 1.5],
+      ["front-end", 5.3, 1.6, 1.5],
+      ["rear-start", 3.1, 1.6, 5.7],
+      ["rear-end", 5.3, 1.6, 5.7],
     ]);
   });
 
@@ -158,6 +160,84 @@ describe("beaconSightLinesClear", () => {
     const report = checkBeaconSightLines({ ...g, cableTrays: [low, ...rest] });
     expect(report.clear).toBe(false);
     expect(report.failures).toHaveLength(4 * 4);
+  });
+
+  it("counts the rises of Links as blockers", () => {
+    // A rise 0.5 m wide from the top of Rack 3 into the tray covers that Rack's beacon and hides
+    // it, but none nearer the viewpoint; without the Link, or with a 6 mm rise, every beacon
+    // stays seen.
+    const g = placeHall(hallOf([5]), NARROW);
+    const r3 = rackOf(g, "r1-3");
+    const route = [vec3(r3.beacon.x, 2.003, r3.beacon.z), vec3(r3.beacon.x, 2.9, r3.beacon.z)];
+    expect(checkBeaconSightLines(g).clear).toBe(true);
+    expect(checkBeaconSightLines(g, { routes: [route] }).clear).toBe(true);
+    const report = checkBeaconSightLines(g, { routes: [route], width: 0.5 });
+    const hidden = report.failures.filter((f) => f.viewpoint === "front-start").map((f) => f.rack);
+    expect(hidden).toContain("r1-3");
+    expect(hidden).not.toContain("r1-1");
+    expect(hidden).not.toContain("r1-2");
+    expect(beaconSightLinesClear(g, { routes: [route], width: 0.5 })).toBe(false);
+  });
+
+  it("counts the Decoration as blockers", () => {
+    // A Cooling_Unit box moved over Rack 3 and raised to 3 m hides as a tall Rack does.
+    const g = placeHall(hallOf([5]), NARROW);
+    const [unit] = g.decoration.coolingUnits;
+    expect(unit).toBeDefined();
+    const box = rackOf(g, "r1-3").box;
+    const tall = {
+      ...(unit as NonNullable<typeof unit>),
+      box: { min: box.min, max: { ...box.max, y: 3 } },
+    };
+    const moved = { ...g, decoration: { ...g.decoration, coolingUnits: [tall] } };
+    const report = checkBeaconSightLines(moved);
+    expect(report.failures.filter((f) => f.viewpoint === "front-start").map((f) => f.rack)).toEqual(
+      ["r1-3", "r1-4", "r1-5"],
+    );
+  });
+});
+
+describe("linkRiseBoxes", () => {
+  it("keeps the run across the top cap and the rise, not the face run or the tray run", () => {
+    const g = placeHall(hallOf([2]));
+    const tray = g.cableTrays.find((t) => t.kind === "row");
+    const t = tray as NonNullable<typeof tray>;
+    const lane = vec3(
+      t.box.min.x + 0.1,
+      (t.box.min.y + t.box.max.y) / 2,
+      (t.box.min.z + t.box.max.z) / 2,
+    );
+    const route = [
+      vec3(4, 1, 4.1),
+      vec3(4, 2.003, 4.1),
+      vec3(4, 2.003, lane.z),
+      vec3(4, lane.y, lane.z),
+      vec3(lane.x, lane.y, lane.z),
+    ];
+    const boxes = linkRiseBoxes(g, [route]);
+    expect(boxes).toHaveLength(2);
+    const [run, rise] = boxes;
+    expect(run?.min.y).toBeCloseTo(2.0, 9);
+    expect(run?.max.y).toBeCloseTo(2.006, 9);
+    expect(rise?.max.y).toBeCloseTo(lane.y + 0.003, 9);
+    expect(rise?.max.x).toBeCloseTo(4.003, 9);
+  });
+});
+
+describe("segmentCrossesPlate", () => {
+  const plate = {
+    center: vec3(0, 2, 0),
+    normal: vec3(0, 0, 1),
+    right: vec3(1, 0, 0),
+    up: vec3(0, 1, 0),
+    width: 1,
+    height: 0.5,
+  };
+  it("counts a segment through the plate and not one that misses or only touches it", () => {
+    expect(segmentCrossesPlate(vec3(0, 2, -1), vec3(0, 2, 1), plate)).toBe(true);
+    expect(segmentCrossesPlate(vec3(0, 3, -1), vec3(0, 3, 1), plate)).toBe(false);
+    expect(segmentCrossesPlate(vec3(0, 2, 0), vec3(0, 2, 1), plate)).toBe(false);
+    expect(segmentCrossesPlate(vec3(-1, 2, 0), vec3(1, 2, 0), plate)).toBe(false);
   });
 });
 

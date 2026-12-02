@@ -23,6 +23,12 @@
 // choice of each VM's Host). Each Extension's generator gets the root's fork `extension:<name>`.
 // Forks do not depend on the draws of other forks, so a change of one count, of the hide-Hosts
 // setting, or of the enabled Extensions leaves the numbers of every other sub-stream unchanged.
+// The tags of Hosts and VMs (hall-polish Req 25.5, 25.6) come from the root's fork `tags`, which
+// forks per Region, per Availability_Zone, and `hosts` and `vms` as `compute` does, so the tags
+// leave the draws of every other sub-stream, and so of every earlier seed-pinned world, as they were.
+// The Activity_Values (hall-polish Req 26.8) draw from the root's fork `activity` in
+// `schedule.ts`, so they too leave every other sub-stream as it was; `simulatedActivityItems` here
+// names the items and fields that have them.
 //
 // Rules where the requirements leave a choice open:
 // - Hosts are generated exactly where the Capability_Set includes `hosts` and the hide-Hosts
@@ -48,7 +54,14 @@
 //   then true for every VM (Req 2.2). Each Host reports CPU and memory utilization in whole percent
 //   (Req 2.6) and, where Host maintenance is in the Capability_Set, `maintenanceMode` false
 //   (Req 2.5). A VM's last Power_State change lies up to 30 days before the start time.
+// - Each Host and VM carries `tags`: zero to three distinct names of `SIMULATED_TAGS`, each with one
+//   of its values, as `name=value` entries in name order through `tagEntries`, as the Production
+//   Cloud_Adapters report them (hall-polish Req 25.2, 25.5). An entity without tags reports `[]`.
 import {
+  ACTIVITY_FEATURES,
+  ACTIVITY_VALUE_FIELDS,
+  type ActivityFeatureId,
+  type ActivityValueField,
   type AvailabilityZone,
   type CapabilitySet,
   COMPUTE_FEATURES,
@@ -70,6 +83,7 @@ import {
   type Region,
   type SimSettings,
   STATUS_SIGNAL,
+  tagEntries,
   type VmFields,
 } from "@rackwalk/contract";
 import { COMPUTE_EXTENSION_NAME } from "../../extensions/compute.js";
@@ -169,6 +183,36 @@ function pick<T>(random: RandomSource, items: readonly T[]): T {
   return item;
 }
 
+/** The fixed tag names and values that simulated Hosts and VMs carry (hall-polish Req 25.5). */
+export const SIMULATED_TAGS: Readonly<Record<string, readonly string[]>> = {
+  "cost-center": ["cc-1100", "cc-2200", "cc-3300"],
+  env: ["dev", "staging", "prod"],
+  owner: ["alice", "bob", "carol"],
+  team: ["payments", "search", "platform", "data"],
+  tier: ["web", "app", "db", "batch"],
+};
+
+/** The most tags that one simulated Host or VM carries. */
+export const MAX_SIMULATED_TAGS = 3;
+
+const SIMULATED_TAG_NAMES = Object.keys(SIMULATED_TAGS);
+
+/** Zero to three distinct tags of `SIMULATED_TAGS`, as `name=value` entries in name order. */
+function simulatedTags(random: RandomSource): string[] {
+  const count = random.integer(0, MAX_SIMULATED_TAGS);
+  const names = [...SIMULATED_TAG_NAMES];
+  const tags: Record<string, string> = {};
+  // A partial Fisher-Yates shuffle picks `count` distinct names.
+  for (let index = 0; index < count; index += 1) {
+    const chosen = random.integer(index, names.length - 1);
+    const name = names[chosen] as string;
+    names[chosen] = names[index] as string;
+    names[index] = name;
+    tags[name] = pick(random, SIMULATED_TAGS[name] ?? []);
+  }
+  return tagEntries(tags);
+}
+
 /** A private IPv4 address unique for each VM ordinal below 2^24. */
 function primaryAddress(ordinal: number): string {
   return `10.${(ordinal >>> 16) & 0xff}.${(ordinal >>> 8) & 0xff}.${ordinal & 0xff}`;
@@ -183,6 +227,7 @@ function generateHosts(
   zone: AvailabilityZone,
   count: number,
   random: RandomSource,
+  tagRandom: RandomSource,
   flags: ComputeFlags,
 ): RawHost[] {
   return Array.from({ length: count }, (_, index): RawHost => {
@@ -190,6 +235,7 @@ function generateHosts(
       ...(flags.hostMaintenance ? { maintenanceMode: false } : {}),
       cpuUtilization: random.integer(0, 100),
       memoryUtilization: random.integer(0, 100),
+      tags: simulatedTags(tagRandom),
     };
     return {
       providerId: `sim:host:${zone.name}:${index}` as ProviderId,
@@ -219,6 +265,8 @@ interface VmPlan {
   readonly hosts: readonly RawHost[];
   readonly random: RandomSource;
   readonly placement: RandomSource;
+  /** The zone's `vms` fork of the `tags` stream. */
+  readonly tags: RandomSource;
   readonly startTime: number;
 }
 
@@ -237,6 +285,7 @@ function generateVms(plan: VmPlan, flags: ComputeFlags): RawVm[] {
           : [primaryAddress(ordinal)],
       lastPowerChange: plan.startTime - random.integer(0, MAX_POWER_AGE_SECONDS) * 1000,
       ...(flags.suspend ? { canSuspend: true } : {}),
+      tags: simulatedTags(plan.tags),
     };
     const vm: RawVm = {
       providerId: `sim:vm:${zone.name}:${index}` as ProviderId,
@@ -475,16 +524,19 @@ export function generateWorld(
   const hosts: RawHost[] = [];
   const vms: RawVm[] = [];
   const computeRandom = root.fork("compute");
+  const tagsRandom = root.fork("tags");
   for (let regionIndex = 0; regionIndex < regionCount; regionIndex += 1) {
     const region = simulatedRegionName(regionIndex);
     regions.push({ name: region });
     const regionRandom = computeRandom.fork(`region:${region}`);
+    const regionTags = tagsRandom.fork(`region:${region}`);
     for (let zoneIndex = 0; zoneIndex < zoneCount; zoneIndex += 1) {
       const zone: AvailabilityZone = { name: simulatedZoneName(region, zoneIndex), region };
       availabilityZones.push(zone);
       const zoneRandom = regionRandom.fork(`zone:${zone.name}`);
+      const zoneTags = regionTags.fork(`zone:${zone.name}`);
       const zoneHosts = flags.hosts
-        ? generateHosts(zone, hostCount, zoneRandom.fork("hosts"), flags)
+        ? generateHosts(zone, hostCount, zoneRandom.fork("hosts"), zoneTags.fork("hosts"), flags)
         : [];
       append(hosts, zoneHosts);
       if (flags.vms) {
@@ -495,6 +547,7 @@ export function generateWorld(
           hosts: zoneHosts,
           random: zoneRandom.fork("vms"),
           placement: zoneRandom.fork("placement"),
+          tags: zoneTags.fork("vms"),
           startTime: context.startTime,
         };
         append(vms, generateVms(plan, flags));
@@ -614,4 +667,82 @@ export function generateWorld(
     links: links.map((link) => pruner.apply(link)),
     fallbackResources,
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Measured activity (hall-polish Req 26.3, 26.4, 26.8)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The activity feature under which each Activity_Value field is read. The Compute_Extension's VM
+ * fields come under `vm-activity` (Req 26.3), and so do the CPU and memory utilization of Hosts,
+ * the compute side of the activity that the Simulated_Adapter walks (Req 26.8); the traffic of
+ * Components comes under `interface-activity` (Req 26.4).
+ */
+export const ACTIVITY_FIELD_FEATURE: Readonly<Record<ActivityValueField, ActivityFeatureId>> = {
+  cpuUtilization: ACTIVITY_FEATURES.vmActivity,
+  memoryUtilization: ACTIVITY_FEATURES.vmActivity,
+  networkInBitsPerSecond: ACTIVITY_FEATURES.vmActivity,
+  networkOutBitsPerSecond: ACTIVITY_FEATURES.vmActivity,
+  trafficInBitsPerSecond: ACTIVITY_FEATURES.interfaceActivity,
+  trafficOutBitsPerSecond: ACTIVITY_FEATURES.interfaceActivity,
+};
+
+/** One Host, VM, or Component of the world with the Activity_Value fields that it reports. */
+export interface SimActivityItem {
+  readonly category: "entity" | "component";
+  readonly kind: KindName;
+  readonly providerId: ProviderId;
+  /** The fields, in the order of `ACTIVITY_VALUE_FIELDS`; never empty. */
+  readonly fields: readonly ActivityValueField[];
+}
+
+/**
+ * The items of the world that report Activity_Values, and their fields (Req 26.8): every Host and
+ * VM, and every Component, whose kind declares an Activity_Value field whose feature
+ * (`ACTIVITY_FIELD_FEATURE`) the Capability_Set includes. With the Compute_Extension and the
+ * Network_Extension enabled these are the CPU and memory utilization of every Host, the four
+ * Activity_Values of every VM, and the traffic of every Virtual_Interface and Network_Port. Other
+ * Extension entities report none. The order is Hosts, VMs, then Components, each in world order.
+ */
+export function simulatedActivityItems(
+  world: Pick<SimWorld, "hosts" | "vms" | "components">,
+  extensions: readonly Pick<SimulationExtension, "declaration">[],
+  capabilitySet: CapabilitySet,
+): SimActivityItem[] {
+  const capabilities = new Set<FeatureId>(capabilitySet);
+  const activityFieldsOf = (fields: readonly { readonly name: string }[]) => {
+    const names = new Set(fields.map((field) => field.name));
+    return ACTIVITY_VALUE_FIELDS.filter(
+      (field) => names.has(field) && capabilities.has(ACTIVITY_FIELD_FEATURE[field]),
+    );
+  };
+  const entityFields = new Map<KindName, readonly ActivityValueField[]>();
+  const componentFields = new Map<KindName, readonly ActivityValueField[]>();
+  for (const { declaration } of extensions) {
+    for (const kind of declaration.entityKinds) {
+      if (!entityFields.has(kind.name)) entityFields.set(kind.name, activityFieldsOf(kind.fields));
+    }
+    for (const kind of declaration.componentKinds) {
+      if (!componentFields.has(kind.name)) {
+        componentFields.set(kind.name, activityFieldsOf(kind.fields));
+      }
+    }
+  }
+  const items: SimActivityItem[] = [];
+  const add = (
+    category: SimActivityItem["category"],
+    item: { readonly kind: KindName; readonly providerId: ProviderId },
+    fields: readonly ActivityValueField[] | undefined,
+  ): void => {
+    if (fields !== undefined && fields.length > 0) {
+      items.push({ category, kind: item.kind, providerId: item.providerId, fields });
+    }
+  };
+  for (const host of world.hosts) add("entity", host, entityFields.get(host.kind));
+  for (const vm of world.vms) add("entity", vm, entityFields.get(vm.kind));
+  for (const component of world.components) {
+    add("component", component, componentFields.get(component.kind));
+  }
+  return items;
 }

@@ -12,6 +12,7 @@
     "dev": "vite"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-sans": "5.3.0",
     "@mapbox/tiny-sdf": "2.3.0",
     "@preact/signals": "2.11.4",
     "@rackwalk/contract": "*",
@@ -24,6 +25,7 @@
     "axe-core": "4.14.1",
     "fast-check": "^4.11.0",
     "happy-dom": "21.0.4",
+    "opentype.js": "2.0.0",
     "playwright": "1.65.1",
     "typescript": "^7.0.2",
     "vite": "8.4.0",

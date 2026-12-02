@@ -18,8 +18,9 @@
 //   once with its Layout values; Rows lie in their columns in `position` order, near wall first;
 //   the Racks of a Row stand side by side along +x in `position` order inside the Row's footprint,
 //   0.6 m wide, 1.2 m deep, 2.0 m tall, all facing the Row's front; every Equipment placement maps
-//   to exactly one Rack, its own, at the heights of its Rack_Slots (Rack_Slot 1 at the bottom, each
-//   2.0 / slotCount m tall), on that Rack's faces.
+//   to exactly one Rack, its own, at the heights of its Rack_Slots (Rack_Slot 1 at the bottom on the
+//   plinth top at 0.08 m, each 1.80 / slotCount m tall, 2 mm off each end), 0.480 m wide between
+//   the posts, with its faces 16 mm behind the Rack's faces (hall-polish, decisions item 16).
 // - Distinct positions: no two Rack footprints overlap, no two Equipment items of one Rack overlap,
 //   no two Row footprints overlap, and every Rack lies inside the walls.
 // - Requirement 1.9 (aisles): every Row has exactly one front and one rear aisle segment, along the
@@ -45,9 +46,11 @@ import {
   MIN_AISLE_WIDTH,
   placeHall,
   RACK_DEPTH,
+  RACK_FRAME,
   RACK_HEIGHT,
   RACK_WIDTH,
   type RowPlacement,
+  SLOTS_HEIGHT,
 } from "./place-hall.js";
 import {
   headingDirection,
@@ -251,7 +254,7 @@ function checkPositions(hall: DataHall, g: HallGeometry): void {
       expect(near(f.minZ, fp.minZ) && near(f.maxZ, fp.maxZ)).toBe(true);
       expect(placed.box.min.y).toBe(0);
       expect(near(placed.box.max.y, RACK_HEIGHT)).toBe(true);
-      expect(near(placed.slotHeight * rack.slotCount, RACK_HEIGHT)).toBe(true);
+      expect(near(placed.slotHeight * rack.slotCount, SLOTS_HEIGHT)).toBe(true);
 
       // The front face looks into the Row's front aisle, the rear face into its rear aisle.
       expect(placed.frontFace.normal).toEqual({ x: 0, y: 0, z: placed.facing });
@@ -271,7 +274,10 @@ function checkPositions(hall: DataHall, g: HallGeometry): void {
 function checkEquipment(rack: Rack, g: HallGeometry): void {
   const placed = g.racks.get(rack.id);
   if (placed === undefined) throw new Error("unreachable");
-  const slot = RACK_HEIGHT / rack.slotCount;
+  const slot = SLOTS_HEIGHT / rack.slotCount;
+  const F = RACK_FRAME;
+  const centerX = (placed.box.min.x + placed.box.max.x) / 2;
+  const setBack = placed.facing * F.equipmentSetBack;
   const boxes: { p: EquipmentPlacement; minY: number; maxY: number }[] = [];
   for (const p of rack.placements) {
     const e = g.equipment.get(p.entityKey);
@@ -282,16 +288,22 @@ function checkEquipment(rack: Rack, g: HallGeometry): void {
     expect(e.firstSlot).toBe(p.firstSlot);
     expect(e.slotSpan).toBe(p.slotSpan);
     const { min, max } = e.box;
-    expect(near(min.x, placed.box.min.x) && near(max.x, placed.box.max.x)).toBe(true);
-    expect(near(min.z, placed.box.min.z) && near(max.z, placed.box.max.z)).toBe(true);
-    expect(near(min.y, (p.firstSlot - 1) * slot)).toBe(true);
-    expect(near(max.y, (p.firstSlot - 1 + p.slotSpan) * slot)).toBe(true);
-    expect(min.y).toBeGreaterThanOrEqual(-EPS);
-    expect(max.y).toBeLessThanOrEqual(RACK_HEIGHT + EPS);
+    // Between the posts, 0.480 m wide, and 16 mm inside the Rack's outer planes front and rear.
+    expect(near(min.x, centerX - F.equipmentWidth / 2)).toBe(true);
+    expect(near(max.x, centerX + F.equipmentWidth / 2)).toBe(true);
+    expect(near(min.z, placed.box.min.z + F.equipmentSetBack)).toBe(true);
+    expect(near(max.z, placed.box.max.z - F.equipmentSetBack)).toBe(true);
+    expect(near(min.y, F.slotsBottom + (p.firstSlot - 1) * slot + F.slotGap / 2)).toBe(true);
+    expect(near(max.y, F.slotsBottom + (p.firstSlot - 1 + p.slotSpan) * slot - F.slotGap / 2)).toBe(
+      true,
+    );
+    expect(min.y).toBeGreaterThanOrEqual(F.slotsBottom - EPS);
+    expect(max.y).toBeLessThanOrEqual(F.slotsTop + EPS);
     expect(e.frontFace.normal).toEqual(placed.frontFace.normal);
     expect(e.rearFace.normal).toEqual(placed.rearFace.normal);
-    expect(near(e.frontFace.center.z, placed.frontFace.center.z)).toBe(true);
-    expect(near(e.rearFace.center.z, placed.rearFace.center.z)).toBe(true);
+    expect(near(e.frontFace.center.z, placed.frontFace.center.z - setBack)).toBe(true);
+    expect(near(e.rearFace.center.z, placed.rearFace.center.z + setBack)).toBe(true);
+    expect(near(e.frontFace.width, F.equipmentWidth)).toBe(true);
     expect(near(e.frontFace.height, max.y - min.y)).toBe(true);
     boxes.push({ p, minY: min.y, maxY: max.y });
   }

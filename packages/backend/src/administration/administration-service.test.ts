@@ -94,7 +94,33 @@ class StorageDown extends Error {
   override readonly name = "StorageDown";
 }
 
-async function harness(options: { constructors?: AdapterConstructors } = {}) {
+/**
+ * An `aws` adapter type for the tests that save an AWS Cloud_Connection: the Simulated_Adapter
+ * under the AWS Cloud_Connection, so nothing contacts AWS.
+ */
+const FAKE_AWS: AdapterConstructors = {
+  simulated: simulatedAdapterConstructor,
+  aws: (connection, context) =>
+    simulatedAdapterConstructor(
+      {
+        ...connection,
+        simSettings: {
+          seed: 3,
+          hideHosts: false,
+          regionCount: 1,
+          availabilityZonesPerRegion: 1,
+          hostsPerAvailabilityZone: 1,
+          vmsPerAvailabilityZone: 1,
+          extensionCounts: {},
+        },
+      },
+      context,
+    ),
+};
+
+async function harness(
+  options: { constructors?: AdapterConstructors; inventoryConstructors?: AdapterConstructors } = {},
+) {
   const loaded = validateConfig(
     withAccessAndAudit({
       cloudConnections: [
@@ -121,6 +147,9 @@ async function harness(options: { constructors?: AdapterConstructors } = {}) {
     runtime,
     secrets,
     topology: (id) => definitions.topology(id),
+    ...(options.inventoryConstructors !== undefined
+      ? { constructors: options.inventoryConstructors }
+      : {}),
   });
   const registration = await inventory.load(config.cloudConnections);
   if (!registration.ok) throw new Error("the configured Cloud_Connection did not load");
@@ -304,6 +333,92 @@ describe("AdministrationService Cloud_Connection management", () => {
     expect(unaudited).toMatchObject({ ok: false, error: { kind: "audit-unavailable" } });
     expect(h.store.load().connections).toEqual([]);
     expect([...h.inventory.connections.keys()]).toEqual([CONFIGURED]);
+  });
+
+  it("saves an AWS Activity_Interval, keeps it where a change omits it, and refuses one outside its values (hall-polish Req 26.1, 26.2)", async () => {
+    const h = await harness({ constructors: FAKE_AWS, inventoryConstructors: FAKE_AWS });
+    const created = await h.service.create(
+      {
+        adapterType: "aws",
+        name: "Cloud AWS",
+        credentials: { accessKeyId: "AKIAEXAMPLE", secretAccessKey: SECRET },
+        cloudSignIn: {
+          options: {
+            region: "eu-west-1",
+            issuerUrl: "https://example.awsapps.com/start",
+            accountId: "123456789012",
+          },
+        },
+        activityIntervalSeconds: 600,
+      },
+      ACTOR,
+    );
+    if (!created.ok) throw new Error(`the create failed: ${created.error.message}`);
+    const id = created.value.connection.id;
+    await h.service.idle();
+    expect(created.value.connection.activityIntervalSeconds).toBe(600);
+    expect(h.store.get(id)?.connection.activityInterval).toBe(600_000);
+
+    const renamed = await h.service.change(id, { adapterType: "aws", name: "Renamed" }, ACTOR);
+    expect(renamed.ok).toBe(true);
+    await h.service.idle();
+    expect(h.store.get(id)?.connection.activityInterval).toBe(600_000);
+
+    const refused = await h.service.change(
+      id,
+      { adapterType: "aws", activityIntervalSeconds: 120 },
+      ACTOR,
+    );
+    expect(refused).toMatchObject({ ok: false, error: { kind: "invalid-request" } });
+    if (!refused.ok && refused.error.kind === "invalid-request") {
+      expect(refused.error.issues).toEqual([
+        {
+          path: ["activityIntervalSeconds"],
+          message:
+            'The Cloud_Connection "Renamed": Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds',
+        },
+      ]);
+    }
+    expect(h.store.get(id)?.view.activityIntervalSeconds).toBe(600);
+
+    const off = await h.service.change(
+      id,
+      { adapterType: "aws", activityIntervalSeconds: 0 },
+      ACTOR,
+    );
+    expect(off.ok).toBe(true);
+    await h.service.idle();
+    expect(h.store.get(id)?.connection.activityInterval).toBe(0);
+  });
+
+  it("refuses a simulated Activity_Interval outside its values, naming the Cloud_Connection (hall-polish Req 26.2)", async () => {
+    const h = await harness();
+    const refused = await h.service.create(
+      request({ simulated: { ...SIMULATED, activityIntervalSeconds: 5 } }),
+      ACTOR,
+    );
+    expect(refused).toMatchObject({ ok: false, error: { kind: "invalid-request" } });
+    if (!refused.ok && refused.error.kind === "invalid-request") {
+      expect(refused.error.issues).toEqual([
+        {
+          path: ["simulated", "activityIntervalSeconds"],
+          message:
+            'The Cloud_Connection "Saved lab": Activity_Interval must be 0 or a whole number from 10 to 3,600 seconds',
+        },
+      ]);
+    }
+    expect(h.store.load().connections).toEqual([]);
+
+    // A saved simulated Activity_Interval survives the stored row (hall-polish Req 26.1).
+    const created = await h.service.create(
+      request({ simulated: { ...SIMULATED, activityIntervalSeconds: 0 } }),
+      ACTOR,
+    );
+    if (!created.ok) throw new Error(`the create failed: ${created.error.message}`);
+    await h.service.idle();
+    expect(h.store.get(created.value.connection.id)?.connection.simSettings?.activityInterval).toBe(
+      0,
+    );
   });
 
   it("tests new values and an existing Cloud_Connection without saving anything", async () => {

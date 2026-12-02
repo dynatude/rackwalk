@@ -21,7 +21,14 @@ import {
   fixedHall,
   perspectiveViewProjection,
 } from "../../test/support/fixed-hall.js";
-import { EYE_HEIGHT, isWalkable, PITCH_LIMIT, placeHall } from "../geometry/place-hall.js";
+import {
+  EYE_HEIGHT,
+  isWalkable,
+  PITCH_LIMIT,
+  placeHall,
+  RACK_FRAME,
+  SLOTS_HEIGHT,
+} from "../geometry/place-hall.js";
 import {
   distance3,
   distanceToPlaneRect,
@@ -304,10 +311,13 @@ describe("facePanel aims at the panel centre (bugfix low-equipment-not-visible)"
       ],
     },
   ];
-  const slotHeight = 2 / 48;
-  // Rack_Slot n's panel centre is at (n − 0.5) × slotHeight; the standoff is 1.5 m by default.
+  // The Rack_Slots fill the 1.80 m above the 0.08 m plinth (hall-polish, decisions item 16).
+  const slotHeight = SLOTS_HEIGHT / 48;
+  // Rack_Slot n's panel centre is at 0.08 + (n − 0.5) × slotHeight; the standoff from the panel is
+  // 1.5 m by default.
   const expectedDegrees = (slot: number) =>
-    (Math.atan2((slot - 0.5) * slotHeight - EYE_HEIGHT, 1.5) * 180) / Math.PI;
+    (Math.atan2(RACK_FRAME.slotsBottom + (slot - 0.5) * slotHeight - EYE_HEIGHT, 1.5) * 180) /
+    Math.PI;
 
   for (const face of ["front", "rear"] as const) {
     it(`aims the ${face} pose at the panel centre with the default aisles`, () => {

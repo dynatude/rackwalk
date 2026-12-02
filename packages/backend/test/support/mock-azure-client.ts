@@ -32,6 +32,13 @@
 //   `azureMockIsolationGroup` (an NSG with the Rackwalk isolation tag of `network-tags.ts`) help
 //   build the lists. `refuse` and `fail` act on the network lists as on any other request.
 //
+// - serve batch metrics (hall-polish tasks.md, task 30.2): `metrics(endpoint).queryResources`
+//   answers `metrics:getBatch` from `metrics`, by default none, one data point per served metric
+//   and no data for a requested metric that is not served, records each request with the
+//   endpoint, the resource ids, the metric names, the namespace, and the options, rejects a
+//   request of more than 50 resources with a 400 answer, and acts on `refuse` and `fail` as any
+//   other request (`armError(529, ...)` for a throttled one).
+//
 // A listing records its request when it is called and fails when it is first iterated, as the SDK's
 // paged iterators do. The error messages carry `AZURE_MOCK_SECRET`, so a test can check that no SDK
 // message reaches a problem text.
@@ -40,6 +47,7 @@ import type {
   AzureApis,
   AzureAvailabilityStatus,
   AzureGenericResource,
+  AzureMetricsResult,
   AzureNetworkInterface,
   AzureNetworkSecurityGroup,
   AzurePublicIpAddress,
@@ -69,7 +77,14 @@ export type AzureMockApi =
   | "networkInterfaces.listAll"
   | "virtualNetworks.listAll"
   | "networkSecurityGroups.listAll"
-  | "publicIPAddresses.listAll";
+  | "publicIPAddresses.listAll"
+  | "metrics.queryResources";
+
+/** The aggregated values of one metric of one resource over the requested period. */
+export interface AzureMockMetricValue {
+  readonly average?: number;
+  readonly total?: number;
+}
 
 /** One row of the Resource Graph zones query. */
 export interface AzureMockZoneRow {
@@ -102,6 +117,11 @@ export interface AzureMockWorld {
   networkSecurityGroups?: readonly AzureNetworkSecurityGroup[];
   /** The public IP addresses of `Public IP Addresses - List All`; by default none. */
   publicIpAddresses?: readonly AzurePublicIpAddress[];
+  /**
+   * The metrics that `metrics:getBatch` serves, by resource id (compared without case), then by
+   * metric name: one data point of the requested period each. By default none.
+   */
+  metrics?: Readonly<Record<string, Readonly<Record<string, AzureMockMetricValue>>>>;
   /** Refuses the request for lack of permission where it answers true. */
   refuse?: (request: AzureMockRequest) => boolean;
   /** While true, every request fails authentication. */
@@ -255,6 +275,38 @@ function sizesOf(world: AzureMockWorld, location: string): readonly AzureVirtual
   return [...names].map((name) => ({ name, ...DEFAULT_SIZE }));
 }
 
+/**
+ * The `metrics:getBatch` answer of the world: one result for each requested resource that the
+ * world serves metrics for, with each requested metric that it serves as one data point at the
+ * period's start, and each other requested metric with no data, as Azure answers.
+ */
+function batchAnswer(
+  world: AzureMockWorld,
+  resourceIds: readonly string[],
+  metricNames: readonly string[],
+): AzureMetricsResult[] {
+  const served = new Map(
+    Object.entries(world.metrics ?? {}).map(([id, metrics]) => [id.toLowerCase(), metrics]),
+  );
+  return resourceIds.flatMap((resourceId) => {
+    const metrics = served.get(resourceId.toLowerCase());
+    if (metrics === undefined) return [];
+    return [
+      {
+        resourceId,
+        metrics: metricNames.map((name) => {
+          const value = metrics[name];
+          return {
+            name,
+            errorCode: "Success",
+            timeseries: value === undefined ? [] : [{ data: [{ ...value }] }],
+          };
+        }),
+      },
+    ];
+  });
+}
+
 /** The `AzureApis` fakes over the given world. */
 export function mockAzureApis(world: AzureMockWorld = { vms: [] }): MockAzureApis {
   const requests: AzureMockRequest[] = [];
@@ -372,6 +424,20 @@ export function mockAzureApis(world: AzureMockWorld = { vms: [] }): MockAzureApi
           listAll: () => list("publicIPAddresses.listAll", [], () => world.publicIpAddresses ?? []),
         },
       },
+      metrics: (endpoint) => ({
+        queryResources: (resourceIds, metricNames, metricNamespace, options) =>
+          call(
+            "metrics.queryResources",
+            [endpoint, [...resourceIds], [...metricNames], metricNamespace, options],
+            () => {
+              // The API's limit: at most 50 resources in one request.
+              if (resourceIds.length > 50) {
+                throw armError(400, "BadRequest");
+              }
+              return batchAnswer(world, resourceIds, metricNames);
+            },
+          ),
+      }),
     };
   };
 

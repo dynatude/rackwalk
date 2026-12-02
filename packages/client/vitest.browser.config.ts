@@ -8,10 +8,31 @@
 // The browser comes from `npx playwright install chromium`. This file is the whole configuration
 // of the run: it does not read `vite.config.ts` (the build and development server) or the root
 // `vitest.config.ts`, and JSX in the sources follows `jsxImportSource` in `tsconfig.json`.
+//
+// `commands.emulateMedia` lets a test set the `forced-colors` and `prefers-contrast` media features
+// (hall-polish task 22.11; Requirement 23, criterion 6) through Playwright's `page.emulateMedia`,
+// which applies to the tester page and the test's iframe in it. `test/browser/overlays-layout.
+// browser.ts` declares its type for `commands` of `vitest/browser`.
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
+import type { BrowserCommand } from "vitest/node";
+
+/** The media features that `commands.emulateMedia` sets; null resets a feature. */
+interface EmulatedMedia {
+  forcedColors: "active" | "none" | null;
+  contrast: "more" | "no-preference" | null;
+}
+
+const emulateMedia: BrowserCommand<[media: EmulatedMedia]> = async (context, media) => {
+  if (context.provider.name !== "playwright") {
+    throw new Error(`emulateMedia needs the Playwright provider, not ${context.provider.name}.`);
+  }
+  await context.page.emulateMedia(media);
+};
 
 export default defineConfig({
+  // Pre-bundled before the first test file loads; found later, Vite reloads the running test.
+  optimizeDeps: { include: ["axe-core", "preact/test-utils"] },
   test: {
     name: "@rackwalk/client (browser)",
     include: ["test/browser/**/*.browser.ts"],
@@ -24,6 +45,7 @@ export default defineConfig({
       viewport: { width: 1280, height: 900 },
       // A failure reports the focused element and the problem; no screenshot files in the tree.
       screenshotFailures: false,
+      commands: { emulateMedia },
     },
   },
 });

@@ -15,13 +15,35 @@
 // - Racks stand side by side along +x in `position` order, 0.6 m wide, 1.2 m deep, 2.0 m tall.
 //   The Rows of the near column end at the cross aisle; the Rows of the far column start there.
 //   An end aisle of width a lies between the outer end of each column and the side wall.
-// - Rack_Slot 1 is at the bottom of a Rack; each Rack_Slot is 2.0 / slotCount m tall.
+// - Each Rack is a Rack_Frame (hall-polish design.md, design choices 3 and 11; `RACK_FRAME`):
+//   side panels, a fitting channel and a post at each side of the front and the rear, a plinth of
+//   0.08 m, and a top cap from 1.88 m to 2.0 m. The Rack's `frontFace` and `rearFace` stay on the
+//   outer plane of the posts, the footprint edge.
+// - Rack_Slot 1 is at the bottom of the Rack_Slots; the Rack_Slots fill the 1.80 m from the plinth
+//   top (0.08 m) to the top-cap bottom (1.88 m), each 1.80 / slotCount m tall.
+// - Each Equipment item is a box between the posts with 2 mm at each side (0.480 m wide), 16 mm
+//   behind the outer plane at the front and the rear, with 2 mm off each end of its Rack_Slots,
+//   so 4 mm lie between neighbouring boxes. Its `frontFace` and `rearFace` lie on its own box
+//   planes, as wide as the box.
+// - The rear fitting channels hold a cable manager (at the rear opening) and a power strip (in
+//   front of it); `cableManagerLanes` gives the riser lanes of the front and rear channels.
+// - Nothing of a Rack but the Rack_Beacon rises above 2.0 m (decisions item 16).
 // - A Rack_Beacon is a mast of radius 0.075 m on the centre of the Rack top, from 2.0 m to 2.6 m,
 //   with its light band from 2.45 m to 2.6 m.
 // - Cable_Trays have their bottom at 2.8 m. One tray runs along each Row, over the Row's centre
 //   line, from the Row's outer end to the centre of the cross aisle; one cross tray runs along the
 //   centre of the cross aisle and joins the trays of every Row.
-// - A Row sign hangs on each end face of a Row, centred at the eye height of 1.6 m.
+// - A Row sign hangs on each end face of a Row, centred at the eye height of 1.6 m; at the outer
+//   end of a Row with Racks, on the end face of its Cooling_Unit.
+// - Decoration (hall-polish design choices 7 and 12; decisions items 27 and 28): a Cooling_Unit,
+//   0.6 m long, as deep as the Row, and 1.9 m tall, stands at the outer end of each Row with
+//   Racks (the smaller x in the near column, the larger x in the far column). The floor grows by
+//   its length at each column with Racks, so the end aisle keeps the width a, and each Row's
+//   obstacle takes in its Cooling_Unit. The walls stand outside the bounds, the ceiling is at
+//   3.4 m, the door is in the near wall on the Hall_Entrance's line, a Light_Fixture runs at 3.1 m
+//   along the centre line of every front, rear, outer, and cross aisle, and an aisle sign with its
+//   lower edge at 2.7 m hangs above each end of each Cold_Aisle (a front aisle between two Rows)
+//   and Hot_Aisle (a rear aisle between two Rows).
 //
 // Walkable_Area: the floor inside `bounds` (the walls) and outside the footprints of the Rows
 // (`obstacles`), edges included. placeHall keeps every footprint at least the aisle width away
@@ -38,6 +60,7 @@ import type {
   Row,
   RowId,
 } from "@rackwalk/contract";
+import { shortRowName } from "../render-model/short-names.js";
 import type { FaceFurnitureTable } from "./face-layout.js";
 import {
   type Box3,
@@ -60,6 +83,49 @@ import {
 export const RACK_WIDTH = 0.6;
 export const RACK_DEPTH = 1.2;
 export const RACK_HEIGHT = 2.0;
+
+/**
+ * The Rack_Frame dimensions, in metres (hall-polish design.md, design choice 11 and its width
+ * table). Across the width, from each side inward: side panel, fitting channel, post, gap, and
+ * the 0.480 m Equipment box: 2 × (0.010 + 0.020 + 0.028 + 0.002) + 0.480 = 0.600.
+ */
+export const RACK_FRAME = {
+  sidePanelThickness: 0.01,
+  channelWidth: 0.02,
+  /** The width of a post on the face. */
+  postWidth: 0.028,
+  /** The depth of a post from the outer plane inward. */
+  postDepth: 0.015,
+  /** The open space between a post and an Equipment box. */
+  equipmentSideGap: 0.002,
+  /** The width of every Equipment box and face: a 19-inch equipment face. */
+  equipmentWidth: 0.48,
+  /** How far each Equipment box sits behind the posts' outer plane, at the front and the rear. */
+  equipmentSetBack: 0.016,
+  /** The open space between the boxes of neighbouring Rack_Slots. */
+  slotGap: 0.004,
+  plinthHeight: 0.08,
+  topCapHeight: 0.12,
+  /** The bottom of Rack_Slot 1: the plinth top. */
+  slotsBottom: 0.08,
+  /** The top of the highest Rack_Slot: the top-cap bottom. */
+  slotsTop: 1.88,
+  /** The margin of the Rack label at each side of the top cap. */
+  topCapLabelMargin: 0.02,
+  cableManagerWidth: 0.02,
+  /** The depth of a cable manager from the rear outer plane. */
+  cableManagerDepth: 0.1,
+  powerStripWidth: 0.02,
+  /** The depth of a power strip, directly in front of its cable manager. */
+  powerStripDepth: 0.06,
+  cableManagerLanesAcross: 2,
+  cableManagerLanesDeep: 10,
+} as const;
+
+/** The width between the posts' inner edges, which the Blanking_Panels span: 0.484 m. */
+export const BETWEEN_POSTS_WIDTH = RACK_FRAME.equipmentWidth + 2 * RACK_FRAME.equipmentSideGap;
+/** The height that the Rack_Slots fill: 1.80 m. */
+export const SLOTS_HEIGHT = 1.8;
 /** The narrowest aisle that Requirement 1, criterion 9 allows. */
 export const MIN_AISLE_WIDTH = 1.2;
 /**
@@ -80,10 +146,60 @@ export const BEACON_BAND_BOTTOM_HEIGHT = 2.45;
 export const TRAY_BOTTOM_HEIGHT = 2.8;
 export const TRAY_THICKNESS = 0.1;
 export const TRAY_WIDTH = 0.4;
-export const ROW_SIGN_WIDTH = 0.8;
-export const ROW_SIGN_HEIGHT = 0.3;
+/**
+ * The Row sign plate: at least 1.0 m wide (hall-polish Requirement 9, criterion 4), within the
+ * 1.2 m depth of a Row, and tall enough for the 150 mm Short_Row_Name above the 80 mm
+ * Availability_Zone line with 40 mm margins; centred at eye height, it stays below the 1.9 m top of
+ * the Cooling_Unit whose end face carries it.
+ */
+export const ROW_SIGN_WIDTH = 1.0;
+export const ROW_SIGN_HEIGHT = 0.36;
 /** How far a Row sign stands off the Row's end face. */
 export const ROW_SIGN_OFFSET = 0.01;
+
+// ---- Decoration (hall-polish design.md, design choices 7 and 12; decisions items 27 and 28) ----
+
+/** The side of a square floor tile (hall-polish Requirement 5, criterion 1). */
+export const FLOOR_TILE_SIZE = 0.6;
+/** The width of the joint between two floor tiles. */
+export const FLOOR_JOINT_WIDTH = 0.004;
+/** The height of the ceiling above the whole floor (Requirement 5, criterion 5: at least 3.4 m). */
+export const CEILING_HEIGHT = 3.4;
+/** The thickness of each wall, which stands outside `bounds`, so it takes no floor. */
+export const WALL_THICKNESS = 0.2;
+export const DOOR_WIDTH = 1.0;
+export const DOOR_HEIGHT = 2.2;
+/** How far the door stands proud of the wall plane on each side of it. */
+export const DOOR_DEPTH = 0.02;
+/** The lower face of each Light_Fixture (Requirement 6, criterion 1: at least 2.7 m). */
+export const LIGHT_FIXTURE_HEIGHT = 3.1;
+export const LIGHT_FIXTURE_WIDTH = 0.2;
+export const LIGHT_FIXTURE_THICKNESS = 0.05;
+/** How far each Light_Fixture stops short of a wall. */
+export const LIGHT_FIXTURE_END_INSET = 0.3;
+/**
+ * The length of a Cooling_Unit along its Row; decisions item 28 calls it the unit's depth, by
+ * which the floor grows at each side that holds Racks. Across the Row it is as deep as the Row.
+ */
+export const COOLING_UNIT_LENGTH = 0.6;
+/**
+ * The height of a Cooling_Unit: no taller than a Rack (Requirement 5, criterion 7), and below the
+ * Rack top, so that it stays out of the beacon sight lines from the Row-end viewpoints
+ * (Requirement 5, criterion 13).
+ */
+export const COOLING_UNIT_HEIGHT = 1.9;
+/** The lower edge of each aisle sign (Requirement 5, criterion 4: at least 2.7 m). */
+export const AISLE_SIGN_BOTTOM_HEIGHT = 2.7;
+export const AISLE_SIGN_WIDTH = 1.0;
+export const AISLE_SIGN_HEIGHT = 0.3;
+/**
+ * The depth of the space in front of each Equipment face, into the aisle in front of that face,
+ * in which no Decoration stands (hall-polish Requirement 1, criterion 7). That space is the face
+ * rectangle swept 1.5 m along its normal, within the aisle: the floor below the face, the walls
+ * and the door outside `bounds` (beyond the aisle's end), and a Cooling_Unit in a neighbouring
+ * Row's band lie outside it; the Light_Fixtures and aisle signs hang above it.
+ */
+export const DECORATION_CLEARANCE = 1.5;
 
 const UP: Vec3 = { x: 0, y: 1, z: 0 };
 
@@ -158,20 +274,100 @@ export interface RowSign {
   face: PlaneRect;
 }
 
+/**
+ * The parts of a Rack_Frame as world boxes. Left and right are as seen by a viewer facing the
+ * face that the post stands on.
+ */
+export interface RackFrame {
+  /** The side panels at the smaller and the larger x: the full depth, from the floor to the top cap. */
+  sidePanels: readonly [Box3, Box3];
+  /** The posts, from the plinth top to the top-cap bottom, 0.015 m deep from the outer plane. */
+  posts: {
+    frontLeft: Box3;
+    frontRight: Box3;
+    rearLeft: Box3;
+    rearRight: Box3;
+  };
+  /** The full width and depth of the Rack, from 1.88 m to 2.0 m. */
+  topCap: Box3;
+  /** Between the side panels, the full depth, from the floor to 0.08 m. */
+  plinth: Box3;
+}
+
+/** The fittings in the rear channels, left and right as seen from the rear. */
+export interface RearFittings {
+  /** At the rear opening, 0.020 m wide and 0.10 m deep, from the plinth top to the top-cap bottom. */
+  cableManagers: readonly [Box3, Box3];
+  /** Directly in front of each cable manager, 0.020 m wide and 0.06 m deep. */
+  powerStrips: readonly [Box3, Box3];
+}
+
+/**
+ * One cable manager channel: the front or rear fitting channel at one side, left or right as seen
+ * from that face. A lane (i across, j deep) is the vertical line at x = acrossFrom + (i + 0.5) /
+ * across × (acrossTo − acrossFrom) and z = deepFrom + (j + 0.5) / deep × (deepTo − deepFrom),
+ * from `bottom` to `top`.
+ */
+export interface CableChannel {
+  face: PanelFace;
+  side: "left" | "right";
+  /** The world x of the channel's edge at the post. */
+  acrossFrom: number;
+  /** The world x of the channel's edge at the side panel. */
+  acrossTo: number;
+  /** The world z of the channel on the outer plane. */
+  deepFrom: number;
+  /** The world z of the channel 0.10 m inward from the outer plane. */
+  deepTo: number;
+  bottom: number;
+  top: number;
+}
+
+/** The riser lanes of the cable managers (hall-polish Requirement 8, criterion 2). */
+export interface CableManagerLanes {
+  /** Lanes across each channel: 2. */
+  across: number;
+  /** Lanes in the depth of each channel: 10. */
+  deep: number;
+  /** Front left, front right, rear left, rear right. */
+  channels: readonly CableChannel[];
+}
+
+/** The centre line of lane (`i` across, `j` deep) of `channel`, from its bottom to its top. */
+export function cableManagerLane(
+  lanes: CableManagerLanes,
+  channel: CableChannel,
+  i: number,
+  j: number,
+): { from: Vec3; to: Vec3 } {
+  const x =
+    channel.acrossFrom + ((i + 0.5) / lanes.across) * (channel.acrossTo - channel.acrossFrom);
+  const z = channel.deepFrom + ((j + 0.5) / lanes.deep) * (channel.deepTo - channel.deepFrom);
+  return { from: vec3(x, channel.bottom, z), to: vec3(x, channel.top, z) };
+}
+
 export interface RackPlacement {
   id: RackId;
   row: RowId;
   position: number;
   rackKind: KindName;
   slotCount: number;
-  /** The height of one Rack_Slot: 2.0 / slotCount. */
+  /** The height of one Rack_Slot: 1.80 / slotCount. */
   slotHeight: number;
+  /** The posts, side panels, top cap, and plinth. */
+  frame: RackFrame;
+  rearFittings: RearFittings;
+  /** The Rack_Slots, ascending, that no Equipment item occupies: each holds a Blanking_Panel. */
+  blankingSlots: readonly number[];
+  cableManagerLanes: CableManagerLanes;
   facing: Facing;
   footprint: Rect;
   box: Box3;
   /** Rack-local to world: origin at the footprint centre on the floor, local +z the front normal. */
   transform: Mat4;
+  /** On the outer plane of the posts (the footprint edge), 0.6 m wide and 2.0 m tall. */
   frontFace: PlaneRect;
+  /** On the outer plane of the rear posts, 0.6 m wide and 2.0 m tall. */
   rearFace: PlaneRect;
   /** The base of the Rack_Beacon mast, on the centre of the Rack top. */
   beacon: Vec3;
@@ -203,27 +399,113 @@ export interface EquipmentGeometry {
   rack: RackId;
   firstSlot: number;
   slotSpan: number;
+  /** Between the posts, 16 mm behind the outer planes, 2 mm off each end of its Rack_Slots. */
   box: Box3;
+  /** On the front plane of `box`, 0.480 m wide. */
   frontFace: PlaneRect;
+  /** On the rear plane of `box`, 0.480 m wide. */
   rearFace: PlaneRect;
+}
+
+/** The tiled floor of the Data_Hall: square tiles from the corner at `rect.minX`, `rect.minZ`. */
+export interface DecorationFloor {
+  rect: Rect;
+  tileSize: number;
+  jointWidth: number;
+}
+
+/** The kind of aisle that a Light_Fixture runs along (Requirement 6, criterion 1). */
+export type LightedAisleKind = "front" | "rear" | "outer" | "cross";
+
+/** A Light_Fixture: a strip along the centre line of one aisle, its lower face lit. */
+export interface LightFixture {
+  aisle: LightedAisleKind;
+  box: Box3;
+  /** The ends of the centre line of the lower face. */
+  from: Vec3;
+  to: Vec3;
+}
+
+/** A Cooling_Unit at the outer end of one Row that holds Racks (decisions item 28). */
+export interface CoolingUnit {
+  row: RowId;
+  /** The end of the Row at which it stands: `start` at the smaller x, `end` at the larger x. */
+  end: "start" | "end";
+  box: Box3;
+  /** The end face away from the Row, which carries the Row sign of that end. */
+  endFace: PlaneRect;
+}
+
+/** `cold` for a front aisle, `hot` for a rear aisle (design choice 12; decisions item 27). */
+export type TemperatureAisleKind = "cold" | "hot";
+
+/**
+ * A Cold_Aisle or Hot_Aisle: the aisle between two Rows of one column, at least one of which holds
+ * Racks, along their length. The outer, end, and cross aisles are neither.
+ */
+export interface TemperatureAisle {
+  kind: TemperatureAisleKind;
+  /** Perforated tiles in a Cold_Aisle, plain tiles in a Hot_Aisle (Requirement 5, criterion 2). */
+  pattern: "perforated" | "plain";
+  rect: Rect;
+  /** The Rows on both sides, the one at the smaller z first. */
+  rows: readonly [RowId, RowId];
+}
+
+/** An aisle sign above one end of one Cold_Aisle or Hot_Aisle (Requirement 5, criterion 4). */
+export interface AisleSign {
+  kind: TemperatureAisleKind;
+  end: "start" | "end";
+  /** Facing out of the aisle, toward a User who enters it at that end. */
+  face: PlaneRect;
+  title: "Cold aisle" | "Hot aisle";
+  /** The Short_Row_Names of the Rows on both sides, in the order of `TemperatureAisle.rows`. */
+  rowNames: readonly [string, string];
+}
+
+/**
+ * The room around the Racks (hall-polish design choice 7). Decoration takes no tooltip, highlight,
+ * focus, or pick, and none of it stands in the space in front of an Equipment face
+ * (`DECORATION_CLEARANCE`).
+ */
+export interface Decoration {
+  floor: DecorationFloor;
+  /** The ceiling over the whole floor, at `height`. */
+  ceiling: { rect: Rect; height: number };
+  /** Along the bounds, outside them, from the floor to the ceiling: near, far, start, end. */
+  walls: readonly [Box3, Box3, Box3, Box3];
+  /** In the wall behind the Hall_Entrance, centred on the line of its heading. */
+  door: { box: Box3; face: PlaneRect };
+  lightFixtures: LightFixture[];
+  coolingUnits: CoolingUnit[];
+  temperatureAisles: TemperatureAisle[];
+  aisleSigns: AisleSign[];
 }
 
 export interface HallGeometry {
   dataHallId: DataHallId;
   options: GeometryOptions;
-  /** The floor inside the walls. */
+  /**
+   * The floor inside the walls. It grows by `COOLING_UNIT_LENGTH` at each side whose column holds
+   * Racks, so the end aisles keep their width beside the Cooling_Units (decisions item 28).
+   */
   bounds: Rect;
   /** The Hall_Entrance (design choice 12). */
   entrance: Pose;
   /** The front and rear aisle of every Row. */
   aisles: AisleSegment[];
   crossAisle: Rect;
-  /** The footprints of the Rows that hold Racks; the Walkable_Area is `bounds` minus these. */
+  /**
+   * The footprints of the Rows that hold Racks, each with its Cooling_Unit; the Walkable_Area is
+   * `bounds` minus these.
+   */
   obstacles: Rect[];
   racks: Map<RackId, RackPlacement>;
   rows: Map<RowId, RowPlacement>;
   equipment: Map<EntityKey, EquipmentGeometry>;
   cableTrays: TraySegment[];
+  /** The floor, walls, ceiling, door, Light_Fixtures, Cooling_Units, and aisle markings. */
+  decoration: Decoration;
 }
 
 // ---- placeHall --------------------------------------------------------------------------------
@@ -252,9 +534,13 @@ export function placeHall(
   const nearWidth = Math.max(0, ...columns[0].map(lengthOf));
   const farWidth = Math.max(0, ...columns[1].map(lengthOf));
 
-  const nearColumnEnd = a + nearWidth;
+  // A column with Racks has a Cooling_Unit at the outer end of each of its Rows with Racks, and
+  // the floor grows by its length, so the end aisle keeps the width `a` (decisions item 28).
+  const nearCooling = nearWidth > 0 ? COOLING_UNIT_LENGTH : 0;
+  const farCooling = farWidth > 0 ? COOLING_UNIT_LENGTH : 0;
+  const nearColumnEnd = a + nearCooling + nearWidth;
   const crossEnd = nearColumnEnd + opts.crossAisleWidth;
-  const maxX = crossEnd + farWidth + a;
+  const maxX = crossEnd + farWidth + farCooling + a;
   const depth = rowsPerColumn * RACK_DEPTH + (rowsPerColumn + 1) * a;
   const bounds = rect(0, 0, maxX, depth);
   const crossAisle = rect(nearColumnEnd, 0, crossEnd, depth);
@@ -267,6 +553,7 @@ export function placeHall(
   const rowPlacements = new Map<RowId, RowPlacement>();
   const equipment = new Map<EntityKey, EquipmentGeometry>();
   const cableTrays: TraySegment[] = [];
+  const coolingUnits: CoolingUnit[] = [];
 
   for (const column of [0, 1] as const) {
     columns[column].forEach((row, indexInColumn) => {
@@ -279,7 +566,15 @@ export function placeHall(
       const startX = column === 0 ? nearColumnEnd - length : crossEnd;
       const endX = startX + length;
       const footprint = rect(startX, minZ, endX, maxZ);
-      if (rowRacks.length > 0) obstacles.push(footprint);
+      // The outer end: the smaller x in the near column, the larger x in the far column.
+      const cooling =
+        rowRacks.length > 0 ? placeCoolingUnit(row.id, column, startX, endX, minZ, maxZ) : null;
+      if (cooling !== null) {
+        coolingUnits.push(cooling);
+        obstacles.push(
+          rect(Math.min(startX, cooling.box.min.x), minZ, Math.max(endX, cooling.box.max.x), maxZ),
+        );
+      }
 
       // The aisles run from the side wall to the cross aisle, so they join it.
       const aisleMinX = column === 0 ? 0 : crossEnd;
@@ -333,11 +628,15 @@ export function placeHall(
       };
       cableTrays.push(tray);
 
+      // The Row sign of the outer end hangs on the Cooling_Unit's end face (Requirement 5,
+      // criterion 7); the other on the Row's end face.
+      const signStartX = cooling?.end === "start" ? cooling.box.min.x : startX;
+      const signEndX = cooling?.end === "end" ? cooling.box.max.x : endX;
       const signs: readonly [RowSign, RowSign] = [
         {
           end: "start",
           face: verticalFace(
-            vec3(startX - ROW_SIGN_OFFSET, EYE_HEIGHT, centreZ),
+            vec3(signStartX - ROW_SIGN_OFFSET, EYE_HEIGHT, centreZ),
             vec3(-1, 0, 0),
             ROW_SIGN_WIDTH,
             ROW_SIGN_HEIGHT,
@@ -346,7 +645,7 @@ export function placeHall(
         {
           end: "end",
           face: verticalFace(
-            vec3(endX + ROW_SIGN_OFFSET, EYE_HEIGHT, centreZ),
+            vec3(signEndX + ROW_SIGN_OFFSET, EYE_HEIGHT, centreZ),
             vec3(1, 0, 0),
             ROW_SIGN_WIDTH,
             ROW_SIGN_HEIGHT,
@@ -391,13 +690,14 @@ export function placeHall(
     });
   }
 
+  // On the cross aisle at the near end, facing along it toward the far wall, level
+  // (design choice 12).
+  const entrance: Pose = { position: vec3(spineX, EYE_HEIGHT, a / 2), heading: 0, pitch: 0 };
   return {
     dataHallId: dataHall.id,
     options: opts,
     bounds,
-    // On the cross aisle at the near end, facing along it toward the far wall, level
-    // (design choice 12).
-    entrance: { position: vec3(spineX, EYE_HEIGHT, a / 2), heading: 0, pitch: 0 },
+    entrance,
     aisles,
     crossAisle,
     obstacles,
@@ -405,6 +705,200 @@ export function placeHall(
     rows: rowPlacements,
     equipment,
     cableTrays,
+    decoration: placeDecoration(
+      dataHall.id,
+      bounds,
+      crossAisle,
+      entrance,
+      columns.map((column) =>
+        column.map((row) => rowPlacements.get(row.id)).filter((r) => r !== undefined),
+      ),
+      coolingUnits,
+    ),
+  };
+}
+
+// ---- Decoration ---------------------------------------------------------------------------------
+
+function placeCoolingUnit(
+  row: RowId,
+  column: 0 | 1,
+  startX: number,
+  endX: number,
+  minZ: number,
+  maxZ: number,
+): CoolingUnit {
+  const end = column === 0 ? "start" : "end";
+  const minX = end === "start" ? startX - COOLING_UNIT_LENGTH : endX;
+  const maxX = minX + COOLING_UNIT_LENGTH;
+  const outerX = end === "start" ? minX : maxX;
+  return {
+    row,
+    end,
+    box: { min: vec3(minX, 0, minZ), max: vec3(maxX, COOLING_UNIT_HEIGHT, maxZ) },
+    endFace: verticalFace(
+      vec3(outerX, COOLING_UNIT_HEIGHT / 2, (minZ + maxZ) / 2),
+      vec3(end === "start" ? -1 : 1, 0, 0),
+      RACK_DEPTH,
+      COOLING_UNIT_HEIGHT,
+    ),
+  };
+}
+
+/** The x extent of a Row with its Cooling_Unit; null for a Row without Racks. */
+function rowExtentX(
+  row: RowPlacement,
+  units: ReadonlyMap<RowId, CoolingUnit>,
+): [number, number] | null {
+  if (row.racks.length === 0) return null;
+  const unit = units.get(row.id);
+  const minX = Math.min(row.footprint.minX, unit?.box.min.x ?? row.footprint.minX);
+  const maxX = Math.max(row.footprint.maxX, unit?.box.max.x ?? row.footprint.maxX);
+  return [minX, maxX];
+}
+
+/**
+ * Places the room (design choices 7 and 12): the tiled floor, the walls and ceiling, the door
+ * behind the Hall_Entrance, a Light_Fixture along every front, rear, outer, and cross aisle, the
+ * Cold_Aisles and Hot_Aisles between the Rows of each column with an aisle sign above each end,
+ * and the Cooling_Units. `columns` holds the Row placements of each column, near wall first.
+ */
+function placeDecoration(
+  dataHallId: DataHallId,
+  bounds: Rect,
+  crossAisle: Rect,
+  entrance: Pose,
+  columns: readonly (readonly RowPlacement[])[],
+  coolingUnits: CoolingUnit[],
+): Decoration {
+  const t = WALL_THICKNESS;
+  const h = CEILING_HEIGHT;
+  const walls: readonly [Box3, Box3, Box3, Box3] = [
+    { min: vec3(bounds.minX - t, 0, bounds.minZ - t), max: vec3(bounds.maxX + t, h, bounds.minZ) },
+    { min: vec3(bounds.minX - t, 0, bounds.maxZ), max: vec3(bounds.maxX + t, h, bounds.maxZ + t) },
+    { min: vec3(bounds.minX - t, 0, bounds.minZ), max: vec3(bounds.minX, h, bounds.maxZ) },
+    { min: vec3(bounds.maxX, 0, bounds.minZ), max: vec3(bounds.maxX + t, h, bounds.maxZ) },
+  ];
+
+  // The Hall_Entrance faces +z (heading 0), so the wall behind it is the near wall.
+  const doorX = entrance.position.x;
+  const door = {
+    box: {
+      min: vec3(doorX - DOOR_WIDTH / 2, 0, bounds.minZ - DOOR_DEPTH),
+      max: vec3(doorX + DOOR_WIDTH / 2, DOOR_HEIGHT, bounds.minZ + DOOR_DEPTH),
+    },
+    face: verticalFace(
+      vec3(doorX, DOOR_HEIGHT / 2, bounds.minZ + DOOR_DEPTH),
+      vec3(0, 0, 1),
+      DOOR_WIDTH,
+      DOOR_HEIGHT,
+    ),
+  };
+
+  const units = new Map(coolingUnits.map((u) => [u.row, u]));
+  const lightFixtures: LightFixture[] = [];
+  const temperatureAisles: TemperatureAisle[] = [];
+  const aisleSigns: AisleSign[] = [];
+  const light = (aisle: LightedAisleKind, from: Vec3, to: Vec3): void => {
+    const w = LIGHT_FIXTURE_WIDTH / 2;
+    const alongX = from.z === to.z;
+    lightFixtures.push({
+      aisle,
+      from,
+      to,
+      box: {
+        min: vec3(
+          Math.min(from.x, to.x) - (alongX ? 0 : w),
+          LIGHT_FIXTURE_HEIGHT,
+          Math.min(from.z, to.z) - (alongX ? w : 0),
+        ),
+        max: vec3(
+          Math.max(from.x, to.x) + (alongX ? 0 : w),
+          LIGHT_FIXTURE_HEIGHT + LIGHT_FIXTURE_THICKNESS,
+          Math.max(from.z, to.z) + (alongX ? w : 0),
+        ),
+      },
+    });
+  };
+
+  for (const [column, rows] of columns.entries()) {
+    rows.forEach((row, k) => {
+      // The aisle on the smaller-z side of `row`, between it and the Row before it, and after the
+      // last Row the outer aisle on its larger-z side.
+      const bands: { aisle: AisleSegment; before: RowPlacement | null }[] = [
+        { aisle: row.facing === -1 ? row.frontAisle : row.rearAisle, before: rows[k - 1] ?? null },
+      ];
+      if (k === rows.length - 1) {
+        bands.push({ aisle: row.facing === -1 ? row.rearAisle : row.frontAisle, before: null });
+      }
+      for (const { aisle, before } of bands) {
+        const r = aisle.rect;
+        const z = (r.minZ + r.maxZ) / 2;
+        const outer = before === null;
+        const wallEnd =
+          column === 0 ? r.minX + LIGHT_FIXTURE_END_INSET : r.maxX - LIGHT_FIXTURE_END_INSET;
+        const innerEnd = column === 0 ? r.maxX : r.minX;
+        light(
+          outer ? "outer" : aisle.face,
+          vec3(Math.min(wallEnd, innerEnd), LIGHT_FIXTURE_HEIGHT, z),
+          vec3(Math.max(wallEnd, innerEnd), LIGHT_FIXTURE_HEIGHT, z),
+        );
+        if (before === null) continue;
+        const extents = [rowExtentX(before, units), rowExtentX(row, units)].filter(
+          (e) => e !== null,
+        );
+        if (extents.length === 0) continue;
+        const minX = Math.min(...extents.map((e) => e[0]));
+        const maxX = Math.max(...extents.map((e) => e[1]));
+        const kind: TemperatureAisleKind = aisle.face === "front" ? "cold" : "hot";
+        const pair: readonly [RowId, RowId] = [before.id, row.id];
+        temperatureAisles.push({
+          kind,
+          pattern: kind === "cold" ? "perforated" : "plain",
+          rect: rect(minX, r.minZ, maxX, r.maxZ),
+          rows: pair,
+        });
+        const rowNames: readonly [string, string] = [
+          shortRowName(before.id, dataHallId),
+          shortRowName(row.id, dataHallId),
+        ];
+        const signY = AISLE_SIGN_BOTTOM_HEIGHT + AISLE_SIGN_HEIGHT / 2;
+        for (const end of ["start", "end"] as const) {
+          aisleSigns.push({
+            kind,
+            end,
+            face: verticalFace(
+              vec3(end === "start" ? minX : maxX, signY, z),
+              vec3(end === "start" ? -1 : 1, 0, 0),
+              AISLE_SIGN_WIDTH,
+              AISLE_SIGN_HEIGHT,
+            ),
+            title: kind === "cold" ? "Cold aisle" : "Hot aisle",
+            rowNames,
+          });
+        }
+      }
+    });
+  }
+
+  if (columns.some((rows) => rows.length > 0)) {
+    const x = (crossAisle.minX + crossAisle.maxX) / 2;
+    light(
+      "cross",
+      vec3(x, LIGHT_FIXTURE_HEIGHT, crossAisle.minZ + LIGHT_FIXTURE_END_INSET),
+      vec3(x, LIGHT_FIXTURE_HEIGHT, crossAisle.maxZ - LIGHT_FIXTURE_END_INSET),
+    );
+  }
+
+  return {
+    floor: { rect: bounds, tileSize: FLOOR_TILE_SIZE, jointWidth: FLOOR_JOINT_WIDTH },
+    ceiling: { rect: bounds, height: CEILING_HEIGHT },
+    walls,
+    door,
+    lightFixtures,
+    coolingUnits,
+    temperatureAisles,
+    aisleSigns,
   };
 }
 
@@ -483,13 +977,80 @@ function placeRack(
   const cz = (minZ + maxZ) / 2;
   const slotCount = Math.max(1, rack.slotCount);
   const front = vec3(0, 0, facing);
+  const local = localBoxer(cx, cz, facing);
+  const F = RACK_FRAME;
+  const halfW = RACK_WIDTH / 2;
+  const halfD = RACK_DEPTH / 2;
+  // Local x runs to the right of a viewer at the front; local z toward the front.
+  const sideIn = halfW - F.sidePanelThickness; // inner face of a side panel: 0.290
+  const postOut = sideIn - F.channelWidth; // outer edge of a post: 0.270
+  const postIn = postOut - F.postWidth; // inner edge of a post: 0.242
+  const bottom = F.slotsBottom;
+  const top = F.slotsTop;
+  const post = (x0: number, x1: number, zOuter: number, inward: number) =>
+    local(x0, x1, bottom, top, zOuter, zOuter + inward * F.postDepth);
+  const frame: RackFrame = {
+    sidePanels: sortedByX(
+      local(-halfW, -sideIn, 0, top, -halfD, halfD),
+      local(sideIn, halfW, 0, top, -halfD, halfD),
+    ),
+    posts: {
+      frontLeft: post(-postOut, -postIn, halfD, -1),
+      frontRight: post(postIn, postOut, halfD, -1),
+      // Seen from the rear, the viewer's left is local +x.
+      rearLeft: post(postIn, postOut, -halfD, 1),
+      rearRight: post(-postOut, -postIn, -halfD, 1),
+    },
+    topCap: local(-halfW, halfW, top, RACK_HEIGHT, -halfD, halfD),
+    plinth: local(-sideIn, sideIn, 0, F.plinthHeight, -halfD, halfD),
+  };
+  const managerIn = -halfD + F.cableManagerDepth;
+  const rearFittings: RearFittings = {
+    cableManagers: [
+      local(postOut, sideIn, bottom, top, -halfD, managerIn),
+      local(-sideIn, -postOut, bottom, top, -halfD, managerIn),
+    ],
+    powerStrips: [
+      local(postOut, sideIn, bottom, top, managerIn, managerIn + F.powerStripDepth),
+      local(-sideIn, -postOut, bottom, top, managerIn, managerIn + F.powerStripDepth),
+    ],
+  };
+  const channel = (face: PanelFace, side: "left" | "right", sign: 1 | -1): CableChannel => {
+    // `sign` is the local x side of the channel; `out` the local z of the face's outer plane.
+    const out = face === "front" ? halfD : -halfD;
+    const inward = face === "front" ? -1 : 1;
+    return {
+      face,
+      side,
+      acrossFrom: cx + facing * sign * postOut,
+      acrossTo: cx + facing * sign * sideIn,
+      deepFrom: cz + facing * out,
+      deepTo: cz + facing * (out + inward * F.cableManagerDepth),
+      bottom,
+      top,
+    };
+  };
+  const blankingSlots = blankingSlotsOf(rack);
   return {
     id: rack.id,
     row,
     position: rack.position,
     rackKind: rack.rackKind,
     slotCount: rack.slotCount,
-    slotHeight: RACK_HEIGHT / slotCount,
+    slotHeight: SLOTS_HEIGHT / slotCount,
+    frame,
+    rearFittings,
+    blankingSlots,
+    cableManagerLanes: {
+      across: F.cableManagerLanesAcross,
+      deep: F.cableManagerLanesDeep,
+      channels: [
+        channel("front", "left", -1),
+        channel("front", "right", 1),
+        channel("rear", "left", 1),
+        channel("rear", "right", -1),
+      ],
+    },
     facing,
     footprint: rect(minX, minZ, maxX, maxZ),
     box: { min: vec3(minX, 0, minZ), max: vec3(maxX, RACK_HEIGHT, maxZ) },
@@ -517,19 +1078,77 @@ function placeEquipment(
   firstSlot: number,
   slotSpan: number,
 ): EquipmentGeometry {
-  const minY = (firstSlot - 1) * rack.slotHeight;
-  const maxY = (firstSlot - 1 + slotSpan) * rack.slotHeight;
+  const F = RACK_FRAME;
+  const minY = F.slotsBottom + (firstSlot - 1) * rack.slotHeight + F.slotGap / 2;
+  const maxY = F.slotsBottom + (firstSlot - 1 + slotSpan) * rack.slotHeight - F.slotGap / 2;
   const midY = (minY + maxY) / 2;
   const height = maxY - minY;
-  const { box } = rack;
+  const halfD = RACK_DEPTH / 2 - F.equipmentSetBack;
+  const cx = rack.frontFace.center.x;
+  const cz = (rack.footprint.minZ + rack.footprint.maxZ) / 2;
+  const box = localBoxer(cx, cz, rack.facing)(
+    -F.equipmentWidth / 2,
+    F.equipmentWidth / 2,
+    minY,
+    maxY,
+    -halfD,
+    halfD,
+  );
   return {
     entityKey,
     equipmentKind,
     rack: rack.id,
     firstSlot,
     slotSpan,
-    box: { min: vec3(box.min.x, minY, box.min.z), max: vec3(box.max.x, maxY, box.max.z) },
-    frontFace: { ...rack.frontFace, center: { ...rack.frontFace.center, y: midY }, height },
-    rearFace: { ...rack.rearFace, center: { ...rack.rearFace.center, y: midY }, height },
+    box,
+    frontFace: {
+      ...rack.frontFace,
+      center: vec3(cx, midY, cz + rack.facing * halfD),
+      width: F.equipmentWidth,
+      height,
+    },
+    rearFace: {
+      ...rack.rearFace,
+      center: vec3(cx, midY, cz - rack.facing * halfD),
+      width: F.equipmentWidth,
+      height,
+    },
   };
+}
+
+/**
+ * A function from a Rack-local box (x to the right of a viewer at the front, y up, z toward the
+ * front, origin at the footprint centre on the floor) to the world box of a Rack centred at
+ * (cx, cz) that faces `facing`.
+ */
+function localBoxer(
+  cx: number,
+  cz: number,
+  facing: Facing,
+): (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => Box3 {
+  return (x0, x1, y0, y1, z0, z1) => {
+    const ax = cx + facing * x0;
+    const bx = cx + facing * x1;
+    const az = cz + facing * z0;
+    const bz = cz + facing * z1;
+    return {
+      min: vec3(Math.min(ax, bx), Math.min(y0, y1), Math.min(az, bz)),
+      max: vec3(Math.max(ax, bx), Math.max(y0, y1), Math.max(az, bz)),
+    };
+  };
+}
+
+/** The Rack_Slots of `rack`, ascending, that none of its placements occupies. */
+export function blankingSlotsOf(rack: Rack): number[] {
+  const occupied = new Set<number>();
+  for (const p of rack.placements) {
+    for (let s = p.firstSlot; s < p.firstSlot + p.slotSpan; s++) occupied.add(s);
+  }
+  const slots: number[] = [];
+  for (let s = 1; s <= Math.max(1, rack.slotCount); s++) if (!occupied.has(s)) slots.push(s);
+  return slots;
+}
+
+function sortedByX(a: Box3, b: Box3): readonly [Box3, Box3] {
+  return a.min.x <= b.min.x ? [a, b] : [b, a];
 }

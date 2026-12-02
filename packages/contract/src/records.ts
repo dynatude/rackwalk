@@ -2,6 +2,7 @@
 // Every record names the keys concerned and carries a problem text. The problem text and every
 // other field never hold a credential value: a Secret_Reference is named, never resolved.
 import type { SecretReference } from "./connection.js";
+import type { ProductionAdapterType } from "./extension.js";
 import type { HealthSignalInput } from "./health.js";
 import type {
   ComponentKey,
@@ -190,6 +191,64 @@ export interface TopologyEntrySuperseded extends RecordedProblemBase {
   associationKind?: KindName;
   /** For a membership: the key of its group entity. */
   groupEntityKey?: EntityKey;
+}
+
+/**
+ * An address that a Provider_Support built as the Console_Link of an item outside the rules of
+ * hall-polish Requirement 19, criterion 6, so that the Rackwalk_Backend returned no Console_Link
+ * for the item. The record does not hold the address: an address outside the rules can carry a
+ * user name, a password, or a query that the builder should not have put there, so only its
+ * scheme and host are kept, where it parses as a URL. One record stands per item kind of a
+ * Cloud_Connection, for the most recent such address, with the count of such addresses.
+ */
+export interface ConsoleLinkRefused extends RecordedProblemBase {
+  kind: "console-link-refused";
+  /** The entity or Component whose Console_Link was asked for, the most recent one. */
+  itemKey: EntityKey | ComponentKey;
+  /** The kind whose Provider_Support built the address. */
+  itemKind: KindName;
+  adapterType: ProductionAdapterType;
+  /** The Region of the item, against which the AWS Region host is checked. */
+  region: string;
+  /** The scheme of the address, such as `http:`, where it parses as a URL. */
+  scheme?: string;
+  /** The host name of the address, where it parses as a URL. */
+  host?: string;
+  /** How many addresses outside the rules the builder of this kind has returned. */
+  count: number;
+  /** When the most recent one was returned, in epoch milliseconds. */
+  at: number;
+}
+
+/**
+ * The one-time re-placement of a Data_Hall whose stored Layout the Layout_Mapper placed before the
+ * Middle_Out_Order (hall-polish Req 24.5, 24.6; design choice 24): within each Rack, the Equipment
+ * items that no Layout_Definition entry places were placed again in the Middle_Out_Order. No
+ * Equipment item changed its Rack, and no Rack its Row or position. The record is information for
+ * Administrators, not a fault, and stands for as long as the backend runs.
+ */
+export interface LayoutRePlaced extends RecordedProblemBase {
+  kind: "layout-re-placed";
+  dataHall: DataHallId;
+  /** How many Equipment items took other Rack_Slots in their own Racks. */
+  moved: number;
+}
+
+/**
+ * A read of the Activity_Values of a Cloud_Connection that failed (hall-polish Req 26.13). The
+ * Inventory_Service keeps the last Activity_Values and leaves the Unavailable mark and the
+ * failing-reads state of the Cloud_Connection_Status as they are, because activity is not
+ * Inventory. One record stands per Cloud_Connection, for the most recent failure, with the count of
+ * the failed reads since the last successful one, until the next successful read.
+ */
+export interface ActivityReadFailed extends RecordedProblemBase {
+  kind: "activity-read-failed";
+  /** How the provider answered the most recent failed read. */
+  outcome: "authentication-error" | "provider-error" | "rate-limited";
+  /** How many reads failed in a row since the last successful one. */
+  failures: number;
+  /** When the most recent failed read returned, in epoch milliseconds. */
+  at: number;
 }
 
 /** Every problem that hall-model records for Administrators, and administration's additions. */

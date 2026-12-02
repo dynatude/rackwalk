@@ -115,6 +115,7 @@ describe("validateConfig on a valid configuration", () => {
           operationPermittedGroups: ["rackwalk-operators"],
           authenticationFailurePeriod: { start: 10_000, length: 20_000 },
           extensionCounts: {},
+          activityInterval: 60_000,
         },
       },
       {
@@ -124,6 +125,7 @@ describe("validateConfig on a valid configuration", () => {
         credentials: {},
         capabilityRemovals: [],
         excludedResourceTypes: [],
+        activityInterval: 0,
       },
     ]);
     expect(result.config.registry.declarations.map(({ name }) => name)).toContain(
@@ -226,6 +228,67 @@ describe("validateConfig startup faults", () => {
     expect(faults[1]?.message).toBe(
       'The setting simulated.faultRate of the Cloud_Connection "Lab": Fault_Rate must be a number from 0 to 1,000 per minute',
     );
+  });
+
+  it("reports an Activity_Interval outside its adapter type's values, naming the Cloud_Connection (hall-polish Req 26.2)", () => {
+    const sim = (seconds: number) =>
+      simulated({
+        simulated: {
+          regionCount: 1,
+          availabilityZonesPerRegion: 1,
+          hostsPerAvailabilityZone: 1,
+          vmsPerAvailabilityZone: 1,
+          activityIntervalSeconds: seconds,
+        },
+      });
+    const faults = faultsOf(
+      validateConfig(
+        config({
+          cloudConnections: [
+            sim(5),
+            { id: "prod", name: "Prod", adapterType: "aws", activityIntervalSeconds: 60 },
+            { id: "az", name: "Az", adapterType: "azure", activityIntervalSeconds: 3_601 },
+          ],
+        }),
+        MODULES,
+        OPTIONS,
+      ),
+    );
+    expect(faults).toHaveLength(3);
+    for (const fault of faults) {
+      expect(fault).toMatchObject({
+        type: "config-setting-out-of-range",
+        setting: "Activity_Interval",
+      });
+    }
+    expect(faults[0]).toMatchObject({ range: { min: 10, max: 3_600 } });
+    expect(faults[0]?.message).toBe(
+      'The setting simulated.activityIntervalSeconds of the Cloud_Connection "Lab": Activity_Interval must be 0 or a whole number from 10 to 3,600 seconds',
+    );
+    expect(faults[1]).toMatchObject({ range: { min: 300, max: 3_600 } });
+    expect(faults[1]?.message).toBe(
+      'The setting activityIntervalSeconds of the Cloud_Connection "Prod": Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds',
+    );
+    expect(faults[2]?.message).toContain('"Az"');
+
+    // 0 and the ends of each range start.
+    for (const [simSeconds, awsSeconds] of [
+      [0, 0],
+      [10, 300],
+      [3_600, 3_600],
+    ] as const) {
+      const result = validateConfig(
+        config({
+          cloudConnections: [
+            sim(simSeconds),
+            { id: "prod", name: "Prod", adapterType: "aws", activityIntervalSeconds: awsSeconds },
+          ],
+        }),
+        MODULES,
+        OPTIONS,
+      );
+      expect(result.ok).toBe(true);
+    }
   });
 
   it("runs the Extension_Registry's checks of settings, Rack_Slots, and simulation counts (Req 1.28, 9.7, 9.26)", () => {

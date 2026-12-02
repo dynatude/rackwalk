@@ -77,6 +77,8 @@ describe("a change request (Req 1.3)", () => {
         faultRate: 6,
         faultDurationSeconds: 60,
         extensionCounts: { network: { switchesPerRegion: 3 } },
+        // The value in effect, the default where the view gives none (hall-polish Req 26.1).
+        activityIntervalSeconds: 60,
       },
     });
   });
@@ -177,5 +179,55 @@ describe("out-of-range values (Req 1.2, 1.12)", () => {
       "10",
     );
     expect(formIssues(form, declared)).toEqual([]);
+  });
+});
+
+describe("the Activity_Interval (hall-polish Req 26.1, 26.2)", () => {
+  it("is flagged outside 0 and the range of each adapter type", () => {
+    const cases = [
+      ["simulated", "5", "Activity_Interval must be 0 or a whole number from 10 to 3,600 seconds"],
+      ["aws", "60", "Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds"],
+      ["azure", "3601", "Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds"],
+      ["aws", "300.5", "Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds"],
+    ] as const;
+    for (const [adapterType, value, message] of cases) {
+      const form = setText(newConnectionForm(adapterType, []), "activityIntervalSeconds", value);
+      expect(
+        formIssues(form, []).filter((issue) => issue.field === "activityIntervalSeconds"),
+      ).toEqual([{ field: "activityIntervalSeconds", message }]);
+    }
+    for (const [adapterType, value] of [
+      ["simulated", "0"],
+      ["simulated", "10"],
+      ["aws", "0"],
+      ["aws", "300"],
+      ["azure", "3600"],
+      ["azure", ""],
+    ] as const) {
+      const form = setText(newConnectionForm(adapterType, []), "activityIntervalSeconds", value);
+      expect(formIssues(form, []).some((issue) => issue.field === "activityIntervalSeconds")).toBe(
+        false,
+      );
+    }
+  });
+
+  it("goes into the Simulated_Adapter settings or beside them, and a change sends it only when changed", () => {
+    const sim = setText(newConnectionForm("simulated", []), "activityIntervalSeconds", "0");
+    expect(saveRequest(sim)).toMatchObject({ simulated: { activityIntervalSeconds: 0 } });
+
+    const aws = setText(newConnectionForm("aws", []), "activityIntervalSeconds", "600");
+    expect(saveRequest(aws)).toMatchObject({ activityIntervalSeconds: 600 });
+    expect("activityIntervalSeconds" in saveRequest(newConnectionForm("aws", []))).toBe(false);
+
+    const stored = changeConnectionForm({ ...azureView, activityIntervalSeconds: 900 }, []);
+    expect(stored.values.activityIntervalSeconds).toBe("900");
+    expect(saveRequest(stored)).toEqual({ adapterType: "azure" });
+    expect(saveRequest(setText(stored, "activityIntervalSeconds", ""))).toEqual({
+      adapterType: "azure",
+    });
+    expect(saveRequest(setText(stored, "activityIntervalSeconds", "0"))).toEqual({
+      adapterType: "azure",
+      activityIntervalSeconds: 0,
+    });
   });
 });

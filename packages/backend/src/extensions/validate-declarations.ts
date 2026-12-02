@@ -1,6 +1,6 @@
 // The Extension_Declaration validator (design.md, "Extension_Registry" and Error Handling,
 // "Startup faults"; Req 1.28, 9.3 to 9.8, 9.23, 9.26, 9.30, vm-operations Req 3.17, and
-// network-topology Req 8.3, 10.11, and 11.16). A pure function, no I/O.
+// network-topology Req 8.3, 10.11, and 11.16, and hall-polish Req 11.14). A pure function, no I/O.
 //
 // The Extension_Registry runs it at startup over the declarations of the enabled Extensions and the
 // Backend_Configuration values whose ranges the declarations give: the configured numbers of
@@ -25,6 +25,8 @@ import {
   type ExtensionDeclaration,
   type FeatureId,
   type FieldDecl,
+  HEALTH_RULE_SUMMARY_MAX_LENGTH,
+  HEALTH_RULE_SUMMARY_MIN_LENGTH,
   type KindName,
   type LinkKindDecl,
   type OperationDecl,
@@ -113,6 +115,8 @@ export const DECLARATION_FAULT_TYPES = [
    * declaration connecting the fault's Component_Kind (network-topology Req 11.16; design choice 8).
    */
   "simulation-fault-spread",
+  /** A default Health_Rule whose summary is not 1 to 80 characters long (hall-polish Req 11.14). */
+  "health-rule-summary",
   /** An Operation name that the enabled declarations declare more than once (vm-operations Req 3.17). */
   "duplicate-operation",
   /** An Operation whose target kind is no entity kind or Component_Kind of an enabled declaration. */
@@ -166,6 +170,8 @@ export interface DeclarationFault {
   readonly operation?: string;
   /** For `field-text-form`: the name of the field at fault. */
   readonly field?: string;
+  /** For `health-rule-summary`: the identifier of the Health_Rule at fault. */
+  readonly healthRule?: string;
   /** For `simulation-count-out-of-range`: the Cloud_Connection whose settings set the count. */
   readonly connection?: string;
   /** The value at fault: a number of Rack_Slots, a height, a Rack position, a setting, or a count. */
@@ -920,6 +926,53 @@ function* fieldTextFormFaults(
   }
 }
 
+/** The allowed length of a Health_Rule summary, in characters (hall-polish Req 11.14). */
+const HEALTH_RULE_SUMMARY_LENGTH: AllowedRange = {
+  min: HEALTH_RULE_SUMMARY_MIN_LENGTH,
+  max: HEALTH_RULE_SUMMARY_MAX_LENGTH,
+};
+
+/**
+ * hall-polish Req 11.14: the summary of a default Health_Rule, where the declaration gives one, is
+ * a string of 1 to 80 characters. The fault gives the length, not the summary text.
+ */
+function* healthRuleSummaryFaults(
+  declarations: readonly ExtensionDeclaration[],
+): Generator<DeclarationFault> {
+  for (const declaration of declarations) {
+    for (const rule of declaration.healthRules) {
+      const summary: unknown = rule.summary;
+      if (summary === undefined) {
+        continue;
+      }
+      const length = typeof summary === "string" ? summary.length : undefined;
+      if (
+        length !== undefined &&
+        length >= HEALTH_RULE_SUMMARY_LENGTH.min &&
+        length <= HEALTH_RULE_SUMMARY_LENGTH.max
+      ) {
+        continue;
+      }
+      const given =
+        length === undefined
+          ? "a summary that is not a string"
+          : `a summary of ${num(length)} characters`;
+      yield {
+        type: "health-rule-summary",
+        extensions: [declaration.name],
+        kinds: [...rule.kinds],
+        healthRule: rule.id,
+        ...(length !== undefined ? { value: length } : {}),
+        range: HEALTH_RULE_SUMMARY_LENGTH,
+        message:
+          `The Extension ${declaration.name} declares the default Health_Rule ${rule.id} with ` +
+          `${given}; a Health_Rule summary is ${num(HEALTH_RULE_SUMMARY_LENGTH.min)} to ` +
+          `${num(HEALTH_RULE_SUMMARY_LENGTH.max)} characters long`,
+      };
+    }
+  }
+}
+
 /**
  * network-topology Req 11.16 and design choice 8: a simulation fault gives `criticalSpreadsAlong`
  * only on a Component_Kind of its declaration, only with `critical` values, which are the values
@@ -1270,6 +1323,7 @@ export function validateDeclarations(
     ...membershipHealthInputFaults(declarations),
     ...fieldTextFormFaults(declarations),
     ...simulationFaultSpreadFaults(declarations),
+    ...healthRuleSummaryFaults(declarations),
     ...sortedOperationFaults(declarations, index),
   ];
   return faults.length === 0 ? { ok: true, declarations } : { ok: false, faults };

@@ -1,4 +1,5 @@
 import {
+  ACTIVITY_FEATURE_IDS,
   type AdapterResult,
   CHANGE_EVENTS_FEATURE,
   type ChangeEvent,
@@ -11,12 +12,20 @@ import {
   type ReadResult,
   type SimSettings,
 } from "@rackwalk/contract";
+import { NETWORK_KINDS } from "@rackwalk/extension-network";
 import { describe, expect, it } from "vitest";
 import { FIXTURE_REGISTRY } from "../../../test/support/arb/inventory.js";
 import { FIXTURE_FEATURES, FIXTURE_KINDS } from "../../../test/support/fixture-extension.js";
 import { componentKey, entityKey } from "../../core/keys.js";
+import { buildExtensionRegistry } from "../../extensions/registry.js";
 import { normalize } from "../../inventory/normalize.js";
-import { SIMULATED_RETRY_PERIOD_MS } from "./schedule.js";
+import { TRAFFIC_STEPS } from "../activity-steps.js";
+import {
+  createActivityWalk,
+  MAX_ACTIVITY_PERCENT_CHANGE,
+  measuredActivityAt,
+  SIMULATED_RETRY_PERIOD_MS,
+} from "./schedule.js";
 import {
   SIMULATED_CLOUD_SIGN_IN,
   SimulatedAdapter,
@@ -301,5 +310,127 @@ describe("SimulatedAdapter identity", () => {
     const { adapter } = adapterOf({ noSeed: true, options: { chooseSeed } });
     expect(adapter.seed).toBe(42);
     expect(calls).toBe(1);
+  });
+});
+
+describe("SimulatedAdapter.readActivity (hall-polish Req 26.5, 26.8 to 26.10)", () => {
+  const MINUTE = 60 * SECOND;
+  const fullRegistry = (() => {
+    const result = buildExtensionRegistry({});
+    if (!result.ok) throw new Error(result.faults.map((fault) => fault.message).join("\n"));
+    return result.registry;
+  })();
+
+  function activityAdapter(settings: Partial<SimSettings> = {}) {
+    return adapterOf({ settings, options: { registry: fullRegistry } });
+  }
+
+  it("is absent, with both activity features, while the Activity_Interval is 0", () => {
+    const { adapter } = activityAdapter({ activityInterval: 0 });
+    expect(adapter.readActivity).toBeUndefined();
+    for (const id of ACTIVITY_FEATURE_IDS) expect(adapter.capabilitySet).not.toContain(id);
+    const { adapter: on } = activityAdapter();
+    expect(on.readActivity).toBeDefined();
+    for (const id of ACTIVITY_FEATURE_IDS) expect(on.capabilitySet).toContain(id);
+  });
+
+  it("reports every Host, VM, Virtual_Interface, and Network_Port with stepped values", async () => {
+    const { adapter } = activityAdapter();
+    const inventory = ok(await adapter.retrieveInventory());
+    const read = adapter.readActivity;
+    expect(read).toBeDefined();
+    if (read === undefined) return;
+    const { items } = ok(await read());
+
+    const keyOf = (item: { kind: string; providerId: ProviderId }) =>
+      `${item.kind}:${item.providerId}`;
+    const expected = [
+      ...inventory.entities.filter(
+        (entity) => entity.kind === COMPUTE_KINDS.host || entity.kind === COMPUTE_KINDS.vm,
+      ),
+      ...inventory.components.filter(
+        (component) =>
+          component.kind === NETWORK_KINDS.networkPort ||
+          component.kind === NETWORK_KINDS.virtualInterface,
+      ),
+    ].map(keyOf);
+    expect(expected.length).toBeGreaterThan(0);
+    expect(items.map(keyOf).sort()).toEqual(expected.sort());
+
+    const fieldsOf: Record<string, readonly string[]> = {
+      [COMPUTE_KINDS.host]: ["cpuUtilization", "memoryUtilization"],
+      [COMPUTE_KINDS.vm]: [
+        "cpuUtilization",
+        "memoryUtilization",
+        "networkInBitsPerSecond",
+        "networkOutBitsPerSecond",
+      ],
+      [NETWORK_KINDS.networkPort]: ["trafficInBitsPerSecond", "trafficOutBitsPerSecond"],
+      [NETWORK_KINDS.virtualInterface]: ["trafficInBitsPerSecond", "trafficOutBitsPerSecond"],
+    };
+    for (const item of items) {
+      expect(Object.keys(item.values), item.kind).toEqual(fieldsOf[item.kind]);
+      for (const [field, value] of Object.entries(item.values)) {
+        if (field.endsWith("Utilization")) {
+          expect(value % 10).toBe(0);
+        } else {
+          expect(TRAFFIC_STEPS).toContain(value);
+        }
+      }
+    }
+  });
+
+  it("measures the same values for the same seed and read time, whatever came before", () => {
+    const walk = createActivityWalk(20_261_125, MINUTE);
+    const items = [
+      {
+        category: "entity" as const,
+        kind: COMPUTE_KINDS.vm,
+        providerId: "sim:vm:a:0" as ProviderId,
+        fields: ["cpuUtilization", "networkInBitsPerSecond"] as const,
+      },
+    ];
+    const at = START + 17 * MINUTE + 123;
+    const first = measuredActivityAt(walk, items, at);
+    measuredActivityAt(walk, items, at + 5 * MINUTE);
+    expect(measuredActivityAt(createActivityWalk(20_261_125, MINUTE), items, at)).toEqual(first);
+    expect(measuredActivityAt(walk, items, at)).toEqual(first);
+    expect(measuredActivityAt(createActivityWalk(7, MINUTE), items, at)).not.toEqual(first);
+  });
+
+  it("moves each percentage by at most 20 points per Activity_Interval", () => {
+    const interval = 10 * SECOND;
+    const walk = createActivityWalk(42, interval);
+    const items = Array.from({ length: 50 }, (_, index) => ({
+      category: "entity" as const,
+      kind: COMPUTE_KINDS.host,
+      providerId: `sim:host:z:${index}` as ProviderId,
+      fields: ["cpuUtilization", "memoryUtilization"] as const,
+    }));
+    let previous = measuredActivityAt(walk, items, START);
+    let moved = 0;
+    for (let step = 1; step <= 100; step += 1) {
+      const next = measuredActivityAt(walk, items, START + step * interval);
+      for (const [index, item] of next.entries()) {
+        for (const field of ["cpuUtilization", "memoryUtilization"] as const) {
+          const before = previous[index]?.values[field] ?? Number.NaN;
+          const after = item.values[field] ?? Number.NaN;
+          expect(after).toBeGreaterThanOrEqual(0);
+          expect(after).toBeLessThanOrEqual(100);
+          expect(Math.abs(after - before)).toBeLessThanOrEqual(MAX_ACTIVITY_PERCENT_CHANGE);
+          if (after !== before) moved += 1;
+        }
+      }
+      previous = next;
+    }
+    expect(moved).toBeGreaterThan(0);
+  });
+
+  it("is a read request that takes the schedule's simulated failures", async () => {
+    const { adapter, clock } = activityAdapter({ readFailurePercentage: 100 });
+    const read = adapter.readActivity;
+    if (read === undefined) throw new Error("expected readActivity");
+    clock.time = START + MINUTE;
+    expect((await read()).outcome).toBe("provider-error");
   });
 });

@@ -1,8 +1,10 @@
 // Unit tests of the full-refresh reducer (tasks.md, task 9.2; design.md, "State_Sync"; design
 // choices 5, 14, 15, and 17; Req 3.35, 5.1, 5.6, 5.7).
 import {
+  ACTIVITY_FEATURES,
   COMPUTE_KINDS,
   type ConnectionId,
+  type FieldValues,
   hostKeyOf,
   type IncompleteData,
   type Inventory,
@@ -223,6 +225,51 @@ describe("applyRefresh", () => {
     const without = applyRefresh(withProblems, { inventory: hallInventory(), order: ORDER_2 }, NOW);
     expect(without.problems.structure).toEqual([]);
     expect(without.problems.incompleteData).toEqual([]);
+  });
+
+  it("keeps the held Activity_Values while the activity reads own them (hall-polish Req 26.11)", () => {
+    const withActivity = (state: WorldState, on: boolean): WorldState => ({
+      ...state,
+      capabilitySet: on ? [ACTIVITY_FEATURES.vmActivity] : [],
+    });
+    const withFields = (fields: FieldValues): Inventory =>
+      inventoryOf(
+        hallEntities().map((item) =>
+          item.key === ek("h1") ? { ...item, fields: { ...item.fields, ...fields } } : item,
+        ),
+        hallComponents(),
+        hallLinks(),
+      );
+    const h1 = (state: WorldState) =>
+      state.inventory.entities.find(({ key }) => key === ek("h1"))?.fields;
+
+    // A field that the state does not hold yet takes the value of the full read.
+    const start = applyRefresh(
+      withActivity(worldOf(), true),
+      { inventory: withFields({ cpuUtilization: 47 }), order: ORDER_1 },
+      NOW,
+    );
+    expect(h1(start)).toEqual({ cpuUtilization: 47 });
+
+    // The activity path set 40 and 70; a later full read reports other values and keeps them.
+    const read: WorldState = {
+      ...start,
+      inventory: withFields({ cpuUtilization: 40, memoryUtilization: 70 }),
+    };
+    const kept = applyRefresh(
+      read,
+      { inventory: withFields({ cpuUtilization: 63, maintenanceMode: true }), order: ORDER_2 },
+      NOW,
+    );
+    expect(h1(kept)).toEqual({ cpuUtilization: 40, memoryUtilization: 70, maintenanceMode: true });
+
+    // Without an activity feature, the full read owns every field.
+    const replaced = applyRefresh(
+      withActivity(read, false),
+      { inventory: withFields({ cpuUtilization: 63 }), order: ORDER_2 },
+      NOW,
+    );
+    expect(h1(replaced)).toEqual({ cpuUtilization: 63 });
   });
 
   it("rejects a refresh of another Cloud_Connection and changes no input", () => {

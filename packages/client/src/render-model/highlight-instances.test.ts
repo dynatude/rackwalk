@@ -8,29 +8,40 @@ import type {
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { fixedComponent, fixedHallResponse, fixedLink } from "../../test/support/fixed-hall.js";
+import { parseHexColour } from "../a11y/contrast.js";
 import { componentPosition } from "../geometry/component-position.js";
 import { placeHall } from "../geometry/place-hall.js";
 import { planeRectLocal, vec3 } from "../geometry/vec.js";
 import { type SummaryPick, summaryHighlight } from "../health/summary.js";
-import { HEALTH_COLOURS } from "../overlays/palette.js";
+import { HEALTH_COLOURS, OUTLINE_RIM } from "../overlays/palette.js";
+import { srgbHexToLinear } from "../renderer/glyph-layout.js";
 import { resolveAssociations } from "../selection/associations.js";
 import type { Selection } from "../selection/types.js";
 import { fromLayoutAndState } from "../state/displayed-state.js";
 import {
   associationStyle,
   buildHighlights,
+  CHANGE_PULSE_STYLE,
   EQUIPMENT_OUTLINE_OFFSET,
+  FOCUS_STYLE,
   HIGHLIGHT_COLOURS,
   HIGHLIGHT_OFFSETS,
+  HIGHLIGHT_RIM_GLSL,
   HIGHLIGHT_SEGMENT_STRIDE,
   type HighlightInstance,
   type HighlightStyle,
+  HOVER_STYLE,
+  highlightCross,
+  highlightInstance,
   highlightSegmentArray,
   LINK_HOLLOW_SHARE,
+  OUTLINE_RIM_COLOUR,
+  OUTLINE_RIM_PIXELS,
   patternCode,
   patternLit,
   SELECTED_STYLE,
   SUMMARY_STYLE,
+  seeThroughStyle,
 } from "./highlight-instances.js";
 
 const host = "c1:host-1" as EntityKey;
@@ -281,5 +292,146 @@ describe("highlight styles (Req 5.5)", () => {
     for (const colour of Object.values(HIGHLIGHT_COLOURS)) {
       expect(health.has(colour)).toBe(false);
     }
+  });
+});
+
+describe("hover, focus, see-through, and Change_Pulse styles (hall-polish Req 10.4, 13.10, 16.2)", () => {
+  const inView: HighlightStyle[] = [
+    SELECTED_STYLE,
+    SUMMARY_STYLE,
+    HOVER_STYLE,
+    FOCUS_STYLE,
+    CHANGE_PULSE_STYLE,
+    ...[0, 1, 2, 3, 4, 5].map(associationStyle),
+  ];
+  const look = (s: HighlightStyle, link: boolean) =>
+    link
+      ? `${patternCode(s.linkPattern)}/${s.linkMinPixels}`
+      : `${s.shape}/${patternCode(s.pattern)}/${s.lineMinPixels}`;
+
+  it("differ from each other in shape, pattern, or width, and see-through from every style in view", () => {
+    expect(new Set(inView.map((s) => look(s, false))).size).toBe(inView.length);
+    // The Change_Pulse is drawn on Equipment only.
+    const onLinks = inView.filter((s) => s.role !== "change-pulse");
+    expect(new Set(onLinks.map((s) => look(s, true))).size).toBe(onLinks.length);
+    for (const s of inView) {
+      const through = seeThroughStyle(s);
+      expect(inView.map((v) => look(v, false))).not.toContain(look(through, false));
+      expect(onLinks.map((v) => look(v, true))).not.toContain(look(through, true));
+      expect(through.pattern).toEqual({ kind: "dashes" });
+      expect(through.lineWidth).toBeCloseTo(s.lineWidth / 2, 9);
+      expect(through.colour).toBe(s.colour);
+      expect(inView.some((v) => patternCode(v.pattern) === patternCode(through.pattern))).toBe(
+        false,
+      );
+    }
+  });
+
+  it("cut the long dashes of the See_Through_Outline unlike dots or dash groups", () => {
+    const sample = (code: number) =>
+      Array.from({ length: 360 }, (_, i) => (patternLit(code, i * 0.125) ? "1" : "0")).join("");
+    const dashes = sample(-2);
+    expect([0, -1, 1, 2, 3].map(sample)).not.toContain(dashes);
+    expect((dashes.match(/1/g) ?? []).length / dashes.length).toBeCloseTo(2 / 3, 2);
+  });
+
+  it("draw the Change_Pulse in white or grey", () => {
+    const { r, g, b } = parseHexColour(CHANGE_PULSE_STYLE.colour);
+    expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThanOrEqual(10);
+  });
+
+  // The style tests above compare the style objects; this one compares what is drawn, with the
+  // colour floats left out, and with the world widths that decide the look at close range as well
+  // as the least pixel widths that decide it far away (hall-polish Req 10.4, task 10.8).
+  it("draw segments that differ without colour: by segment count, pattern, world width, or pixel width", () => {
+    const { state, geometry } = hall();
+    const input = {
+      state,
+      geometry,
+      declarations: DECLS,
+      layersOn: NETWORK_ON,
+      selection: NONE,
+      associations: resolveAssociations(state, NONE, NETWORK_ON, DECLS),
+      summary: summaryHighlight(state, geometry, null),
+    };
+    const drawn = (key: ItemKey, style: HighlightStyle) => {
+      const s = highlightInstance(input, key, style)?.segments;
+      if (s === undefined || s.length === 0) throw new Error(`nothing drawn for ${style.role}`);
+      const looks = new Set<string>();
+      for (let o = 0; o < s.length; o += HIGHLIGHT_SEGMENT_STRIDE) {
+        const at = (k: number) => (s[o + k] as number).toFixed(5);
+        looks.add(
+          [
+            HIGHLIGHT_OFFSETS.pattern,
+            HIGHLIGHT_OFFSETS.width,
+            HIGHLIGHT_OFFSETS.minPixels,
+            HIGHLIGHT_OFFSETS.hollow,
+          ]
+            .map(at)
+            .join("/"),
+        );
+      }
+      return `${s.length / HIGHLIGHT_SEGMENT_STRIDE}:${[...looks].sort().join(",")}`;
+    };
+    const named: [string, HighlightStyle][] = [
+      ["selected", SELECTED_STYLE],
+      ["hover", HOVER_STYLE],
+      ["focus", FOCUS_STYLE],
+      ["change-pulse", CHANGE_PULSE_STYLE],
+      ["summary", SUMMARY_STYLE],
+      ...[0, 1, 2, 3, 4, 5].map((k): [string, HighlightStyle] => [
+        `association(${k})`,
+        associationStyle(k),
+      ]),
+    ];
+    for (const [target, key, styles] of [
+      ["equipment", host, named],
+      ["link", cable, named.filter(([n]) => n !== "change-pulse")],
+    ] as const) {
+      const inView = styles.map(([n, s]) => [n, drawn(key, s)] as const);
+      const looks = new Map<string, string>();
+      for (const [n, look] of inView) {
+        expect(looks.get(look), `${target}: ${n} looks like ${looks.get(look)}`).toBeUndefined();
+        looks.set(look, n);
+      }
+      for (const [n, s] of styles) {
+        const through = drawn(key, seeThroughStyle(s));
+        expect(looks.get(through), `${target}: see-through(${n})`).toBeUndefined();
+      }
+    }
+  });
+});
+
+describe("the dark rim of every highlight line (hall-polish task 10.7)", () => {
+  it("draws the rim in OUTLINE_RIM, no Health_State colour, OUTLINE_RIM_PIXELS beyond each edge", () => {
+    expect(OUTLINE_RIM_COLOUR).toBe(OUTLINE_RIM);
+    expect(new Set<string>(Object.values(HEALTH_COLOURS)).has(OUTLINE_RIM_COLOUR)).toBe(false);
+    expect(OUTLINE_RIM_PIXELS).toBeGreaterThanOrEqual(1);
+    // A full line of half width 2: lit to 2, rim to 3, nothing beyond, on both sides.
+    expect([0, 1.5, 2, 2.5, 3, 3.5].map((d) => highlightCross(d, 2, 0))).toEqual([
+      "lit",
+      "lit",
+      "lit",
+      "rim",
+      "rim",
+      "none",
+    ]);
+    expect(highlightCross(-2.5, 2, 0)).toBe("rim");
+    // A Link rail of half width 10, hollow 0.6: empty to 5, rim to 6, lit to 10, rim to 11.
+    expect([4, 5.5, 6, 8, 10, 10.5, 11.5].map((d) => highlightCross(d, 10, 0.6))).toEqual([
+      "none",
+      "rim",
+      "lit",
+      "lit",
+      "lit",
+      "rim",
+      "none",
+    ]);
+  });
+
+  it("states the same rim in the shader", () => {
+    const [r, g, b] = srgbHexToLinear(OUTLINE_RIM_COLOUR);
+    expect(HIGHLIGHT_RIM_GLSL).toContain(`vec3(${[r, g, b].map((c) => c.toFixed(6)).join(", ")})`);
+    expect(HIGHLIGHT_RIM_GLSL).toContain(`HIGHLIGHT_RIM_PIXELS = ${OUTLINE_RIM_PIXELS}.0`);
   });
 });

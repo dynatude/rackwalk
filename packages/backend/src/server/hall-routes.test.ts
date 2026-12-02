@@ -4,7 +4,12 @@
 // `inject`.
 import { gunzipSync } from "node:zlib";
 import {
+  type CloudAdapter,
+  type CloudAdapterType,
   COMPUTE_KINDS,
+  CONSOLE_LINK_KEY_PARAMETER,
+  type ConsoleLinkResponse,
+  type ConsoleLinkTarget,
   type DataHallId,
   type DataHallListResponse,
   encodeSearchCursor,
@@ -25,17 +30,29 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FIXTURE_REGISTRY } from "../../test/support/arb/inventory.js";
 import { fakeAdapterRuntime } from "../../test/support/fake-runtime.js";
 import {
+  FIXTURE_EXTENSION_NAME,
+  FIXTURE_KINDS,
+  fixtureExtension,
+} from "../../test/support/fixture-extension.js";
+import {
   CONNECTION,
+  ck,
   ek,
   hallEntities,
   hallInventory,
   host,
   inventoryOf,
+  lk,
   NOW,
+  vm,
   worldOf,
 } from "../../test/support/sync-hall.js";
 import { createTestSessions } from "../../test/support/test-session.js";
+import { ProductionAdapter, type ProviderClient } from "../adapters/production-adapter.js";
+import { ConsoleLinkRecords } from "../administration/records.js";
 import { dataHallId } from "../core/keys.js";
+import { COMPUTE_EXTENSION_NAME, computeExtension } from "../extensions/compute.js";
+import { buildExtensionRegistry } from "../extensions/registry.js";
 import { HallDataService } from "../hall-data/hall-data-service.js";
 import { SearchService } from "../search/search-service.js";
 import type { FullRefresh } from "../sync/apply-refresh.js";
@@ -67,7 +84,8 @@ afterEach(async () => {
 /** The server over a StateSync that feeds both services, after one full refresh. */
 async function harness(
   inventory: FullRefresh["inventory"] = hallInventory(),
-  override: (services: HallRoutesOptions) => HallRoutesOptions = (services) => services,
+  override: (services: HallRoutesOptions, sync: StateSync) => HallRoutesOptions = (services) =>
+    services,
 ) {
   const { time } = fakeAdapterRuntime(NOW);
   const holder: { hallData?: HallDataService; search?: SearchService } = {};
@@ -86,7 +104,7 @@ async function harness(
   holder.search = search;
   sync.addConnection({ ...worldOf(), connectionName: "Lab" }, IDLE_ADAPTER);
   sync.applyFullRefresh(CONNECTION, { inventory, order: order(1) });
-  const app = await server({ hallRoutes: override({ hallData, search }) });
+  const app = await server({ hallRoutes: override({ hallData, search }, sync) });
   return { app, hallData, search };
 }
 
@@ -107,6 +125,9 @@ async function server(options: { hallRoutes?: HallRoutesOptions } = {}) {
   return {
     inject: (request: InjectOptions): Promise<LightMyRequestResponse> =>
       fastify.inject({ ...request, headers: { ...request.headers, cookie } }),
+    /** The same request without a Session cookie, for the access gate's own answer. */
+    injectWithoutSession: (request: InjectOptions): Promise<LightMyRequestResponse> =>
+      fastify.inject(request),
   };
 }
 
@@ -490,5 +511,228 @@ describe("createServer without the hall data services", () => {
     const app = await server();
     const response = await app.inject({ method: "GET", url: HALL_DATA_ROUTES.dataHallList });
     expect(response.statusCode).toBe(404);
+  });
+});
+
+describe("GET the Console_Link (hall-polish Req 19.5, 19.6, 19.10)", () => {
+  /** The server whose Cloud_Connection has the adapter type and a stub builder. */
+  async function consoleLinkHarness(
+    adapterType: CloudAdapterType,
+    build: (target: ConsoleLinkTarget) => string | undefined,
+    setup: {
+      /** The Cloud_Adapter whose builder the route calls, in place of the stub around `build`. */
+      readonly adapter?: Pick<CloudAdapter, "consoleLink">;
+      readonly inventory?: FullRefresh["inventory"];
+    } = {},
+  ) {
+    const targets: ConsoleLinkTarget[] = [];
+    const records = new ConsoleLinkRecords();
+    const adapter = setup.adapter ?? {
+      consoleLink: (target: ConsoleLinkTarget) => {
+        targets.push(target);
+        return build(target);
+      },
+    };
+    const { app } = await harness(setup.inventory ?? hallInventory(), (services, sync) => ({
+      ...services,
+      consoleLinks: {
+        stateSync: sync,
+        connections: {
+          connection: (id) =>
+            id === CONNECTION ? { connection: { adapterType }, adapter } : undefined,
+        },
+        records,
+        clock: { now: () => NOW },
+      },
+    }));
+    const request = (key: string): InjectOptions => ({
+      method: "GET",
+      url: `${HALL_DATA_ROUTES.consoleLink}?${new URLSearchParams({ [CONSOLE_LINK_KEY_PARAMETER]: key })}`,
+    });
+    const get = (key: string) => app.inject(request(key));
+    const getWithoutSession = (key: string) => app.injectWithoutSession(request(key));
+    return { app, get, getWithoutSession, targets, records };
+  }
+
+  const AWS_ADDRESS = (target: ConsoleLinkTarget) =>
+    `https://console.aws.amazon.com/ec2/home?region=${target.region}#InstanceDetails:instanceId=${target.providerId}`;
+
+  it("returns the builder's address for an entity, built from its identifier, Region, and kind", async () => {
+    const { get, targets } = await consoleLinkHarness("aws", AWS_ADDRESS);
+    const response = await get(ek("h1"));
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.json<ConsoleLinkResponse>()).toEqual({
+      consoleLink: {
+        address:
+          "https://console.aws.amazon.com/ec2/home?region=region-1#InstanceDetails:instanceId=h1",
+        adapterType: "aws",
+        region: "region-1",
+      },
+    });
+    expect(targets).toEqual([{ kind: COMPUTE_KINDS.host, providerId: "h1", region: "region-1" }]);
+  });
+
+  it("gives the builder of a Component the provider identifier of its entity", async () => {
+    const { get, targets } = await consoleLinkHarness("azure", () => "https://portal.azure.com/");
+    const response = await get(ck("p1"));
+
+    expect(response.json<ConsoleLinkResponse>().consoleLink?.address).toBe(
+      "https://portal.azure.com/",
+    );
+    expect(targets).toEqual([
+      { kind: FIXTURE_KINDS.port, providerId: "p1", entityProviderId: "h1", region: "region-1" },
+    ]);
+  });
+
+  it("returns no Console_Link for an address outside the rules and records only its host", async () => {
+    const { get, records } = await consoleLinkHarness(
+      "aws",
+      () => "https://user:hunter2@evil.example/path?token=secret",
+    );
+    const response = await get(ek("h1"));
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json<ConsoleLinkResponse>()).toEqual({ consoleLink: null });
+    const [record, ...rest] = records.recordedProblems(CONNECTION);
+    expect(rest).toEqual([]);
+    expect(record).toMatchObject({
+      kind: "console-link-refused",
+      itemKey: ek("h1"),
+      itemKind: COMPUTE_KINDS.host,
+      adapterType: "aws",
+      host: "evil.example",
+      count: 1,
+      at: NOW,
+    });
+    const text = JSON.stringify(record);
+    expect(text).not.toContain("hunter2");
+    expect(text).not.toContain("secret");
+    expect(text).not.toContain("user");
+  });
+
+  it("returns no Console_Link on the Simulated_Adapter, for an unknown key, or where the builder builds none", async () => {
+    const simulated = await consoleLinkHarness("simulated", AWS_ADDRESS);
+    expect((await simulated.get(ek("h1"))).json<ConsoleLinkResponse>()).toEqual({
+      consoleLink: null,
+    });
+    expect(simulated.targets).toEqual([]);
+
+    const aws = await consoleLinkHarness("aws", () => undefined);
+    expect((await aws.get(ek("nobody"))).json<ConsoleLinkResponse>()).toEqual({
+      consoleLink: null,
+    });
+    expect((await aws.get(lk("c1"))).json<ConsoleLinkResponse>()).toEqual({ consoleLink: null });
+    expect((await aws.get(ek("h1"))).json<ConsoleLinkResponse>()).toEqual({ consoleLink: null });
+    expect(aws.records.recordedProblems(CONNECTION)).toEqual([]);
+  });
+
+  it("needs a Session: without one the access gate answers 401 and no builder runs", async () => {
+    const { getWithoutSession, targets } = await consoleLinkHarness("aws", AWS_ADDRESS);
+    const response = await getWithoutSession(ek("h1"));
+
+    expect(response.statusCode).toBe(401);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.body).not.toContain("console.aws.amazon.com");
+    expect(targets).toEqual([]);
+  });
+
+  it("makes no provider request: a Production_Adapter builds the VM's link without calling its client (Req 19.5, 19.7)", async () => {
+    // Every call on the Cloud_Connection's client is recorded, whatever the method.
+    const calls: string[] = [];
+    const client = new Proxy({} as ProviderClient, {
+      get: (_target, property) => {
+        if (typeof property !== "string" || property === "then") return undefined;
+        return (..._args: unknown[]) => {
+          calls.push(property);
+          return Promise.reject(new Error("no provider request is expected"));
+        };
+      },
+    });
+    const built = buildExtensionRegistry({}, [computeExtension]);
+    if (!built.ok) throw new Error("registry");
+    const support = computeExtension.providerSupports.azure;
+    if (support === undefined)
+      throw new Error("the Compute_Extension has no Azure Provider_Support");
+    const adapter = new ProductionAdapter({
+      connection: { id: CONNECTION, excludedResourceTypes: [] },
+      context: {
+        registry: built.registry,
+        runtime: fakeAdapterRuntime(NOW).runtime,
+        capabilitySet: [],
+        providerSupports: [{ extension: COMPUTE_EXTENSION_NAME, support }],
+      },
+      client,
+      cloudSignIn: { method: "provider", displayName: "Test" },
+    });
+    const vmId =
+      "/subscriptions/0000-1111/resourceGroups/rg-web/providers/Microsoft.Compute/virtualMachines/web-1";
+    const { get } = await consoleLinkHarness("azure", () => undefined, {
+      adapter,
+      inventory: inventoryOf([...hallEntities(), vm(vmId, "h1")]),
+    });
+
+    const response = await get(ek(vmId));
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json<ConsoleLinkResponse>()).toEqual({
+      consoleLink: {
+        address: `https://portal.azure.com/#@/resource${vmId}/overview`,
+        adapterType: "azure",
+        region: "region-1",
+      },
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("answers a missing or repeated key with a 400", async () => {
+    const { app } = await consoleLinkHarness("aws", AWS_ADDRESS);
+    for (const url of [
+      HALL_DATA_ROUTES.consoleLink,
+      `${HALL_DATA_ROUTES.consoleLink}?${CONSOLE_LINK_KEY_PARAMETER}=a&${CONSOLE_LINK_KEY_PARAMETER}=b`,
+    ]) {
+      const response = await app.inject({ method: "GET", url });
+      expect(response.statusCode).toBe(400);
+    }
+  });
+});
+
+describe("GET the Data_Hall list with the Health_Rule summaries (hall-polish Req 11.15)", () => {
+  it("carries the summaries of the default rules and of the configured rules that have one", async () => {
+    const built = buildExtensionRegistry(
+      {
+        extensions: { [FIXTURE_EXTENSION_NAME]: { enabled: true } },
+        healthRules: [
+          { id: "port-flap", kinds: [FIXTURE_KINDS.port], summary: "Port flaps too often" },
+          { id: "host-quiet", kinds: [COMPUTE_KINDS.host] },
+        ],
+      },
+      [computeExtension, fixtureExtension],
+    );
+    if (!built.ok) throw new Error(built.faults.map(({ message }) => message).join("\n"));
+    const { registry } = built;
+    const { app } = await harness(hallInventory(), (services, sync) => ({
+      ...services,
+      hallData: new HallDataService({ source: sync, registry }),
+    }));
+
+    const response = await app.inject({ method: "GET", url: HALL_DATA_ROUTES.dataHallList });
+
+    expect(response.statusCode).toBe(200);
+    const { extensions } = response.json<DataHallListResponse>();
+    const summariesOf = (name: string) =>
+      extensions.find((part) => part.name === name)?.healthRuleSummaries;
+    const defaultComputeSummaries = Object.fromEntries(
+      computeExtension.declaration.healthRules.map(({ id, summary }) => [id, summary]),
+    );
+    expect(Object.keys(defaultComputeSummaries).length).toBeGreaterThan(0);
+    expect(summariesOf(COMPUTE_EXTENSION_NAME)).toStrictEqual(defaultComputeSummaries);
+    // The fixture Extension's default rules have no summary; the configured rule with one that
+    // lists its kind is carried, and the configured rule without one is not.
+    expect(summariesOf(FIXTURE_EXTENSION_NAME)).toStrictEqual({
+      "port-flap": "Port flaps too often",
+    });
+    expect(response.body).not.toContain("host-quiet");
   });
 });

@@ -22,7 +22,8 @@
 //   `connectionState` (Requirement 10, criterion 5).
 // - `network-cable`: a ribbon (style `cable`) in the Health_State colour and dash pattern of
 //   `LINK_HEALTH_PATTERNS`, dashed as well where either connected port reports `linkState` Down
-//   (Requirement 10, criteria 6 and 7).
+//   (Requirement 10, criteria 6 and 7), its width from `speedMbps`, and the tier cue between two
+//   `network-switch` items (hall-polish Requirement 8, criteria 7 to 9).
 // - `network-rack`: an Overview_Map cell with a thick outline and a cross-hatch, a look that no
 //   other Rack_Kind takes: Host_Rack is solid/none, VM_Rack double/none, Generic_Rack dashed/dots,
 //   and the plain cell dotted/none (Requirement 10, criterion 3).
@@ -51,8 +52,13 @@ import {
   type EquipmentAppearance,
   type FaceMarker,
   type LinkAppearance,
+  type LinkTierCue,
+  type LinkWidthBy,
   type OverviewAppearance,
+  type QuantityScale,
+  type ShapeFeature,
   type StateCue,
+  type TrafficMark,
 } from "../../render-model/appearances.js";
 import type { CueSymbol } from "../../render-model/state-cues.js";
 
@@ -123,35 +129,103 @@ export const CONNECTION_STATE_CUE: StateCue = {
   symbols: CONNECTION_STATE_SYMBOLS,
 };
 
+/**
+ * Two rows of sixteen square port outlines across the front, from 0 to 0.221 m on the 0.480 m
+ * face, right of the Switch marker (hall-polish design choice 5; Requirement 3, criterion 3). The
+ * front only: the rear holds the Network_Ports. 2.1:1 against `unitFace`.
+ */
+export const SWITCH_PORT_OUTLINES: ShapeFeature = {
+  name: "port-outlines",
+  rects: [{ u0: 0, u1: 0.46, v0: -0.34, v1: 0.34 }],
+  colour: "#22262b",
+  fill: "outline",
+  cells: { columns: 16, rows: 2 },
+  faces: ["front"],
+  fineDetail: true,
+};
+
 export const SWITCH_APPEARANCE: EquipmentAppearance = {
   id: NETWORK_APPEARANCE_IDS.switchEquipment,
   faceStyle: SWITCH_FACE_STYLE,
   statusLed: true,
   marker: SWITCH_MARKER,
+  features: [SWITCH_PORT_OUTLINES],
+};
+
+/** The traffic Activity_Value fields of Network_Ports and Virtual_Interfaces (Req 26.17). */
+export const NETWORK_TRAFFIC_FIELDS = {
+  trafficIn: "trafficInBitsPerSecond",
+  trafficOut: "trafficOutBitsPerSecond",
+} as const;
+
+/**
+ * Three marks over the powers of ten of bits per second that the Cloud_Adapter reports, 1,000 to
+ * 100,000,000,000; 0 (no traffic) shows no mark (Req 26.10, 26.17).
+ */
+export const TRAFFIC_SCALE: QuantityScale = { kind: "decade", min: 1e3, max: 1e11, marks: 3 };
+
+/** The traffic mark of a Network_Port and a Virtual_Interface (Req 26.17). */
+export const TRAFFIC_MARK: TrafficMark = {
+  inField: NETWORK_TRAFFIC_FIELDS.trafficIn,
+  outField: NETWORK_TRAFFIC_FIELDS.trafficOut,
+  scale: TRAFFIC_SCALE,
 };
 
 export const NETWORK_PORT_APPEARANCE: ComponentAppearance = {
   id: NETWORK_APPEARANCE_IDS.networkPort,
   markerStyle: PORT_MARKER_STYLE,
   stateCue: LINK_STATE_CUE,
+  trafficMark: TRAFFIC_MARK,
 };
 
 export const VIRTUAL_INTERFACE_APPEARANCE: ComponentAppearance = {
   id: NETWORK_APPEARANCE_IDS.virtualInterface,
   markerStyle: INTERFACE_MARKER_STYLE,
   stateCue: CONNECTION_STATE_CUE,
+  trafficMark: TRAFFIC_MARK,
+};
+
+/** The Network_Cable field that the cable width reads (`NETWORK_FIELDS.speedMbps`). */
+export const CABLE_SPEED_FIELD = "speedMbps";
+
+/**
+ * The Network_Cable width from `speedMbps` (hall-polish Requirement 8, criterion 7): 4 mm up to
+ * 1,000, 6 mm up to 10,000, 8 mm up to 25,000, 10 mm above, and 6 mm without a speed; the Link
+ * layer keeps it at least `LINK_MIN_PIXEL_WIDTH` pixels wide.
+ */
+export const CABLE_WIDTH_BY_SPEED: LinkWidthBy = {
+  field: CABLE_SPEED_FIELD,
+  steps: [
+    { upTo: 1_000, width: 0.004 },
+    { upTo: 10_000, width: 0.006 },
+    { upTo: 25_000, width: 0.008 },
+  ],
+  above: 0.01,
+  missing: 0.006,
+};
+
+/**
+ * The tier cue of a Network_Cable between two Switch_Equipment items (hall-polish Requirement 8,
+ * criteria 8 and 9), drawn as the sleeve bands of the Link layer.
+ */
+export const CABLE_TIER_CUE: LinkTierCue = {
+  betweenEquipment: [NETWORK_APPEARANCE_IDS.switchEquipment],
 };
 
 export const NETWORK_CABLE_APPEARANCE: LinkAppearance = {
   id: NETWORK_APPEARANCE_IDS.networkCable,
   lineStyle: CABLE_LINE_STYLE,
   downField: { field: NETWORK_CUE_FIELDS.linkState, value: LINK.down },
+  widthBy: CABLE_WIDTH_BY_SPEED,
+  tierCue: CABLE_TIER_CUE,
 };
 
 export const NETWORK_RACK_OVERVIEW: OverviewAppearance = {
   id: NETWORK_APPEARANCE_IDS.networkRack,
   outline: "thick",
   pattern: "cross-hatch",
+  // The Network_Rack frame tint of the hall palette (hall-polish design choice 4; Req 2.9, 2.11).
+  rackLook: { frameTint: "#1f3938" },
 };
 
 /** The Network client part, registered through `registerClientPart`. */

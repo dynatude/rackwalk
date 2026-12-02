@@ -6,13 +6,14 @@
 // Switch_Equipment, the Rack_Kind Network_Rack, the Component_Kinds Network_Port and
 // Virtual_Interface, the Link_Kind Network_Cable, the Association_Kind Network_Membership, the
 // Port_Error_Threshold setting, the Operations Connect_Interface and Disconnect_Interface, the three
-// Capability_Set features, the Topology_Definition entries, the Network_Layer, and the simulation
-// definition. It declares no fallback kind, so the Generic_Extension keeps the one fallback kind
+// Capability_Set features and the activity feature `interface-activity`, the Topology_Definition
+// entries, the Network_Layer, and the simulation definition. It declares no fallback kind, so the Generic_Extension keeps the one fallback kind
 // (design choice 6). The conditions that `healthRules` names are in `health.ts`.
 //
 // Field keys follow design choice 2 and state values design choice 3, through the contract's
 // `NETWORK_STATE`, so no value is spelled twice.
 import {
+  ACTIVITY_FEATURES,
   COMPUTE_FEATURES,
   COMPUTE_KINDS,
   type ExtensionDeclaration,
@@ -121,6 +122,9 @@ export const NETWORK_FIELDS = {
   ipAddresses: "ipAddresses",
   connectionState: "connectionState",
   disconnectMethod: "disconnectMethod",
+  /** Network_Port and Virtual_Interface: the Activity_Values under `interface-activity` (hall-polish Req 26.4). */
+  trafficInBitsPerSecond: "trafficInBitsPerSecond",
+  trafficOutBitsPerSecond: "trafficOutBitsPerSecond",
 } as const;
 
 /**
@@ -200,6 +204,26 @@ const MAC_FIELD: FieldDecl = {
   textForm: "mac-address",
 };
 
+/**
+ * The Activity_Values of a Network_Port or Virtual_Interface, reported under `interface-activity`
+ * and declared last for both kinds (hall-polish Req 26.4). They carry no display or search mark,
+ * no Topology_Definition entry gives them, and no default Health_Rule reads them (Req 26.16).
+ */
+const TRAFFIC_FIELDS: FieldDecl[] = [
+  {
+    name: NETWORK_FIELDS.trafficInBitsPerSecond,
+    label: "Traffic in (bit/s)",
+    valueType: "number",
+    feature: ACTIVITY_FEATURES.interfaceActivity,
+  },
+  {
+    name: NETWORK_FIELDS.trafficOutBitsPerSecond,
+    label: "Traffic out (bit/s)",
+    valueType: "number",
+    feature: ACTIVITY_FEATURES.interfaceActivity,
+  },
+];
+
 const NETWORK_PORT_FIELDS: FieldDecl[] = [
   MAC_FIELD,
   {
@@ -210,6 +234,7 @@ const NETWORK_PORT_FIELDS: FieldDecl[] = [
   },
   { name: NETWORK_FIELDS.linkState, label: "Link state", valueType: "string", forDisplay: true },
   { name: NETWORK_FIELDS.administrativeState, label: "Administrative state", valueType: "string" },
+  ...TRAFFIC_FIELDS,
 ];
 
 const VIRTUAL_INTERFACE_FIELDS: FieldDecl[] = [
@@ -229,6 +254,7 @@ const VIRTUAL_INTERFACE_FIELDS: FieldDecl[] = [
     forDisplay: true,
   },
   { name: NETWORK_FIELDS.disconnectMethod, label: "Disconnect method", valueType: "string" },
+  ...TRAFFIC_FIELDS,
 ];
 
 const NETWORK_CABLE_FIELDS: FieldDecl[] = [
@@ -241,12 +267,17 @@ const FAULT_STATUS_SIGNAL = { name: NETWORK_SIGNALS.faultStatus, valueType: "str
 // Default Health_Rules (Req 6.2 to 6.16, 7.2 to 7.15; design.md, "The Health_Rule conditions")
 // ---------------------------------------------------------------------------------------------
 
-/** A default Health_Rule of one kind: its identifier, the condition in `health.ts`, and its result. */
+/**
+ * A default Health_Rule of one kind: its identifier, the condition in `health.ts`, its result, and
+ * the plain summary of at most 80 characters that a notification shows as its reason
+ * (hall-polish Req 11.14, 11.17).
+ */
 function rule(
   kind: KindName,
   id: string,
   condition: NetworkConditionName,
   result: HealthState,
+  summary: string,
   settings?: string[],
 ): ExtensionDeclaration["healthRules"][number] {
   return {
@@ -255,6 +286,7 @@ function rule(
     condition,
     result,
     ...(settings === undefined ? {} : { settings }),
+    summary,
   };
 }
 
@@ -265,38 +297,196 @@ const THRESHOLD = [NETWORK_SETTINGS.portErrorThreshold];
 // which the type of `rule` checks.
 const HEALTH_RULES: ExtensionDeclaration["healthRules"] = [
   // Network_Port (Req 6.2 to 6.7).
-  rule(NETWORK_KINDS.networkPort, "port-admin-down", "portAdminDown", "Healthy"),
-  rule(NETWORK_KINDS.networkPort, "port-down", "portDown", "Critical"),
-  rule(NETWORK_KINDS.networkPort, "port-link-unknown", "portLinkUnknown", "Unknown"),
-  rule(NETWORK_KINDS.networkPort, "port-errors", "portErrors", "Degraded", THRESHOLD),
-  rule(NETWORK_KINDS.networkPort, "port-up", "portUp", "Healthy", THRESHOLD),
-  rule(NETWORK_KINDS.networkPort, "port-derived-critical", "portDerivedCritical", "Critical"),
-  rule(NETWORK_KINDS.networkPort, "port-derived-unknown", "portDerivedUnknown", "Unknown"),
-  rule(NETWORK_KINDS.networkPort, "port-derived-healthy", "portDerivedHealthy", "Healthy"),
+  rule(
+    NETWORK_KINDS.networkPort,
+    "port-admin-down",
+    "portAdminDown",
+    "Healthy",
+    "Port is disabled or set aside as unused",
+  ),
+  rule(
+    NETWORK_KINDS.networkPort,
+    "port-down",
+    "portDown",
+    "Critical",
+    "Port is enabled but its link is down",
+  ),
+  rule(
+    NETWORK_KINDS.networkPort,
+    "port-link-unknown",
+    "portLinkUnknown",
+    "Unknown",
+    "Port is enabled but its link state is unknown",
+  ),
+  rule(
+    NETWORK_KINDS.networkPort,
+    "port-errors",
+    "portErrors",
+    "Degraded",
+    "Port error rate is above the threshold",
+    THRESHOLD,
+  ),
+  rule(
+    NETWORK_KINDS.networkPort,
+    "port-up",
+    "portUp",
+    "Healthy",
+    "Port link is up with errors within the threshold",
+    THRESHOLD,
+  ),
+  rule(
+    NETWORK_KINDS.networkPort,
+    "port-derived-critical",
+    "portDerivedCritical",
+    "Critical",
+    "Port at the other end of the cable is down",
+  ),
+  rule(
+    NETWORK_KINDS.networkPort,
+    "port-derived-unknown",
+    "portDerivedUnknown",
+    "Unknown",
+    "Link state of the port at the other end of the cable is unknown",
+  ),
+  rule(
+    NETWORK_KINDS.networkPort,
+    "port-derived-healthy",
+    "portDerivedHealthy",
+    "Healthy",
+    "Port at the other end of the cable is up",
+  ),
   // Virtual_Interface (Req 6.9 to 6.11).
-  rule(NETWORK_KINDS.virtualInterface, "interface-fault", "interfaceFault", "Critical"),
-  rule(NETWORK_KINDS.virtualInterface, "interface-healthy", "interfaceHealthy", "Healthy"),
-  rule(NETWORK_KINDS.virtualInterface, "interface-unknown", "interfaceUnknown", "Unknown"),
+  rule(
+    NETWORK_KINDS.virtualInterface,
+    "interface-fault",
+    "interfaceFault",
+    "Critical",
+    "Interface reports a fault",
+  ),
+  rule(
+    NETWORK_KINDS.virtualInterface,
+    "interface-healthy",
+    "interfaceHealthy",
+    "Healthy",
+    "Interface reports its connection state and no fault",
+  ),
+  rule(
+    NETWORK_KINDS.virtualInterface,
+    "interface-unknown",
+    "interfaceUnknown",
+    "Unknown",
+    "Interface connection state is unknown",
+  ),
   // Network_Cable (Req 6.13 to 6.16).
-  rule(NETWORK_KINDS.networkCable, "cable-port-down", "cablePortDown", "Critical"),
-  rule(NETWORK_KINDS.networkCable, "cable-speed-mismatch", "cableSpeedMismatch", "Degraded"),
-  rule(NETWORK_KINDS.networkCable, "cable-healthy", "cableHealthy", "Healthy"),
-  rule(NETWORK_KINDS.networkCable, "cable-unknown", "cableUnknown", "Unknown"),
+  rule(
+    NETWORK_KINDS.networkCable,
+    "cable-port-down",
+    "cablePortDown",
+    "Critical",
+    "A port of the cable is enabled but down",
+  ),
+  rule(
+    NETWORK_KINDS.networkCable,
+    "cable-speed-mismatch",
+    "cableSpeedMismatch",
+    "Degraded",
+    "The two ports of the cable run at different speeds",
+  ),
+  rule(
+    NETWORK_KINDS.networkCable,
+    "cable-healthy",
+    "cableHealthy",
+    "Healthy",
+    "Both ports of the cable are up or one is disabled",
+  ),
+  rule(
+    NETWORK_KINDS.networkCable,
+    "cable-unknown",
+    "cableUnknown",
+    "Unknown",
+    "Link state of the cable's ports is unknown",
+  ),
   // Switch (Req 7.2 to 7.7).
-  rule(NETWORK_KINDS.switch, "switch-fault", "switchFault", "Critical"),
-  rule(NETWORK_KINDS.switch, "switch-warning", "switchWarning", "Degraded"),
-  rule(NETWORK_KINDS.switch, "switch-no-fault", "switchNoFault", "Healthy"),
-  rule(NETWORK_KINDS.switch, "switch-up", "switchUp", "Healthy"),
-  rule(NETWORK_KINDS.switch, "switch-down", "switchDown", "Critical"),
-  rule(NETWORK_KINDS.switch, "switch-unknown", "switchUnknown", "Unknown"),
+  rule(NETWORK_KINDS.switch, "switch-fault", "switchFault", "Critical", "Switch reports a fault"),
+  rule(
+    NETWORK_KINDS.switch,
+    "switch-warning",
+    "switchWarning",
+    "Degraded",
+    "Switch reports a warning",
+  ),
+  rule(
+    NETWORK_KINDS.switch,
+    "switch-no-fault",
+    "switchNoFault",
+    "Healthy",
+    "Switch reports no fault",
+  ),
+  rule(NETWORK_KINDS.switch, "switch-up", "switchUp", "Healthy", "A port of the switch is up"),
+  rule(
+    NETWORK_KINDS.switch,
+    "switch-down",
+    "switchDown",
+    "Critical",
+    "No port of the switch is up and an enabled port is down",
+  ),
+  rule(
+    NETWORK_KINDS.switch,
+    "switch-unknown",
+    "switchUnknown",
+    "Unknown",
+    "Link state of the switch's ports is unknown",
+  ),
   // Network (Req 7.9 to 7.15).
-  rule(NETWORK_KINDS.network, "network-fault", "networkFault", "Critical"),
-  rule(NETWORK_KINDS.network, "network-warning", "networkWarning", "Degraded"),
-  rule(NETWORK_KINDS.network, "network-no-fault", "networkNoFault", "Healthy"),
-  rule(NETWORK_KINDS.network, "network-critical", "networkCritical", "Critical"),
-  rule(NETWORK_KINDS.network, "network-degraded", "networkDegraded", "Degraded"),
-  rule(NETWORK_KINDS.network, "network-unknown", "networkUnknown", "Unknown"),
-  rule(NETWORK_KINDS.network, "network-healthy", "networkHealthy", "Healthy"),
+  rule(
+    NETWORK_KINDS.network,
+    "network-fault",
+    "networkFault",
+    "Critical",
+    "Network reports a fault",
+  ),
+  rule(
+    NETWORK_KINDS.network,
+    "network-warning",
+    "networkWarning",
+    "Degraded",
+    "Network reports a warning",
+  ),
+  rule(
+    NETWORK_KINDS.network,
+    "network-no-fault",
+    "networkNoFault",
+    "Healthy",
+    "Network reports no fault",
+  ),
+  rule(
+    NETWORK_KINDS.network,
+    "network-critical",
+    "networkCritical",
+    "Critical",
+    "No member of the network is up and a member port is down",
+  ),
+  rule(
+    NETWORK_KINDS.network,
+    "network-degraded",
+    "networkDegraded",
+    "Degraded",
+    "Some members of the network are up and a member port is down",
+  ),
+  rule(
+    NETWORK_KINDS.network,
+    "network-unknown",
+    "networkUnknown",
+    "Unknown",
+    "No member of the network is up and a member's state is unknown",
+  ),
+  rule(
+    NETWORK_KINDS.network,
+    "network-healthy",
+    "networkHealthy",
+    "Healthy",
+    "No member port of the network is down",
+  ),
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -379,6 +569,9 @@ const OPERATIONS: OperationDecl[] = [
 // ---------------------------------------------------------------------------------------------
 
 // Network_Port belongs to both the interfaces and the cabling feature (decisions item 1).
+// `interface-activity` gates the traffic fields of Network_Ports and Virtual_Interfaces
+// (hall-polish Req 26.4) and holds no kind or Operation, so a Provider_Support covers it only where
+// its `features` names it (administration design choice 13).
 const CAPABILITY_FEATURES: FeatureDecl[] = [
   {
     id: NETWORK_FEATURES.interfaces,
@@ -400,6 +593,7 @@ const CAPABILITY_FEATURES: FeatureDecl[] = [
     kinds: [],
     operations: [NETWORK_OPERATIONS.connect, NETWORK_OPERATIONS.disconnect],
   },
+  { id: ACTIVITY_FEATURES.interfaceActivity, kinds: [], operations: [] },
 ];
 
 // Every listed field is optional in an entry. `linkState` and `administrativeState` of a

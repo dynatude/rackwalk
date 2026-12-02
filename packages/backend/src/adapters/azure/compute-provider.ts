@@ -8,8 +8,10 @@
 // Each machine becomes one `RawVm` through `azureRawVm`: its Region is its location, its
 // Availability_Zone its zone or one named after the Region (`zoneOrRegion` of
 // `@rackwalk/contract`), its Power_State and status come from `power-state.ts` and `status.ts`,
-// `canSuspend` holds exactly when hibernation is enabled, and it has no Hosting_Association. A machine that an Azure VM Operation is moving
-// through its requests reports Pending (Req 2.17).
+// `canSuspend` holds exactly when hibernation is enabled, its `tags` come from the `tags` of the
+// virtual machine resource already read, as `name=value` entries through `tagEntries` of
+// `@rackwalk/contract` (hall-polish Req 25.2, 25.4), and it has no Hosting_Association. A machine
+// that an Azure VM Operation is moving through its requests reports Pending (Req 2.17).
 //
 // A failed request rejects the read, and the Production_Adapter classifies the error, a refused
 // read included (Req 2.25).
@@ -39,15 +41,23 @@
 //   `actions` and `notActions` of each permission: permitted where one permission grants it and does
 //   not exclude it. The answers are combined through `aggregatePermission` (Req 2.10, 2.23). Where
 //   ARM gives no list, the answer is Unknown.
-import type {
-  OperationPermission,
-  ProviderId,
-  ProviderOperationContext,
-  ProviderOperationResult,
-  ProviderOperationSupport,
-  ProviderReadContext,
-  RawExtensionItems,
-  RawVm,
+//
+// `azureVmConsoleLink` builds the Console_Link of a VM (hall-polish Req 19.7, design choice 20)
+// from its resource identifier alone, without a provider request: the Azure portal's overview of
+// the resource, `https://portal.azure.com/#@/resource<resourceId>/overview`. Each segment of the
+// identifier is percent-encoded, so the identifier cannot end the fragment's path early or add a
+// query; an identifier that is no virtual machine resource identifier gets none.
+import {
+  COMPUTE_KINDS,
+  type ConsoleLinkTarget,
+  type OperationPermission,
+  type ProviderId,
+  type ProviderOperationContext,
+  type ProviderOperationResult,
+  type ProviderOperationSupport,
+  type ProviderReadContext,
+  type RawExtensionItems,
+  type RawVm,
 } from "@rackwalk/contract";
 import { aggregatePermission } from "../production-adapter.js";
 import {
@@ -99,6 +109,32 @@ export async function readAzureVms(
     }
   }
   return { entities };
+}
+
+/**
+ * The Azure portal's overview of the resource whose ARM identifier is `resourceId`, with each
+ * segment percent-encoded, or undefined where the identifier does not start with `/` or holds an
+ * empty, `.`, or `..` segment. Pure.
+ */
+function azurePortalResourceLink(resourceId: string): string | undefined {
+  if (!resourceId.startsWith("/")) return undefined;
+  const segments = resourceId.slice(1).split("/");
+  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
+    return undefined;
+  }
+  const path = segments.map((segment) => `/${encodeURIComponent(segment)}`).join("");
+  return `https://portal.azure.com/#@/resource${path}/overview`;
+}
+
+/**
+ * The Console_Link of a VM: the Azure portal's overview of the virtual machine resource
+ * (hall-polish Req 19.7, design choice 20), or undefined for any other kind and for an identifier
+ * that is no virtual machine resource identifier. Pure.
+ */
+export function azureVmConsoleLink(target: ConsoleLinkTarget): string | undefined {
+  if (target.kind !== COMPUTE_KINDS.vm) return undefined;
+  if (parseVmResourceId(target.providerId) === undefined) return undefined;
+  return azurePortalResourceLink(target.providerId);
 }
 
 // ---------------------------------------------------------------------------------------------

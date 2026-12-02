@@ -28,6 +28,9 @@ export const RECORD_SOURCE_NAMES: Readonly<Record<string, string>> = Object.free
   layout: "Layout_Mapper",
   "stored-layout": "Stored Layout",
   "state-sync": "State_Sync",
+  "console-link": "Console_Link route",
+  "re-placed": "Layout_Mapper re-placement",
+  activity: "Inventory_Service activity reads",
 });
 
 /** One further field of a record's problem. */

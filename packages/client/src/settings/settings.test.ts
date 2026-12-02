@@ -74,6 +74,11 @@ describe("LocalStorageSettings", () => {
       componentDrawDistance: 10,
       viewLayersOn: {},
       reducedDetailMode: false,
+      lookSensitivity: 1,
+      invertedLook: false,
+      fieldOfView: 60,
+      sound: false,
+      colorByMode: "none",
     });
   });
 
@@ -85,6 +90,11 @@ describe("LocalStorageSettings", () => {
       focusSwitchKey: "F7",
       componentDrawDistance: 40,
       reducedDetailMode: true,
+      lookSensitivity: 2.5,
+      invertedLook: true,
+      fieldOfView: 70,
+      sound: true,
+      colorByMode: "host-cpu",
     });
     expect([...storage.items.keys()]).toEqual([SETTINGS_STORAGE_KEY]);
     expect(new LocalStorageSettings(storage).get()).toEqual({
@@ -94,6 +104,11 @@ describe("LocalStorageSettings", () => {
       componentDrawDistance: 40,
       viewLayersOn: {},
       reducedDetailMode: true,
+      lookSensitivity: 2.5,
+      invertedLook: true,
+      fieldOfView: 70,
+      sound: true,
+      colorByMode: "host-cpu",
     });
   });
 
@@ -106,12 +121,51 @@ describe("LocalStorageSettings", () => {
     expect(settings.get().focusSwitchKey).toBe("F6");
   });
 
+  it("ignores out-of-range or malformed patches of the hall-polish fields", () => {
+    const settings = new LocalStorageSettings(new MemoryStorage());
+    settings.update({ lookSensitivity: 2, fieldOfView: 50, colorByMode: "vm-size" });
+    settings.update({
+      lookSensitivity: 4.01,
+      fieldOfView: 44.9,
+      colorByMode: "rainbow" as RackwalkSettings["colorByMode"],
+      invertedLook: "yes" as unknown as boolean,
+      sound: 1 as unknown as boolean,
+    });
+    expect(settings.get()).toMatchObject({
+      lookSensitivity: 2,
+      fieldOfView: 50,
+      colorByMode: "vm-size",
+      invertedLook: false,
+      sound: false,
+    });
+  });
+
   it("accepts the ends of each range", () => {
     const settings = new LocalStorageSettings(new MemoryStorage());
-    settings.update({ walkingSpeed: 0.5, componentDrawDistance: 2 });
-    expect(settings.get()).toMatchObject({ walkingSpeed: 0.5, componentDrawDistance: 2 });
-    settings.update({ walkingSpeed: 5, componentDrawDistance: 40 });
-    expect(settings.get()).toMatchObject({ walkingSpeed: 5, componentDrawDistance: 40 });
+    settings.update({
+      walkingSpeed: 0.5,
+      componentDrawDistance: 2,
+      lookSensitivity: 0.25,
+      fieldOfView: 45,
+    });
+    expect(settings.get()).toMatchObject({
+      walkingSpeed: 0.5,
+      componentDrawDistance: 2,
+      lookSensitivity: 0.25,
+      fieldOfView: 45,
+    });
+    settings.update({
+      walkingSpeed: 5,
+      componentDrawDistance: 40,
+      lookSensitivity: 4,
+      fieldOfView: 75,
+    });
+    expect(settings.get()).toMatchObject({
+      walkingSpeed: 5,
+      componentDrawDistance: 40,
+      lookSensitivity: 4,
+      fieldOfView: 75,
+    });
   });
 
   it("returns copies, so changing a returned value changes no stored setting", () => {
@@ -133,6 +187,11 @@ describe("LocalStorageSettings", () => {
         componentDrawDistance: 25,
         viewLayersOn: { network: false, storage: "off", generic: true },
         reducedDetailMode: true,
+        lookSensitivity: 0.1,
+        invertedLook: true,
+        fieldOfView: "60",
+        sound: true,
+        colorByMode: "availability-zone",
       }),
     );
     expect(new LocalStorageSettings(storage).get()).toEqual({
@@ -142,7 +201,38 @@ describe("LocalStorageSettings", () => {
       componentDrawDistance: 25,
       viewLayersOn: { network: false, generic: true },
       reducedDetailMode: true,
+      lookSensitivity: 1,
+      invertedLook: true,
+      fieldOfView: 60,
+      sound: true,
+      colorByMode: "availability-zone",
     });
+  });
+
+  it("reads a stored value of the earlier shape with each hall-polish field at its default", () => {
+    expect(
+      sanitizeSettings({
+        walkingSpeed: 2,
+        reducedMotion: true,
+        focusSwitchKey: "F7",
+        componentDrawDistance: 12,
+        viewLayersOn: { network: false },
+        reducedDetailMode: true,
+      }),
+    ).toEqual({
+      ...DEFAULT_SETTINGS,
+      walkingSpeed: 2,
+      reducedMotion: true,
+      focusSwitchKey: "F7",
+      componentDrawDistance: 12,
+      viewLayersOn: { network: false },
+      reducedDetailMode: true,
+    });
+  });
+
+  it("drops a stored Color_By_Mode outside COLOR_BY_MODES to none", () => {
+    expect(sanitizeSettings({ colorByMode: "toString" }).colorByMode).toBe("none");
+    expect(sanitizeSettings({ colorByMode: 3 }).colorByMode).toBe("none");
   });
 
   it.each([
@@ -174,10 +264,17 @@ describe("LocalStorageSettings", () => {
 
   it("treats non-finite stored numbers as malformed", () => {
     expect(
-      sanitizeSettings({ walkingSpeed: Number.NaN, componentDrawDistance: Infinity }),
+      sanitizeSettings({
+        walkingSpeed: Number.NaN,
+        componentDrawDistance: Infinity,
+        lookSensitivity: Number.NaN,
+        fieldOfView: -Infinity,
+      }),
     ).toMatchObject({
       walkingSpeed: 1.5,
       componentDrawDistance: 10,
+      lookSensitivity: 1,
+      fieldOfView: 60,
     });
   });
 });
@@ -389,6 +486,25 @@ describe("BackendSettings", () => {
     await settle();
     timers.advance(10 * SETTINGS_SAVE_DELAY_MS);
     expect(backend.puts).toHaveLength(1);
+  });
+
+  it("cleans the hall-polish fields of the stored settings and sends their changes", () => {
+    const { settings, timers, backend } = backendSettings({
+      initial: { ...DEFAULT_SETTINGS, lookSensitivity: 9, fieldOfView: 70, viewLayersOn: {} },
+    });
+    expect(settings.get()).toEqual({ ...DEFAULT_SETTINGS, fieldOfView: 70, viewLayersOn: {} });
+
+    const changed = {
+      lookSensitivity: 0.25,
+      invertedLook: true,
+      fieldOfView: 45,
+      sound: true,
+      colorByMode: "vm-size",
+    } as const;
+    settings.update(changed);
+    timers.advance(SETTINGS_SAVE_DELAY_MS);
+    expect(backend.puts).toHaveLength(1);
+    expect(backend.last().body).toEqual({ ...DEFAULT_SETTINGS, ...changed, viewLayersOn: {} });
   });
 
   it("sends a pending change at once with keepalive when the page is hidden", async () => {

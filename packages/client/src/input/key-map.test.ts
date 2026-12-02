@@ -50,6 +50,61 @@ describe("matchKey (design choice 13)", () => {
     expect(matchKey(press("Escape", "Escape"), "F6")).toBe("escape");
   });
 
+  // hall-polish task 19.5 (Requirement 10, criterion 17).
+  it("matches ? by the character, with Shift ignored, on any layout", () => {
+    expect(matchKey(press("Slash", "?", { shiftKey: true }), "F6")).toBe("keyboardHelp");
+    // AZERTY: ? is Shift+M position (`code` "KeyM"); matched by the key, not the code.
+    expect(matchKey(press("KeyM", "?", { shiftKey: true }), "F6")).toBe("keyboardHelp");
+    expect(matchKey(press("Slash", "/"), "F6")).toBeUndefined();
+    expect(matchKey(press("Slash", "?", { shiftKey: true, ctrlKey: true }), "F6")).toBeUndefined();
+    expect(keyboardHelp("F6").find((entry) => entry.id === "keyboardHelp")?.keys).toEqual(["?"]);
+  });
+
+  // hall-polish task 19.7 (Requirement 15, criteria 12 and 15).
+  it("matches Backspace by the key as Back, and lists it in the Keyboard_Help", () => {
+    expect(matchKey(press("Backspace", "Backspace"), "F6")).toBe("back");
+    expect(matchKey(press("Backspace", "Backspace", { shiftKey: true }), "F6")).toBe("back");
+    expect(matchKey(press("Backspace", "Backspace", { altKey: true }), "F6")).toBeUndefined();
+    expect(keyboardHelp("F6").find((entry) => entry.id === "back")?.keys).toEqual(["Backspace"]);
+  });
+
+  // hall-polish task 20.6 (Requirement 14, criterion 1).
+  it("matches I by the character as the Filter panel, and lists it in the Keyboard_Help", () => {
+    expect(matchKey(press("KeyI", "i"), "F6")).toBe("filterPanel");
+    expect(matchKey(press("KeyI", "I", { shiftKey: true }), "F6")).toBe("filterPanel");
+    expect(keyboardHelp("F6").find((entry) => entry.id === "filterPanel")?.keys).toEqual(["I"]);
+  });
+
+  // hall-polish task 21.4 (Requirement 10, criterion 15).
+  it("matches R by the character as the Position_Readout, and lists it in the Keyboard_Help", () => {
+    expect(matchKey(press("KeyR", "r"), "F6")).toBe("positionReadout");
+    expect(matchKey(press("KeyR", "R", { shiftKey: true }), "F6")).toBe("positionReadout");
+    expect(keyboardHelp("F6").find((e) => e.id === "positionReadout")?.keys).toEqual(["R"]);
+  });
+
+  // hall-polish task 22.1 (Requirement 12, criterion 1).
+  it("matches L by the character as the Legend, and lists it in the Keyboard_Help", () => {
+    expect(matchKey(press("KeyL", "l"), "F6")).toBe("legend");
+    expect(matchKey(press("KeyL", "L", { shiftKey: true }), "F6")).toBe("legend");
+    expect(keyboardHelp("F6").find((e) => e.id === "legend")?.keys).toEqual(["L"]);
+  });
+
+  // hall-polish task 22.7 (Requirement 20, criteria 1 to 4).
+  it("matches H, F, P, and G by the character as the presentation aids, and lists them", () => {
+    expect(matchKey(press("KeyH", "h"), "F6")).toBe("hidePanels");
+    expect(matchKey(press("KeyF", "F", { shiftKey: true }), "F6")).toBe("fullScreen");
+    expect(matchKey(press("KeyP", "p"), "F6")).toBe("picture");
+    expect(matchKey(press("KeyG", "g"), "F6")).toBe("guidedWalk");
+    expect(matchKey(press("KeyP", "p", { ctrlKey: true }), "F6")).toBeUndefined();
+    const keysOf = (id: string) => keyboardHelp("F6").find((e) => e.id === id)?.keys;
+    expect([
+      keysOf("hidePanels"),
+      keysOf("fullScreen"),
+      keysOf("picture"),
+      keysOf("guidedWalk"),
+    ]).toEqual([["H"], ["F"], ["P"], ["G"]]);
+  });
+
   it("tells Tab from Shift+Tab", () => {
     expect(matchKey(press("Tab", "Tab"), "F6")).toBe("nextFocus");
     expect(matchKey(press("Tab", "Tab", { shiftKey: true }), "F6")).toBe("previousFocus");
@@ -204,6 +259,13 @@ describe("turn bindings (turning-needs-right-button)", () => {
         [{ by: "code", value: "ArrowRight" }, "Right arrow"],
       ],
     );
+  });
+
+  // hall-polish task 19.6 (Property 24; user decision): code bindings win over key bindings.
+  it("gives a code-bound key its code command only: Dvorak KeyW producing ',' walks forward", () => {
+    expect(matchKey(press("KeyW", ","), "F6")).toBe("moveForward");
+    expect(matchKey(press("KeyA", "c"), "F6")).toBe("moveLeft");
+    expect(matchKey(press("KeyE", "n"), "F6")).toBe("turnRight");
   });
 
   it("gives the focus switch to a Focus_Switch_Key of 'q' over KeyQ producing 'q'", () => {

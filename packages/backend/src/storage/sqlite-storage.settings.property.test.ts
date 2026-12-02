@@ -15,12 +15,16 @@
 //    save settings from `arbRackwalkSettings` in a random order, some several times, with loads in
 //    between. After every step each User reads back, by `toStrictEqual`, exactly the settings that
 //    the User saved last, or nothing where the User saved none: no User reads another User's
-//    settings, and a later save replaces an earlier one.
+//    settings, and a later save replaces an earlier one. The settings hold the fields that
+//    hall-polish added (look sensitivity, inverted look, field of view, sound, Color_By_Mode),
+//    with the ends of their ranges and values away from their defaults among them.
 // 2. Arbitrary values through the schema. For values of `fc.anything`, of `fc.jsonValue`, and of
 //    `arbInvalidSettings`, the schema either rejects the value or yields settings that
 //    `isWithinSettingsRanges` accepts, a check of the ranges that does not use the schema. The
 //    values of `arbInvalidSettings` are each broken in one known way, so the schema must reject
-//    them.
+//    them. The schema may leave out a field that hall-polish added (`ADDED_SETTINGS_FIELDS`), so
+//    its output is checked by `isWithinParsedSettingsRanges`, and once completed with the
+//    defaults by `isWithinSettingsRanges`.
 // 3. Arbitrary values through storage. Rows written directly into `user_settings`, holding the
 //    JSON of the values of item 2, text that is no JSON, or valid settings under another schema
 //    version, read as settings within the ranges, or as not found with a problem of the reading
@@ -40,6 +44,11 @@
 import {
   ACCESS_ROUTES,
   COMPONENT_DRAW_DISTANCE_RANGE,
+  completeSettings,
+  DEFAULT_SETTINGS,
+  FIELD_OF_VIEW_RANGE,
+  LOOK_SENSITIVITY_RANGE,
+  type ParsedRackwalkSettings,
   type RackwalkSettings,
   rackwalkSettingsSchema,
   VIEW_LAYERS_ON_MAX_ENTRIES,
@@ -52,6 +61,7 @@ import { describe, expect, it } from "vitest";
 import {
   arbInvalidSettings,
   arbRackwalkSettings,
+  isWithinParsedSettingsRanges,
   isWithinSettingsRanges,
 } from "../../test/support/arb/settings.js";
 import { createTestSessions, TEST_ISSUER } from "../../test/support/test-session.js";
@@ -126,6 +136,8 @@ interface StorageSeen {
   fullViewLayers: number;
   rangeEnds: number;
   nonAsciiFocusKeys: number;
+  addedRangeEnds: number;
+  addedNonDefaults: number;
 }
 
 function countSettings(settings: RackwalkSettings, seen: StorageSeen): void {
@@ -144,6 +156,20 @@ function countSettings(settings: RackwalkSettings, seen: StorageSeen): void {
     seen.rangeEnds += 1;
   }
   if (/[^\x20-\x7e]/.test(settings.focusSwitchKey)) seen.nonAsciiFocusKeys += 1;
+  // The ranges that hall-polish added (Requirement 17, criterion 7).
+  if (
+    [LOOK_SENSITIVITY_RANGE.min, LOOK_SENSITIVITY_RANGE.max].includes(settings.lookSensitivity) ||
+    [FIELD_OF_VIEW_RANGE.min, FIELD_OF_VIEW_RANGE.max].includes(settings.fieldOfView)
+  ) {
+    seen.addedRangeEnds += 1;
+  }
+  if (
+    settings.invertedLook &&
+    settings.sound &&
+    settings.colorByMode !== DEFAULT_SETTINGS.colorByMode
+  ) {
+    seen.addedNonDefaults += 1;
+  }
 }
 
 function expectStoredSettings(
@@ -430,8 +456,15 @@ async function runRouteCase(c: RouteCase, seen: RouteSeen): Promise<void> {
           if (response.statusCode === 204) {
             // The value as the route received it: a plain object, as `JSON.parse` builds it.
             const received: unknown = JSON.parse(payload);
-            expect(isWithinSettingsRanges(received)).toBe(true);
-            stored.set(user, received as RackwalkSettings);
+            expect(isWithinParsedSettingsRanges(received)).toBe(true);
+            // Each added field the body leaves out keeps the stored value (hall-polish Req 17.11).
+            stored.set(
+              user,
+              completeSettings(
+                received as ParsedRackwalkSettings,
+                stored.get(user) ?? DEFAULT_SETTINGS,
+              ),
+            );
           }
           break;
       }
@@ -460,6 +493,8 @@ describe("Feature: access-and-audit, Property 15: Rackwalk_Settings round-trip t
         fullViewLayers: 0,
         rangeEnds: 0,
         nonAsciiFocusKeys: 0,
+        addedRangeEnds: 0,
+        addedNonDefaults: 0,
       };
       fc.assert(fc.property(arbStorageCase, (c) => runStorageCase(c, seen)));
 
@@ -477,7 +512,10 @@ describe("Feature: access-and-audit, Property 15: Rackwalk_Settings round-trip t
         const result = rackwalkSettingsSchema.safeParse(value);
         if (result.success) {
           expect(mustReject, "a value broken in one known way was accepted").toBe(false);
-          expect(isWithinSettingsRanges(result.data)).toBe(true);
+          // The schema may leave out an added field (hall-polish Req 17.11), and the storage
+          // reads fill it; each field it yields is within its range.
+          expect(isWithinParsedSettingsRanges(result.data)).toBe(true);
+          expect(isWithinSettingsRanges(completeSettings(result.data))).toBe(true);
           accepted += 1;
         } else {
           rejected += 1;

@@ -6,7 +6,9 @@
 // the read client of the Cloud_Connection (Req 2.7). Each instance that is no terminated instance
 // becomes one `RawVm` through `awsInstanceVm`: its Region, its Availability_Zone through
 // `zoneOrRegion` of `@rackwalk/contract`, its Power_State and status through the mappings of
-// `power-state.ts` and `status.ts`, `canSuspend` exactly when hibernation is enabled, and no
+// `power-state.ts` and `status.ts`, `canSuspend` exactly when hibernation is enabled, its `tags`
+// from the instance's `Tags` in the `DescribeInstances` response already read, as `name=value`
+// entries through `tagEntries` of `@rackwalk/contract` (hall-polish Req 25.2, 25.3), and no
 // Hosting_Association.
 //
 // A failed request rejects the read with the client's `AwsRequestError`, which names the Region
@@ -25,6 +27,13 @@
 // - `checkPermission` sends each request of the Operation with `DryRun`, which changes no
 //   resource: `DryRunOperation` is Permitted, `UnauthorizedOperation` Refused, any other answer
 //   Unknown, combined through `aggregatePermission` (Req 2.10, 2.23).
+//
+// `awsVmConsoleLink` builds the Console_Link of a VM (hall-polish Req 19.7, design choice 20) from
+// its instance ARN alone, without a provider request: the EC2 console's instance view,
+// `https://console.aws.amazon.com/ec2/home?region=<Region>#InstanceDetails:instanceId=<id>`. A
+// provider identifier that is no instance ARN, any other kind, and the instances of the
+// Government and China partitions, whose consoles are on other hosts, get none (hall-polish
+// decisions item 32).
 import {
   type AttachNetworkInterfaceCommand,
   type CreateSecurityGroupCommand,
@@ -39,14 +48,16 @@ import {
   StartInstancesCommand,
   StopInstancesCommand,
 } from "@aws-sdk/client-ec2";
-import type {
-  OperationPermission,
-  ProviderOperationContext,
-  ProviderOperationResult,
-  ProviderOperationSupport,
-  ProviderReadContext,
-  RawExtensionItems,
-  RawVm,
+import {
+  COMPUTE_KINDS,
+  type ConsoleLinkTarget,
+  type OperationPermission,
+  type ProviderOperationContext,
+  type ProviderOperationResult,
+  type ProviderOperationSupport,
+  type ProviderReadContext,
+  type RawExtensionItems,
+  type RawVm,
 } from "@rackwalk/contract";
 import { aggregatePermission } from "../production-adapter.js";
 import {
@@ -56,7 +67,13 @@ import {
   type ProductionVmOperation,
   SuspendedPowerOffError,
 } from "../vm-operation-support.js";
-import { type AwsClient, awsErrorCode, awsInstanceVm, parseAwsInstanceArn } from "./client.js";
+import {
+  type AwsClient,
+  awsErrorCode,
+  awsInstanceVm,
+  awsPartition,
+  parseAwsInstanceArn,
+} from "./client.js";
 
 /** The part of `AwsClient` that the VM reader uses. */
 export type AwsVmReadClient = Pick<AwsClient, "regions" | "instances">;
@@ -78,6 +95,20 @@ export async function readAwsVms(
     }
   }
   return { entities };
+}
+
+/**
+ * The Console_Link of a VM: the EC2 console's view of the instance that the VM's ARN names
+ * (hall-polish Req 19.7, design choice 20), or undefined for any other kind, for an identifier
+ * that is no instance ARN, and outside the commercial partition (decisions item 32). Pure.
+ */
+export function awsVmConsoleLink(target: ConsoleLinkTarget): string | undefined {
+  if (target.kind !== COMPUTE_KINDS.vm) return undefined;
+  const arn = parseAwsInstanceArn(target.providerId);
+  if (arn === undefined || awsPartition(arn.region) !== "aws") return undefined;
+  const region = encodeURIComponent(arn.region);
+  const instanceId = encodeURIComponent(arn.instanceId);
+  return `https://console.aws.amazon.com/ec2/home?region=${region}#InstanceDetails:instanceId=${instanceId}`;
 }
 
 // ---------------------------------------------------------------------------------------------

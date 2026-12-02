@@ -78,6 +78,7 @@ import {
   type EquipmentFrameBatches,
   equipmentFrameBatches,
   type QuadInstance,
+  sizeLawView,
 } from "../src/render-model/equipment-instances.js";
 import { HALL_FOV_Y, hallCamera } from "../src/renderer/camera.js";
 import { EquipmentLayer } from "../src/renderer/equipment-layer.js";
@@ -446,6 +447,7 @@ function coversUpdate(attribute: BufferAttribute, count: number): boolean {
 function batchLists(batches: EquipmentFrameBatches): [string, readonly QuadInstance[]][] {
   const lists: [string, readonly QuadInstance[]][] = [
     ...[...batches.plates].map(([style, l]): [string, QuadInstance[]] => [`plates ${style}`, l]),
+    ["bezels", batches.bezels],
     ["leds", batches.leds],
     ["blinking leds", batches.blinkingLeds],
     ...batches.icons.map((l, i): [string, QuadInstance[]] => [`icons ${i}`, l]),
@@ -524,9 +526,12 @@ function assertDrawn(hall: DrawnHall, keys: readonly EntityKey[], face: PanelFac
       }
     }
   }
-  // Step 4: meshes.
+  // Step 4: meshes. The layer writes the batches under the size laws of the frame's view
+  // (hall-polish task 14.2, decisions item 3), which may grow the Status_LEDs, icons, and bands
+  // of far faces, so the meshes are compared with the batches of that view.
   const meshes = instancedMeshes(layer.object);
-  for (const [name, quads] of batchLists(batches)) {
+  const written = equipmentFrameBatches(layer.instances, indicators, sizeLawView(camera));
+  for (const [name, quads] of batchLists(written)) {
     const mesh = meshes.find((x) => x.count === quads.length && sameInstanceData(x, quads));
     expect(
       mesh,

@@ -1,7 +1,9 @@
 import type {
+  ActivityReadFailed,
   ConnectionId,
   KindName,
   LayoutEntrySkipped,
+  LayoutRePlaced,
   ProviderId,
   RecordedProblem,
   UnmatchedHealthSignals,
@@ -79,10 +81,18 @@ const notStored: StateSyncProblem = {
   problem: "The Layout of eu-west-1 could not be stored",
 };
 
+const rePlaced: LayoutRePlaced = {
+  kind: "layout-re-placed",
+  connectionId: A,
+  dataHall: dataHallId(A, "eu-west-1"),
+  moved: 2,
+  problem: "The stored Layout of eu-west-1 was placed again from the middle of each Rack",
+};
+
 /** A WorldState whose own copies of the Inventory_Service's problems must not be read again. */
 const worldA: RecordsWorldState & { problems: { connectionErrors: RecordedProblem[] } } = {
   health: { unmatched: [unmatched] },
-  problems: { layout: [skipped], connectionErrors: [authError] },
+  problems: { layout: [skipped], rePlaced: [rePlaced], connectionErrors: [authError] },
 };
 
 function sources(overrides: Partial<RecordSources> = {}): RecordSources {
@@ -111,6 +121,7 @@ describe("collectRecords", () => {
       { source: "inventory", problem: superseded },
       { source: "health", problem: unmatched },
       { source: "layout", problem: skipped },
+      { source: "re-placed", problem: rePlaced },
       { source: "stored-layout", problem: storedA },
       { source: "state-sync", problem: notStored },
     ];
@@ -128,6 +139,30 @@ describe("collectRecords", () => {
       connectionName: GONE,
       records: [{ source: "stored-layout", problem: storedGone }],
     });
+  });
+
+  it("lists the failed activity reads after the Inventory_Service's problems (hall-polish Req 26.13)", () => {
+    const failed: ActivityReadFailed = {
+      kind: "activity-read-failed",
+      connectionId: A,
+      outcome: "provider-error",
+      failures: 2,
+      at: 5_000,
+      problem: "A read of the Activity_Values failed with a provider error: 503",
+    };
+    const result = collectRecords(
+      sources({
+        inventory: {
+          recordedProblems: (id) => (id === A ? [authError] : []),
+          activityProblems: (id) => (id === A ? [failed] : []),
+        },
+      }),
+    );
+    expect(result.byConnection[0]?.records.slice(0, 3)).toEqual([
+      { source: "inventory", problem: authError },
+      { source: "activity", problem: failed },
+      { source: "health", problem: unmatched },
+    ]);
   });
 
   it("lists a Cloud_Connection named twice only once", () => {

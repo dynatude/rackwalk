@@ -2,6 +2,7 @@
 // with the Compute_Extension and the test-only fixture Extension. Task 10.7 checks the same rules
 // over generated settings (Property 2).
 import {
+  ACTIVITY_FEATURES,
   type CapabilitySet,
   CHANGE_EVENTS_FEATURE,
   COMPUTE_FEATURE_IDS,
@@ -27,6 +28,12 @@ import { capabilitySetOperations, simulatedCapabilitySet } from "./capabilities.
 const MODULES: readonly ExtensionModule[] = [computeExtension, fixtureExtension];
 
 const FIXTURE_FEATURE_IDS: readonly FeatureId[] = Object.values(FIXTURE_FEATURES);
+
+/** Every feature that the Compute_Extension declares: those of COMPUTE_FEATURES, then vm-activity. */
+const COMPUTE_DECLARED_FEATURES: readonly FeatureId[] = [
+  ...COMPUTE_FEATURE_IDS,
+  ACTIVITY_FEATURES.vmActivity,
+];
 
 /** The fixture Extension without a simulation definition, as data and as code. */
 const fixtureWithoutSimulation: ExtensionModule = (() => {
@@ -65,14 +72,16 @@ describe("simulatedCapabilitySet", () => {
   it("holds Change_Events and every feature of the Compute_Extension by default (Req 1.12)", () => {
     const capabilitySet = simulatedCapabilitySet(computeOnly, NO_REMOVALS);
     expect(capabilitySet[0]).toBe(CHANGE_EVENTS_FEATURE);
-    expect(sorted(capabilitySet)).toEqual(sorted([CHANGE_EVENTS_FEATURE, ...COMPUTE_FEATURE_IDS]));
+    expect(sorted(capabilitySet)).toEqual(
+      sorted([CHANGE_EVENTS_FEATURE, ...COMPUTE_DECLARED_FEATURES]),
+    );
     expect(capabilitySet).toContain(COMPUTE_FEATURES.hostMaintenance);
   });
 
   it("adds every feature of an enabled Extension with a simulation definition, each once", () => {
     const capabilitySet = simulatedCapabilitySet(computeAndFixture, NO_REMOVALS);
     expect(sorted(capabilitySet)).toEqual(
-      sorted([CHANGE_EVENTS_FEATURE, ...COMPUTE_FEATURE_IDS, ...FIXTURE_FEATURE_IDS]),
+      sorted([CHANGE_EVENTS_FEATURE, ...COMPUTE_DECLARED_FEATURES, ...FIXTURE_FEATURE_IDS]),
     );
     expect(new Set(capabilitySet).size).toBe(capabilitySet.length);
   });
@@ -89,6 +98,21 @@ describe("simulatedCapabilitySet", () => {
     expect(shown).toContain(COMPUTE_FEATURES.hosts);
     expect(hidden).not.toContain(COMPUTE_FEATURES.hosts);
     expect(hidden).toEqual(shown.filter((item) => item !== COMPUTE_FEATURES.hosts));
+  });
+
+  it("holds vm-activity only while the Activity_Interval is above 0 (hall-polish Req 26.5)", () => {
+    const byDefault = simulatedCapabilitySet(computeAndFixture, NO_REMOVALS);
+    const on = simulatedCapabilitySet(computeAndFixture, {
+      ...NO_REMOVALS,
+      simSettings: { activityInterval: 10_000 },
+    });
+    const off = simulatedCapabilitySet(computeAndFixture, {
+      ...NO_REMOVALS,
+      simSettings: { activityInterval: 0 },
+    });
+    expect(byDefault).toContain(ACTIVITY_FEATURES.vmActivity);
+    expect(on).toEqual(byDefault);
+    expect(off).toEqual(byDefault.filter((item) => item !== ACTIVITY_FEATURES.vmActivity));
   });
 
   it("leaves out each item that the Backend_Configuration removes (Req 1.12)", () => {
@@ -127,7 +151,9 @@ describe("simulatedCapabilitySet", () => {
     const registry = registryOf(WITH_FIXTURE, [computeExtension, fixtureWithoutSimulation]);
     expect(registry.declarations.map(({ name }) => name)).toContain(FIXTURE_EXTENSION_NAME);
     const capabilitySet = simulatedCapabilitySet(registry, NO_REMOVALS);
-    expect(sorted(capabilitySet)).toEqual(sorted([CHANGE_EVENTS_FEATURE, ...COMPUTE_FEATURE_IDS]));
+    expect(sorted(capabilitySet)).toEqual(
+      sorted([CHANGE_EVENTS_FEATURE, ...COMPUTE_DECLARED_FEATURES]),
+    );
     expect(capabilitySetOperations(registry, capabilitySet)).not.toContain(
       FIXTURE_OPERATIONS.isolate,
     );

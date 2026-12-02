@@ -16,9 +16,13 @@ import {
 import { componentPosition } from "../geometry/component-position.js";
 import { routeLink } from "../geometry/link-route.js";
 import {
+  BETWEEN_POSTS_WIDTH,
+  type CoolingUnit,
   type EquipmentGeometry,
   EYE_HEIGHT,
   type HallGeometry,
+  isWalkable,
+  RACK_FRAME,
   type RackPlacement,
 } from "../geometry/place-hall.js";
 import {
@@ -29,6 +33,7 @@ import {
   planeRectLocal,
   type Ray,
   rayAt,
+  rayBoxInterval,
   rayThrough,
   scale3,
   type Vec3,
@@ -41,6 +46,8 @@ import {
   LINK_PICK_TOLERANCE_PX,
   type PickHit,
   type PickScreen,
+  type PointerPick,
+  pickPointer,
   pickRay,
 } from "./pick.js";
 
@@ -128,11 +135,12 @@ describe("pickRay (smoke)", () => {
 
   it("picks a drawn Link within the screen-space tolerance above the Rack", () => {
     const { state, geometry, camera, screen, route } = setup(0.6);
-    // The cable rises straight up from p1's position in the Component area. 2 mm beside that
-    // vertical run at a view depth of about 0.595 m: about 3 px on screen.
-    const rise = route[0];
-    if (rise === undefined) throw new Error("the cable route is empty");
-    const target = vec3(rise.x + 0.002, 2.4, rise.z);
+    // Above the top cap, the cable rises straight up from the end of its run across the top cap
+    // into the tray (route[5] to route[6], hall-polish design choice 9). 2 mm beside that vertical
+    // run, at 2.6 m and a view depth of about 1.2 m: about 1.5 px on screen, above the Rack top.
+    const rise = route[5];
+    if (rise === undefined) throw new Error("the cable route is short");
+    const target = vec3(rise.x + 0.002, 2.6, rise.z);
     const ray = rayThrough(camera, target);
     const drawn: DrawnItems = { components: new Set(), links: new Map([[cable, route]]) };
     const hit = pickRay(geometry, state, ray, camera, drawn, screen);
@@ -147,7 +155,8 @@ describe("pickRay (smoke)", () => {
 //
 // The main hall has 1.2 m aisles (the minimum width), set explicitly in `mainHall`.
 // Rows 1 and 2 share the near column, so their rear faces share one aisle (z 2.4 to 3.6); Row 3
-// is empty. Every Rack has 16 Rack_Slots of 0.125 m, so slot edges are exact binary fractions.
+// is empty. Every Rack has 16 Rack_Slots of 1.80 / 16 = 0.1125 m above the 0.08 m plinth
+// (hall-polish design choice 11).
 // - Row 1: Rack B (position 1) holds h2 in slot 1, h1 in slot 2, and the 3-slot item m in slots
 //   4 to 6; slot 3 and slots 7 to 16 are empty. Rack A (position 2) holds a1 in slot 1; its slot 3
 //   is empty. h1 has the rear Ports q1 and q2, side by side in one line.
@@ -163,7 +172,7 @@ const q1 = "c1:h1-q1" as ComponentKey;
 const q2 = "c1:h1-q2" as ComponentKey;
 const cable1 = "c1:cable-1" as LinkKey;
 const cable2 = "c1:cable-2" as LinkKey;
-const SLOT_HEIGHT = 2 / 16;
+const SLOT_HEIGHT = (RACK_FRAME.slotsTop - RACK_FRAME.slotsBottom) / 16;
 
 const ROWS: FixedRow[] = [
   {
@@ -211,7 +220,12 @@ function mainHall() {
 
 /** The centre height of a Rack_Slot of the 16-slot Racks. */
 function slotY(slot: number): number {
-  return (slot - 0.5) * SLOT_HEIGHT;
+  return RACK_FRAME.slotsBottom + (slot - 0.5) * SLOT_HEIGHT;
+}
+
+/** The height of the top edge of Rack_Slot `slot`, the bottom edge of the slot above it. */
+function slotTop(slot: number): number {
+  return RACK_FRAME.slotsBottom + slot * SLOT_HEIGHT;
 }
 
 function rackOf(geometry: HallGeometry, id: string): RackPlacement {
@@ -288,11 +302,17 @@ describe("pickRay: Equipment on the facing face", () => {
       face: "front",
       withinInteractionDistance: true,
     });
-    expect(front && planeRectLocal(rackB.frontFace, front.point).n).toBeCloseTo(0, 9);
+    // The hit point lies on the Equipment face, 16 mm behind the Rack's outer plane.
+    const placed = equipmentOf(geometry, h2);
+    expect(front && planeRectLocal(placed.frontFace, front.point).n).toBeCloseTo(0, 9);
+    expect(front && planeRectLocal(rackB.frontFace, front.point).n).toBeCloseTo(
+      -RACK_FRAME.equipmentSetBack,
+      9,
+    );
 
     const rear = pick(hall, aim(rackB.rearFace, slotY(1)));
     expect(rear).toMatchObject({ kind: "equipment", entityKey: h2, face: "rear" });
-    expect(rear && planeRectLocal(rackB.rearFace, rear.point).n).toBeCloseTo(0, 9);
+    expect(rear && planeRectLocal(placed.rearFace, rear.point).n).toBeCloseTo(0, 9);
 
     // The same rear aisle, facing the other way: the Rear_Panels of Row 2.
     expect(pick(hall, aim(rackC.rearFace, slotY(3)))).toMatchObject({
@@ -336,13 +356,73 @@ describe("pickRay: Equipment on the facing face", () => {
     ).toMatchObject({ kind: "equipment", entityKey: c3, face: "rear" });
   });
 
+  it("picks nothing on a post or the side wall of the recess (hall-polish Requirement 1, criterion 5)", () => {
+    const face = rackB.frontFace;
+    // On the front post, at h1's slot height: the crossing lies outside the opening.
+    const onPost = level(face, slotY(2));
+    const postU = BETWEEN_POSTS_WIDTH / 2 + RACK_FRAME.postWidth / 2;
+    const shifted = add3(onPost.camera, scale3(face.right, postU));
+    expect(
+      pick(hall, { camera: shifted, ray: { ...onPost.ray, origin: shifted } }),
+    ).toBeUndefined();
+    // Through the opening beside the box, sideways into the side wall of the recess: the ray
+    // crosses the outer plane at u = 0.236 m and the Equipment plane at u = 0.244 m.
+    const outerU = 0.236;
+    const entry = add3(
+      add3(face.center, scale3(face.up, slotY(2) - face.center.y)),
+      scale3(face.right, outerU),
+    );
+    const inward = add3(
+      scale3(face.normal, -RACK_FRAME.equipmentSetBack),
+      scale3(face.right, 0.008),
+    );
+    const camera = add3(entry, scale3(inward, -30));
+    expect(pick(hall, { camera, ray: { origin: camera, direction: inward } })).toBeUndefined();
+    // The same ray shifted 0.010 m toward the centre lands inside h1's face.
+    const inside = add3(camera, scale3(face.right, -0.01));
+    expect(
+      pick(hall, { camera: inside, ray: { origin: inside, direction: inward } }),
+    ).toMatchObject({
+      kind: "equipment",
+      entityKey: h1,
+    });
+  });
+
+  it("picks nothing where the ray enters over a unit but meets the Equipment plane above it", () => {
+    // Upward: the outer plane 4 mm below the top of h1's slot, the Equipment plane 8 mm higher,
+    // in the empty Rack_Slot 3, whose Blanking_Panel stands in front of open space.
+    for (const face of [rackB.frontFace, rackB.rearFace]) {
+      const entry = add3(face.center, scale3(face.up, slotTop(2) - 0.004 - face.center.y));
+      const inward = add3(
+        scale3(face.normal, -RACK_FRAME.equipmentSetBack),
+        scale3(face.up, 0.008),
+      );
+      const camera = add3(entry, scale3(inward, -30));
+      expect(pick(hall, { camera, ray: { origin: camera, direction: inward } })).toBeUndefined();
+    }
+  });
+
+  it("picks nothing where the ray crosses a Blanking_Panel on its way to the unit below", () => {
+    // Downward: the outer plane 4 mm into the empty Rack_Slot 3, the Equipment plane 8 mm lower,
+    // on h1's face.
+    const face = rackB.frontFace;
+    const entry = add3(face.center, scale3(face.up, slotTop(2) + 0.004 - face.center.y));
+    const inward = add3(scale3(face.normal, -RACK_FRAME.equipmentSetBack), scale3(face.up, -0.008));
+    const camera = add3(entry, scale3(inward, -30));
+    expect(pick(hall, { camera, ray: { origin: camera, direction: inward } })).toBeUndefined();
+  });
+
   it("picks nothing through a Rack's side or top, and hides what lies behind", () => {
-    // From the end aisle, into the side of Rack B, on a line that goes on to cs1 in Rack C.
-    const side = vec3(0.6, slotY(1), 1.5);
-    const direction = vec3(1, 0, 1.2);
-    expect(rackB.box.min.x).toBeCloseTo(1.2, 9);
+    // From the end of Row 1, through its Cooling_Unit (x 1.2 to 1.8, which a pick passes), into
+    // the side of Rack B, on a line that goes on to cs1 in Rack C. The line meets the side of
+    // Rack B at z = 2.1 and the rear plane of Rack C at its centre line, x = 2.7, inside the
+    // opening between the posts.
+    const side = vec3(1.2, slotY(1), 1.1);
+    const direction = vec3(0.6, 0, 1);
+    expect(rackB.box.min.x).toBeCloseTo(1.8, 9);
+    expect(rackC.rearFace.center.x).toBeCloseTo(2.7, 9);
     expect(pick(hall, { camera: side, ray: { origin: side, direction } })).toBeUndefined();
-    const beyond = rayAt({ origin: side, direction }, 1.25);
+    const beyond = rayAt({ origin: side, direction }, 1.9);
     expect(pick(hall, { camera: beyond, ray: { origin: beyond, direction } })).toMatchObject({
       kind: "equipment",
       entityKey: cs1,
@@ -449,9 +529,10 @@ describe("pickRay: Interaction_Distance (Requirement 4, criterion 1)", () => {
 
   it("measures the distance to the nearest point of the face, not to its centre or the floor", () => {
     const panel = placed.frontFace;
-    // From eye height, the nearest point of the 1-slot face is its top edge, 1.475 m lower.
+    // From eye height, the nearest point of the 1-slot face is its top edge, 2 mm below the top
+    // of Rack_Slot 1 (0.08 + 0.1125 m): 1.4095 m lower.
     const drop = EYE_HEIGHT - (panel.center.y + panel.height / 2);
-    expect(drop).toBeCloseTo(1.475, 12);
+    expect(drop).toBeCloseTo(1.4095, 12);
     const horizontal = Math.sqrt(9 - drop * drop);
     for (const [standoff, within] of [
       [horizontal - EPSILON, true],
@@ -472,26 +553,21 @@ describe("pickRay: ties", () => {
   const rackA = rackOf(geometry, "A");
   const rackB = rackOf(geometry, "B");
 
-  it("picks the Equipment item whose key comes first on the edge between two Rack_Slots", () => {
-    // h1 (slot 2) comes before h2 (slot 1) in code-unit order; the edge is at 0.125 m.
-    expect(h1 < h2).toBe(true);
-    expect(pick(hall, level(rackB.frontFace, SLOT_HEIGHT))).toMatchObject({
-      kind: "equipment",
-      entityKey: h1,
-    });
-    expect(pick(hall, level(rackB.rearFace, SLOT_HEIGHT))).toMatchObject({
-      kind: "equipment",
-      entityKey: h1,
-    });
+  it("picks nothing in the 4 mm gap between the boxes of two Rack_Slots", () => {
+    // h2 (slot 1) and h1 (slot 2) no longer share an edge: their boxes leave 4 mm open at the
+    // top of slot 1 (hall-polish design choice 11), and the Rack is hit there.
+    expect(pick(hall, level(rackB.frontFace, slotTop(1)))).toBeUndefined();
+    expect(pick(hall, level(rackB.rearFace, slotTop(1)))).toBeUndefined();
   });
 
-  it("picks the Rack whose identifier comes first on the edge between two Racks", () => {
-    // Rack B stands first in the Row, but Rack A comes first in code-unit order.
+  it("picks nothing on the side panels where two Racks meet", () => {
+    // Rack B stands first in the Row, Rack A comes first in code-unit order; the ray on their
+    // shared edge meets the side panels, which hide a1.
     expect(rackA.box.min.x).toBe(rackB.box.max.x);
     const camera = vec3(rackA.box.min.x, slotY(1), rackA.frontFace.center.z - 0.6);
-    expect(pick(hall, { camera, ray: { origin: camera, direction: vec3(0, 0, 1) } })).toMatchObject(
-      { kind: "equipment", entityKey: a1 },
-    );
+    expect(
+      pick(hall, { camera, ray: { origin: camera, direction: vec3(0, 0, 1) } }),
+    ).toBeUndefined();
   });
 
   it("picks the Component whose key comes first on the edge between two cells", () => {
@@ -615,5 +691,101 @@ describe("pickRay: Links in front of and behind surfaces", () => {
       });
       expect(hit?.kind).toBe(kind);
     }
+  });
+});
+
+describe("pickPointer: Decoration and the floor (hall-polish Requirement 1, criterion 6; Requirement 15, criterion 10)", () => {
+  const hall = mainHall();
+  const { geometry, state } = hall;
+  const rackB = rackOf(geometry, "B");
+  const none: DrawnItems = { components: new Set(), links: new Map() };
+
+  function pointer(aimed: { camera: Vec3; ray: Ray }): PointerPick | undefined {
+    return pickPointer(
+      geometry,
+      state,
+      aimed.ray,
+      aimed.camera,
+      none,
+      screenFor(aimed.camera, aimed.ray.direction),
+    );
+  }
+
+  /** Row 1's Cooling_Unit: before Rack B at the start of the Row, x 1.2 to 1.8, z 1.2 to 2.4. */
+  function rowOneCoolingUnit(): CoolingUnit {
+    const unit = geometry.decoration.coolingUnits.find(
+      (u) =>
+        u.box.max.x <= rackB.box.min.x + 1e-9 &&
+        u.box.min.z < (rackB.box.min.z + rackB.box.max.z) / 2 &&
+        (rackB.box.min.z + rackB.box.max.z) / 2 < u.box.max.z,
+    );
+    if (unit === undefined) throw new Error("Row 1 has no Cooling_Unit before Rack B");
+    return unit;
+  }
+
+  it("returns the Hall_Item that pickRay picks", () => {
+    const aimed = aim(rackB.frontFace, slotY(2));
+    expect(pointer(aimed)).toEqual(pick(hall, aimed));
+    expect(pointer(aimed)).toMatchObject({ kind: "equipment", entityKey: h1 });
+  });
+
+  it("returns the floor point of the Walkable_Area that the ray meets", () => {
+    const camera = vec3(rackB.frontFace.center.x, EYE_HEIGHT, 0.6);
+    const target = vec3(camera.x, 0, 0.3);
+    const hit = pointer({ camera, ray: rayThrough(camera, target) });
+    expect(hit?.kind).toBe("floor");
+    expect(hit?.point.x).toBeCloseTo(target.x, 9);
+    expect(hit?.point.y).toBe(0);
+    expect(hit?.point.z).toBeCloseTo(target.z, 9);
+    expect(hit?.distance).toBeCloseTo(length3(vec3(0, EYE_HEIGHT, 0.3)), 9);
+  });
+
+  it("passes through a Cooling_Unit to the floor point behind it", () => {
+    const unit = rowOneCoolingUnit();
+    const x = (unit.box.min.x + unit.box.max.x) / 2;
+    const camera = vec3(x, EYE_HEIGHT, 0.6);
+    // Into the rear aisle between Rows 1 and 2, beyond Row 1's Cooling_Unit.
+    const ray = rayThrough(camera, vec3(x, 0, 2.9));
+    expect(rayBoxInterval(ray, unit.box)).not.toBeNull();
+    expect(pick(hall, { camera, ray })).toBeUndefined();
+    expect(pointer({ camera, ray })).toMatchObject({ kind: "floor", point: { y: 0 } });
+    expect(pointer({ camera, ray })?.point.z).toBeCloseTo(2.9, 9);
+  });
+
+  it("passes through a Light_Fixture to the floor point below it", () => {
+    const fixture = geometry.decoration.lightFixtures.find((f) =>
+      isWalkable(geometry, { x: f.from.x, z: f.from.z }),
+    );
+    if (fixture === undefined) throw new Error("no Light_Fixture over walkable floor");
+    const camera = vec3(fixture.from.x, fixture.box.max.y + 0.1, fixture.from.z);
+    const ray: Ray = { origin: camera, direction: vec3(0, -1, 0) };
+    expect(rayBoxInterval(ray, fixture.box)).not.toBeNull();
+    expect(pointer({ camera, ray })).toMatchObject({
+      kind: "floor",
+      point: { x: fixture.from.x, y: 0, z: fixture.from.z },
+    });
+  });
+
+  it("returns no floor point under a Cooling_Unit, behind a Rack, or above the camera", () => {
+    const unit = rowOneCoolingUnit();
+    const over = vec3(
+      (unit.box.min.x + unit.box.max.x) / 2,
+      3.0,
+      (unit.box.min.z + unit.box.max.z) / 2,
+    );
+    expect(
+      pointer({ camera: over, ray: { origin: over, direction: vec3(0, -1, 0) } }),
+    ).toBeUndefined();
+
+    // Over Rack B's top into the rear aisle: the Rack's top hides the floor behind it.
+    const above = vec3(rackB.frontFace.center.x, 3.0, 1.0);
+    expect(
+      pointer({ camera: above, ray: { origin: above, direction: vec3(0, -1, 0.8) } }),
+    ).toBeUndefined();
+
+    const camera = vec3(rackB.frontFace.center.x, EYE_HEIGHT, 0.6);
+    expect(
+      pointer({ camera, ray: { origin: camera, direction: vec3(0, 1, -0.2) } }),
+    ).toBeUndefined();
   });
 });

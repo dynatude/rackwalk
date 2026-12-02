@@ -1,3 +1,4 @@
+import type { Instance } from "@aws-sdk/client-ec2";
 import {
   COMPUTE_KINDS,
   type ComputeItems,
@@ -107,6 +108,68 @@ describe("readAwsVms", () => {
       },
     };
     await expect(readAwsVms({ client: fake, compute: EMPTY })).rejects.toBe(failure);
+  });
+});
+
+describe("readAwsVms tags through the mocked SDK (hall-polish Req 25.2, 25.3)", () => {
+  const TAGGED: Instance = {
+    InstanceId: "i-0tag",
+    InstanceType: "t3.small",
+    State: { Name: "running" },
+    Placement: { AvailabilityZone: "eu-west-1a" },
+    Tags: [
+      { Key: "team", Value: "web" },
+      { Key: "Name", Value: "web-1" },
+      { Key: "env", Value: "prod" },
+      { Key: "backup" },
+    ],
+  };
+  const UNTAGGED: Instance = {
+    InstanceId: "i-0bare",
+    InstanceType: "t3.small",
+    State: { Name: "stopped" },
+    Placement: { AvailabilityZone: "eu-west-1b" },
+  };
+  const served = (instances: readonly Instance[]) =>
+    mockAwsSdk({ instances: instances.map((instance) => ({ region: "eu-west-1", instance })) });
+
+  async function read(mock: ReturnType<typeof mockAwsSdk>) {
+    const awsClient = new AwsClient({ credentials: readCredentials(), sdk: mock.sdk });
+    const { entities = [] } = await readAwsVms({ client: awsClient, compute: EMPTY });
+    return entities;
+  }
+
+  it("reports each VM's tags as name=value entries in the order of the names", async () => {
+    const entities = await read(served([TAGGED, UNTAGGED]));
+    const tagsOf = new Map(entities.map((vm) => [vm.name, vm.fields.tags]));
+    // By UTF-16 code units: upper case before lower case; a tag without a value gives "".
+    expect(tagsOf.get("web-1")).toEqual(["Name=web-1", "backup=", "env=prod", "team=web"]);
+    expect(tagsOf.get("i-0bare")).toEqual([]);
+  });
+
+  it("sends the same requests as a read of untagged instances, of today's request types only", async () => {
+    const tagged = served([TAGGED, UNTAGGED]);
+    await read(tagged);
+    const untagged = served([{ ...TAGGED, Tags: [{ Key: "Name", Value: "web-1" }] }, UNTAGGED]);
+    await read(untagged);
+    const shape = (mock: ReturnType<typeof mockAwsSdk>) =>
+      mock.requests.map(({ service, region, operation, input }) => ({
+        service,
+        region,
+        operation,
+        input,
+      }));
+    expect(shape(tagged)).toEqual(shape(untagged));
+    const today = [
+      "DescribeRegions",
+      "DescribeInstances",
+      "DescribeInstanceStatus",
+      "DescribeInstanceTypes",
+    ];
+    expect(tagged.requestsOf("DescribeInstances").length).toBeGreaterThan(0);
+    for (const { operation } of tagged.requests) {
+      expect(today).toContain(operation);
+    }
   });
 });
 

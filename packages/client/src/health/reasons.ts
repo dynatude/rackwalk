@@ -14,10 +14,15 @@
 // values without the Health_Rule. An item without a Health_State entry shows Unknown
 // (`MISSING_HEALTH`), and its reason says that no Health_State has been received.
 //
+// The plain reason of a notification (hall-polish task 32.4; Requirement 11, criterion 10;
+// decisions item 14) is the summary that the public declarations publish for the Health_Rule
+// (`healthRuleSummaries`), or else each input Health_Signal value written as "<signal> is <value>".
+//
 // The module is pure and imports neither `three` nor the DOM (design choice 3).
 import type {
   ComponentKey,
   EntityKey,
+  ExtensionDeclarationPublic,
   FieldValue,
   HealthEntry,
   HealthReason,
@@ -202,4 +207,62 @@ function reasonText(
 
 function formatValue(value: FieldValue): string {
   return Array.isArray(value) ? `[${value.map(String).join(", ")}]` : String(value);
+}
+
+// ---- The plain reason (hall-polish tasks.md, task 32.4; Requirement 11, criterion 10) ----------
+
+/** The plain reason of a recorded reason without a Health_Rule summary and without inputs. */
+export const NO_SIGNAL_VALUES_REASON = "No Health_Signal values recorded";
+
+/**
+ * The summary that the public declarations publish for the Health_Rule (`healthRuleSummaries`,
+ * hall-polish Requirement 11, criterion 15), from the first declaration that holds one; undefined
+ * where none does.
+ */
+export function healthRuleSummary(
+  declarations: readonly ExtensionDeclarationPublic[],
+  rule: HealthRuleId,
+): string | undefined {
+  for (const declaration of declarations) {
+    const summaries = declaration.healthRuleSummaries;
+    if (summaries !== undefined && Object.hasOwn(summaries, rule)) return summaries[rule];
+  }
+  return undefined;
+}
+
+/**
+ * The Health_Rule of a recorded reason: its own `rule`, or, for the aggregated reason of an
+ * Equipment item, which carries none, the Health_Rule of the own recorded reason of the item that
+ * `determinedBy` names, where the displayed state holds that item with a Degraded, Critical, or
+ * Unknown Health_State. Undefined where neither names one.
+ */
+export function recordedRule(
+  state: DisplayedState | null,
+  reason: HealthReason,
+): HealthRuleId | undefined {
+  if (reason.rule !== undefined) return reason.rule;
+  const key = reason.determinedBy as ItemKey | undefined;
+  if (state === null || key === undefined || !Object.hasOwn(state.health.items, key)) {
+    return undefined;
+  }
+  const own = state.health.items[key];
+  return own === undefined || own.state === "Healthy" ? undefined : own.reason.rule;
+}
+
+/**
+ * The plain reason of a recorded reason (Req 11.10, decisions item 14): the summary that the
+ * Health_Rule declares, or, for a Health_Rule without a summary or a reason without a Health_Rule,
+ * each input Health_Signal value written as "<signal> is <value>", joined with ", ". A reason
+ * without a summary and without inputs gives `NO_SIGNAL_VALUES_REASON`. `rule` defaults to the
+ * reason's own; a caller passes `recordedRule` for an Equipment item's aggregated reason.
+ */
+export function plainReason(
+  reason: HealthReason,
+  declarations: readonly ExtensionDeclarationPublic[],
+  rule: HealthRuleId | undefined = reason.rule,
+): string {
+  const summary = rule === undefined ? undefined : healthRuleSummary(declarations, rule);
+  if (summary !== undefined) return summary;
+  if (reason.inputs.length === 0) return NO_SIGNAL_VALUES_REASON;
+  return reason.inputs.map((input) => `${input.signal} is ${formatValue(input.value)}`).join(", ");
 }

@@ -84,6 +84,7 @@ describe("backendConfigSchema defaults", () => {
         hostsPerAvailabilityZone: 3,
         vmsPerAvailabilityZone: 4,
         extensionCounts: {},
+        activityIntervalSeconds: 60,
       },
     });
   });

@@ -12,6 +12,9 @@
 // - PUT `ACCESS_ROUTES.settings`: the whole `RackwalkSettings` of the User as JSON, at most
 //   `SETTINGS_BODY_LIMIT_BYTES`, checked by `rackwalkSettingsSchema`; 204 once stored, or a 400
 //   with a fixed message for a body that is too large, not JSON, or fails the schema (Req 1.16).
+//   The schema rejects an unknown key and a value out of range; each field that hall-polish added
+//   and the body leaves out keeps the User's stored value, or the default where none are stored
+//   (hall-polish design choice 18, Req 17.11).
 //
 // Every route declares `{ kind: "session" }`: the Permission_Matrix holds no row for them, and
 // every signed-in User may make them (design choice 3, Open point 2). The gate (gate.ts) answers a
@@ -34,6 +37,8 @@
 import {
   ACCESS_ROUTES,
   type CloudIdentityStatus,
+  completeSettings,
+  DEFAULT_SETTINGS,
   permittedActions,
   type RackwalkSettings,
   rackwalkSettingsSchema,
@@ -132,6 +137,11 @@ function copySettings(settings: RackwalkSettings): RackwalkSettings {
     componentDrawDistance: settings.componentDrawDistance,
     viewLayersOn: { ...settings.viewLayersOn },
     reducedDetailMode: settings.reducedDetailMode,
+    lookSensitivity: settings.lookSensitivity,
+    invertedLook: settings.invertedLook,
+    fieldOfView: settings.fieldOfView,
+    sound: settings.sound,
+    colorByMode: settings.colorByMode,
   };
 }
 
@@ -206,7 +216,19 @@ export function registerSessionRoutes(app: FastifyInstance, options: SessionRout
           .header("cache-control", SESSION_ROUTES_CACHE_CONTROL)
           .send(httpErrorBody(400, INVALID_SETTINGS_MESSAGE));
       }
-      const settings: RackwalkSettings = parsed.data;
+      let settings: RackwalkSettings;
+      try {
+        // Each added field that the body leaves out keeps the User's stored value, or takes the
+        // default where none are stored or the stored row cannot be used (hall-polish Req 17.11).
+        const stored = storage.loadSettings(session.userId);
+        settings = completeSettings(parsed.data, stored.found ? stored.settings : DEFAULT_SETTINGS);
+      } catch (error) {
+        request.log.error(
+          { error: describeError(error) },
+          "The stored Rackwalk_Settings could not be read.",
+        );
+        return failed(reply);
+      }
       try {
         storage.saveSettings(session.userId, settings, clock.now());
       } catch (error) {

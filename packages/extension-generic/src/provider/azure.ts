@@ -5,16 +5,25 @@
 // Resource Manager and the zones from Resource Graph, and maps each record by the Requirement 4
 // table. The fallback-kind classifier of the backend later drops the resources that another kind
 // reports and those of excluded types. No credential reaches this module.
+//
+// `azureGenericConsoleLink` builds the Console_Link of each Generic_Resource (hall-polish
+// Req 19.8, design choice 20; decisions item 32) from its resource identifier alone, without a
+// provider request: the Azure portal's overview of the resource,
+// `https://portal.azure.com/#@/resource<resourceId>/overview`, which the portal opens for any
+// resource type. Each segment of the identifier is percent-encoded, so that the identifier cannot
+// end the fragment's path early or add a query.
 import {
   type AzureResourceReadClient,
+  type ConsoleLinkTarget,
   type IncompleteRead,
   type ProviderResource,
   type ProviderSupport,
   type RawFallbackResource,
+  tagEntries,
   zoneOrRegion,
 } from "@rackwalk/contract";
 import { GENERIC_FIELDS, GENERIC_KINDS } from "../declaration.js";
-import { regionOrGlobal, tagEntries } from "./shared.js";
+import { regionOrGlobal } from "./shared.js";
 
 /**
  * The problem text where Resource Graph refused the zone query (Requirement 4, criterion 7). It
@@ -66,7 +75,27 @@ function toFallbackResource(
   };
 }
 
-/** The Azure Provider_Support: it covers `generic-resources` through its reader's kind. */
+/**
+ * The Console_Link of a Generic_Resource: the Azure portal's overview of the resource, or
+ * undefined for any other kind and for an identifier that does not start with `/` or holds an
+ * empty, `.`, or `..` segment. Pure.
+ */
+export function azureGenericConsoleLink(target: ConsoleLinkTarget): string | undefined {
+  if (target.kind !== GENERIC_KINDS.resource) return undefined;
+  const id = target.providerId;
+  if (!id.startsWith("/")) return undefined;
+  const segments = id.slice(1).split("/");
+  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
+    return undefined;
+  }
+  const path = segments.map((segment) => `/${encodeURIComponent(segment)}`).join("");
+  return `https://portal.azure.com/#@/resource${path}/overview`;
+}
+
+/**
+ * The Azure Provider_Support: it covers `generic-resources` through its reader's kind, and
+ * `consoleLink` builds the Console_Link of each Generic_Resource.
+ */
 export const AZURE_GENERIC_SUPPORT: ProviderSupport<AzureResourceReadClient> = {
   readers: [
     {
@@ -87,4 +116,5 @@ export const AZURE_GENERIC_SUPPORT: ProviderSupport<AzureResourceReadClient> = {
     },
   ],
   operations: [],
+  consoleLink: azureGenericConsoleLink,
 };

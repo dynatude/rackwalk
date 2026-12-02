@@ -18,7 +18,7 @@ import {
 } from "./access.js";
 import type { CapabilitySet } from "./capability.js";
 import type { CloudConnectionStatus } from "./connection.js";
-import type { ExtensionDeclarationPublic, PanelFace } from "./extension.js";
+import type { ExtensionDeclarationPublic, PanelFace, ProductionAdapterType } from "./extension.js";
 import type { HealthReason, HealthState } from "./health.js";
 import {
   COMPUTE_KINDS,
@@ -67,7 +67,15 @@ export const HALL_DATA_ROUTES = {
    * `SEARCH_CURSOR_PARAMETER` (`SearchResponse`).
    */
   search: "/api/search",
+  /**
+   * GET: the Console_Link of the entity or Component whose key is in
+   * `CONSOLE_LINK_KEY_PARAMETER` (`ConsoleLinkResponse`; hall-polish Req 19.5).
+   */
+  consoleLink: "/api/console-link",
 } as const;
+
+/** The query-string parameter of the Console_Link route that holds the entity or Component key. */
+export const CONSOLE_LINK_KEY_PARAMETER = "key";
 
 /** The query-string parameter of the search route that holds the search term. */
 export const SEARCH_QUERY_PARAMETER = "q";
@@ -483,6 +491,19 @@ export interface SearchResponse {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The Console_Link
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The response of the Console_Link route (hall-polish Req 19.5): the address at the provider's
+ * console, with the Production_Adapter type and Region against which the client checks it again
+ * with `allowedConsoleLink` (Req 19.11), or the statement that the item has no Console_Link.
+ */
+export type ConsoleLinkResponse =
+  | { consoleLink: { address: string; adapterType: ProductionAdapterType; region: string } }
+  | { consoleLink: null };
+
+// ---------------------------------------------------------------------------------------------
 // The message that reports the open Data_Halls
 // ---------------------------------------------------------------------------------------------
 
@@ -598,6 +619,8 @@ type LayoutAndStateIsJson = ExpectTrue<IsJson<LayoutAndState>>;
 type UpdateIsJson = ExpectTrue<IsJson<StateSyncUpdate>>;
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
 type SearchResponseIsJson = ExpectTrue<IsJson<SearchResponse>>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type ConsoleLinkResponseIsJson = ExpectTrue<IsJson<ConsoleLinkResponse>>;
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
 type OpenMessageIsJson = ExpectTrue<IsJson<OpenDataHallsMessage>>;
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.

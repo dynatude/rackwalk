@@ -13,6 +13,7 @@
 // of its name. The rules that vm-operations states for named Compute Operations, such as the
 // Suspend rule, live in the contract's `compute-operation-rules.ts`, not in this declaration.
 import {
+  ACTIVITY_FEATURES,
   COMPUTE_FEATURES,
   COMPUTE_KINDS,
   CORE_SETTING_RANGES,
@@ -38,12 +39,14 @@ import {
   AWS_VM_OPERATION_ENTRIES,
   type AwsOperationClient,
   type AwsVmReadClient,
+  awsVmConsoleLink,
   readAwsVms,
 } from "../adapters/aws/compute-provider.js";
 import {
   AZURE_VM_OPERATION_ENTRIES,
   type AzureOperationClient,
   type AzureVmReadClient,
+  azureVmConsoleLink,
   readAzureVms,
 } from "../adapters/azure/compute-provider.js";
 
@@ -81,12 +84,25 @@ type FieldDeclsOf<F> = {
   };
 };
 
-// No field carries the search-field mark: the Search_Service finds Hosts and VMs by name and
-// identifier (Req 8.15).
+/**
+ * The tags of a Host or VM, as `name=value` entries, declared last for both kinds and marked as a
+ * search field, not for display, as the Generic_Extension declares its `tags` (hall-polish
+ * Req 25.1, 25.7; design choice 25; decisions item 13). It is the only Compute field with the
+ * search-field mark: the Search_Service otherwise finds Hosts and VMs by name and identifier
+ * (Req 8.15).
+ */
+const TAGS_DECL = { label: "Tags", valueType: "string-list", searchField: true } as const;
+
+/** A VM Activity_Value, a number field declared under the feature `vm-activity` (Req 26.3). */
+function vmActivityDecl(label: string) {
+  return { label, valueType: "number", feature: ACTIVITY_FEATURES.vmActivity } as const;
+}
+
 const HOST_FIELDS = {
   maintenanceMode: { label: "Maintenance mode", valueType: "boolean" },
   cpuUtilization: { label: "CPU utilization", valueType: "number" },
   memoryUtilization: { label: "Memory utilization", valueType: "number" },
+  tags: TAGS_DECL,
 } satisfies FieldDeclsOf<HostFields>;
 
 const VM_FIELDS = {
@@ -96,6 +112,13 @@ const VM_FIELDS = {
   ipAddresses: { label: "IP addresses", valueType: "string-list" },
   lastPowerChange: { label: "Last power change", valueType: "number" },
   canSuspend: { label: "Can be suspended", valueType: "boolean" },
+  // The Activity_Values of a VM, declared under `vm-activity` (hall-polish Req 26.3). No default
+  // Health_Rule reads them (Req 26.15).
+  cpuUtilization: vmActivityDecl("CPU utilization"),
+  memoryUtilization: vmActivityDecl("Memory utilization"),
+  networkInBitsPerSecond: vmActivityDecl("Network in (bit/s)"),
+  networkOutBitsPerSecond: vmActivityDecl("Network out (bit/s)"),
+  tags: TAGS_DECL,
 } satisfies FieldDeclsOf<VmFields>;
 
 /** The field declarations of one kind, in the order of the record. */
@@ -163,7 +186,9 @@ const operationOf = (feature: FeatureId) => feature as string as OperationName;
  * VM is reported under `virtual-machines`, and Host and the Hosting_Association only under `hosts`,
  * so a Cloud_Adapter exposes Hosts exactly when its Capability_Set includes `hosts`. Host
  * maintenance gates the Maintenance_Mode field (Req 2.5) and holds no kind. Each Operation feature
- * holds the Operation of its name (vm-operations Req 3.26).
+ * holds the Operation of its name (vm-operations Req 3.26). `vm-activity` gates the Activity_Values
+ * of VMs (hall-polish Req 26.3) and, like Host maintenance, holds no kind or Operation, so a
+ * Provider_Support covers it only where its `features` names it (administration design choice 13).
  */
 const CAPABILITY_FEATURES: FeatureDecl[] = [
   { id: COMPUTE_FEATURES.virtualMachines, kinds: [COMPUTE_KINDS.vm], operations: [] },
@@ -174,6 +199,7 @@ const CAPABILITY_FEATURES: FeatureDecl[] = [
   },
   { id: COMPUTE_FEATURES.hostMaintenance, kinds: [], operations: [] },
   ...OPERATION_FEATURES.map((id) => ({ id, kinds: [], operations: [operationOf(id)] })),
+  { id: ACTIVITY_FEATURES.vmActivity, kinds: [], operations: [] },
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -355,24 +381,28 @@ const declaration: ExtensionDeclaration = {
       kinds: HOST_AND_VM,
       condition: "statusFault" satisfies ConditionName,
       result: "Critical",
+      summary: "Status check reports a fault",
     },
     {
       id: ruleId("compute-status-warning"),
       kinds: HOST_AND_VM,
       condition: "statusWarning" satisfies ConditionName,
       result: "Degraded",
+      summary: "Status check reports a warning",
     },
     {
       id: ruleId("compute-status-ok"),
       kinds: HOST_AND_VM,
       condition: "statusOk" satisfies ConditionName,
       result: "Healthy",
+      summary: "Status check reports no problem",
     },
     {
       id: ruleId("compute-stopped-vm"),
       kinds: [COMPUTE_KINDS.vm],
       condition: "stoppedVmWithoutFault" satisfies ConditionName,
       result: "Healthy",
+      summary: "VM is stopped and reports no fault",
     },
   ],
   settings: [],
@@ -404,17 +434,25 @@ const declaration: ExtensionDeclaration = {
 // Each reader reports the VM kind only, which covers the `virtual-machines` feature; no reader
 // reports Host, so `hosts` stays uncovered (administration Req 2.3, 2.4). `operations` holds the
 // six VM Operations, which cover their features; no entry covers a Host Operation, because neither
-// provider reports Hosts. `features` is left out, so that no empty Compute feature, such as
-// `host-maintenance`, enters the Capability_Set. The readers use the Cloud_Connection's client and
-// the Operations the User's Cloud_Identity client (administration Req 2.7, 2.8).
+// provider reports Hosts. `features` names no empty Compute feature, such as `host-maintenance`,
+// so none enters the Capability_Set; each names `vm-activity`, which the AWS client reads through
+// CloudWatch and the Azure client through `metrics:getBatch` while the Activity_Interval is above
+// 0 (hall-polish Req 26.5, 26.6, 26.7).
+// The readers use the Cloud_Connection's client and the Operations the User's Cloud_Identity
+// client (administration Req 2.7, 2.8). `consoleLink` builds the Console_Link of each VM and of no
+// Host (hall-polish Req 19.7, design choice 20).
 const awsCompute: ProviderSupport<AwsVmReadClient & AwsOperationClient> = {
   readers: [{ kinds: [COMPUTE_KINDS.vm], read: readAwsVms }],
   operations: [...AWS_VM_OPERATION_ENTRIES],
+  features: [ACTIVITY_FEATURES.vmActivity],
+  consoleLink: awsVmConsoleLink,
 };
 
 const azureCompute: ProviderSupport<AzureVmReadClient & AzureOperationClient> = {
   readers: [{ kinds: [COMPUTE_KINDS.vm], read: readAzureVms }],
   operations: [...AZURE_VM_OPERATION_ENTRIES],
+  features: [ACTIVITY_FEATURES.vmActivity],
+  consoleLink: azureVmConsoleLink,
 };
 
 /** The Compute_Extension module, which `src/extensions/modules.ts` lists first (design choice 16). */

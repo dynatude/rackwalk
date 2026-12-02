@@ -10,6 +10,17 @@
 // no multisampling (design choice 16). The fragment shader cuts the Link's Health_State dash
 // pattern from the distance along the route, so the pattern runs on across the bends, and, for a
 // dashed Link, the down-dash over it (`LINK_PATTERN_GLSL`; network-topology design choice 12).
+// The pattern is drawn from its coverage of each pixel along the route and blended by it, so a
+// dash end holds still when the camera moves by less than a pixel (hall-polish Requirement 9,
+// criterion 10; checked in `test/browser/hall-patterns.browser.ts`).
+// It lengthens the whole drawing by `linkPatternScale` at the fragment's pixels per metre, so each
+// dash and gap is at least 3 pixels long (hall-polish Requirement 8, criterion 10; decisions
+// item 3). A Link with the tier cue has its quad widened by the sleeve flanks, which the fragment
+// shader keeps only inside the sleeve bands (`LINK_SLEEVE_GLSL`; Requirement 8, criteria 8, 9).
+// The core of each Link at least 3 px wide is shaded across its width, the edge at 65 percent of
+// the centre's luminance (`LINK_SHADE_GLSL`; criterion 6); the `shading` uniform turns this off
+// while the Reduced_Detail_Mode is active (criterion 11). The material takes the hall fog
+// (`withHallLighting`).
 //
 // Links are drawn at any distance (Requirement 10, criterion 6): the layer applies no distance
 // test, and the GPU clips the parts outside the view.
@@ -33,26 +44,40 @@ import {
 import type { HallGeometry } from "../geometry/place-hall.js";
 import type { Vec3 } from "../geometry/vec.js";
 import type { AppearanceRegistry } from "../render-model/appearances.js";
-import { visibleLinkRoutes } from "../render-model/draw-set.js";
+import { type Dimming, type DimSource, dimSourceOf, NO_DIMMING } from "../render-model/dim.js";
+import { rowReduced, visibleLinkRoutes } from "../render-model/draw-set.js";
 import {
   buildLinkInstances,
+  LINK_DOWN_DASH,
   LINK_PATTERN_GLSL,
   LINK_PATTERN_TABLE,
   LINK_SEGMENT_STRIDE,
+  LINK_SHADE_GLSL,
+  LINK_SLEEVE_GLSL,
+  LINK_TIER_SLEEVE,
   type LinkInstanceContext,
   type LinkInstanceSet,
   linkSegmentArray,
   SEGMENT_OFFSETS,
 } from "../render-model/link-instances.js";
+import { rackLookResolver } from "../render-model/static-hall.js";
 import type { DisplayedState } from "../state/displayed-state.js";
 import type { HallDrawSource } from "./component-layer.js";
 import type { FrameContext, RenderLayer } from "./hall-renderer.js";
+import { withHallLighting } from "./lighting.js";
+
+const glslFloat = (n: number): string => (Number.isInteger(n) ? `${n}.0` : `${n}`);
 
 export interface LinkLayerOptions {
   /** The object the layer's mesh is added to, normally `HallRenderer.scene`. */
   parent: Object3D;
   /** The open Data_Hall and the frame settings, or `null` when none is open. */
   source(): HallDrawSource | null;
+  /**
+   * The Dimmed_Items of the active Filter (`AppStore.dimming`): a Link whose two Components both
+   * belong to them is drawn dimmed (hall-polish Req 14.2); absent: nothing is dimmed.
+   */
+  dimming?(): Dimming;
 }
 
 const SEGMENT_VERTEX_SHADER = /* glsl */ `
@@ -65,11 +90,18 @@ attribute vec2 segAlong;
 attribute float segWidth;
 attribute float segMinPixels;
 attribute float segDashed;
+attribute float segTier;
+attribute float segShortest;
 uniform vec2 viewport;
 varying vec3 vColor;
 varying float vPattern;
 varying float vAlong;
 varying float vDashed;
+varying float vTier;
+varying float vShortest;
+varying float vSidePixels;
+varying float vCorePixels;
+varying float vPixelsAtUnitW;
 const float CLIP_Z = -0.001;
 void main() {
   vec4 a = modelViewMatrix * vec4(segStart, 1.0);
@@ -103,25 +135,80 @@ void main() {
   // Pixels per metre across the view at this end's depth.
   float pixelsPerMetre = projectionMatrix[1][1] * halfViewport.y / c.w;
   float halfPixels = 0.5 * max(segWidth * pixelsPerMetre, segMinPixels);
-  c.xy += normal * corner.y * halfPixels / halfViewport * c.w;
+  // A Link with the tier cue is widened by its sleeve flanks, which the fragment shader keeps only
+  // inside the sleeve bands.
+  float flankPixels = segTier > 0.5
+    ? max(${glslFloat(LINK_TIER_SLEEVE.flankRatio)} * 2.0 * halfPixels, ${glslFloat(LINK_TIER_SLEEVE.minFlankPixels)})
+    : 0.0;
+  float quadPixels = halfPixels + flankPixels;
+  c.xy += normal * corner.y * quadPixels / halfViewport * c.w;
   gl_Position = c;
   vColor = segColor;
   vPattern = segPattern;
   vAlong = atEnd ? alongB : alongA;
   vDashed = segDashed;
+  vTier = segTier;
+  vShortest = segShortest;
+  vSidePixels = corner.y * quadPixels;
+  vCorePixels = halfPixels;
+  vPixelsAtUnitW = projectionMatrix[1][1] * halfViewport.y;
 }
 `;
 
 const SEGMENT_FRAGMENT_SHADER = /* glsl */ `
 uniform vec4 patterns[${LINK_PATTERN_TABLE.length}];
+uniform float shading;
 varying vec3 vColor;
 varying float vPattern;
 varying float vAlong;
 varying float vDashed;
+varying float vTier;
+varying float vShortest;
+varying float vSidePixels;
+varying float vCorePixels;
+varying float vPixelsAtUnitW;
 ${LINK_PATTERN_GLSL}
+${LINK_SLEEVE_GLSL}
+${LINK_SHADE_GLSL}
+// The lit length of the dashes p (on1, off1, on2, off2) in [0, t], repeated with p's period.
+float linkDashIntegral(vec4 p, float t) {
+  float period = p.x + p.y + p.z + p.w;
+  float k = floor(t / period);
+  float u = t - k * period;
+  return k * (p.x + p.z) + clamp(u, 0.0, p.x) + clamp(u - p.x - p.y, 0.0, p.z);
+}
+// The share of the pixel footprint w wide around t that the dashes p cover.
+float linkDashCover(vec4 p, float t, float w) {
+  if (p.y + p.w <= 0.0) return 1.0;
+  return clamp((linkDashIntegral(p, t + 0.5 * w) - linkDashIntegral(p, t - 0.5 * w)) / w, 0.0, 1.0);
+}
+// The share of the pixel that the drawing of \`linkPatternLit\` covers: the Health_State pattern,
+// restarting at each run of the down-dash for a dashed Link, times the down-dash.
+float linkPatternCoverage(vec4 p, float dashed, float along, float w) {
+  if (dashed < 0.5) return linkDashCover(p, along, w);
+  vec4 down = vec4(${glslFloat(LINK_DOWN_DASH.on)}, ${glslFloat(LINK_DOWN_DASH.off)}, 0.0, 0.0);
+  float t = linkMod(along, down.x + down.y);
+  return linkDashCover(down, along, w) * linkDashCover(p, t, w);
+}
 void main() {
-  if (!linkPatternLit(patterns[int(vPattern + 0.5)], vDashed, vAlong)) discard;
-  gl_FragColor = vec4(vColor, 1.0);
+  // Pixels per metre at this fragment's depth, as the vertex shader measures the width.
+  float pixelsPerMetre = vPixelsAtUnitW * gl_FragCoord.w;
+  float along = vAlong / linkPatternScale(vShortest, pixelsPerMetre);
+  // The pixel's footprint along the route, taken outside the branches below.
+  float footprint = max(fwidth(along), 1e-6);
+  float shade = 1.0;
+  float cover = 1.0;
+  if (abs(vSidePixels) <= vCorePixels) {
+    // The pattern from its coverage of the pixel, so its dash ends hold still as the camera
+    // moves by less than a pixel (hall-polish Requirement 9, criterion 10).
+    cover = linkPatternCoverage(patterns[int(vPattern + 0.5)], vDashed, along, footprint);
+    if (cover < 0.004) discard;
+    // The shading across the Link's core (hall-polish Requirement 8, criterion 6).
+    shade = linkShade(vSidePixels, vCorePixels, shading);
+  } else if (vTier < 0.5 || !linkSleeveLit(vDashed, along)) {
+    discard;
+  }
+  gl_FragColor = vec4(vColor * shade, cover);
 #include <colorspace_fragment>
 }
 `;
@@ -145,6 +232,8 @@ const SEGMENT_ATTRIBUTES = [
   ["segWidth", 1, SEGMENT_OFFSETS.width],
   ["segMinPixels", 1, SEGMENT_OFFSETS.minPixels],
   ["segDashed", 1, SEGMENT_OFFSETS.dashed],
+  ["segTier", 1, SEGMENT_OFFSETS.tier],
+  ["segShortest", 1, SEGMENT_OFFSETS.shortest],
 ] as const;
 
 export class LinkLayer implements RenderLayer {
@@ -164,6 +253,7 @@ export class LinkLayer implements RenderLayer {
   #hall: HallGeometry | undefined;
   #registry: AppearanceRegistry | undefined;
   #context: LinkInstanceContext | undefined;
+  #dimming: Dimming = NO_DIMMING;
 
   constructor(options: LinkLayerOptions) {
     this.#options = options;
@@ -173,12 +263,18 @@ export class LinkLayer implements RenderLayer {
         patterns: {
           value: LINK_PATTERN_TABLE.map((p) => new Vector4(...p.dashes)),
         },
+        // 1 with the shading across each Link, 0 while the Reduced_Detail_Mode is active.
+        shading: { value: 1 },
       },
       vertexShader: SEGMENT_VERTEX_SHADER,
       fragmentShader: SEGMENT_FRAGMENT_SHADER,
       // The quad turns with the view, so either winding may face the camera.
       side: DoubleSide,
+      // The dash ends blend by their coverage of the pixel; the Links still write depth.
+      transparent: true,
     });
+    // The hall fog, as every material of the hall scene (hall-polish Requirement 5, criterion 10).
+    withHallLighting(this.#material);
     this.#buffer = new InstancedInterleavedBuffer(new Float32Array(0), LINK_SEGMENT_STRIDE);
     this.#geometry = segmentQuad();
     this.#mesh = this.#createMesh(64);
@@ -199,9 +295,14 @@ export class LinkLayer implements RenderLayer {
     }
     const { state, geometry, settings, registry } = source;
     const routes = visibleLinkRoutes(state, geometry, frame.camera, settings);
-    const reducedDetail = frame.reducedDetail;
+    // The Link style row of Requirement 27's table: simple lines without the shading, the width,
+    // and the tier cue (hall-polish task 14.3).
+    const reducedDetail = rowReduced(frame.reducedDetail, settings, "linkStyle");
+    (this.#material.uniforms.shading as { value: number }).value = reducedDetail ? 0 : 1;
+    const dimming = this.#options.dimming?.() ?? NO_DIMMING;
     if (
       this.#changed.size === 0 &&
+      dimming === this.#dimming &&
       state === this.#state &&
       state.version === this.#version &&
       geometry === this.#hall &&
@@ -228,7 +329,13 @@ export class LinkLayer implements RenderLayer {
     this.#hall = geometry;
     this.#registry = registry;
     this.#context = context;
-    this.#upload(this.#set);
+    this.#dimming = dimming;
+    this.#upload(
+      this.#set,
+      dimming.active
+        ? dimSourceOf(dimming, geometry, rackLookResolver(registry, settings.declarations))
+        : undefined,
+    );
   }
 
   dispose(): void {
@@ -238,7 +345,7 @@ export class LinkLayer implements RenderLayer {
     this.#options.parent.remove(this.object);
   }
 
-  #upload(set: LinkInstanceSet): void {
+  #upload(set: LinkInstanceSet, dim?: DimSource): void {
     const count = set.segmentCount;
     if (count * LINK_SEGMENT_STRIDE > this.#buffer.array.length) {
       let capacity = Math.max(64, this.#buffer.array.length / LINK_SEGMENT_STRIDE);
@@ -250,7 +357,7 @@ export class LinkLayer implements RenderLayer {
       this.object.add(this.#mesh);
     }
     const array = this.#buffer.array as Float32Array;
-    linkSegmentArray(set, array);
+    linkSegmentArray(set, array, dim);
     this.#buffer.clearUpdateRanges();
     this.#buffer.addUpdateRange(0, count * LINK_SEGMENT_STRIDE);
     this.#buffer.needsUpdate = true;

@@ -25,7 +25,21 @@
 // Change_Event older than the refresh neither changes a reported item nor brings back a removed
 // one (Req 5.3; design choice 13). The pending values of vm-operations stay outside the reducer
 // (decisions.md item 20). The Cloud_Connection_Status stays as it is; the refresh scheduler sets it.
+//
+// Activity_Values (hall-polish Req 26.11; design choice 26). While the Capability_Set of the
+// Cloud_Connection includes an activity feature, the activity reads own the Activity_Value fields
+// (`ACTIVITY_VALUE_FIELDS`) and send their changes through the `ActivityQueue` in batches. A full
+// refresh then keeps each Activity_Value field that the state already holds for an entity or
+// Component, in place of the value that the full read reports, so the refresh neither overwrites
+// nor sends the activity fields in bulk, and a Simulated_Adapter whose full read and activity read
+// both report the `cpuUtilization` and `memoryUtilization` of a Host does not flip its gauges
+// between the two. A field that the state does not hold yet, as for a new item, takes the value of
+// the full read.
 import {
+  ACTIVITY_FEATURE_IDS,
+  ACTIVITY_VALUE_FIELDS,
+  type CapabilitySet,
+  type FieldValues,
   type IncompleteData,
   type Inventory,
   type ItemKey,
@@ -83,6 +97,51 @@ function pairsOf(inventory: Inventory): Map<ItemKey, PairAssociations> {
   return result;
 }
 
+/** Whether the activity reads own the Activity_Value fields of the Cloud_Connection (file header). */
+function activityOwned(capabilitySet: CapabilitySet): boolean {
+  return ACTIVITY_FEATURE_IDS.some((id) => capabilitySet.includes(id));
+}
+
+/**
+ * The reported Inventory with the Activity_Value fields that `held` holds for each entity and
+ * Component kept in place of the reported ones (file header). Records whose fields already agree
+ * are kept as they are.
+ */
+function withHeldActivity(reported: Inventory, held: Inventory): Inventory {
+  const heldFields = new Map<ItemKey, FieldValues>();
+  for (const { key, fields } of held.entities) heldFields.set(key, fields);
+  for (const { key, fields } of held.components) heldFields.set(key, fields);
+  if (heldFields.size === 0) {
+    return reported;
+  }
+  let changed = false;
+  const keep = <T extends { readonly key: ItemKey; readonly fields: FieldValues }>(
+    record: T,
+  ): T => {
+    const was = heldFields.get(record.key);
+    if (was === undefined) {
+      return record;
+    }
+    let fields: FieldValues | undefined;
+    for (const field of ACTIVITY_VALUE_FIELDS) {
+      const value = was[field];
+      if (value === undefined || record.fields[field] === value) {
+        continue;
+      }
+      fields ??= { ...record.fields };
+      fields[field] = value;
+    }
+    if (fields === undefined) {
+      return record;
+    }
+    changed = true;
+    return { ...record, fields };
+  };
+  const entities = reported.entities.map(keep);
+  const components = reported.components.map(keep);
+  return changed ? { ...reported, entities, components } : reported;
+}
+
 /**
  * The WorldState after a full refresh, with the Layout mapped again and the Health_States
  * recomputed (file header).
@@ -91,12 +150,14 @@ function pairsOf(inventory: Inventory): Map<ItemKey, PairAssociations> {
  * @throws Error when the refresh is of another Cloud_Connection.
  */
 export function applyRefresh(state: WorldState, refresh: FullRefresh, now: number): WorldState {
-  const reported = refresh.inventory;
-  if (reported.connectionId !== state.connectionId) {
+  if (refresh.inventory.connectionId !== state.connectionId) {
     throw new Error(
-      `a full refresh of Cloud_Connection ${reported.connectionId} cannot be applied to the state of ${state.connectionId}`,
+      `a full refresh of Cloud_Connection ${refresh.inventory.connectionId} cannot be applied to the state of ${state.connectionId}`,
     );
   }
+  const reported = activityOwned(state.capabilitySet)
+    ? withHeldActivity(refresh.inventory, state.inventory)
+    : refresh.inventory;
 
   // Replace the relationships of every holder whole: each holder's newest report decides them.
   const before = pairsOf(state.inventory);

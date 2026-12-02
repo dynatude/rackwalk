@@ -170,6 +170,7 @@ describe("Req 1.19: WHEN the Rackwalk_Backend starts, THE Rackwalk_Backend SHALL
       rateLimitRate: 3,
       authenticationFailurePeriod: { start: 60_000, length: 30_000 },
       extensionCounts: {},
+      activityInterval: 60_000,
     });
   });
 });

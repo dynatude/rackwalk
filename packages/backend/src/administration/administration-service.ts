@@ -72,6 +72,7 @@ import {
   type AdminConnectionRequest,
   type AdminTestResult,
   type AdminUploadResult,
+  activityIntervalSecondsOf,
   adminConnectionRequestSchema,
   type CloudAdapter,
   type CloudAdapterType,
@@ -135,6 +136,7 @@ import { createWorldState, type WorldSettings, type WorldState } from "../sync/w
 import type { Definition, DefinitionStore } from "./definition-store.js";
 import {
   type AdministratorRecords,
+  type ConsoleLinkRecords,
   checkLayoutFile,
   checkTopologyKeys,
   checkTopologyReferences,
@@ -169,6 +171,8 @@ export const NO_CREDENTIAL_KEY_MESSAGE =
 
 /** How many identifiers the allocator draws at most; a fresh UUID is found at the first. */
 const MAX_ID_DRAWS = 1_000;
+
+const MS_PER_SECOND = 1_000;
 
 /** The identifier of the transient adapter that a test of a new Cloud_Connection builds. */
 const TEST_CONNECTION_ID = "connection-test" as ConnectionId;
@@ -291,6 +295,11 @@ export interface AdministrationServiceOptions {
   >;
   /** The stored rows not used as a Previous_Layout at startup, for `records()`; none by default. */
   readonly storedLayoutProblems?: readonly StoredLayoutProblem[];
+  /**
+   * The addresses that Provider_Supports built outside the Console_Link rules, for `records()`
+   * (hall-polish Req 19.6); none by default.
+   */
+  readonly consoleLinks?: Pick<ConsoleLinkRecords, "recordedProblems">;
   readonly search: Pick<SearchService, "load" | "removeConnection">;
   readonly scheduler: Pick<
     RefreshScheduler,
@@ -345,6 +354,12 @@ interface Draft {
   readonly simSettings: SimSettings | undefined;
   /** Whether the request gives the Simulated_Adapter settings. */
   readonly simGiven: boolean;
+  /**
+   * The Activity_Interval of an AWS or Azure Cloud_Connection in milliseconds: the request's, else
+   * the stored one of the same adapter type; undefined for a simulated one, or where neither gives
+   * one, which means the default of 0 (hall-polish Req 26.1).
+   */
+  readonly activityInterval: number | undefined;
   readonly capabilityRemovals: readonly FeatureId[];
   readonly excludedResourceTypes: readonly string[];
   readonly signInOptions: SignInOptions | undefined;
@@ -384,19 +399,47 @@ function failed(error: AdminError): { ok: false; error: AdminError } {
   return { ok: false, error };
 }
 
-/** Parses a request body; the issues name paths and fixed text only, never a value. */
-function parseRequest(body: unknown): ParseResult {
+/** Whether the path is the Activity_Interval of a request (hall-polish Req 26.2). */
+function isActivityIntervalPath(path: readonly (string | number)[]): boolean {
+  return (
+    (path.length === 1 && path[0] === "activityIntervalSeconds") ||
+    (path.length === 2 && path[0] === "simulated" && path[1] === "activityIntervalSeconds")
+  );
+}
+
+/**
+ * The name of the Cloud_Connection that a request concerns, for the issues that name it: the name
+ * that the body gives, else the stored name. A name is no secret.
+ */
+function requestConnectionName(body: unknown, storedName: string | undefined): string | undefined {
+  const given =
+    typeof body === "object" && body !== null && Object.hasOwn(body, "name")
+      ? (body as { name?: unknown }).name
+      : undefined;
+  return typeof given === "string" && given.trim() !== "" ? given.trim() : storedName;
+}
+
+/**
+ * Parses a request body; the issues name paths and fixed text only, never a value. An
+ * Activity_Interval outside its values names the Cloud_Connection too (hall-polish Req 26.2).
+ */
+function parseRequest(body: unknown, storedName?: string): ParseResult {
   const parsed = adminConnectionRequestSchema.safeParse(body);
   if (parsed.success) {
     return { ok: true, request: parsed.data };
   }
+  const name = requestConnectionName(body, storedName);
   return invalid(
-    parsed.error.issues.map((issue) => ({
-      path: issue.path.filter(
+    parsed.error.issues.map((issue) => {
+      const path = issue.path.filter(
         (part): part is string | number => typeof part === "string" || typeof part === "number",
-      ),
-      message: issue.message,
-    })),
+      );
+      const message =
+        isActivityIntervalPath(path) && name !== undefined
+          ? `The Cloud_Connection ${JSON.stringify(name)}: ${issue.message}`
+          : issue.message;
+      return { path, message };
+    }),
   );
 }
 
@@ -463,6 +506,12 @@ function draftOf(request: AdminConnectionRequest, existing: Existing | undefined
       : request.simulated !== undefined
         ? simSettingsOf(request.simulated)
         : same?.settings.simSettings;
+  const activityInterval =
+    request.adapterType === "simulated"
+      ? undefined
+      : request.activityIntervalSeconds !== undefined
+        ? request.activityIntervalSeconds * MS_PER_SECOND
+        : same?.settings.activityInterval;
 
   return {
     name: request.name ?? existing?.settings.name,
@@ -470,6 +519,7 @@ function draftOf(request: AdminConnectionRequest, existing: Existing | undefined
     endpoint,
     simSettings,
     simGiven: request.adapterType === "simulated" && request.simulated !== undefined,
+    activityInterval,
     capabilityRemovals: request.capabilityRemovals ?? existing?.settings.capabilityRemovals ?? [],
     excludedResourceTypes:
       request.excludedResourceTypes ?? existing?.settings.excludedResourceTypes ?? [],
@@ -538,6 +588,7 @@ function settingsOf(draft: Draft): SavedConnectionSettings {
     excludedResourceTypes: [...draft.excludedResourceTypes],
     ...(draft.endpoint !== undefined ? { endpoint: draft.endpoint } : {}),
     ...(draft.simSettings !== undefined ? { simSettings: structuredClone(draft.simSettings) } : {}),
+    ...(draft.activityInterval !== undefined ? { activityInterval: draft.activityInterval } : {}),
     ...(draft.signInOptions !== undefined
       ? { cloudSignInOptions: { ...draft.signInOptions } }
       : {}),
@@ -555,6 +606,9 @@ function existingOf(connection: CloudConnection): Existing {
       ...(connection.endpoint !== undefined ? { endpoint: connection.endpoint } : {}),
       ...(connection.simSettings !== undefined
         ? { simSettings: structuredClone(connection.simSettings) }
+        : {}),
+      ...(connection.activityInterval !== undefined
+        ? { activityInterval: connection.activityInterval }
         : {}),
       ...(connection.cloudSignIn !== undefined
         ? { cloudSignInOptions: { ...connection.cloudSignIn.options } }
@@ -574,6 +628,9 @@ function settingsOfView(view: ConnectionView): SavedConnectionSettings {
     excludedResourceTypes: [...view.excludedResourceTypes],
     ...(view.endpoint !== undefined ? { endpoint: view.endpoint } : {}),
     ...(view.simSettings !== undefined ? { simSettings: structuredClone(view.simSettings) } : {}),
+    ...(view.activityIntervalSeconds !== undefined
+      ? { activityInterval: view.activityIntervalSeconds * MS_PER_SECOND }
+      : {}),
     ...(view.cloudSignIn !== undefined
       ? { cloudSignInOptions: { ...view.cloudSignIn.options } }
       : {}),
@@ -593,7 +650,7 @@ function configuredView(connection: CloudConnection): ConnectionView {
     ...(connection.endpoint !== undefined ? { endpoint: connection.endpoint } : {}),
     ...(connection.simSettings !== undefined
       ? { simSettings: structuredClone(connection.simSettings) }
-      : {}),
+      : { activityIntervalSeconds: activityIntervalSecondsOf(connection) }),
     ...(connection.cloudSignIn !== undefined
       ? {
           cloudSignIn: {
@@ -617,6 +674,9 @@ function transientConnection(id: ConnectionId, draft: Draft): CloudConnection {
     excludedResourceTypes: [...settings.excludedResourceTypes],
     ...(settings.endpoint !== undefined ? { endpoint: settings.endpoint } : {}),
     ...(settings.simSettings !== undefined ? { simSettings: settings.simSettings } : {}),
+    ...(settings.activityInterval !== undefined
+      ? { activityInterval: settings.activityInterval }
+      : {}),
     ...(settings.cloudSignInOptions !== undefined
       ? { cloudSignIn: { options: { ...settings.cloudSignInOptions }, credentials: {} } }
       : {}),
@@ -783,6 +843,7 @@ export class AdministrationService {
   readonly #onProblem: ((problem: AdministrationProblem) => void) | undefined;
   readonly #onConnectionRemoved: ((id: ConnectionId) => void) | undefined;
   readonly #storedLayoutProblems: readonly StoredLayoutProblem[];
+  readonly #consoleLinks: AdministrationServiceOptions["consoleLinks"];
   /** The tail of the queue of creates, changes, and deletes; it never rejects. */
   #tail: Promise<unknown> = Promise.resolve();
   /** The immediate refreshes that run. */
@@ -811,6 +872,7 @@ export class AdministrationService {
     this.#onProblem = options.onProblem;
     this.#onConnectionRemoved = options.onConnectionRemoved;
     this.#storedLayoutProblems = options.storedLayoutProblems ?? [];
+    this.#consoleLinks = options.consoleLinks;
   }
 
   /** The configured, then the saved Cloud_Connections, with no credential value (Req 1.10, 1.17). */
@@ -875,6 +937,7 @@ export class AdministrationService {
         settings: this.#worldSettings(id),
         capabilitySet: runtime.capabilitySet,
         refreshInterval: this.#refreshInterval,
+        activityIntervalSeconds: activityIntervalSecondsOf(result.saved.connection),
       });
       this.#sync.addConnection(initial, runtime.adapter);
       stage = 3;
@@ -917,7 +980,7 @@ export class AdministrationService {
     const existing = this.#savedOrError(id);
     if (!existing.ok) return existing;
     const old = existing.value;
-    const parsed = parseRequest(body);
+    const parsed = parseRequest(body, old.view.name);
     if (!parsed.ok) return parsed;
     const draft = draftOf(parsed.request, existingOf(old.connection));
     const checked = await this.#check(draft);
@@ -1000,6 +1063,7 @@ export class AdministrationService {
             settings: this.#worldSettings(id),
             capabilitySet: runtime.capabilitySet,
             refreshInterval: this.#refreshInterval,
+            activityIntervalSeconds: activityIntervalSecondsOf(runtime.connection),
           })
         : { ...previousState, capabilitySet: runtime.capabilitySet };
     this.#sync.removeConnection(id);
@@ -1077,7 +1141,9 @@ export class AdministrationService {
         },
         () => {
           if (stage < 2) return;
-          for (const hall of storedHalls) this.#storage.saveLayout(hall);
+          for (const hall of storedHalls) {
+            this.#storage.saveLayout(hall, stored.middleOut.has(hall.id));
+          }
         },
         () => stage >= 1 && this.#restoreStore(id, settingsOfView(old.view), oldCredentials),
         async () => {
@@ -1494,6 +1560,7 @@ export class AdministrationService {
       inventory: this.#inventory,
       stateSync: this.#sync,
       storedLayoutProblems: this.#storedLayoutProblems,
+      ...(this.#consoleLinks !== undefined ? { consoleLinks: this.#consoleLinks } : {}),
     });
   }
 
@@ -1706,6 +1773,9 @@ export class AdministrationService {
       ...(availability.unavailable && availability.unavailableError !== undefined
         ? { unavailableError: availability.unavailableError }
         : {}),
+      // The activity reads have a timer of their own (hall-polish Req 26.14); kept as they are.
+      lastActivityRead: current.lastActivityRead ?? null,
+      activityIntervalSeconds: current.activityIntervalSeconds ?? 0,
     };
     const change: ConnectionStatusChange = {
       status,

@@ -4,7 +4,10 @@
 // face-the-other-panel key, and the keys that reach and operate the View_Layer_Control.
 //
 // The list is a table of command and keys inside a native `<details>` disclosure, so the User
-// opens and closes it with Enter or Space on its summary and no script manages the focus.
+// opens and closes it with Enter or Space on its summary. The `?` key of the Hall_View
+// (hall-polish Requirement 10, criterion 17) opens it through the `open` prop and moves focus to
+// its summary, `KEYBOARD_HELP_SUMMARY_ID`; `onToggle` reports each open and close of the
+// disclosure, so the owner's open state follows the User's own toggles.
 //
 // After the key table, a second table captioned "Pointer and touchpad" lists the Pointer_Entries
 // of `POINTER_HELP` (bugfix `turning-needs-right-button`, Requirement 9, criteria 5, 6, 9): look
@@ -17,19 +20,40 @@ import { OVERLAY_CLASS, PANEL_STYLE, textStyle } from "./styles.js";
 export interface KeyboardHelpProps {
   /** The Focus_Switch_Key of the Rackwalk_Settings, as a `KeyboardEvent.key` value. */
   focusSwitchKey: string;
-  /** Whether the list starts open. */
+  /** Whether the list is open. */
   open?: boolean;
+  /** Called with the disclosure's open state after each open and close. */
+  onToggle?: (open: boolean) => void;
 }
+
+/** The id of the Keyboard_Help summary, which receives keyboard focus on `?`. */
+export const KEYBOARD_HELP_SUMMARY_ID = "rackwalk-keyboard-help-summary";
 
 /** Table cells sit on the raised surface, as the Keyboard_Help list does in `palette.ts`. */
 const CELL_STYLE = { ...textStyle("notification-text"), padding: "2px 6px" };
 
 /** The Keyboard_Help; see the file header. */
-export function KeyboardHelp({ focusSwitchKey, open = false }: KeyboardHelpProps): JSX.Element {
+export function KeyboardHelp({
+  focusSwitchKey,
+  open = false,
+  onToggle,
+}: KeyboardHelpProps): JSX.Element {
   const entries = keyboardHelp(focusSwitchKey);
   return (
-    <details class={OVERLAY_CLASS} style={PANEL_STYLE} open={open}>
-      <summary style={{ ...textStyle("panel-text"), fontWeight: 600, cursor: "pointer" }}>
+    <details
+      class={OVERLAY_CLASS}
+      style={PANEL_STYLE}
+      open={open}
+      onToggle={
+        onToggle === undefined
+          ? undefined
+          : (event) => onToggle((event.currentTarget as HTMLDetailsElement).open)
+      }
+    >
+      <summary
+        id={KEYBOARD_HELP_SUMMARY_ID}
+        style={{ ...textStyle("panel-text"), fontWeight: 600, cursor: "pointer" }}
+      >
         Keyboard help
       </summary>
       <table style={{ ...textStyle("notification-text"), borderCollapse: "collapse" }}>

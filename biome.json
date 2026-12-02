@@ -14,7 +14,8 @@
       "!!**/node_modules",
       "!**/package-lock.json",
       "!Devpost.md",
-      "!temp.md"
+      "!temp.md",
+      "!prompts"
     ]
   },
   "formatter": {

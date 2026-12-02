@@ -12,7 +12,10 @@
 //   feature and the Operations that name it included (Req 9.28). An Extension without a
 //   Provider_Support for the adapter type covers none of its features;
 // - minus each item that the Backend_Configuration removes for the Cloud_Connection, as for the
-//   Simulated_Adapter (Req 1.12).
+//   Simulated_Adapter (Req 1.12);
+// - minus the activity features `vm-activity` and `interface-activity` while the Cloud_Connection's
+//   Activity_Interval is 0, its default, because the adapter then reads no Activity_Values
+//   (hall-polish Req 26.5).
 // Rules where the requirements leave a choice open:
 // - Where several enabled Extensions declare one feature, it enters only where the Provider_Support
 //   of each of them covers that Extension's part of the feature.
@@ -33,6 +36,7 @@
 // Cloud_Connection's credentials, and the Operations and permission checks of each
 // Provider_Support use the User's Cloud_Identity (administration Req 2.7, 2.8).
 import {
+  ACTIVITY_FEATURE_IDS,
   type CapabilitySet,
   CHANGE_EVENTS_FEATURE,
   type CloudAdapter,
@@ -103,6 +107,11 @@ export interface ProviderCapabilityOptions {
   readonly changeEvents: boolean;
   /** The Capability_Set items that the Backend_Configuration removes (Req 1.12). */
   readonly capabilityRemovals: readonly FeatureId[];
+  /**
+   * The Cloud_Connection's Activity_Interval in milliseconds. The activity features enter only
+   * while it is above 0; absent is the Production_Adapters' default of 0 (hall-polish Req 26.5).
+   */
+  readonly activityInterval?: number;
 }
 
 /**
@@ -124,6 +133,9 @@ export function providerCapabilitySet(
     }
   }
   const removed = new Set<FeatureId>(options.capabilityRemovals);
+  if (!((options.activityInterval ?? 0) > 0)) {
+    for (const id of ACTIVITY_FEATURE_IDS) removed.add(id);
+  }
   const items: FeatureId[] = options.changeEvents ? [CHANGE_EVENTS_FEATURE] : [];
   for (const [id, isCovered] of covered) {
     if (isCovered && !items.includes(id)) {
@@ -175,6 +187,9 @@ export function productionAdapterConstructor(
     const capabilitySet = providerCapabilitySet(context.registry, registration.adapterType, {
       changeEvents: registration.changeEvents,
       capabilityRemovals: connection.capabilityRemovals,
+      ...(connection.activityInterval !== undefined
+        ? { activityInterval: connection.activityInterval }
+        : {}),
     });
     const adapter = registration.create(connection, {
       ...context,

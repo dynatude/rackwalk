@@ -6,7 +6,12 @@
 // range (Req 6.8), an out-of-range simulation count aborts startup (Req 11.1), and the Capability_Sets
 // of the AWS and Azure Production_Adapters and of the Simulated_Adapter hold the network features
 // exactly while the Network_Extension is enabled (Req 5.1, 5.8, 5.15, 5.16).
-import { CHANGE_EVENTS_FEATURE, COMPUTE_KINDS, type FeatureId } from "@rackwalk/contract";
+import {
+  ACTIVITY_FEATURES,
+  CHANGE_EVENTS_FEATURE,
+  COMPUTE_KINDS,
+  type FeatureId,
+} from "@rackwalk/contract";
 import { GENERIC_EXTENSION_NAME, GENERIC_FEATURE } from "@rackwalk/extension-generic";
 import {
   NETWORK_COUNTS,
@@ -327,10 +332,21 @@ describe("Capability_Sets (Req 5.1, 5.8, 5.15, 5.16)", () => {
     },
   );
 
-  it("the Simulated_Adapter's includes all three network features", () => {
+  it("the Simulated_Adapter's includes all three network features and interface-activity", () => {
     const set = simulatedSetOf(registryOf(buildExtensionRegistry({})));
 
     expect(set[0]).toBe(CHANGE_EVENTS_FEATURE);
+    expect(set.slice(-4)).toEqual([...ALL_NETWORK_FEATURES, ACTIVITY_FEATURES.interfaceActivity]);
+  });
+
+  it("the Simulated_Adapter's holds neither activity feature while the Activity_Interval is 0", () => {
+    const set = simulatedCapabilitySet(registryOf(buildExtensionRegistry({})), {
+      capabilityRemovals: [],
+      simSettings: { activityInterval: 0 },
+    });
+
+    expect(set).not.toContain(ACTIVITY_FEATURES.vmActivity);
+    expect(set).not.toContain(ACTIVITY_FEATURES.interfaceActivity);
     expect(set.slice(-3)).toEqual(ALL_NETWORK_FEATURES);
   });
 

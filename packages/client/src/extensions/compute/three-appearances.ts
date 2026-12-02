@@ -5,7 +5,11 @@
 // the interface through which later Extension packages provide their own materials.
 //
 // - The `server` face style of `compute-host-server` and `compute-vm-server`: a server face with
-//   a light bevel along its edges, in the instance colour of the plate.
+//   a light bevel along its edges, in the instance colour of the plate, and on the front the shape
+//   features of the appearance (hall-polish task 14.1; Requirement 3, criteria 1, 2, 11): the
+//   bezel rails and handles, and the Host_Server's drive-bay outlines or the VM_Server's vent
+//   slots, which the Reduced_Detail branch leaves out (`renderer/face-shapes.ts`). Every pattern
+//   is drawn from its coverage of each pixel (Requirement 9, criterion 9).
 // - The `diagonal-hatch-band` pattern of the VM_Marker: bold diagonal stripes, half stripe and half
 //   gap, inside a thin outline, so the band reads as a shape without colour (Requirement 1,
 //   criterion 5). The letters "VM" beside it are face text that the layer draws.
@@ -28,6 +32,13 @@ import {
 } from "three";
 import type { PowerSymbolShape } from "../../render-model/equipment-instances.js";
 import type { ThreeAppearancePart } from "../../renderer/equipment-layer.js";
+import {
+  FACE_COVERAGE_GLSL,
+  FACE_FEATURES_GLSL,
+  type FaceShape,
+  faceFeatureUniforms,
+  NO_FACE_SHAPE,
+} from "../../renderer/face-shapes.js";
 import { COMPUTE_EXTENSION_NAME, SERVER_FACE_STYLE, VM_MARKER } from "./appearances.js";
 
 /** The width of the server face bevel, in metres. */
@@ -55,19 +66,28 @@ void main() {
 }
 `;
 
+// The bevel is the plate less the plate inset by the bevel width, by its coverage of the pixel;
+// the shape features of the face lie over it (`rwDrawFeatures`).
 const SERVER_FRAGMENT_SHADER = /* glsl */ `
 uniform float bevel;
 varying vec2 vUv;
 varying vec2 vSize;
 varying vec3 vColor;
+${FACE_COVERAGE_GLSL}
+${FACE_FEATURES_GLSL}
 void main() {
-  vec2 inside = (0.5 - abs(vUv - 0.5)) * vSize;
-  vec3 colour = min(inside.x, inside.y) < bevel ? min(vColor * 1.8 + 0.02, vec3(1.0)) : vColor;
+  vec2 local = (vUv - 0.5) * vSize;
+  vec2 w = rwFootprint(local);
+  float edge = 1.0 - rwCoverInset(local, w, 0.5 * vSize, bevel);
+  vec3 colour = mix(vColor, min(vColor * 1.8 + 0.02, vec3(1.0)), edge);
+  colour = rwDrawFeatures(colour, local, vSize);
   gl_FragColor = vec4(colour, 1.0);
 #include <colorspace_fragment>
 }
 `;
 
+// The stripes are the share of the pixel's footprint along x + y that the repeated stripe covers;
+// the band's alpha is the union of the stripes and the outline, so the band blends into the plate.
 const HATCH_FRAGMENT_SHADER = /* glsl */ `
 uniform float period;
 uniform float duty;
@@ -75,21 +95,30 @@ uniform float outline;
 varying vec2 vUv;
 varying vec2 vSize;
 varying vec3 vColor;
+${FACE_COVERAGE_GLSL}
 void main() {
   vec2 local = (vUv - 0.5) * vSize;
-  vec2 inside = (0.5 - abs(vUv - 0.5)) * vSize;
-  bool edge = min(inside.x, inside.y) < outline;
-  bool stripe = fract((local.x + local.y) / period) < duty;
-  if (!edge && !stripe) discard;
-  gl_FragColor = vec4(vColor, 1.0);
+  vec2 w = rwFootprint(local);
+  float edge = 1.0 - rwCoverInset(local, w, 0.5 * vSize, outline);
+  float s = local.x + local.y;
+  float stripe = rwCoverRepeatAll(s, max(fwidth(s), 1e-7), period, 0.0, duty * period);
+  float alpha = edge + (1.0 - edge) * stripe;
+  if (alpha < 0.004) discard;
+  gl_FragColor = vec4(vColor, alpha);
 #include <colorspace_fragment>
 }
 `;
 
-/** The material of the `server` face style. */
-export function createServerFaceMaterial(): Material {
+/**
+ * The material of the `server` face style, drawing the shape features of `shape` (the bezel,
+ * handles, drive bays, and vent slots of task 7.1); without `shape`, the bevel alone.
+ */
+export function createServerFaceMaterial(shape: FaceShape = NO_FACE_SHAPE): Material {
   return new ShaderMaterial({
-    uniforms: { bevel: { value: SERVER_BEVEL_WIDTH } },
+    uniforms: {
+      bevel: { value: SERVER_BEVEL_WIDTH },
+      ...faceFeatureUniforms(shape.features),
+    },
     vertexShader: INSTANCED_VERTEX_SHADER,
     fragmentShader: SERVER_FRAGMENT_SHADER,
     side: FrontSide,
@@ -107,6 +136,7 @@ export function createHatchBandMaterial(): Material {
     vertexShader: INSTANCED_VERTEX_SHADER,
     fragmentShader: HATCH_FRAGMENT_SHADER,
     side: FrontSide,
+    transparent: true,
   });
 }
 

@@ -70,7 +70,7 @@ describe("faceFurnitureTable", () => {
   it("gives a Host_Server no marker and no Power_Indicator", () => {
     const t = faceFurnitureTable(DECLARATIONS, FULL, BOUND_TEXT_MEASURE);
     for (const face of ["front", "rear"] as const) {
-      expect(t.of(COMPUTE_KINDS.hostServer, face)).toEqual({
+      expect(t.of(COMPUTE_KINDS.hostServer, face)).toMatchObject({
         marker: undefined,
         power: false,
         label: undefined,

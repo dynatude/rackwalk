@@ -71,6 +71,14 @@ export interface FieldDecl {
    * the form, so one search term finds a value from any source. Absent means any text.
    */
   textForm?: TextForm;
+  /**
+   * The Capability_Set feature under which the field is declared: a Cloud_Adapter reports the
+   * field only where its Capability_Set includes the feature, such as the Activity_Values under
+   * `vm-activity` (hall-polish Req 26.3, 26.4). The Rackwalk_Client draws what reads the field,
+   * such as an activity Quantity_Gauge, only then (Req 26.17). Absent: the field is reported with
+   * its kind.
+   */
+  feature?: FeatureId;
 }
 
 /** A Health_Signal that a Cloud_Adapter reports for each item of a kind (Req 9.9). */
@@ -308,7 +316,16 @@ export interface DefaultHealthRuleDecl {
   result: HealthState;
   /** The names of this declaration's settings that the condition reads (Req 9.27). */
   settings?: string[];
+  /**
+   * A plain summary of the rule, 1 to 80 characters, that a notification shows as its reason
+   * (hall-polish Req 11.14). A summary outside that length is a startup fault.
+   */
+  summary?: string;
 }
+
+/** The shortest and longest Health_Rule summary (hall-polish Req 11.14). */
+export const HEALTH_RULE_SUMMARY_MIN_LENGTH = 1;
+export const HEALTH_RULE_SUMMARY_MAX_LENGTH = 80;
 
 /** A numeric setting of the Extension, read from the Backend_Configuration (Req 9.25, 9.26). */
 export interface SettingDecl {
@@ -531,7 +548,10 @@ export interface ExtensionDeclaration {
 // The Extension_Registry projects each enabled declaration to these types. `features` lists the
 // Capability_Set features to which the declaration assigns the kind.
 
-export type FieldDeclPublic = Pick<FieldDecl, "name" | "label" | "forDisplay" | "searchField">;
+export type FieldDeclPublic = Pick<
+  FieldDecl,
+  "name" | "label" | "forDisplay" | "searchField" | "feature"
+>;
 
 export interface EntityKindPublic {
   name: KindName;
@@ -574,6 +594,12 @@ export interface ExtensionDeclarationPublic {
   associationKinds: AssociationKindPublic[];
   viewLayer?: string;
   operations: OperationPublic[];
+  /**
+   * The summaries of the Health_Rules that apply to this Extension's kinds, by Health_Rule
+   * identifier: the default rules of this Extension and the configured rules that list a kind of
+   * this Extension (hall-polish Req 11.15). Absent where no such rule has a summary.
+   */
+  healthRuleSummaries?: Record<string, string>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -826,6 +852,19 @@ export interface OperationTarget {
   fields: Readonly<Record<string, FieldValue>>;
 }
 
+/**
+ * The item whose Console_Link a Provider_Support builds: an entity or a Component, by its kind,
+ * provider identifier, and Region (hall-polish Req 19.5). The builder makes no provider request.
+ */
+export interface ConsoleLinkTarget {
+  kind: KindName;
+  providerId: ProviderId;
+  /** For a Component: the provider identifier of the Component's entity. */
+  entityProviderId?: ProviderId;
+  /** The name of the item's Region. */
+  region: string;
+}
+
 /** What a Provider_Support reader receives. */
 export interface ProviderReadContext<Client> {
   /**
@@ -919,6 +958,12 @@ export interface ProviderSupport<Client = unknown> {
    * Operations changes nothing: such a feature is covered by the readers and Operations alone.
    */
   features?: FeatureId[];
+  /**
+   * Builds the address of the target at the provider's console, or undefined where the kind has
+   * no Console_Link (hall-polish Req 19.5, 19.7 to 19.9). Pure: no provider request. The backend
+   * returns the address only where `allowedConsoleLink` accepts it (Req 19.6).
+   */
+  consoleLink?(target: ConsoleLinkTarget): string | undefined;
 }
 
 /** An Extension's code module as compiled into the build. */

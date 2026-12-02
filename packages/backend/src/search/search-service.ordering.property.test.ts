@@ -237,7 +237,7 @@ function entityFields(
         ? { fields: {}, search: [] }
         : { fields: { resourceType: item.value }, search: [item.value] };
     default:
-      // The Compute_Extension names no search fields.
+      // The Compute_Extension's one search field is `tags`, which these Hosts and VMs do not report.
       return { fields: {}, search: [] };
   }
 }

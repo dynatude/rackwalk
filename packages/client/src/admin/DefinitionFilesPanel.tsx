@@ -304,7 +304,10 @@ export function DefinitionFilesPanel({
         groups.map((group, groupIndex) => {
           const groupHeadingId = `${exportHeadingId}-${groupIndex}`;
           return (
-            <section key={group.connectionId} aria-labelledby={groupHeadingId}>
+            // No landmark: the layout and the topology panels list the same Cloud_Connections,
+            // and two landmarks of one name fail axe's landmark-unique. The h4 heads the group,
+            // and each export button names it through aria-describedby.
+            <div key={group.connectionId}>
               <h4 id={groupHeadingId} style={{ ...SUBHEADING_STYLE, margin: "4px 0 2px" }}>
                 {`${group.connectionName} (${group.connectionId})`}
               </h4>
@@ -338,7 +341,7 @@ export function DefinitionFilesPanel({
                   );
                 })}
               </ul>
-            </section>
+            </div>
           );
         })
       )}

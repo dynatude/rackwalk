@@ -168,6 +168,8 @@ describe("createWorldState", () => {
       refreshInterval: REFRESH_INTERVAL,
       readRequestsFailing: false,
       unavailable: false,
+      lastActivityRead: null,
+      activityIntervalSeconds: 0,
     });
     expect(recordedProblems(state)).toEqual([]);
   });

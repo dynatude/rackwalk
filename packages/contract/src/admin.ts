@@ -11,8 +11,11 @@ import type { CloudAdapterType, SecretReference, SimSettings } from "./connectio
 import type { ExpectTrue, IsJson } from "./json.js";
 import type { ConnectionId, DataHallId, FeatureId } from "./keys.js";
 import type {
+  ActivityReadFailed,
+  ConsoleLinkRefused,
   LayoutEntrySkipped,
   LayoutIdentifierUnmatched,
+  LayoutRePlaced,
   RecordedProblem,
   UnmatchedHealthSignals,
 } from "./records.js";
@@ -36,8 +39,13 @@ export interface ConnectionView {
   name: string;
   adapterType: CloudAdapterType;
   endpoint?: string;
-  /** Present exactly when `adapterType` is `simulated`. */
+  /** Present exactly when `adapterType` is `simulated`; holds its Activity_Interval. */
   simSettings?: SimSettings;
+  /**
+   * The Activity_Interval of an AWS or Azure Cloud_Connection in whole seconds, 0 or 300 to 3,600
+   * (hall-polish Req 26.1; decisions item 15). Absent for a simulated Cloud_Connection.
+   */
+  activityIntervalSeconds?: number;
   /** The Capability_Set items removed for the Cloud_Connection (Req 1.12). */
   capabilityRemovals: FeatureId[];
   /** The types of resources left out (Req 1.19). */
@@ -158,7 +166,13 @@ export type AdminRecord =
   | { source: "health"; problem: UnmatchedHealthSignals }
   | { source: "layout"; problem: LayoutEntrySkipped | LayoutIdentifierUnmatched }
   | { source: "stored-layout"; problem: AdminBackendProblem }
-  | { source: "state-sync"; problem: AdminBackendProblem };
+  | { source: "state-sync"; problem: AdminBackendProblem }
+  /** An address that a Provider_Support built outside the Console_Link rules (hall-polish Req 19.6). */
+  | { source: "console-link"; problem: ConsoleLinkRefused }
+  /** The one-time re-placement of a Data_Hall in the Middle_Out_Order (hall-polish Req 24.5). */
+  | { source: "re-placed"; problem: LayoutRePlaced }
+  /** A failed read of the Activity_Values of the Cloud_Connection (hall-polish Req 26.13). */
+  | { source: "activity"; problem: ActivityReadFailed };
 
 /** The records response of `GET /api/admin/records`, grouped per Cloud_Connection. */
 export interface AdminRecordsResponse {

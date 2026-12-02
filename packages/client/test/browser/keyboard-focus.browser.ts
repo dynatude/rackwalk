@@ -207,6 +207,7 @@ function hallResponse(): LayoutAndState {
       readRequestsFailing: false,
       unavailable: false,
     },
+    operations: [],
   } as unknown as LayoutAndState;
 }
 
@@ -494,7 +495,15 @@ function pageTree(store: AppStore, removed: AppStore, shell: TestShell): Compone
         overlay("RemovedDataHallMessage", h(RemovedDataHallMessage, { store: removed })),
         overlay(
           "SelectionControls",
-          h(SelectionControls, { store, geometry, onNextIssue: ignore }),
+          h(SelectionControls, {
+            store,
+            geometry,
+            onNextIssue: ignore,
+            canGoBack: true,
+            onBack: ignore,
+            overheadView: false,
+            onToggleOverhead: ignore,
+          }),
         ),
         overlay("HealthSummary", h(HealthSummary, { store })),
         overlay(

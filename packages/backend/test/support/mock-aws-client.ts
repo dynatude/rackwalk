@@ -36,6 +36,19 @@
 // on `NextToken` with at most `MaxResults` (and `pageSize`) items per page. `DescribeSecurityGroups`
 // applies the `tag-key`, `tag:<key>`, `vpc-id`, and `group-id` filters. By default the fake serves
 // none of them, and a refused one rejects with `UnauthorizedOperation` as every EC2 request does.
+//
+// CloudWatch (hall-polish tasks.md, task 30.1): `GetMetricData` answers each query of
+// `MetricDataQueries` with the `metrics` value of the Region that the client was built for, the
+// query's metric name, and the instance of its `InstanceId` dimension, as one value at the
+// request's `StartTime`, and with no value where none is served. The results page on `NextToken`
+// with at most `pageSize` per page. A request of more than 500 queries rejects with
+// `ValidationError`, a refused one with `AccessDenied` (or the code that `refuse` returns), and
+// an authentication failure with `InvalidClientTokenId`; `requests` records each request.
+import {
+  CloudWatchServiceException,
+  type GetMetricDataCommand,
+  type MetricDataQuery,
+} from "@aws-sdk/client-cloudwatch";
 import {
   DescribeInstanceStatusCommand,
   DescribeInstancesCommand,
@@ -84,11 +97,12 @@ export type AwsMockOperation =
   | "DescribeSecurityGroups"
   | "ListIndexes"
   | "ListResources"
+  | "GetMetricData"
   | "AssumeRole";
 
 /** One request that the fake received. */
 export interface AwsMockRequest {
-  readonly service: "ec2" | "resource-explorer" | "sts";
+  readonly service: "ec2" | "resource-explorer" | "cloudwatch" | "sts";
   /** The Region that the client was built for. */
   readonly region: string;
   readonly operation: AwsMockOperation;
@@ -144,6 +158,21 @@ export interface AwsMockSecurityGroup {
   readonly securityGroup: SecurityGroup;
 }
 
+/**
+ * One CloudWatch metric value that the fake serves for an instance: the value of the statistic
+ * that the request names (an Average percentage for `CPUUtilization`, a Sum of bytes for
+ * `NetworkIn` and `NetworkOut`).
+ */
+export interface AwsMockMetric {
+  readonly region: string;
+  readonly instanceId: string;
+  readonly metricName: "CPUUtilization" | "NetworkIn" | "NetworkOut";
+  readonly value: number;
+}
+
+/** The most queries that one `GetMetricData` request may hold. */
+export const AWS_MOCK_MAX_METRIC_QUERIES = 500;
+
 /** The codes with which a refused Resource Explorer request rejects. */
 export type AwsMockExplorerRefusal = "AccessDeniedException" | "UnauthorizedException";
 
@@ -174,6 +203,8 @@ export interface AwsMockWorld {
   vpcs?: readonly AwsMockVpc[];
   /** The security groups of `DescribeSecurityGroups`; none where absent. */
   securityGroups?: readonly AwsMockSecurityGroup[];
+  /** The CloudWatch metric values of `GetMetricData`; none where absent. */
+  metrics?: readonly AwsMockMetric[];
   /**
    * The most instances, status records, indexes, resources, or network items per page; all on
    * one page where absent. A Resource Explorer page and a page of network items also hold at
@@ -223,6 +254,52 @@ export function resourceExplorerError(code: string): ResourceExplorer2ServiceExc
     $metadata: { httpStatusCode: status },
     message: `Resource Explorer answered ${code} to a request carrying ${AWS_MOCK_SECRET}`,
   });
+}
+
+/** A CloudWatch error as the SDK throws it, with the given AWS error code. */
+export function cloudWatchError(code: string): CloudWatchServiceException {
+  const status = code === "AccessDenied" || code === "AccessDeniedException" ? 403 : 400;
+  return new CloudWatchServiceException({
+    name: code,
+    $fault: "client",
+    $metadata: { httpStatusCode: status },
+    message: `CloudWatch answered ${code} to a request carrying ${AWS_MOCK_SECRET}`,
+  });
+}
+
+/** Answers one `GetMetricData` request of one Region from the world. */
+function answerCloudWatch(
+  world: AwsMockWorld,
+  region: string,
+  input: Readonly<Record<string, unknown>>,
+): object {
+  const queries = (input.MetricDataQueries as readonly MetricDataQuery[] | undefined) ?? [];
+  if (queries.length > AWS_MOCK_MAX_METRIC_QUERIES) {
+    throw cloudWatchError("ValidationError");
+  }
+  const start = input.StartTime instanceof Date ? input.StartTime : new Date(0);
+  const results = queries.map((query) => {
+    const metric = query.MetricStat?.Metric;
+    const instanceId = metric?.Dimensions?.find((d) => d.Name === "InstanceId")?.Value;
+    const served =
+      metric?.Namespace === "AWS/EC2"
+        ? world.metrics?.find(
+            (entry) =>
+              entry.region === region &&
+              entry.instanceId === instanceId &&
+              entry.metricName === metric.MetricName,
+          )
+        : undefined;
+    return {
+      Id: query.Id,
+      Label: metric?.MetricName,
+      StatusCode: "Complete",
+      Timestamps: served === undefined ? [] : [start],
+      Values: served === undefined ? [] : [served.value],
+    };
+  });
+  const { items, NextToken } = page(results, input.NextToken, world.pageSize);
+  return { MetricDataResults: items, ...(NextToken !== undefined ? { NextToken } : {}) };
 }
 
 /** An STS error as the SDK throws it, with the given AWS error code. */
@@ -550,6 +627,35 @@ export function mockAwsSdk(world: AwsMockWorld = { instances: [] }): MockAwsSdk 
             throw failure;
           }
           return Promise.resolve(answerExplorer(world, region, operation, input));
+        } catch (error) {
+          return Promise.reject(error);
+        }
+      },
+    }),
+    cloudWatch: (region, credentials) => ({
+      send(command: GetMetricDataCommand) {
+        const input: Record<string, unknown> = { ...command.input };
+        const request: AwsMockRequest = {
+          service: "cloudwatch",
+          region,
+          operation: "GetMetricData",
+          input,
+          credentials,
+        };
+        requests.push(request);
+        try {
+          if (world.failAuthentication === true) {
+            throw cloudWatchError("InvalidClientTokenId");
+          }
+          const refusal = world.refuse?.(request);
+          if (refusal !== undefined && refusal !== false) {
+            throw cloudWatchError(refusal === true ? "AccessDenied" : refusal);
+          }
+          const failure = world.fail?.(request);
+          if (failure !== undefined) {
+            throw failure;
+          }
+          return Promise.resolve(answerCloudWatch(world, region, input));
         } catch (error) {
           return Promise.reject(error);
         }

@@ -30,13 +30,13 @@ import type { BackendClient, SearchRequest } from "../transport/backend-client.j
 import {
   BUTTON_STYLE,
   ERROR_STYLE,
-  HEADING_STYLE,
   LIST_STYLE,
   MUTED_STYLE,
   OVERLAY_CLASS,
   PANEL_STYLE,
   ROW_BUTTON_STYLE,
   textStyle,
+  VISUALLY_HIDDEN,
 } from "./styles.js";
 
 export interface SearchPanelProps {
@@ -107,9 +107,23 @@ export function SearchPanel({ store, backend, onRoute }: SearchPanelProps): JSX.
   const entries = labelResults(panel);
   const searching = panel.pending !== undefined;
 
+  const status =
+    panel.term === ""
+      ? ""
+      : !panel.loaded
+        ? searching
+          ? `Searching for “${panel.term}”…`
+          : ""
+        : panel.total === 0
+          ? `No matches for “${panel.term}”.`
+          : `Showing ${entries.length} of ${panel.total} matches for “${panel.term}”.`;
+
+  // The pinned search is one line in the top bar (hall-polish task 22.11; Req 11.5): the heading
+  // names the panel for screen readers, the field's label names it for everyone, and the live
+  // status takes no space while it is empty.
   return (
     <section class={OVERLAY_CLASS} style={PANEL_STYLE} aria-labelledby={HEADING_ID}>
-      <h2 id={HEADING_ID} style={HEADING_STYLE}>
+      <h2 id={HEADING_ID} style={VISUALLY_HIDDEN}>
         Search
       </h2>
       <search>
@@ -129,16 +143,8 @@ export function SearchPanel({ store, backend, onRoute }: SearchPanelProps): JSX.
           </button>
         </form>
       </search>
-      <p style={MUTED_STYLE} aria-live="polite">
-        {panel.term === ""
-          ? ""
-          : !panel.loaded
-            ? searching
-              ? `Searching for “${panel.term}”…`
-              : ""
-            : panel.total === 0
-              ? `No matches for “${panel.term}”.`
-              : `Showing ${entries.length} of ${panel.total} matches for “${panel.term}”.`}
+      <p style={status === "" ? { ...MUTED_STYLE, margin: 0 } : MUTED_STYLE} aria-live="polite">
+        {status}
       </p>
       {failed ? <p style={ERROR_STYLE}>The search failed. Try again.</p> : null}
       {entries.length > 0 ? (

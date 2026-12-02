@@ -6,7 +6,10 @@
 //
 // - The `switch` face style of `network-switch`: a plate with one light line along its top edge
 //   and one along its bottom edge, and none at the sides, unlike the all-round bevel of the
-//   Compute `server` style and the inner border of the Generic `generic` style.
+//   Compute `server` style and the inner border of the Generic `generic` style. On the front it
+//   draws the rows of square port outlines of the appearance (hall-polish task 14.1; Requirement
+//   3, criteria 3, 11), which the Reduced_Detail branch leaves out (`renderer/face-shapes.ts`).
+//   Every pattern is drawn from its coverage of each pixel (Requirement 9, criterion 9).
 // - The `port-row-band` pattern of the Switch marker: a row of small square port outlines inside
 //   a thin band outline, a shape that differs from the VM_Marker's diagonal hatch and the Generic
 //   marker's dot grid without colour. The letters "SW" beside it are face text that the layer
@@ -36,6 +39,13 @@ import {
 } from "three";
 import { CUE_GLYPHS, type CueGlyph, type CueSymbol } from "../../render-model/state-cues.js";
 import type { ThreeAppearancePart } from "../../renderer/equipment-layer.js";
+import {
+  FACE_COVERAGE_GLSL,
+  FACE_FEATURES_GLSL,
+  type FaceShape,
+  faceFeatureUniforms,
+  NO_FACE_SHAPE,
+} from "../../renderer/face-shapes.js";
 import {
   CONNECTION_STATE_SYMBOLS,
   INTERFACE_MARKER_STYLE,
@@ -79,19 +89,28 @@ void main() {
 }
 `;
 
+// The edge lines are the plate less the band between them, by its coverage of the pixel; the
+// shape features of the face lie over it (`rwDrawFeatures`).
 const SWITCH_FACE_FRAGMENT_SHADER = /* glsl */ `
 uniform float lineWidth;
 varying vec2 vUv;
 varying vec2 vSize;
 varying vec3 vColor;
+${FACE_COVERAGE_GLSL}
+${FACE_FEATURES_GLSL}
 void main() {
-  float fromEdge = (0.5 - abs(vUv.y - 0.5)) * vSize.y;
-  vec3 colour = fromEdge < lineWidth ? min(vColor * 1.8 + 0.02, vec3(1.0)) : vColor;
+  vec2 local = (vUv - 0.5) * vSize;
+  vec2 w = rwFootprint(local);
+  float edge = 1.0 - rwCoverSpan(local.y, w.y, -0.5 * vSize.y + lineWidth, 0.5 * vSize.y - lineWidth);
+  vec3 colour = mix(vColor, min(vColor * 1.8 + 0.02, vec3(1.0)), edge);
+  colour = rwDrawFeatures(colour, local, vSize);
   gl_FragColor = vec4(colour, 1.0);
 #include <colorspace_fragment>
 }
 `;
 
+// Each socket is its square less the square inset by the line, repeated along x with a socket
+// centred on the band's centre; the band's alpha is the union of the sockets and the outline.
 const PORT_ROW_FRAGMENT_SHADER = /* glsl */ `
 uniform float period;
 uniform float portSize;
@@ -100,25 +119,36 @@ uniform float outline;
 varying vec2 vUv;
 varying vec2 vSize;
 varying vec3 vColor;
+${FACE_COVERAGE_GLSL}
 void main() {
   vec2 local = (vUv - 0.5) * vSize;
-  vec2 inside = (0.5 - abs(vUv - 0.5)) * vSize;
-  bool edge = min(inside.x, inside.y) < outline;
-  vec2 cell = vec2((fract(local.x / period) - 0.5) * period, local.y);
-  vec2 d = abs(cell);
+  vec2 w = rwFootprint(local);
+  float edge = 1.0 - rwCoverInset(local, w, 0.5 * vSize, outline);
   float halfSize = 0.5 * portSize;
-  float box = max(d.x, d.y);
-  bool socket = box < halfSize && box >= halfSize - portLine;
-  if (!edge && !socket) discard;
-  gl_FragColor = vec4(vColor, 1.0);
+  float x = local.x + 0.5 * period;
+  float c = 0.5 * period;
+  float outer = rwCoverRepeatAll(x, w.x, period, c - halfSize, c + halfSize)
+              * rwCoverSpan(local.y, w.y, -halfSize, halfSize);
+  float inner = rwCoverRepeatAll(x, w.x, period, c - halfSize + portLine, c + halfSize - portLine)
+              * rwCoverSpan(local.y, w.y, -halfSize + portLine, halfSize - portLine);
+  float socket = clamp(outer - inner, 0.0, 1.0);
+  float alpha = edge + (1.0 - edge) * socket;
+  if (alpha < 0.004) discard;
+  gl_FragColor = vec4(vColor, alpha);
 #include <colorspace_fragment>
 }
 `;
 
-/** The material of the `switch` face style. */
-export function createSwitchFaceMaterial(): Material {
+/**
+ * The material of the `switch` face style, drawing the shape features of `shape` (the port
+ * outlines of task 7.1); without `shape`, the edge lines alone.
+ */
+export function createSwitchFaceMaterial(shape: FaceShape = NO_FACE_SHAPE): Material {
   return new ShaderMaterial({
-    uniforms: { lineWidth: { value: SWITCH_EDGE_LINE_WIDTH } },
+    uniforms: {
+      lineWidth: { value: SWITCH_EDGE_LINE_WIDTH },
+      ...faceFeatureUniforms(shape.features),
+    },
     vertexShader: INSTANCED_VERTEX_SHADER,
     fragmentShader: SWITCH_FACE_FRAGMENT_SHADER,
     side: FrontSide,
@@ -137,6 +167,7 @@ export function createPortRowBandMaterial(): Material {
     vertexShader: INSTANCED_VERTEX_SHADER,
     fragmentShader: PORT_ROW_FRAGMENT_SHADER,
     side: FrontSide,
+    transparent: true,
   });
 }
 

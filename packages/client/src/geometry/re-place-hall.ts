@@ -11,7 +11,8 @@
 //    that hold a Rack of `changed.racks` now or held one in `previous`.
 // 2. Every other Row is placed again without its Equipment, by `placeHall` over a copy of the
 //    Layout whose unnamed Racks hold no placements; a Row's and its Racks' placements do not
-//    depend on the Equipment. Such a Row keeps its previous Equipment geometry when its Row and
+//    depend on the Equipment, but for the Racks' `blankingSlots`, which are taken again from the
+//    Layout's placements (`withLayoutBlanking`). Such a Row keeps its previous Equipment geometry when its Row and
 //    Rack placements equal the previous ones and every placement of its Racks matches the previous
 //    Equipment geometry (Rack, Equipment_Kind, first Rack_Slot, and height in Rack_Slots), from
 //    which the Equipment geometry follows. A Row that fails the check, as when a Row added before
@@ -27,6 +28,7 @@
 // placement was added, removed, or differs from `previous`, which the Hall_Renderer rebuilds.
 import type { DataHall, EntityKey, Rack, RackId, RowId } from "@rackwalk/contract";
 import {
+  blankingSlotsOf,
   type GeometryOptions,
   type HallGeometry,
   placeHall,
@@ -42,7 +44,10 @@ export interface PlacementChanges {
 export interface RePlacedHall {
   /** Equals `placeHall(dataHall, options)`; `previous` itself when nothing moved. */
   geometry: HallGeometry;
-  /** Whether the walls, the cross aisle, the cross tray, the Hall_Entrance, or the options moved. */
+  /**
+   * Whether the walls, the cross aisle, the cross tray, the Hall_Entrance, the options, or the
+   * Decoration moved.
+   */
   frameMoved: boolean;
   /** Rows placed, removed, or whose placement differs from `previous`. */
   movedRows: Set<RowId>;
@@ -82,14 +87,22 @@ export function rePlaceHall(
     }
   }
 
-  let placed = placeHall(withoutEquipment(dataHall, withEquipment), options);
+  let placed = withLayoutBlanking(
+    placeHall(withoutEquipment(dataHall, withEquipment), options),
+    layoutRacks,
+    withEquipment,
+  );
   if (prev !== null) {
     const shifted = dataHall.rows.filter(
       (row) => !withEquipment.has(row.id) && !keepsEquipment(prev, placed, row.id, row.racks),
     );
     if (shifted.length > 0) {
       for (const row of shifted) withEquipment.add(row.id);
-      placed = placeHall(withoutEquipment(dataHall, withEquipment), options);
+      placed = withLayoutBlanking(
+        placeHall(withoutEquipment(dataHall, withEquipment), options),
+        layoutRacks,
+        withEquipment,
+      );
     }
   }
 
@@ -100,7 +113,8 @@ export function rePlaceHall(
   const racks: HallGeometry["racks"] = new Map();
   const equipment: HallGeometry["equipment"] = new Map();
   const aisles: HallGeometry["aisles"] = [];
-  const obstacles: HallGeometry["obstacles"] = [];
+  // A Row's obstacle takes in its Cooling_Unit and does not depend on the Equipment.
+  const obstacles: HallGeometry["obstacles"] = placed.obstacles;
   const cableTrays: TraySegment[] = [];
 
   // In the order that `placeHall` fills its maps and lists.
@@ -108,7 +122,6 @@ export function rePlaceHall(
     const row = reuse(prev?.rows.get(rowId), after, movedRows, rowId);
     rows.set(rowId, row);
     aisles.push(row.frontAisle, row.rearAisle);
-    if (row.racks.length > 0) obstacles.push(row.footprint);
     cableTrays.push(row.tray);
     const kept = prev !== null && !withEquipment.has(rowId);
     for (const rackId of row.racks) {
@@ -142,6 +155,8 @@ export function rePlaceHall(
     rows,
     equipment,
     cableTrays,
+    // The Decoration follows from the Rows and Racks, not from the Equipment.
+    decoration: reuseFrame(prev?.decoration, placed.decoration, frame),
   };
 
   if (prev !== null) {
@@ -180,6 +195,29 @@ function withoutEquipment(dataHall: DataHall, keep: ReadonlySet<RowId>): DataHal
           },
     ),
   };
+}
+
+/**
+ * `placed` with the `blankingSlots` of the Racks of the Rows outside `keep` taken from their
+ * placements in the Layout: `withoutEquipment` emptied those Racks, so `placeHall` gave them a
+ * Blanking_Panel in every Rack_Slot. Every other field of a Rack placement does not depend on the
+ * Equipment.
+ */
+function withLayoutBlanking(
+  placed: HallGeometry,
+  layoutRacks: ReadonlyMap<RackId, { rack: Rack; row: RowId }>,
+  keep: ReadonlySet<RowId>,
+): HallGeometry {
+  let racks: HallGeometry["racks"] | null = null;
+  for (const [id, placement] of placed.racks) {
+    const layout = layoutRacks.get(id);
+    if (layout === undefined || keep.has(layout.row) || layout.rack.placements.length === 0) {
+      continue;
+    }
+    racks ??= new Map(placed.racks);
+    racks.set(id, { ...placement, blankingSlots: blankingSlotsOf(layout.rack) });
+  }
+  return racks === null ? placed : { ...placed, racks };
 }
 
 /**

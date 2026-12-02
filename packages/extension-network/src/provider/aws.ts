@@ -27,11 +27,26 @@
 //   only where every dry-run is Permitted, Refused where any is Refused.
 // A step that AWS refuses rejects with the provider's error unchanged, so that the
 // Production_Adapter classifies it. No credential reaches this module.
+//
+// `awsVirtualInterfaceConsoleLink` builds the Console_Link of a Virtual_Interface (hall-polish
+// Req 19.9, design choice 20) from its network-interface ARN alone, without a provider request:
+// the EC2 console's detail page of the network interface on the Region host,
+// `https://<Region>.console.aws.amazon.com/ec2/home?region=<Region>#NetworkInterface:networkInterfaceId=<id>`.
+// The AWS EC2 User Guide documents this page: in the EC2 console
+// (https://console.aws.amazon.com/ec2/), "Network interfaces" lists the interfaces and the
+// "Network interface ID" link opens the interface's detail page
+// (https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ena-express-list-view.html). The guide
+// does not write out the address of that page, so the fragment follows the form of the instance
+// view of design choice 20 (`#InstanceDetails:instanceId=<id>`) and is still to be confirmed
+// against a live console. An identifier that is no network-interface ARN, any other
+// kind, and the Government and China partitions, whose consoles are on other hosts, get none
+// (hall-polish decisions item 32).
 import type {
   AwsInterfaceOperationClient,
   AwsInterfaceRequest,
   AwsNetworkInterfaceDescription,
   AwsNetworkReadClient,
+  ConsoleLinkTarget,
   OperationPermission,
   ProviderKindReader,
   ProviderOperationResult,
@@ -39,7 +54,7 @@ import type {
   ProviderSupport,
 } from "@rackwalk/contract";
 import { NETWORK_STATE } from "@rackwalk/contract";
-import { NETWORK_OPERATIONS } from "../declaration.js";
+import { NETWORK_KINDS, NETWORK_OPERATIONS } from "../declaration.js";
 import {
   combinePermissions,
   InterfaceOperationError,
@@ -239,15 +254,42 @@ export const AWS_CONNECT_INTERFACE: ProviderOperationSupport<AwsInterfaceOperati
 export const AWS_INTERFACE_OPERATION_ENTRIES: readonly ProviderOperationSupport<AwsInterfaceOperationClient>[] =
   Object.freeze([AWS_DISCONNECT_INTERFACE, AWS_CONNECT_INTERFACE]);
 
+// ---------------------------------------------------------------------------------------------
+// The Console_Link (hall-polish Req 19.9)
+// ---------------------------------------------------------------------------------------------
+
+/** An EC2 network-interface ARN in the commercial partition: its Region and interface id. */
+const COMMERCIAL_INTERFACE_ARN =
+  /^arn:aws:ec2:([a-z0-9]+(?:-[a-z0-9]+)*):\d*:network-interface\/(eni-[0-9a-zA-Z]+)$/;
+
+/**
+ * The Console_Link of a Virtual_Interface: the EC2 console's detail page of the network interface
+ * that its ARN names, on the Region host, or undefined for any other kind, for an identifier that
+ * is no network-interface ARN, and outside the commercial partition. Pure.
+ */
+export function awsVirtualInterfaceConsoleLink(target: ConsoleLinkTarget): string | undefined {
+  if (target.kind !== NETWORK_KINDS.virtualInterface) return undefined;
+  const match = COMMERCIAL_INTERFACE_ARN.exec(target.providerId);
+  const region = match?.[1];
+  const interfaceId = match?.[2];
+  if (region === undefined || interfaceId === undefined) return undefined;
+  const regionValue = encodeURIComponent(region);
+  return (
+    `https://${region}.console.aws.amazon.com/ec2/home?region=${regionValue}` +
+    `#NetworkInterface:networkInterfaceId=${encodeURIComponent(interfaceId)}`
+  );
+}
+
 /**
  * The AWS Provider_Support: it covers `network-interfaces` through its reader's kinds and
  * `interface-operations` through its two entries, and not `network-cabling`.
  * The reader uses the Cloud_Connection's read client and the entries the User's Cloud_Identity
- * client.
+ * client. `consoleLink` builds the Console_Link of each Virtual_Interface.
  */
 export const AWS_NETWORK_SUPPORT: ProviderSupport<
   AwsNetworkReadClient & AwsInterfaceOperationClient
 > = {
   readers: [AWS_NETWORK_READER],
   operations: [...AWS_INTERFACE_OPERATION_ENTRIES],
+  consoleLink: awsVirtualInterfaceConsoleLink,
 };

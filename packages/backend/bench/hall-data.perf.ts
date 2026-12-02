@@ -86,6 +86,34 @@
 // Where the time goes. The table also gives, without a bound, the two parts of `recompute`, which
 // every reducer step runs (`mapLayout` and `computeHealth`), timed on the WorldState after the
 // first full refresh. The benchmark does not measure the compute scale of criteria 4 and 5.
+//
+// hall-polish 26.12 ("WHILE 50 Users are connected and every Data_Hall is within the scale target,
+// THE State_Sync SHALL deliver each update of Activity_Values within the bounds of hall-model
+// Requirement 7, criteria 3 and 6, counted from the time that the State_Sync forms the update";
+// hall-polish task 34.3, decisions item 50). Measured with `RACKWALK_BENCH_PROFILE=all` only, the
+// profile with the Simulated Activity_Interval at its default, after everything above, with the
+// same 50 clients. The probe keeps the Simulated_Adapter's activity read from the
+// Inventory_Service (`AdapterProbe.readActivity`), so no activity read falls into the 7.2 rounds.
+// The benchmark makes one full read of the Activity_Values itself, checks that it holds every
+// Host, VM, Virtual_Interface, and Network_Port of the Data_Hall once, and hands it to the
+// State_Sync through the backend's own `activitySink`, as the Inventory_Service hands its first
+// read (no values are held before it, so the fold of the read is the read). The refresh
+// scheduler's activity timer then sends at most 1,000 pending items each second
+// (`MAX_ACTIVITY_ITEMS_PER_UPDATE`) until the queue is empty; nothing reads again meanwhile. Each
+// update is timed from the moment the State_Sync forms it, the start of the scheduler's
+// `sendActivity` call that takes its items from the queue, until the last of the 50 clients has
+// received it. The Data_Hall holds Hall_Items of Extensions other than the Compute_Extension, so
+// it lies beyond the compute scale and criterion 6 (5 seconds) does not apply to it; criterion 3
+// gives the bound, 30 seconds, and every update is held to it (the table gives the slowest and the
+// median; the notes count the updates over 5 seconds). The benchmark also checks that each update
+// holds at most 1,000 items, that the updates together carry every item that the read left
+// pending, and that every client received each of them, and gives without a bound the time from
+// the read to the last update formed, which Requirement 26, criterion 11 puts within
+// ceil(M / 1,000) seconds. The status update that the read's `lastActivityRead` sends is not an
+// update of Activity_Values and is not timed. Every client has the one Data_Hall open, so each
+// update with a part reaches every client alike (`sync/project.ts`), and the n-th message of each
+// client is the n-th such update; the benchmark checks this through the message sizes and, for one
+// client, the content of each activity message.
 import { once } from "node:events";
 import { get as httpGet } from "node:http";
 import { arch, cpus, platform, release, totalmem } from "node:os";
@@ -93,6 +121,7 @@ import { performance } from "node:perf_hooks";
 import { promisify } from "node:util";
 import { gunzipSync, gzip } from "node:zlib";
 import {
+  type ActivityValues,
   type ChangeEvent,
   type DataHallId,
   type ItemKey,
@@ -105,10 +134,12 @@ import {
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import WebSocket, { type RawData } from "ws";
+import { componentKey, entityKey } from "../src/core/keys.js";
 import { layoutAndStateOf } from "../src/hall-data/hall-data-service.js";
 import { computeHealth } from "../src/health/compute-health.js";
 import { mapLayout } from "../src/layout/map-layout.js";
 import { diff } from "../src/sync/diff.js";
+import { activitySink, MAX_ACTIVITY_ITEMS_PER_UPDATE } from "../src/sync/scheduler.js";
 import { applyChangeEventWindow, CHANGE_EVENT_WINDOW_MS } from "../src/sync/state-sync.js";
 import type { WorldState } from "../src/sync/world-state.js";
 import {
@@ -118,6 +149,7 @@ import {
   createScaleHall,
   ScaleChanges,
   type ScaleHall,
+  type ScaleHallProfile,
   scaleCountsLine,
   scaleExpectation,
   scaleMismatches,
@@ -144,6 +176,14 @@ const CLIENTS = 50;
 const ROUNDS = 3;
 /** The prefixes of a round's Change_Events whose step the pre-check times (file header). */
 const PRE_CHECK_PREFIXES = [1, 10, 100] as const;
+
+/** The profile that measures the updates of Activity_Values (file header, hall-polish 26.12). */
+const ACTIVITY_PROFILE: ScaleHallProfile = "all";
+/**
+ * hall-model Req 7.6: 5 seconds within the compute scale. The scale hall lies beyond it, so the
+ * activity updates are not held to it; the notes count the updates over it.
+ */
+const COMPUTE_SCALE_FULL_REFRESH_MS = 5_000;
 
 const gzipAsync = promisify(gzip);
 
@@ -186,15 +226,67 @@ function timedGet(url: string, acceptEncoding: string, cookie: string): Promise<
   });
 }
 
-/** One received message: when it arrived and what it held. */
+/** One received message: when it arrived, its size, and what it held (where the client keeps it). */
 interface Receipt {
   readonly at: number;
+  readonly bytes: number;
   readonly data: RawData;
 }
 
 interface Client {
   readonly socket: WebSocket;
   readonly received: Receipt[];
+  /** Whether the client keeps what each message held; else it keeps NO_DATA in its place. */
+  keepData: boolean;
+}
+
+/** What a client that does not keep the content records in place of a message's content. */
+const NO_DATA = Buffer.alloc(0);
+
+function byteLengthOf(data: RawData): number {
+  if (Buffer.isBuffer(data)) {
+    return data.length;
+  }
+  if (Array.isArray(data)) {
+    return data.reduce((sum, chunk) => sum + chunk.length, 0);
+  }
+  return data.byteLength;
+}
+
+/** The entities and Components that the `hall` parts of an update change, and the first key. */
+function changedItemsOf(update: StateSyncUpdate): { count: number; firstKey: ItemKey | undefined } {
+  let count = 0;
+  let firstKey: ItemKey | undefined;
+  for (const part of update.parts) {
+    if (part.kind !== "hall") {
+      continue;
+    }
+    for (const change of part.changes) {
+      const key =
+        change.change === "entity"
+          ? change.entity.key
+          : change.change === "component"
+            ? change.component.key
+            : undefined;
+      if (key !== undefined) {
+        count += 1;
+        firstKey ??= key;
+      }
+    }
+  }
+  return { count, firstKey };
+}
+
+/** The median of the values; NaN for none. */
+function median(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  if (sorted.length === 0) {
+    return Number.NaN;
+  }
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? (sorted[middle] as number)
+    : ((sorted[middle - 1] as number) + (sorted[middle] as number)) / 2;
 }
 
 function textOf(data: RawData): string {
@@ -254,7 +346,7 @@ function progress(step: string): void {
 // ---------------------------------------------------------------------------------------------
 
 describe("Requirement 7: backend performance at the scale target", () => {
-  it("serves the Layout and state within 8 s (7.1), delivers a 1,000-item update to 50 clients within 20 s (7.2), and applies the first full refresh within 30 s (7.3)", async () => {
+  it("serves the Layout and state within 8 s (7.1), delivers a 1,000-item update to 50 clients within 20 s (7.2), applies the first full refresh within 30 s (7.3), and, with the all profile, delivers each update of Activity_Values within 30 s of forming it (hall-polish 26.12)", async () => {
     const rows: Row[] = [];
     const notes: string[] = [];
     const clients: Client[] = [];
@@ -287,12 +379,31 @@ describe("Requirement 7: backend performance at the scale target", () => {
       const { hub, hallData, sync } = backend;
 
       // Instrumentation: when the hub publishes each update, and which open messages it applied.
-      const publishes: { readonly start: number; readonly end: number }[] = [];
+      // An update that the State_Sync forms in a `sendActivity` call, which the refresh
+      // scheduler's activity timer makes, carries the time at which that call began (file header,
+      // hall-polish 26.12).
+      const publishes: {
+        readonly start: number;
+        readonly end: number;
+        readonly update: StateSyncUpdate;
+        readonly formedAt: number | undefined;
+      }[] = [];
+      let formingActivity: number | undefined;
+      const sendActivity = sync.sendActivity.bind(sync);
+      sync.sendActivity = (connectionId, max) => {
+        formingActivity = performance.now();
+        try {
+          return sendActivity(connectionId, max);
+        } finally {
+          formingActivity = undefined;
+        }
+      };
       const publish = hub.publish.bind(hub);
       hub.publish = (update: StateSyncUpdate) => {
+        const formedAt = formingActivity;
         const start = performance.now();
         publish(update);
-        publishes.push({ start, end: performance.now() });
+        publishes.push({ start, end: performance.now(), update, formedAt });
       };
       let opened = 0;
       const setOpenDataHalls = hub.setOpenDataHalls.bind(hub);
@@ -414,9 +525,14 @@ describe("Requirement 7: backend performance at the scale target", () => {
         // sends the Session cookie and the Rackwalk origin (access-and-audit design choice 4).
         const user = await hall.signIn("Member");
         const socket = new WebSocket(socketUrl, { headers: user.headers });
-        const client: Client = { socket, received: [] };
+        const client: Client = { socket, received: [], keepData: true };
         socket.on("message", (data) => {
-          client.received.push({ at: performance.now(), data });
+          const at = performance.now();
+          client.received.push({
+            at,
+            bytes: byteLengthOf(data),
+            data: client.keepData ? data : NO_DATA,
+          });
         });
         await once(socket, "open");
         socket.send(JSON.stringify(open));
@@ -621,6 +737,155 @@ describe("Requirement 7: backend performance at the scale target", () => {
         ms: afterChange.ms,
         bound: BOUND_7_1_MS,
       });
+
+      // --- hall-polish 26.12: the updates of one full read of Activity_Values -------------------
+      if (profile === ACTIVITY_PROFILE) {
+        const readActivity = probe.readActivity;
+        if (readActivity === undefined) {
+          throw new Error(
+            `expected the Simulated_Adapter of the ${profile} profile to read Activity_Values (hall-polish task 29)`,
+          );
+        }
+        progress("26.12: one full read of the Activity_Values");
+        const read = await readActivity();
+        if (read.outcome !== "ok") {
+          throw new Error(
+            `expected the read of the Activity_Values to succeed, not ${read.outcome}`,
+          );
+        }
+        // Keyed as the Inventory_Service keys the items of a read (hall-model Req 2.7).
+        const values = new Map<ItemKey, ActivityValues>();
+        for (const item of read.value.items) {
+          const key =
+            item.category === "entity"
+              ? entityKey(CONNECTION, item.providerId)
+              : componentKey(CONNECTION, item.providerId);
+          values.set(key, item.values);
+        }
+        const activityItems =
+          scale.hosts + scale.vms + scale.virtualInterfaces + scale.networkPorts;
+        expect(read.value.items, "the read holds one item each").toHaveLength(activityItems);
+        expect(
+          values.size,
+          "the read holds every Host, VM, Virtual_Interface, and Network_Port",
+        ).toBe(activityItems);
+
+        // Only the first client keeps what it receives; the others keep the time and the size.
+        clients.forEach((client, index) => {
+          client.received.length = 0;
+          client.keepData = index === 0;
+        });
+        publishes.length = 0;
+        const offeredAt = performance.now();
+        activitySink(sync).read(CONNECTION, values, Date.now());
+        const pending = sync.activityPending(CONNECTION);
+        expect(pending, "the read leaves changed Activity_Values pending").toBeGreaterThan(0);
+        progress(
+          `26.12: ${integer.format(pending)} of ${integer.format(values.size)} items pending; ` +
+            "waiting for the State_Sync to send them all",
+        );
+        await waitFor(
+          () => sync.activityPending(CONNECTION) === 0,
+          WAIT_LIMIT_MS,
+          "the State_Sync to send every pending Activity_Value",
+        );
+
+        // The updates that sent a message, in order: the n-th is each client's n-th message.
+        const sent = publishes.filter(({ update }) => update.parts.length > 0);
+        const activity = sent.flatMap((entry, index) =>
+          entry.formedAt === undefined ? [] : [{ ...entry, index, formedAt: entry.formedAt }],
+        );
+        const last = activity[activity.length - 1];
+        if (last === undefined) {
+          throw new Error("expected the State_Sync to form updates of Activity_Values");
+        }
+        await waitFor(
+          () => clients.every(({ received }) => received.length > last.index),
+          WAIT_LIMIT_MS,
+          "every update of Activity_Values at every client",
+        );
+        expect(hub.clientCount, "the hub closed no client").toBe(CLIENTS);
+        const first = clients[0] as Client;
+        for (let index = 0; index <= last.index; index += 1) {
+          const bytes = first.received[index]?.bytes;
+          expect(
+            clients.every(({ received }) => received[index]?.bytes === bytes),
+            `every client's message ${index} is the same`,
+          ).toBe(true);
+        }
+
+        // Each update: at most 1,000 items, the same at the client, together every pending item.
+        let carried = 0;
+        let largest = 0;
+        const delivery: number[] = [];
+        let slowest: { ms: number; formedToPublished: number } | undefined;
+        for (const entry of activity) {
+          const formed = changedItemsOf(entry.update);
+          expect(
+            formed.count,
+            `update ${entry.index} holds at most ${MAX_ACTIVITY_ITEMS_PER_UPDATE} items`,
+          ).toBeLessThanOrEqual(MAX_ACTIVITY_ITEMS_PER_UPDATE);
+          const receivedUpdate = JSON.parse(
+            textOf((first.received[entry.index] as Receipt).data),
+          ) as StateSyncUpdate;
+          expect(changedItemsOf(receivedUpdate), `the message of update ${entry.index}`).toEqual(
+            formed,
+          );
+          carried += formed.count;
+          largest = Math.max(largest, formed.count);
+          const lastArrival = Math.max(
+            ...clients.map(({ received }) => received[entry.index]?.at ?? Number.NaN),
+          );
+          const ms = lastArrival - entry.formedAt;
+          delivery.push(ms);
+          if (slowest === undefined || !(ms <= slowest.ms)) {
+            slowest = { ms, formedToPublished: entry.end - entry.formedAt };
+          }
+        }
+        expect(carried, "the updates carry every pending item once").toBe(pending);
+        expect(delivery.every(Number.isFinite), "every update has a delivery time").toBe(true);
+        for (const client of clients) {
+          client.received.length = 0;
+          client.keepData = true;
+        }
+        progress(
+          `26.12: ${activity.length} updates sent; the slowest reached the last client ` +
+            `${integer.format(slowest?.ms ?? Number.NaN)} ms after it was formed`,
+        );
+        notes.push(
+          `26.12: one full read of ${integer.format(values.size)} items with Activity_Values ` +
+            `(${integer.format(scale.hosts)} Hosts, ${integer.format(scale.vms)} VMs, ` +
+            `${integer.format(scale.virtualInterfaces)} Virtual_Interfaces, ` +
+            `${integer.format(scale.networkPorts)} Network_Ports) left ${integer.format(pending)} ` +
+            `pending, sent in ${activity.length} updates of at most ${integer.format(largest)} items; ` +
+            `${delivery.filter((ms) => !(ms <= COMPUTE_SCALE_FULL_REFRESH_MS)).length} of them took ` +
+            `over the ${integer.format(COMPUTE_SCALE_FULL_REFRESH_MS)} ms of hall-model 7.6, which ` +
+            "applies within the compute scale only",
+        );
+        rows.push(
+          {
+            measurement: `26.12 slowest of ${activity.length} activity updates: formed to the last of ${CLIENTS} clients`,
+            ms: slowest?.ms ?? Number.NaN,
+            bound: BOUND_7_3_MS,
+          },
+          {
+            measurement: "    part: that update, formed to published (take, step, hub)",
+            ms: slowest?.formedToPublished ?? Number.NaN,
+          },
+          {
+            measurement: `26.12 median activity update: formed to the last of ${CLIENTS} clients`,
+            ms: median(delivery),
+          },
+          {
+            measurement: `26.12 the read to the last update formed (26.11: ceil(M / 1,000) s = ${integer.format(Math.ceil(values.size / MAX_ACTIVITY_ITEMS_PER_UPDATE))} s)`,
+            ms: last.formedAt - offeredAt,
+          },
+        );
+      } else {
+        notes.push(
+          `hall-polish 26.12: not measured; only the ${ACTIVITY_PROFILE} profile measures the updates of Activity_Values`,
+        );
+      }
 
       const memory = process.memoryUsage();
       notes.push(

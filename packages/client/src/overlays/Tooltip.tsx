@@ -13,7 +13,7 @@ import type { HealthState, ItemKey } from "@rackwalk/contract";
 import type { ComponentChildren, CSSProperties, JSX } from "preact";
 import type { AppStore } from "../app/store.js";
 import type { RecordedReason } from "../health/reasons.js";
-import { fieldValueText } from "../panels/format.js";
+import { fieldValueText, timeText } from "../panels/format.js";
 import { NO_HOST_REPORTED_TEXT, type PanelField } from "../panels/panel-content.js";
 import {
   type Pixel,
@@ -22,7 +22,8 @@ import {
   type ViewportSize,
 } from "../panels/placement.js";
 import { type TooltipContent, tooltipContent } from "../panels/tooltip-content.js";
-import { HEALTH_BADGE_STYLE, overlayTextStyle } from "./palette.js";
+import { HEALTH_BADGE_STYLE } from "./palette.js";
+import { FORCED_BORDER, textStyle } from "./styles.js";
 
 export interface TooltipProps {
   content: TooltipContent | undefined;
@@ -68,7 +69,12 @@ export function HallTooltip({ store, target, viewport, id }: HallTooltipProps): 
   const state = store.displayed.value;
   const current = target.value;
   if (state === null || current === null) return null;
-  const content = tooltipContent(state, current.key, store.declarations.value);
+  const content = tooltipContent(
+    state,
+    current.key,
+    store.declarations.value,
+    store.activityStale.value,
+  );
   return (
     <Tooltip
       content={content}
@@ -100,6 +106,7 @@ function TooltipBody({ content }: { content: TooltipContent }): JSX.Element {
             </>
           )}
           <Fields fields={content.displayFields} />
+          <ActivityLastRead at={content.activityLastRead} />
         </>
       );
     case "component":
@@ -109,6 +116,7 @@ function TooltipBody({ content }: { content: TooltipContent }): JSX.Element {
           <Line>Belongs to {content.entityName}</Line>
           <Health state={content.health} reason={content.reason} />
           <Fields fields={content.displayFields} />
+          <ActivityLastRead at={content.activityLastRead} />
         </>
       );
     case "link":
@@ -142,14 +150,18 @@ function Health({
   state: HealthState;
   reason: RecordedReason | undefined;
 }): JSX.Element {
-  const badge = overlayTextStyle(HEALTH_BADGE_STYLE[state]);
   return (
     <div>
-      Health:{" "}
-      <span style={{ ...BADGE, color: badge.text, background: badge.background }}>{state}</span>
+      Health: <span style={{ ...textStyle(HEALTH_BADGE_STYLE[state]), ...BADGE }}>{state}</span>
       {reason !== undefined && <div>{reason.text}</div>}
     </div>
   );
+}
+
+/** The time of the last activity read while the Activity_Values are stale (hall-polish Req 26.18). */
+function ActivityLastRead({ at }: { at: number | undefined }): JSX.Element | null {
+  if (at === undefined) return null;
+  return <Line>Activity last read: {timeText(at)}</Line>;
 }
 
 function Fields({ fields }: { fields: readonly PanelField[] }): JSX.Element | null {
@@ -165,16 +177,14 @@ function Fields({ fields }: { fields: readonly PanelField[] }): JSX.Element | nu
   );
 }
 
-const tooltipText = overlayTextStyle("tooltip-text");
-
 const BOX: CSSProperties = {
   position: "absolute",
   maxWidth: `${TOOLTIP_MAX_WIDTH}px`,
   boxSizing: "border-box",
   padding: "6px 8px",
+  border: FORCED_BORDER,
   borderRadius: "4px",
-  background: tooltipText.background,
-  color: tooltipText.text,
+  ...textStyle("tooltip-text"),
   font: "13px/1.4 system-ui, sans-serif",
   pointerEvents: "none",
   zIndex: 10,

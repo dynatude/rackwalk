@@ -40,10 +40,11 @@
      "Action": ["ec2:DescribeRegions", "ec2:DescribeInstances",
                 "ec2:DescribeInstanceStatus", "ec2:DescribeInstanceTypes",
                 "resource-explorer-2:ListIndexes","resource-explorer-2:Search",
-                "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DescribeVpcs", "ec2:DescribeSecurityGroups"] }] }
+                "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DescribeVpcs", "ec2:DescribeSecurityGroups",
+                "cloudwatch:GetMetricData"] }] }
    ```
 
-   If you use a role, the backend's own AWS identity also needs `sts:AssumeRole` on it.
+   `cloudwatch:GetMetricData` is needed only for the activity reads (section 3a). If you use a role, the backend's own AWS identity also needs `sts:AssumeRole` on it.
 2. Optional, for User sign-in to AWS: in IAM Identity Center, assign users a permission set on the account.
    Note the instance's issuer URL and the account ID.
 3. Add the connection to `cloudConnections`:
@@ -89,6 +90,36 @@
 You can also add AWS and Azure connections at runtime, in the Administrator's Cloud_Connections panel.
 That needs `RACKWALK_CREDENTIAL_KEY`, a base64 key of 32 random bytes:
 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`
+
+## 3a. Activity reads (CPU, memory, traffic)
+
+Each Cloud_Connection reads its Activity_Values once per Activity_Interval, in seconds. 0 turns the reads off.
+
+| Adapter type | Setting                                          | Default | Allowed values     |
+| ------------ | ------------------------------------------------ | ------- | ------------------ |
+| Simulated    | `"simulated": { "activityIntervalSeconds": … }`  | 60      | 0, or 10 to 3,600  |
+| AWS, Azure   | `"activityIntervalSeconds": …` on the connection | 0 (off) | 0, or 300 to 3,600 |
+
+The Administrator's Cloud_Connections panel has the same field. The provider reads cost money, which is why they are off by default:
+
+- **AWS** reads `CPUUtilization`, `NetworkIn`, and `NetworkOut` of each VM through CloudWatch `GetMetricData`, which costs $0.01 per 1,000 metrics requested, with no free tier. No memory, and no traffic per network interface.
+  - Price per 30-day month = VMs × 3 × (2,592,000 ÷ Activity_Interval) × $0.01 ÷ 1,000 = **VMs × $77.76 ÷ Activity_Interval**.
+  - Example: 20,000 VMs at 300 s cost about $5,184 a month, and at 3,600 s about $432.
+- **Azure** reads the CPU, memory, and traffic of each VM and the traffic of each network interface through `metrics:getBatch`. Each call covers up to 50 resources of one subscription, Region, and resource type. Microsoft's answers give 1,000,000 calls a month free and $0.01 per 1,000 calls after that.
+  - Calls per read = the sum over each subscription, Region, and type of ⌈resources ÷ 50⌉.
+  - Calls per month = calls per read × 2,592,000 ÷ Activity_Interval.
+  - Price per month = max(0, calls per month − 1,000,000) × $0.01 ÷ 1,000.
+  - Example: 20,000 VMs and 20,000 network interfaces at 300 s make 800 calls per read and about $59 a month.
+
+These are US list prices found on 2026-11-30. Sources and details: `.kiro/specs/hall-polish/decisions.md`, item 37.
+
+**Azure role.** The Reader role in section 3 is enough for `metrics:getBatch`. Microsoft's docs ask for Monitoring Reader on the subscription ([Migrate to the getBatch API](https://learn.microsoft.com/en-us/azure/azure-monitor/essentials/migrate-to-batch-api)). The built-in role definitions show why Reader is enough:
+
+- Reader grants `*/read` and no data actions ([Reader](https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/general#reader)).
+- Monitoring Reader grants `*/read` plus two actions that have nothing to do with metrics, `Microsoft.OperationalInsights/workspaces/search/action` and `Microsoft.Support/*`, and also no data actions ([Monitoring Reader](https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/monitor#monitoring-reader)).
+- `Microsoft.Insights/Metrics/Read` is a control-plane action, which `*/read` covers. The only metrics data action is `Microsoft.Insights/Metrics/Write` ([Microsoft.Insights permissions](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/monitor#microsoftinsights)).
+
+Assign the role on the subscription itself, not only on resource groups, because the batch API is a subscription-level API.
 
 ## 4. Set environment variables (Windows example)
 

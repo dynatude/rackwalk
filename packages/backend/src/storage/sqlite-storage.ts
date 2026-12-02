@@ -9,6 +9,12 @@
 // for Administrators. The next `saveLayout` of that Data_Hall replaces the row. Errors of the
 // database itself, such as a file that is not a SQLite database, are thrown at open and stop startup.
 //
+// hall-polish adds the `middle_out` column of `stored_layout` (hall-polish design choice 24; Req
+// 24.5, 24.6): 1 where the row's Layout carries the Middle_Out_Order marker. The storage adds the
+// column through `ALTER TABLE` when it opens a table without it, with the default 0, and keeps
+// STORED_LAYOUT_SCHEMA_VERSION, so a row written before the column existed stays usable and reads
+// as placed before the Middle_Out_Order.
+//
 // access-and-audit adds the `user_settings` table (access-and-audit design choice 15; Data Models,
 // "Backend: SQLite"): one row per User with the User's Rackwalk_Settings as JSON. Both tables are
 // created with `CREATE TABLE IF NOT EXISTS`, so a database written before this table existed opens
@@ -31,6 +37,7 @@
 // `loadActiveOperations`.
 import {
   type ConnectionId,
+  completeSettings,
   type DataHall,
   type DataHallId,
   type EntityKey,
@@ -76,21 +83,32 @@ CREATE TABLE IF NOT EXISTS stored_layout (
   data_hall_id TEXT PRIMARY KEY,
   connection_id TEXT NOT NULL,
   layout_json TEXT NOT NULL,
-  schema_version INTEGER NOT NULL
+  schema_version INTEGER NOT NULL,
+  middle_out INTEGER NOT NULL DEFAULT 0
 )`;
 
+/**
+ * The schema migration of `stored_layout`: the `middle_out` column, 1 where the Layout_Mapper placed
+ * the row's Layout in the Middle_Out_Order (hall-polish design choice 24). A table created before
+ * the column existed gains it with the default 0, so its rows stay usable under the same
+ * STORED_LAYOUT_SCHEMA_VERSION and read as placed before the Middle_Out_Order.
+ */
+const ADD_STORED_LAYOUT_MIDDLE_OUT =
+  "ALTER TABLE stored_layout ADD COLUMN middle_out INTEGER NOT NULL DEFAULT 0";
+
 const SELECT_STORED_LAYOUTS = `
-SELECT data_hall_id, connection_id, layout_json, schema_version
+SELECT data_hall_id, connection_id, layout_json, schema_version, middle_out
 FROM stored_layout
 ORDER BY data_hall_id`;
 
 const UPSERT_STORED_LAYOUT = `
-INSERT INTO stored_layout (data_hall_id, connection_id, layout_json, schema_version)
-VALUES (@dataHallId, @connectionId, @layoutJson, @schemaVersion)
+INSERT INTO stored_layout (data_hall_id, connection_id, layout_json, schema_version, middle_out)
+VALUES (@dataHallId, @connectionId, @layoutJson, @schemaVersion, @middleOut)
 ON CONFLICT (data_hall_id) DO UPDATE SET
   connection_id = excluded.connection_id,
   layout_json = excluded.layout_json,
-  schema_version = excluded.schema_version`;
+  schema_version = excluded.schema_version,
+  middle_out = excluded.middle_out`;
 
 /**
  * The schema version of the serialized Rackwalk_Settings that this build writes and reads. Raise it
@@ -348,6 +366,8 @@ interface StoredLayoutRow {
   connection_id: string;
   layout_json: string;
   schema_version: number;
+  /** 1 where the Layout carries the Middle_Out_Order marker; absent reads as 0. */
+  middle_out?: number;
 }
 
 interface StoredLayoutParams {
@@ -355,6 +375,7 @@ interface StoredLayoutParams {
   connectionId: string;
   layoutJson: string;
   schemaVersion: number;
+  middleOut: 0 | 1;
 }
 
 const position = z.number().int().min(1);
@@ -470,7 +491,7 @@ export function readStoredSettingsRow(userId: UserId, row: StoredSettingsRow): S
   if (!parsed.success) {
     return unusable("invalid-settings", "they are not Rackwalk_Settings within the allowed ranges");
   }
-  return { found: true, settings: parsed.data };
+  return { found: true, settings: completeSettings(parsed.data) };
 }
 
 export class SqliteStorage implements Storage {
@@ -515,6 +536,12 @@ export class SqliteStorage implements Storage {
   constructor(db: Database.Database) {
     this.#db = db;
     db.exec(CREATE_STORED_LAYOUT);
+    const layoutColumns = db.prepare("PRAGMA table_info(stored_layout)").all() as {
+      name: string;
+    }[];
+    if (!layoutColumns.some(({ name }) => name === "middle_out")) {
+      db.exec(ADD_STORED_LAYOUT_MIDDLE_OUT);
+    }
     db.exec(CREATE_USER_SETTINGS);
     db.exec(CREATE_ADMINISTRATION_TABLES);
     db.exec(CREATE_ACTIVE_OPERATIONS);
@@ -624,21 +651,25 @@ export class SqliteStorage implements Storage {
 
   loadLayouts(): StoredLayouts {
     const dataHalls: DataHall[] = [];
+    const middleOut = new Set<DataHallId>();
     const problems: StoredLayoutProblem[] = [];
     for (const row of this.#select.all()) {
       const read = readStoredLayoutRow(row);
-      if (read.ok) dataHalls.push(read.dataHall);
-      else problems.push(read.problem);
+      if (read.ok) {
+        dataHalls.push(read.dataHall);
+        if (row.middle_out === 1) middleOut.add(read.dataHall.id);
+      } else problems.push(read.problem);
     }
-    return { dataHalls, problems };
+    return { dataHalls, middleOut, problems };
   }
 
-  saveLayout(dataHall: DataHall): void {
+  saveLayout(dataHall: DataHall, middleOut = true): void {
     this.#upsert.run({
       dataHallId: dataHall.id,
       connectionId: dataHall.connectionId,
       layoutJson: JSON.stringify(dataHall),
       schemaVersion: STORED_LAYOUT_SCHEMA_VERSION,
+      middleOut: middleOut ? 1 : 0,
     });
   }
 

@@ -4,15 +4,16 @@
 // the resources of the account through the backend's AWS client and maps each record by the
 // Requirement 4 table. The fallback-kind classifier of the backend later drops the resources that
 // another kind reports and those of excluded types. No credential reaches this module.
-import type {
-  AwsResourceReadClient,
-  IncompleteRead,
-  ProviderResource,
-  ProviderSupport,
-  RawFallbackResource,
+import {
+  type AwsResourceReadClient,
+  type IncompleteRead,
+  type ProviderResource,
+  type ProviderSupport,
+  type RawFallbackResource,
+  tagEntries,
 } from "@rackwalk/contract";
 import { GENERIC_FIELDS, GENERIC_KINDS } from "../declaration.js";
-import { regionOrGlobal, tagEntries } from "./shared.js";
+import { regionOrGlobal } from "./shared.js";
 
 /** The tag whose non-empty value names an AWS resource. */
 const NAME_TAG = "Name";
@@ -45,7 +46,11 @@ function toFallbackResource(record: ProviderResource): RawFallbackResource {
   };
 }
 
-/** The AWS Provider_Support: it covers `generic-resources` through its reader's kind. */
+/**
+ * The AWS Provider_Support: it covers `generic-resources` through its reader's kind. It builds no
+ * Console_Link, because no documented AWS console address form covers every resource type
+ * (hall-polish decisions item 32), so it has no `consoleLink`.
+ */
 export const AWS_GENERIC_SUPPORT: ProviderSupport<AwsResourceReadClient> = {
   readers: [
     {

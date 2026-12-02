@@ -117,6 +117,17 @@ export interface RegistryConfig {
   readonly rackKindSlots?: Readonly<Record<string, number>>;
   /** The Cloud_Connections, whose Simulated_Adapter settings set simulation counts. */
   readonly cloudConnections?: readonly RegistryConnectionConfig[];
+  /** The configured Health_Rules, whose summaries the public parts carry (hall-polish Req 11.15). */
+  readonly healthRules?: readonly RegistryHealthRuleConfig[];
+}
+
+/** The parts of one configured Health_Rule that the registry reads (`configuredHealthRuleSchema`). */
+export interface RegistryHealthRuleConfig {
+  readonly id: string;
+  /** The entity kinds, Component_Kinds, or Link_Kinds that the rule lists. */
+  readonly kinds: readonly string[];
+  /** The rule's plain summary, 1 to 80 characters, where it has one (hall-polish Req 11.14). */
+  readonly summary?: string | undefined;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -713,14 +724,24 @@ function kindsOf(resolved: ResolvedDeclaration): ResolvedKind[] {
 // The public parts (Req 8.23, 9.22)
 // ---------------------------------------------------------------------------------------------
 // New objects that copy declaration data only: no condition reference, Provider_Support,
-// simulation definition, setting, Health_Rule, Topology_Definition entry, or value type.
+// simulation definition, setting, Health_Rule, Topology_Definition entry, or value type. Of the
+// Health_Rules, only their summaries go out, by identifier (hall-polish Req 11.15).
 
-function fieldPublic({ name, label, forDisplay, searchField }: FieldDecl): FieldDeclPublic {
+function fieldPublic({
+  name,
+  label,
+  forDisplay,
+  searchField,
+  feature,
+}: FieldDecl): FieldDeclPublic {
   return {
     name,
     label,
     ...(forDisplay !== undefined ? { forDisplay } : {}),
     ...(searchField !== undefined ? { searchField } : {}),
+    // The feature under which the field is declared, so a client draws what reads the field only
+    // with its feature (hall-polish Req 26.17).
+    ...(feature !== undefined ? { feature } : {}),
   };
 }
 
@@ -758,8 +779,38 @@ function operationPublic(operation: OperationDecl): OperationPublic {
     : { ...common, disruptive: false };
 }
 
-function publicPartsOf(resolved: ResolvedDeclaration): ExtensionDeclarationPublic {
+/**
+ * The summaries of the Health_Rules that apply to one Extension's kinds, by Health_Rule identifier
+ * (hall-polish Req 11.15): each default rule of the Extension that has a summary, then each
+ * configured rule that has one and lists a kind that the Extension declares. Absent where there is
+ * none.
+ */
+function healthRuleSummariesOf(
+  resolved: ResolvedDeclaration,
+  configured: readonly RegistryHealthRuleConfig[],
+): Record<string, string> | undefined {
+  // A Map, then `Object.fromEntries`, so that an identifier such as `__proto__` stays an own key.
+  const summaries = new Map<string, string>();
+  for (const rule of resolved.declaration.healthRules) {
+    if (rule.summary !== undefined) {
+      summaries.set(rule.id, rule.summary);
+    }
+  }
+  const ownKinds = new Set<string>(kindsOf(resolved).map(({ name }) => name));
+  for (const rule of configured) {
+    if (rule.summary !== undefined && rule.kinds.some((kind) => ownKinds.has(kind))) {
+      summaries.set(rule.id, rule.summary);
+    }
+  }
+  return summaries.size > 0 ? Object.fromEntries(summaries) : undefined;
+}
+
+function publicPartsOf(
+  resolved: ResolvedDeclaration,
+  configured: readonly RegistryHealthRuleConfig[],
+): ExtensionDeclarationPublic {
   const { declaration } = resolved;
+  const healthRuleSummaries = healthRuleSummariesOf(resolved, configured);
   const features = (kind: { readonly features: readonly FeatureId[] }) => [...kind.features];
   return {
     name: resolved.name,
@@ -801,6 +852,7 @@ function publicPartsOf(resolved: ResolvedDeclaration): ExtensionDeclarationPubli
     })),
     ...(declaration.viewLayer !== undefined ? { viewLayer: declaration.viewLayer } : {}),
     operations: declaration.operations.map(operationPublic),
+    ...(healthRuleSummaries !== undefined ? { healthRuleSummaries } : {}),
   };
 }
 
@@ -812,6 +864,7 @@ function createRegistry(
   modules: readonly ExtensionModule[],
   slots: ConfiguredSlotCounts,
   extensions: Readonly<Record<string, RegistryExtensionConfig>>,
+  configuredRules: readonly RegistryHealthRuleConfig[],
 ): ExtensionRegistry {
   const declarations = modules.map(({ declaration }) => declaration);
 
@@ -861,7 +914,9 @@ function createRegistry(
     }
   }
 
-  const publicParts = deepFreeze(resolved.map(publicPartsOf));
+  const publicParts = deepFreeze(
+    resolved.map((declaration) => publicPartsOf(declaration, configuredRules)),
+  );
 
   return {
     declarations: resolved,
@@ -921,7 +976,10 @@ export function buildExtensionRegistry(
   if (faults.length > 0) {
     return { ok: false, faults };
   }
-  return { ok: true, registry: createRegistry(enabled, slots, extensions) };
+  return {
+    ok: true,
+    registry: createRegistry(enabled, slots, extensions, config.healthRules ?? []),
+  };
 }
 
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.

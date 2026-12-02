@@ -14,7 +14,12 @@ import {
 import { SecretValue } from "../../config/secrets.js";
 import type { CredentialSource } from "../factory.js";
 import { SuspendedPowerOffError } from "../vm-operation-support.js";
-import { AzureClient, type AzureVmRecord, type AzureVmSize } from "./client.js";
+import {
+  AzureClient,
+  type AzureVirtualMachine,
+  type AzureVmRecord,
+  type AzureVmSize,
+} from "./client.js";
 import {
   AZURE_VM_OPERATION_ENTRIES,
   type AzureOperationClient,
@@ -142,6 +147,63 @@ describe("readAzureVms with a pending transition", () => {
     });
     const { entities = [] } = await readAzureVms({ client: fake, compute: EMPTY });
     expect(entities.map((vm) => vm.fields.powerState)).toEqual(["Pending", "Stopped"]);
+  });
+});
+
+describe("readAzureVms tags through the mocked ARM (hall-polish Req 25.2, 25.4)", () => {
+  const machine = (name: string, tags?: Record<string, string>): AzureVirtualMachine => ({
+    id: azureVmId("RG", name),
+    name,
+    location: "westeurope",
+    zones: ["1"],
+    instanceView: { statuses: [{ code: "PowerState/running" }] },
+    ...(tags !== undefined ? { tags } : {}),
+  });
+
+  async function read(vms: AzureVirtualMachine[]) {
+    const arm = mockAzureApis({ vms });
+    const credentials: CredentialSource = {
+      current: () => ({
+        tenantId: new SecretValue("tenant"),
+        clientId: new SecretValue("client"),
+        clientSecret: new SecretValue("connection-read-secret"),
+        subscriptionId: new SecretValue(AZURE_MOCK_SUBSCRIPTION),
+      }),
+    };
+    const azureClient = new AzureClient({ credentials, createApis: arm.createApis });
+    const { entities = [] } = await readAzureVms({ client: azureClient, compute: EMPTY });
+    return { arm, entities };
+  }
+
+  it("reports each VM's tags as name=value entries in the order of the names", async () => {
+    const { entities } = await read([
+      machine("web", { team: "web", env: "prod", Owner: "ops", backup: "" }),
+      machine("empty", {}),
+      machine("bare"),
+    ]);
+    const tagsOf = new Map(entities.map((vm) => [vm.name, vm.fields.tags]));
+    // By UTF-16 code units: upper case before lower case.
+    expect(tagsOf.get("web")).toEqual(["Owner=ops", "backup=", "env=prod", "team=web"]);
+    expect(tagsOf.get("empty")).toEqual([]);
+    expect(tagsOf.get("bare")).toEqual([]);
+  });
+
+  it("makes the same requests as a read of untagged machines, of today's request types only", async () => {
+    const tagged = await read([machine("web", { env: "prod" }), machine("bare")]);
+    const untagged = await read([machine("web"), machine("bare")]);
+    expect(tagged.arm.requests).toEqual(untagged.arm.requests);
+    expect(tagged.arm.requestsOf("virtualMachines.listAll").length).toBeGreaterThan(0);
+    const today = [
+      "getToken",
+      "virtualMachines.listAll",
+      "virtualMachines.get",
+      "virtualMachineSizes.list",
+      "availabilityStatuses.listBySubscriptionId",
+      "availabilityStatuses.getByResource",
+    ];
+    for (const { api } of tagged.arm.requests) {
+      expect(today).toContain(api);
+    }
   });
 });
 

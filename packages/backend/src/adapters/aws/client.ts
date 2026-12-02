@@ -40,17 +40,32 @@
 //   identifiers under which Resource Explorer lists them, so the fallback-kind classifier leaves
 //   them out of the Generic_Resources. The Rackwalk tags are those of `network-tags.ts`, which
 //   the interface-operation steps write.
+// - `readActivity` reads the measured activity of the VMs of the last full read (hall-polish
+//   Req 26.5, 26.6, 26.19; decisions item 37) through CloudWatch `GetMetricData`, whose sender
+//   type admits that command only, a read request: per Region, `CPUUtilization` (Average) and
+//   `NetworkIn` and `NetworkOut` (Sum, byte totals) of the `AWS/EC2` namespace for each instance,
+//   over the last complete period of 5 minutes, with up to 500 metrics per request, paged on
+//   `NextToken`. The byte totals become bits per second as bytes × 8 / 300. It reports no
+//   `memoryUtilization`, which needs an agent in the guest, and no value of a Virtual_Interface,
+//   which needs flow logs. The values are measured, not stepped: the Production_Adapter steps them.
 //
 // Errors. A request error is rethrown wrapped in an `AwsRequestError` that names the service, the
 // operation, and, where the request reads one Region, that Region, and holds the SDK error as its
 // `cause`. `classifyReadError` turns it into the adapter's categories: a refused read is
 // `UnauthorizedOperation` for EC2 (Req 2.25) and `AccessDeniedException` or
-// `UnauthorizedException` for Resource Explorer (generic-resources design choice 8); a rejected
+// `UnauthorizedException` for Resource Explorer (generic-resources design choice 8), and
+// `AccessDenied` or `AccessDeniedException` for CloudWatch; a rejected
 // credential is an authentication error; a throttling code is a rate-limit response; any other
 // error code from AWS is a provider error. A problem text holds the service, the operation, the
 // Region, and the AWS error code only, never the SDK message, which could echo a request value.
 // An error without an AWS answer, such as a network failure, is left unclassified, and the
 // adapter reports a provider error without its message.
+import {
+  CloudWatchClient,
+  GetMetricDataCommand,
+  type MetricDataQuery,
+  type MetricDataResult,
+} from "@aws-sdk/client-cloudwatch";
 import {
   type _InstanceType,
   DescribeInstanceStatusCommand,
@@ -78,6 +93,8 @@ import {
 } from "@aws-sdk/client-resource-explorer-2";
 import { AssumeRoleCommand, STSClient } from "@aws-sdk/client-sts";
 import {
+  ACTIVITY_FEATURES,
+  type ActivityValues,
   type AdapterResult,
   type AuthResult,
   type AwsNetworkReadClient,
@@ -93,13 +110,16 @@ import {
   type ProviderNetworkInterface,
   ProviderOperationError,
   type ProviderResource,
+  type RawActivity,
   type RawVm,
   type ReadResult,
   STATUS_SIGNAL,
+  tagEntries,
   zoneOrRegion,
 } from "@rackwalk/contract";
 import type { CredentialSource } from "../factory.js";
 import type {
+  ActivityTargets,
   ClassifiedOperationError,
   ClassifiedReadError,
   ProviderClient,
@@ -147,6 +167,18 @@ export interface AwsResourceExplorerReadSender {
   destroy?(): void;
 }
 
+/**
+ * The CloudWatch command that the read client sends: `GetMetricData` only, a read request
+ * (Req 2.7; hall-polish Req 26.19).
+ */
+export type AwsCloudWatchReadCommand = GetMetricDataCommand;
+
+/** The part of a CloudWatch client that `AwsClient` uses; a test passes a fake. */
+export interface AwsCloudWatchReadSender {
+  send(command: AwsCloudWatchReadCommand): Promise<object>;
+  destroy?(): void;
+}
+
 /** The part of an STS client that `AwsClient` uses to assume the Cloud_Connection's role. */
 export interface AwsStsSender {
   send(command: AssumeRoleCommand): Promise<object>;
@@ -167,6 +199,8 @@ export interface AwsSdk {
   ec2(region: string, credentials: AwsCredentials): AwsEc2ReadSender;
   /** The Resource Explorer client of one Region, signing with the given credentials. */
   resourceExplorer(region: string, credentials: AwsCredentials): AwsResourceExplorerReadSender;
+  /** The CloudWatch client of one Region, signing with the given credentials. */
+  cloudWatch(region: string, credentials: AwsCredentials): AwsCloudWatchReadSender;
   /** The STS client of one Region, signing through the SDK's default credential chain. */
   sts(region: string): AwsStsSender;
 }
@@ -176,6 +210,8 @@ export const AWS_SDK: AwsSdk = Object.freeze({
   ec2: (region: string, credentials: AwsCredentials) => new EC2Client({ region, credentials }),
   resourceExplorer: (region: string, credentials: AwsCredentials) =>
     new ResourceExplorer2Client({ region, credentials }),
+  cloudWatch: (region: string, credentials: AwsCredentials) =>
+    new CloudWatchClient({ region, credentials }),
   sts: (region: string) => new STSClient({ region }),
 });
 
@@ -209,6 +245,11 @@ export interface AwsInstance {
   readonly lastStateChange: number;
   /** The status checks and scheduled events of `DescribeInstanceStatus`. */
   readonly status: AwsStatusInput;
+  /**
+   * The instance's `Tags` in the `DescribeInstances` response, by tag name; absent where it has
+   * none (hall-polish Req 25.3).
+   */
+  readonly tags?: Readonly<Record<string, string>>;
 }
 
 /** The AWS partition of a Region, which the ARNs of its resources name. */
@@ -267,6 +308,8 @@ export function awsInstanceVm(instance: AwsInstance): RawVm | undefined {
       ipAddresses: [...instance.ipAddresses],
       lastPowerChange: instance.lastStateChange,
       canSuspend: instance.hibernationConfigured,
+      // From `DescribeInstances`, already read: no new request (hall-polish Req 25.2, 25.3).
+      tags: tagEntries(instance.tags ?? {}),
     },
   };
 }
@@ -313,6 +356,20 @@ function ipAddressesOf(instance: Instance): string[] {
   return addresses;
 }
 
+/** The instance's `Tags` by tag name, a tag without a value giving `""`. */
+function instanceTags(
+  tags: readonly { Key?: string | undefined; Value?: string | undefined }[] | undefined,
+): Record<string, string> {
+  // A Map and `Object.fromEntries`, so that a tag named `__proto__` stays an own property.
+  const byName = new Map<string, string>();
+  for (const tag of tags ?? []) {
+    if (tag.Key !== undefined && tag.Key !== "") {
+      byName.set(tag.Key, tag.Value ?? "");
+    }
+  }
+  return Object.fromEntries(byName);
+}
+
 function instanceOf(
   region: string,
   accountId: string | undefined,
@@ -338,6 +395,7 @@ function instanceOf(
     ipAddresses: ipAddressesOf(instance),
     lastStateChange:
       transitionTime(instance.StateTransitionReason) ?? instance.LaunchTime?.getTime() ?? 0,
+    tags: instanceTags(instance.Tags),
     status: {
       instanceCheck: status?.InstanceStatus?.Status,
       systemCheck: status?.SystemStatus?.Status,
@@ -355,7 +413,7 @@ function instanceOf(
 // ---------------------------------------------------------------------------------------------
 
 /** The AWS services that the read client sends requests to. */
-export type AwsService = "EC2" | "Resource Explorer";
+export type AwsService = "EC2" | "Resource Explorer" | "CloudWatch";
 
 /**
  * A failed read request, with the service, the operation, and, where it reads one Region, the
@@ -424,11 +482,14 @@ const REFUSED_CODE = "UnauthorizedOperation";
  * The codes of a refused request per service (generic-resources design choice 8). For Resource
  * Explorer, `AccessDeniedException` (HTTP 403) means that the credentials lack the permission and
  * `UnauthorizedException` (HTTP 401) that the Region has no default view or that the caller may
- * not use it; Resource Explorer answers both to valid credentials.
+ * not use it; Resource Explorer answers both to valid credentials. CloudWatch answers a missing
+ * `cloudwatch:GetMetricData` permission with `AccessDenied` (Query protocol) or
+ * `AccessDeniedException` (JSON protocol).
  */
 const REFUSED_CODES: Readonly<Record<AwsService, ReadonlySet<string>>> = {
   EC2: new Set([REFUSED_CODE]),
   "Resource Explorer": new Set(["AccessDeniedException", "UnauthorizedException"]),
+  CloudWatch: new Set(["AccessDenied", "AccessDeniedException"]),
 };
 
 /** The SDK names an error by its AWS error code; only a code of this shape enters a message. */
@@ -566,6 +627,66 @@ export function classifyAwsOperationError(error: unknown): ClassifiedOperationEr
 }
 
 // ---------------------------------------------------------------------------------------------
+// Measured activity (hall-polish Req 26.6, 26.19; decisions item 37)
+// ---------------------------------------------------------------------------------------------
+
+/** The length of the CloudWatch period that each activity read covers: 5 minutes. */
+export const AWS_ACTIVITY_PERIOD_SECONDS = 300;
+
+/** The most metrics that one `GetMetricData` request may name. */
+export const AWS_METRICS_PER_REQUEST = 500;
+
+/** The namespace of the EC2 instance metrics. */
+const EC2_NAMESPACE = "AWS/EC2";
+
+/** One CloudWatch metric that the activity read requests for each instance. */
+interface AwsActivityMetric {
+  readonly metricName: string;
+  readonly stat: "Average" | "Sum";
+  readonly field: keyof ActivityValues;
+  /** The factor from the statistic's value to the field's unit. */
+  readonly scale: number;
+}
+
+/**
+ * The metrics of each instance. `CPUUtilization` is a percentage, read as its Average.
+ * `NetworkIn` and `NetworkOut` count bytes over all network interfaces of the instance, so their
+ * Sum over the period is the period's byte total, and × 8 / 300 gives bits per second, whether
+ * the instance has basic (5-minute) or detailed (1-minute) monitoring.
+ */
+export const AWS_ACTIVITY_METRICS: readonly AwsActivityMetric[] = Object.freeze([
+  { metricName: "CPUUtilization", stat: "Average", field: "cpuUtilization", scale: 1 },
+  {
+    metricName: "NetworkIn",
+    stat: "Sum",
+    field: "networkInBitsPerSecond",
+    scale: 8 / AWS_ACTIVITY_PERIOD_SECONDS,
+  },
+  {
+    metricName: "NetworkOut",
+    stat: "Sum",
+    field: "networkOutBitsPerSecond",
+    scale: 8 / AWS_ACTIVITY_PERIOD_SECONDS,
+  },
+]);
+
+/**
+ * The last complete period of 5 minutes at `now` (epoch milliseconds): it ends at the latest
+ * multiple of 5 minutes at or before `now` and starts 5 minutes earlier.
+ */
+export function awsActivityPeriod(now: number): { readonly start: Date; readonly end: Date } {
+  const length = AWS_ACTIVITY_PERIOD_SECONDS * 1_000;
+  const end = Math.floor(now / length) * length;
+  return { start: new Date(end - length), end: new Date(end) };
+}
+
+/** One VM whose activity is read, with the instance that its ARN names. */
+interface ActivityVm {
+  readonly providerId: ProviderId;
+  readonly instanceId: string;
+}
+
+// ---------------------------------------------------------------------------------------------
 // The client
 // ---------------------------------------------------------------------------------------------
 
@@ -631,6 +752,8 @@ export class AwsClient implements ProviderClient, AwsResourceReadClient, AwsNetw
   #clients = new Map<string, AwsEc2ReadSender>();
   /** The Resource Explorer client of each Region, for the credentials in `#resolved`. */
   #explorers = new Map<string, AwsResourceExplorerReadSender>();
+  /** The CloudWatch client of each Region, for the credentials in `#resolved`. */
+  #cloudWatches = new Map<string, AwsCloudWatchReadSender>();
   /** What `DescribeInstanceTypes` gave per instance type; the types do not change. */
   readonly #types = new Map<string, TypeInfo>();
 
@@ -820,6 +943,33 @@ export class AwsClient implements ProviderClient, AwsResourceReadClient, AwsNetw
     return lists.flat();
   }
 
+  /**
+   * The measured activity of the VMs among `targets`, read through CloudWatch `GetMetricData`
+   * over the last complete period of 5 minutes (hall-polish Req 26.6, 26.19), or none where
+   * `targets.features` lacks `vm-activity`. One item per VM with at least one value; the values
+   * are measured, not stepped. A failed request rejects with its `AwsRequestError`.
+   */
+  async readActivity(targets: ActivityTargets): Promise<RawActivity[]> {
+    if (!targets.features.includes(ACTIVITY_FEATURES.vmActivity)) {
+      return [];
+    }
+    const byRegion = new Map<string, ActivityVm[]>();
+    for (const entity of targets.compute.entities) {
+      if (entity.kind !== COMPUTE_KINDS.vm) continue;
+      const arn = parseAwsInstanceArn(entity.providerId);
+      if (arn === undefined) continue;
+      const vms = byRegion.get(arn.region) ?? [];
+      vms.push({ providerId: entity.providerId, instanceId: arn.instanceId });
+      byRegion.set(arn.region, vms);
+    }
+    const period = awsActivityPeriod(this.#clock.now());
+    const regions = [...byRegion.keys()].sort();
+    const lists = await Promise.all(
+      regions.map((region) => this.#regionActivity(region, byRegion.get(region) ?? [], period)),
+    );
+    return lists.flat();
+  }
+
   classifyOperationError(error: unknown): ClassifiedOperationError {
     return classifyAwsOperationError(error);
   }
@@ -936,6 +1086,93 @@ export class AwsClient implements ProviderClient, AwsResourceReadClient, AwsNetw
           ...(token !== undefined ? { NextToken: token } : {}),
         }),
     );
+  }
+
+  /**
+   * The activity of the VMs of one Region: the metrics of `AWS_ACTIVITY_METRICS` for each
+   * instance, in requests of at most `AWS_METRICS_PER_REQUEST` metrics, one after another, each
+   * paged on `NextToken`. The newest value of each metric counts.
+   */
+  async #regionActivity(
+    region: string,
+    vms: readonly ActivityVm[],
+    period: { readonly start: Date; readonly end: Date },
+  ): Promise<RawActivity[]> {
+    const metricCount = AWS_ACTIVITY_METRICS.length;
+    const queries: MetricDataQuery[] = [];
+    for (const [vmIndex, vm] of vms.entries()) {
+      for (const [metricIndex, metric] of AWS_ACTIVITY_METRICS.entries()) {
+        queries.push({
+          Id: `m${vmIndex * metricCount + metricIndex}`,
+          MetricStat: {
+            Metric: {
+              Namespace: EC2_NAMESPACE,
+              MetricName: metric.metricName,
+              Dimensions: [{ Name: "InstanceId", Value: vm.instanceId }],
+            },
+            Period: AWS_ACTIVITY_PERIOD_SECONDS,
+            Stat: metric.stat,
+          },
+          ReturnData: true,
+        });
+      }
+    }
+    const measured = new Map<string, number>();
+    for (let start = 0; start < queries.length; start += AWS_METRICS_PER_REQUEST) {
+      const batch = queries.slice(start, start + AWS_METRICS_PER_REQUEST);
+      await this.#pages(async (token) => {
+        const output = (await this.#sendCloudWatch(
+          region,
+          new GetMetricDataCommand({
+            MetricDataQueries: batch,
+            StartTime: period.start,
+            EndTime: period.end,
+            ScanBy: "TimestampDescending",
+            ...(token !== undefined ? { NextToken: token } : {}),
+          }),
+        )) as { MetricDataResults?: MetricDataResult[]; NextToken?: string };
+        for (const result of output.MetricDataResults ?? []) {
+          // Newest first, so the first value of an Id, on any page, is the one that counts.
+          const value = result.Values?.[0];
+          if (
+            result.Id !== undefined &&
+            !measured.has(result.Id) &&
+            typeof value === "number" &&
+            Number.isFinite(value)
+          ) {
+            measured.set(result.Id, value);
+          }
+        }
+        return output.NextToken;
+      });
+    }
+    return vms.flatMap((vm, vmIndex): RawActivity[] => {
+      const values: ActivityValues = {};
+      for (const [metricIndex, metric] of AWS_ACTIVITY_METRICS.entries()) {
+        const value = measured.get(`m${vmIndex * metricCount + metricIndex}`);
+        if (value !== undefined) {
+          values[metric.field] = value * metric.scale;
+        }
+      }
+      return Object.keys(values).length === 0
+        ? []
+        : [{ category: "entity", kind: COMPUTE_KINDS.vm, providerId: vm.providerId, values }];
+    });
+  }
+
+  /** As `#send`, for a CloudWatch `GetMetricData` request of one Region. */
+  async #sendCloudWatch(region: string, command: AwsCloudWatchReadCommand): Promise<object> {
+    const resolved = await this.#current();
+    let client = this.#cloudWatches.get(region);
+    if (client === undefined) {
+      client = this.#sdk.cloudWatch(region, resolved.credentials);
+      this.#cloudWatches.set(region, client);
+    }
+    try {
+      return await client.send(command);
+    } catch (error) {
+      throw new AwsRequestError("GetMetricData", region, error, "CloudWatch");
+    }
   }
 
   /** Every item of the `field` list of one paged EC2 read of one Region. */
@@ -1117,17 +1354,22 @@ export class AwsClient implements ProviderClient, AwsResourceReadClient, AwsNetw
   }
 
   /**
-   * The current credentials. Where they changed, the EC2 and Resource Explorer clients built for
-   * the earlier ones are destroyed and dropped.
+   * The current credentials. Where they changed, the EC2, Resource Explorer, and CloudWatch
+   * clients built for the earlier ones are destroyed and dropped.
    */
   async #current(): Promise<ResolvedCredentials> {
     const resolved = await this.#credentials();
     if (this.#resolved !== resolved) {
-      for (const client of [...this.#clients.values(), ...this.#explorers.values()]) {
+      for (const client of [
+        ...this.#clients.values(),
+        ...this.#explorers.values(),
+        ...this.#cloudWatches.values(),
+      ]) {
         client.destroy?.();
       }
       this.#clients = new Map();
       this.#explorers = new Map();
+      this.#cloudWatches = new Map();
       this.#resolved = resolved;
     }
     return resolved;

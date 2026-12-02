@@ -33,6 +33,12 @@
 // The session messages of the socket (`cloud-identities`, `cloud-sign-in-result`) are handed to
 // `HallSessionListener.onSessionMessage` as they arrive.
 //
+// Load status (hall-polish task 21.2; Req 10.11, 10.12): from the open of a Data_Hall until its
+// Layout and state is built, `onHallLoadStatus` reports the stage (waiting for the backend,
+// receiving with the bytes so far from the streamed body, building the hall) and the start time
+// on the injected clock. A failed fetch reports the failure and keeps retrying on the backoff
+// without reporting stages; `retryDataHall` starts the load again at once, from `waiting`.
+//
 // Timers, the random factor of the backoff, and the clock are injected, so tests drive the flows
 // with fakes.
 import {
@@ -60,6 +66,7 @@ import {
   type BackendClient,
   BackendHttpError,
   type Fetched,
+  type LoadProgress,
   type SessionServerMessage,
   type SocketHandle,
   type TransportLogger,
@@ -95,9 +102,43 @@ export interface RemovedDataHall {
   summary: DataHallSummary | undefined;
 }
 
+/**
+ * The stage of a Layout and state load (hall-polish Req 10.11): waiting for the Rackwalk_Backend,
+ * receiving the body, or building the hall from it.
+ */
+export type HallLoadStage = "waiting" | "receiving" | "building";
+
+/**
+ * Where the load of the current Data_Hall's Layout and state stands, for the Hall_View area
+ * (hall-polish Req 10.11, 10.12). `startedAt` is the client clock when the User opened the
+ * Data_Hall or asked to load it again; it is kept across retries and reconnections.
+ */
+export type HallLoadStatus =
+  | {
+      kind: "loading";
+      dataHall: DataHallId;
+      stage: HallLoadStage;
+      /** The bytes of the body received so far; 0 while waiting. */
+      bytes: number;
+      startedAt: number;
+    }
+  | {
+      kind: "failed";
+      dataHall: DataHallId;
+      /** What failed, in a sentence, such as the HTTP status the backend answered with. */
+      failure: string;
+      startedAt: number;
+    };
+
 /** What the session reports. Every handler is optional. */
 export interface HallSessionListener {
   onConnectionStatus?(status: ConnectionStatus): void;
+  /**
+   * The load of the current Data_Hall's Layout and state progressed or failed; null once it has
+   * loaded or no Data_Hall is current. A failed load keeps retrying on the backoff while the
+   * failure is reported, until it loads or `retryDataHall` starts it again.
+   */
+  onHallLoadStatus?(status: HallLoadStatus | null): void;
   /** A new Data_Hall list for the Hall_Selector (Requirement 6, criterion 10). */
   onDataHallList?(list: DataHallListState): void;
   /** A new `DisplayedState` of the current Data_Hall, which replaces the previous one whole. */
@@ -140,6 +181,13 @@ export interface HallSession {
   openDataHall(id: DataHallId): void;
   /** Closes the current Data_Hall and reports the empty open set. */
   leaveDataHall(): void;
+  /**
+   * Loads the current Data_Hall's Layout and state again now, from the control of a failed load
+   * (hall-polish Req 10.12): the stages are reported again from `waiting`, with a new start time.
+   */
+  retryDataHall(): void;
+  /** The load status of the current Data_Hall, as last reported to `onHallLoadStatus`. */
+  hallLoadStatus(): HallLoadStatus | null;
   /** Closes the socket and cancels every timer. No handler is called after this. */
   dispose(): void;
   /** The current status; `session-ended` once the Session has ended. */
@@ -187,6 +235,8 @@ interface HallLoad {
   fetching: boolean;
   attempt: number;
   cause: HallLoadCause;
+  /** Whether a fetch of this load has failed; its retries then report no stages. */
+  failed: boolean;
 }
 
 interface TimerSlot {
@@ -201,6 +251,17 @@ const defaultTimers: SessionTimers = {
 
 function statusOf(error: unknown): number | null {
   return error instanceof BackendHttpError ? error.status : null;
+}
+
+/** The failure of a Layout and state request in a sentence; never the response body. */
+export function describeLoadFailure(error: unknown): string {
+  if (error instanceof BackendHttpError) {
+    return `The Rackwalk backend answered with HTTP ${error.status}.`;
+  }
+  if (error instanceof SyntaxError) {
+    return "The Rackwalk backend sent a response that could not be read.";
+  }
+  return "The request did not reach the Rackwalk backend.";
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -232,6 +293,29 @@ export function createHallSession(deps: HallSessionDeps): HallSession {
   let reconnectTimer: TimerSlot | undefined;
   let listRetryTimer: TimerSlot | undefined;
   let hallRetryTimer: TimerSlot | undefined;
+  let loadStatus: HallLoadStatus | null = null;
+
+  function setLoadStatus(next: HallLoadStatus | null): void {
+    if (loadStatus === null && next === null) {
+      return;
+    }
+    loadStatus = next;
+    listener.onHallLoadStatus?.(next);
+  }
+
+  /** The start time of the current Data_Hall's load: kept while the status is for the same one. */
+  function startedAtFor(id: DataHallId): number {
+    return loadStatus?.dataHall === id ? loadStatus.startedAt : now();
+  }
+
+  /** Reports a stage of the load, unless one of its fetches has failed. */
+  function reportStage(load: HallLoad, stage: HallLoadStage, bytes: number): void {
+    if (load.failed) {
+      return;
+    }
+    const startedAt = startedAtFor(load.id);
+    setLoadStatus({ kind: "loading", dataHall: load.id, stage, bytes, startedAt });
+  }
 
   function later(ms: number, run: () => void): TimerSlot {
     const slot: TimerSlot = { handle: undefined };
@@ -262,7 +346,20 @@ export function createHallSession(deps: HallSessionDeps): HallSession {
   }
 
   function newHallLoad(id: DataHallId, ackSeq: number, cause: HallLoadCause): HallLoad {
-    return { id, ackSeq, buffer: undefined, ackListed: false, fetching: false, attempt: 0, cause };
+    // A load that replaces a failed one of the same Data_Hall, after a reconnection, keeps the failure.
+    const failed = loadStatus?.kind === "failed" && loadStatus.dataHall === id;
+    const load: HallLoad = {
+      id,
+      ackSeq,
+      buffer: undefined,
+      ackListed: false,
+      fetching: false,
+      attempt: 0,
+      cause,
+      failed,
+    };
+    reportStage(load, "waiting", 0);
+    return load;
   }
 
   function dropHallLoad(): void {
@@ -505,19 +602,27 @@ export function createHallSession(deps: HallSessionDeps): HallSession {
 
   function fetchHall(load: HallLoad): void {
     load.fetching = true;
-    client.fetchLayoutAndState(load.id).then(
+    const onProgress = (progress: LoadProgress): void => {
+      if (!disposed && hallLoad === load) {
+        reportStage(load, progress.stage, progress.bytes);
+      }
+    };
+    client.fetchLayoutAndState(load.id, onProgress).then(
       (fetched) => {
         if (disposed || hallLoad !== load) {
           // The Data_Hall is no longer current, or a reconnection replaced this load.
           return;
         }
         noteOffset(fetched);
+        const bytes = loadStatus?.kind === "loading" ? loadStatus.bytes : 0;
+        reportStage(load, "building", bytes);
         const state = fromLayoutAndState(fetched.body);
         for (const part of load.buffer ?? []) {
           applyHallPart(state, part);
         }
         hallLoad = undefined;
         displayed = state;
+        setLoadStatus(null);
         listener.onHallLoaded?.(state, load.cause);
         maybeReportConnected();
       },
@@ -529,6 +634,13 @@ export function createHallSession(deps: HallSessionDeps): HallSession {
           closeRemoved(list?.dataHalls.get(load.id));
           return;
         }
+        load.failed = true;
+        setLoadStatus({
+          kind: "failed",
+          dataHall: load.id,
+          failure: describeLoadFailure(error),
+          startedAt: startedAtFor(load.id),
+        });
         load.fetching = false;
         const delay = nextBackoff(load.attempt, random);
         load.attempt += 1;
@@ -555,6 +667,7 @@ export function createHallSession(deps: HallSessionDeps): HallSession {
     current = undefined;
     displayed = undefined;
     dropHallLoad();
+    setLoadStatus(null);
     sendOpenSet();
     listener.onHallRemoved?.({ dataHall: id, summary });
     maybeReportConnected();
@@ -581,11 +694,21 @@ export function createHallSession(deps: HallSessionDeps): HallSession {
       current = id;
       displayed = undefined;
       dropHallLoad();
+      // A new start time for the newly opened Data_Hall.
+      setLoadStatus(null);
       const sent = sendOpenSet();
       if (sent !== undefined) {
         hallLoad = newHallLoad(id, sent, "open");
+      } else {
+        // Without a socket, the next reconnection's handshake carries the open set.
+        setLoadStatus({
+          kind: "loading",
+          dataHall: id,
+          stage: "waiting",
+          bytes: 0,
+          startedAt: now(),
+        });
       }
-      // Without a socket, the next reconnection's handshake carries the open set.
     },
     leaveDataHall() {
       if (disposed || ended || current === undefined) {
@@ -594,9 +717,37 @@ export function createHallSession(deps: HallSessionDeps): HallSession {
       current = undefined;
       displayed = undefined;
       dropHallLoad();
+      setLoadStatus(null);
       sendOpenSet();
       maybeReportConnected();
     },
+    retryDataHall() {
+      if (disposed || ended || current === undefined) {
+        return;
+      }
+      const id = current;
+      setLoadStatus(null);
+      const load = hallLoad;
+      if (load === undefined) {
+        // No socket: the reconnection loads the Data_Hall.
+        setLoadStatus({
+          kind: "loading",
+          dataHall: id,
+          stage: "waiting",
+          bytes: 0,
+          startedAt: now(),
+        });
+        return;
+      }
+      load.failed = false;
+      reportStage(load, "waiting", 0);
+      if (!load.fetching) {
+        hallRetryTimer = cancel(hallRetryTimer);
+        load.attempt = 0;
+        advanceHallLoad();
+      }
+    },
+    hallLoadStatus: () => loadStatus,
     dispose() {
       if (disposed) {
         return;

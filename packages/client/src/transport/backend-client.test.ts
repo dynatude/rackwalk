@@ -2,6 +2,7 @@ import {
   type AdminErrorBody,
   CLOUD_IDENTITIES_MESSAGE_TYPE,
   CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
+  CONSOLE_LINK_KEY_PARAMETER,
   type ConnectionId,
   type DataHallId,
   decodeSearchCursor,
@@ -919,5 +920,41 @@ describe("the error bodies of the admin requests", () => {
       ok: false,
       failure: { message: ADMIN_UNREACHABLE_MESSAGE, details: [] },
     });
+  });
+});
+
+// hall-polish task 32.7 (Req 19.4, 19.5): the Console_Link request.
+describe("fetchConsoleLink", () => {
+  const link = {
+    address: "https://portal.azure.com/#@/resource/x/overview",
+    adapterType: "azure",
+    region: "westeurope",
+  };
+
+  it("sends the key to the Console_Link route and copies the declared fields", async () => {
+    const { fetch, calls } = fakeFetch(() => ({
+      status: 200,
+      body: { consoleLink: { ...link, extra: "dropped" } },
+    }));
+    const { client } = clientWith(fetch);
+    const key = "conn-1:vm:a&b" as Parameters<BackendClient["fetchConsoleLink"]>[0];
+
+    await expect(client.fetchConsoleLink(key)).resolves.toEqual({ consoleLink: link });
+    const url = new URL(at(calls, 0).url);
+    expect(url.pathname).toBe(HALL_DATA_ROUTES.consoleLink);
+    expect(url.searchParams.getAll(CONSOLE_LINK_KEY_PARAMETER)).toEqual([key]);
+    expect(at(calls, 0).init?.credentials).toBe("same-origin");
+  });
+
+  it("resolves no Console_Link as such, and rejects a body of another shape or a failing status", async () => {
+    const answers = [{ consoleLink: null }, { consoleLink: { ...link, adapterType: "simulated" } }];
+    const { fetch } = fakeFetch(() => ({ status: 200, body: answers.shift() }));
+    const { client } = clientWith(fetch);
+    const key = "k" as Parameters<BackendClient["fetchConsoleLink"]>[0];
+    await expect(client.fetchConsoleLink(key)).resolves.toEqual({ consoleLink: null });
+    await expect(client.fetchConsoleLink(key)).rejects.toBeInstanceOf(Error);
+
+    const failing = clientWith(fakeFetch(() => ({ status: 500 })).fetch).client;
+    await expect(failing.fetchConsoleLink(key)).rejects.toBeInstanceOf(BackendHttpError);
   });
 });

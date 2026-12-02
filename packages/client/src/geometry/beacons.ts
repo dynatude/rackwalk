@@ -4,7 +4,17 @@
 // Each Row has four viewpoints at the eye height of 1.6 m: the centre line of the front aisle and
 // of the rear aisle, each 0.5 m beyond either end Rack. From each viewpoint, sight lines run to
 // sample points across the visible half of the light band of every Rack_Beacon in that Row, and
-// each sight line is tested against every Rack box, every other beacon mast, and every Cable_Tray.
+// each sight line is tested against every Rack box, every other beacon mast, every Cable_Tray,
+// the rises of the Links from the top caps into the Cable_Trays, and the Decoration (hall-polish
+// task 9.8; Requirement 2, criterion 13; Requirement 5, criterion 13).
+//
+// The rises (hall-polish design choice 9; decisions item 51, option A) are the parts of each route
+// of `routeLink` from 3 mm above the Rack top up into the tray lane: the run across the top cap
+// and the rise straight up into the tray. Each such segment counts as an axis-aligned box of the
+// drawn Link width around it (`linkRiseBoxes`); the runs inside the Cable_Trays are left out, as
+// the tray boxes already hold them. The Decoration counts as its boxes (walls, door,
+// Light_Fixtures, Cooling_Units) and as thin plates (floor, ceiling, aisle signs); the Cold_Aisle
+// and Hot_Aisle markings lie on the floor plane, which the floor plate covers.
 //
 // Nearer beacons hide a farther one only in part (design choice 11): the farther beacon sits at a
 // smaller side angle, so one edge of its light band stays uncovered. A beacon therefore counts as
@@ -18,13 +28,38 @@ import {
   BEACON_TOP_HEIGHT,
   EYE_HEIGHT,
   type HallGeometry,
+  RACK_HEIGHT,
   type RackPlacement,
   type RowPlacement,
 } from "./place-hall.js";
-import { type Box3, rectCenter, segmentCrossesBox, type Vec3, vec3 } from "./vec.js";
+import {
+  type Box3,
+  boxContains,
+  type PlaneRect,
+  planeRectLocal,
+  type Rect,
+  rectCenter,
+  segmentCrossesBox,
+  type Vec3,
+  vec3,
+} from "./vec.js";
 
 /** How far beyond each end Rack of a Row the viewpoints stand, along the Row. */
 export const BEACON_VIEWPOINT_OFFSET = 0.5;
+
+/**
+ * The width of a Link's rise as a blocker, in metres: the 6 mm world width of a drawn Link ribbon
+ * (`LINK_RIBBON_WIDTH` of `render-model/link-instances.ts`).
+ */
+export const LINK_RISE_WIDTH = 0.006;
+
+/** The Links whose rises from the top caps into the Cable_Trays count as blockers. */
+export interface SightLineLinks {
+  /** The route of each Link, as `routeLink` gives it. */
+  routes: readonly (readonly Vec3[])[];
+  /** The width of each rise as a blocker, in metres; `LINK_RISE_WIDTH` when absent. */
+  width?: number;
+}
 
 /** The fractions of the visible half-arc of a beacon at which sample points are taken. */
 const ARC_FRACTIONS: readonly number[] = [0, -0.25, 0.25, -0.5, 0.5, -0.75, 0.75, -0.95, 0.95];
@@ -84,16 +119,20 @@ export function beaconViewpoints(row: RowPlacement): BeaconViewpoint[] {
  * Runs the sight-line check over every Row of the geometry and lists each (Row, viewpoint, Rack)
  * whose Rack_Beacon light band no unblocked sight line reaches.
  */
-export function checkBeaconSightLines(geometry: HallGeometry): BeaconSightLineReport {
+export function checkBeaconSightLines(
+  geometry: HallGeometry,
+  links?: SightLineLinks,
+): BeaconSightLineReport {
   const failures: BeaconSightLineFailure[] = [];
   let checked = 0;
+  const all = allBlockers(geometry, links);
   for (const row of geometry.rows.values()) {
     const rowRacks = row.racks
       .map((id) => geometry.racks.get(id))
       .filter((r): r is RackPlacement => r !== undefined);
     if (rowRacks.length === 0) continue;
     for (const viewpoint of beaconViewpoints(row)) {
-      const blockers = candidateBlockers(geometry, viewpoint.position, rowRacks);
+      const blockers = candidateBlockers(all, viewpoint.position, rowRacks);
       for (const rack of rowRacks) {
         checked += 1;
         if (visibleBandPointAmong(blockers, viewpoint.position, rack) === null) {
@@ -107,10 +146,11 @@ export function checkBeaconSightLines(geometry: HallGeometry): BeaconSightLineRe
 
 /**
  * Whether every Rack_Beacon in each Row is visible from each of the Row's four viewpoints: some
- * sight line to its light band is blocked by no Rack box, no other beacon mast, and no Cable_Tray.
+ * sight line to its light band is blocked by no Rack box, no other beacon mast, no Cable_Tray, no
+ * rise of one of `links`, and no Decoration.
  */
-export function beaconSightLinesClear(geometry: HallGeometry): boolean {
-  return checkBeaconSightLines(geometry).clear;
+export function beaconSightLinesClear(geometry: HallGeometry, links?: SightLineLinks): boolean {
+  return checkBeaconSightLines(geometry, links).clear;
 }
 
 /**
@@ -121,26 +161,75 @@ export function visibleBandPoint(
   geometry: HallGeometry,
   from: Vec3,
   rack: RackPlacement,
+  links?: SightLineLinks,
 ): Vec3 | null {
-  return visibleBandPointAmong(candidateBlockers(geometry, from, [rack]), from, rack);
+  const all = allBlockers(geometry, links);
+  return visibleBandPointAmong(candidateBlockers(all, from, [rack]), from, rack);
 }
 
 /**
  * Whether the sight line from `from` to `to` passes through the interior of a Rack box, a
- * Cable_Tray, or the beacon mast of a Rack other than `exceptRack`.
+ * Cable_Tray, a rise of one of `links`, a Decoration box or plate, or the beacon mast of a Rack
+ * other than `exceptRack`.
  */
 export function sightLineBlocked(
   geometry: HallGeometry,
   from: Vec3,
   to: Vec3,
   exceptRack: RackId | null = null,
+  links?: SightLineLinks,
 ): boolean {
-  const blockers = allBlockers(geometry);
+  const blockers = allBlockers(geometry, links);
   return blocked(
-    { boxes: blockers.boxes, masts: blockers.masts.filter((m) => m.rack !== exceptRack) },
+    { ...blockers, masts: blockers.masts.filter((m) => m.rack !== exceptRack) },
     from,
     to,
   );
+}
+
+/**
+ * The boxes of the rises of `routes` from the top caps into the Cable_Trays: each segment of a
+ * route whose ends both lie at or above the Rack top and not both in a Cable_Tray, widened by
+ * `width` / 2 on every side. That is the run across the top cap, 3 mm above the Rack top, and the
+ * rise straight up into the tray lane (decisions item 51, option A).
+ */
+export function linkRiseBoxes(
+  geometry: HallGeometry,
+  routes: readonly (readonly Vec3[])[],
+  width: number = LINK_RISE_WIDTH,
+): Box3[] {
+  const half = Math.max(0, width) / 2;
+  const inTray = (p: Vec3): boolean => geometry.cableTrays.some((t) => boxContains(t.box, p));
+  const boxes: Box3[] = [];
+  for (const route of routes) {
+    for (let i = 1; i < route.length; i++) {
+      const a = route[i - 1];
+      const b = route[i];
+      if (a === undefined || b === undefined) continue;
+      if (a.y < RACK_HEIGHT || b.y < RACK_HEIGHT) continue;
+      if (inTray(a) && inTray(b)) continue;
+      boxes.push({
+        min: vec3(Math.min(a.x, b.x) - half, Math.min(a.y, b.y) - half, Math.min(a.z, b.z) - half),
+        max: vec3(Math.max(a.x, b.x) + half, Math.max(a.y, b.y) + half, Math.max(a.z, b.z) + half),
+      });
+    }
+  }
+  return boxes;
+}
+
+/**
+ * Whether the open segment from `a` to `b` passes through the interior of the rectangle `plate`:
+ * its ends lie strictly on opposite sides of the plate's plane, and the crossing lies strictly
+ * inside the rectangle. A segment that only touches the plate does not count.
+ */
+export function segmentCrossesPlate(a: Vec3, b: Vec3, plate: PlaneRect): boolean {
+  const la = planeRectLocal(plate, a);
+  const lb = planeRectLocal(plate, b);
+  if (la.n * lb.n >= 0) return false;
+  const s = la.n / (la.n - lb.n);
+  const u = la.u + s * (lb.u - la.u);
+  const v = la.v + s * (lb.v - la.v);
+  return Math.abs(u) < plate.width / 2 && Math.abs(v) < plate.height / 2;
 }
 
 /**
@@ -194,6 +283,29 @@ export function segmentCrossesCylinder(
 interface Blockers {
   boxes: Box3[];
   masts: (Mast & { rack: RackId })[];
+  plates: PlaneRect[];
+}
+
+/** A horizontal plate over `r` at height `y`, its normal up (the floor) or down (the ceiling). */
+function horizontalPlate(r: Rect, y: number, normalUp: boolean): PlaneRect {
+  const c = rectCenter(r);
+  return {
+    center: vec3(c.x, y, c.z),
+    normal: vec3(0, normalUp ? 1 : -1, 0),
+    right: vec3(1, 0, 0),
+    up: vec3(0, 0, normalUp ? -1 : 1),
+    width: r.maxX - r.minX,
+    height: r.maxZ - r.minZ,
+  };
+}
+
+/** The axis-aligned bounds of `plate`. */
+function plateBounds(plate: PlaneRect): Box3 {
+  const ex = (Math.abs(plate.right.x) * plate.width + Math.abs(plate.up.x) * plate.height) / 2;
+  const ey = (Math.abs(plate.right.y) * plate.width + Math.abs(plate.up.y) * plate.height) / 2;
+  const ez = (Math.abs(plate.right.z) * plate.width + Math.abs(plate.up.z) * plate.height) / 2;
+  const c = plate.center;
+  return { min: vec3(c.x - ex, c.y - ey, c.z - ez), max: vec3(c.x + ex, c.y + ey, c.z + ez) };
 }
 
 function mastOf(rack: RackPlacement): Mast & { rack: RackId } {
@@ -205,7 +317,7 @@ function mastOf(rack: RackPlacement): Mast & { rack: RackId } {
   };
 }
 
-function allBlockers(geometry: HallGeometry): Blockers {
+function allBlockers(geometry: HallGeometry, links?: SightLineLinks): Blockers {
   const boxes: Box3[] = [];
   const masts: (Mast & { rack: RackId })[] = [];
   for (const rack of geometry.racks.values()) {
@@ -213,7 +325,19 @@ function allBlockers(geometry: HallGeometry): Blockers {
     masts.push(mastOf(rack));
   }
   for (const tray of geometry.cableTrays) boxes.push(tray.box);
-  return { boxes, masts };
+  if (links !== undefined) {
+    boxes.push(...linkRiseBoxes(geometry, links.routes, links.width ?? LINK_RISE_WIDTH));
+  }
+  const d = geometry.decoration;
+  boxes.push(...d.walls, d.door.box);
+  for (const fixture of d.lightFixtures) boxes.push(fixture.box);
+  for (const unit of d.coolingUnits) boxes.push(unit.box);
+  const plates: PlaneRect[] = [
+    horizontalPlate(d.floor.rect, 0, true),
+    horizontalPlate(d.ceiling.rect, d.ceiling.height, false),
+    ...d.aisleSigns.map((sign) => sign.face),
+  ];
+  return { boxes, masts, plates };
 }
 
 /**
@@ -221,11 +345,7 @@ function allBlockers(geometry: HallGeometry): Blockers {
  * those whose bounds overlap the bounding box of `from` and the targets' masts. Every such sight
  * line lies in that bounding box, so the others cannot block it.
  */
-function candidateBlockers(
-  geometry: HallGeometry,
-  from: Vec3,
-  targets: readonly RackPlacement[],
-): Blockers {
+function candidateBlockers(all: Blockers, from: Vec3, targets: readonly RackPlacement[]): Blockers {
   let minX = from.x;
   let minY = from.y;
   let minZ = from.z;
@@ -248,7 +368,6 @@ function candidateBlockers(
     b.max.y >= minY &&
     b.min.z <= maxZ &&
     b.max.z >= minZ;
-  const all = allBlockers(geometry);
   return {
     boxes: all.boxes.filter(overlaps),
     masts: all.masts.filter((m) =>
@@ -257,12 +376,16 @@ function candidateBlockers(
         max: vec3(m.base.x + m.radius, m.top, m.base.z + m.radius),
       }),
     ),
+    plates: all.plates.filter((p) => overlaps(plateBounds(p))),
   };
 }
 
 function blocked(blockers: Blockers, from: Vec3, to: Vec3): boolean {
   for (const box of blockers.boxes) {
     if (segmentCrossesBox(from, to, box)) return true;
+  }
+  for (const plate of blockers.plates) {
+    if (segmentCrossesPlate(from, to, plate)) return true;
   }
   for (const m of blockers.masts) {
     if (segmentCrossesCylinder(from, to, m.base.x, m.base.z, m.radius, m.base.y, m.top)) {
@@ -274,7 +397,7 @@ function blocked(blockers: Blockers, from: Vec3, to: Vec3): boolean {
 
 function visibleBandPointAmong(blockers: Blockers, from: Vec3, rack: RackPlacement): Vec3 | null {
   const others: Blockers = {
-    boxes: blockers.boxes,
+    ...blockers,
     masts: blockers.masts.filter((m) => m.rack !== rack.id),
   };
   for (const point of bandSamplePoints(from, rack)) {

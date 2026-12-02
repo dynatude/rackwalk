@@ -8,29 +8,40 @@
 //   name. Each cell carries a `<title>` with the Rack, its Rack_Kind, its Health_State, and its
 //   marks, which pointer Users see as a tooltip.
 // - The Health_Summary highlight draws corner brackets and the association marks draw chevrons in
-//   the aisles outside the cell, so neither touches the Rack_Kind outline or the colour.
+//   the aisles outside the cell, so neither touches the Rack_Kind outline or the colour. Above 200
+//   Health_State or Power_State changes in one update, each Rack holding a changed Equipment item
+//   carries a dashed change bar for 3 seconds (hall-polish task 15.5, Req 16.4), timed by the
+//   injected `clock`; a Data_Hall's opening or a reconnection marks nothing (Req 16.5).
 // - The camera marker is an arrowhead at the camera position pointing along the heading.
 // - Selecting a point calls `onMove` with the camera target of `mapMoveTarget`. From the keyboard,
 //   the focused map shows a target cursor that the arrow keys move (Shift for larger steps) and
 //   that Enter or Space sends; a polite live region states where the cursor is.
 import type { RackId } from "@rackwalk/contract";
-import type { JSX } from "preact";
-import { useMemo, useRef, useState } from "preact/hooks";
+import type { ComponentChildren, CSSProperties, JSX } from "preact";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { AppStore } from "../app/store.js";
 import type { HallGeometry, Pose } from "../geometry/place-hall.js";
 import type { Vec2 } from "../geometry/vec.js";
 import { summaryHighlight } from "../health/summary.js";
 import type { AppearanceRegistry, OverviewPattern } from "../render-model/appearances.js";
+import type { EquipmentChanges } from "../render-model/change-pulse.js";
+import type { DisplayedState } from "../state/displayed-state.js";
+import { BROWSER_CHANGE_MARK_CLOCK, type ChangeMarkClock, ExpiringMarks } from "./change-marks.js";
 import { kindLabel } from "./overlay-text.js";
 import {
   associationChevronPath,
   associationRacks,
+  CHANGE_MARK_DASH,
   CURSOR_FAST_STEP,
   CURSOR_STEP,
   cameraMarkerPoints,
   cellLabelLayout,
+  changeMarkPath,
+  changeMarkRacks,
   clientToFloor,
   cursorDescription,
+  FILTER_MARK_WIDTH,
+  filterMarkPath,
   MARK_WIDTH,
   mapMoveTarget,
   mapPixelSize,
@@ -61,11 +72,92 @@ export interface OverviewMapProps {
   registry: AppearanceRegistry;
   /** Moves the camera to the floor point, which lies in the Walkable_Area (Req 2.5). */
   onMove: (target: Vec2) => void;
+  /** The clock of the change marks (hall-polish Req 16.4); the browser's when absent. */
+  clock?: ChangeMarkClock;
+  /**
+   * Whether the map shows (default true). While false, the panel keeps only its heading row, so a
+   * control in `headerAction` stays mounted, and keeps keyboard focus, across the change.
+   */
+  open?: boolean;
+  /** A control beside the heading, such as the shell's button that shows or hides the map. */
+  headerAction?: ComponentChildren;
+  /** The largest size of the map on screen; `MAP_MAX_SIZE` when absent. */
+  maxSize?: MapMaxSize;
+}
+
+/** The largest size of the map on screen, in CSS pixels. */
+export interface MapMaxSize {
+  width: number;
+  height: number;
+}
+
+const NO_CHANGED_RACKS: ReadonlySet<RackId> = new Set();
+
+interface RackChangeTracking {
+  state: DisplayedState | null;
+  sequence: number | undefined;
+  marks: ExpiringMarks<RackId>;
+}
+
+/**
+ * The Racks marked for a change set of more than 200 Health_State or Power_State changes within
+ * the last 3 seconds (Req 16.4). Only a change set that arrives while the map is shown marks, and
+ * a new displayed state or a load clears the marks (Req 16.5).
+ */
+function useChangedRacks(
+  state: DisplayedState | null,
+  geometry: HallGeometry | null,
+  changes: EquipmentChanges | null,
+  clock: ChangeMarkClock,
+): ReadonlySet<RackId> {
+  const tracking = useRef<RackChangeTracking | null>(null);
+  const [, setTick] = useState(0);
+  if (tracking.current === null) {
+    tracking.current = { state, sequence: changes?.sequence, marks: new ExpiringMarks<RackId>() };
+  }
+  const track = tracking.current;
+  const now = clock.now();
+  if (track.state !== state || changes === null) {
+    track.state = state;
+    track.marks.clear();
+  } else if (
+    changes.sequence !== track.sequence &&
+    state !== null &&
+    geometry !== null &&
+    changes.dataHallId === state.dataHallId
+  ) {
+    track.marks.mark(changeMarkRacks(state, geometry, changes.equipment), now);
+  }
+  track.sequence = changes?.sequence;
+  const live = track.marks.live(now);
+  const wait = track.marks.nextExpiry(now);
+  useEffect(() => {
+    if (wait === undefined) return;
+    const handle = clock.setTimeout(() => setTick((tick) => tick + 1), wait);
+    return () => clock.clearTimeout(handle);
+  }, [wait, clock]);
+  return live.size === 0 ? NO_CHANGED_RACKS : live;
 }
 
 /** The largest size of the map on screen, in CSS pixels. */
 export const MAP_MAX_WIDTH = 320;
 export const MAP_MAX_HEIGHT = 260;
+export const MAP_MAX_SIZE: MapMaxSize = { width: MAP_MAX_WIDTH, height: MAP_MAX_HEIGHT };
+
+/**
+ * The smaller map of a short viewport (hall-polish task 22.11; Requirement 11, criterion 5): at
+ * 1366×768 the pinned controls of criterion 1 fit in view, also below a banner, and the
+ * Overlay_Panels within 25 percent of the viewport, only with the smaller map.
+ */
+export const MAP_COMPACT_SIZE: MapMaxSize = { width: 192, height: 140 };
+
+/** The viewport height in CSS pixels below which the map takes `MAP_COMPACT_SIZE`. */
+export const MAP_COMPACT_BELOW_HEIGHT = 1000;
+
+/** The largest size of the map for a viewport of the Hall_View. */
+export function mapMaxSize(viewport: { height: number }): MapMaxSize {
+  return viewport.height < MAP_COMPACT_BELOW_HEIGHT ? MAP_COMPACT_SIZE : MAP_MAX_SIZE;
+}
 
 const HEADING_ID = "rw-overview-map-heading";
 const HINT_ID = "rw-overview-map-hint";
@@ -120,6 +212,7 @@ function cellTitle(cell: OverviewCell): string {
   const marks = [
     cell.highlighted ? "highlighted by the health summary" : undefined,
     cell.associated ? "holds associated items" : undefined,
+    cell.changed ? "changed" : undefined,
   ].filter((mark) => mark !== undefined);
   const suffix = marks.length === 0 ? "" : `, ${marks.join(", ")}`;
   return `Rack ${cell.rack}, ${kindLabel(cell.rackKind)}, ${cell.health}${suffix}`;
@@ -192,23 +285,89 @@ function Marks({ cells }: { cells: readonly OverviewCell[] }): JSX.Element {
           <path key={`a:${cell.rack}`} d={associationChevronPath(cell.footprint)} {...markStyle} />
         ) : null,
       )}
+      {cells.map((cell) =>
+        cell.matched ? (
+          <path
+            key={`f:${cell.rack}`}
+            d={filterMarkPath(cell.footprint)}
+            data-filter-mark="true"
+            {...markStyle}
+            stroke-width={FILTER_MARK_WIDTH}
+            stroke-linejoin="miter"
+          />
+        ) : null,
+      )}
+      {cells.map((cell) =>
+        cell.changed ? (
+          <path
+            key={`c:${cell.rack}`}
+            d={changeMarkPath(cell.footprint)}
+            data-change-mark="true"
+            {...markStyle}
+            stroke-linecap="butt"
+            stroke-dasharray={CHANGE_MARK_DASH}
+          />
+        ) : null,
+      )}
     </g>
   );
 }
 
-/** The Overview_Map; see the file header. */
-export function OverviewMap({
+/** The row of the heading and the `headerAction`. */
+const HEADING_ROW_STYLE: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: "8px",
+  margin: "0 0 4px",
+};
+
+const HINT_TEXT =
+  "Select a point to move there. With the map focused, the arrow keys move the target and Enter " +
+  "moves the camera.";
+
+/**
+ * The Overview_Map; see the file header. The panel takes the width of the map, not of its column,
+ * and the hint is the map's description for screen readers and its tooltip for the pointer, so
+ * the pinned controls fit a 1366×768 viewport (hall-polish Requirement 11, criterion 5).
+ */
+export function OverviewMap(props: OverviewMapProps): JSX.Element {
+  const { open = true, headerAction } = props;
+  return (
+    <section
+      class={OVERLAY_CLASS}
+      style={{ ...PANEL_STYLE, alignSelf: "flex-start" }}
+      aria-labelledby={HEADING_ID}
+    >
+      <div style={HEADING_ROW_STYLE}>
+        <h2 id={HEADING_ID} style={{ ...HEADING_STYLE, margin: 0 }}>
+          Overview map
+        </h2>
+        {headerAction}
+      </div>
+      {/* The map's state lives in the body, which mounts while the map shows (Req 16.4). */}
+      {open ? <OverviewMapBody {...props} /> : null}
+    </section>
+  );
+}
+
+/** The map below the heading: the hint, the SVG, and the cursor's live region. */
+function OverviewMapBody({
   store,
   geometry,
   pose,
   registry,
   onMove,
+  clock = BROWSER_CHANGE_MARK_CLOCK,
+  maxSize = MAP_MAX_SIZE,
 }: OverviewMapProps): JSX.Element {
   const state = store.displayed.value;
   const version = store.hallVersion.value;
   const pick = store.healthSummaryHighlight.value;
   const associations = store.associations.value;
   const decls = store.declarations.value;
+  const changedRacks = useChangedRacks(state, geometry, store.equipmentChanges.value, clock);
+  const dimming = store.dimming.value;
   const svgRef = useRef<SVGSVGElement>(null);
   const [cursor, setCursor] = useState<Vec2 | null>(null);
   const [focused, setFocused] = useState(false);
@@ -218,22 +377,26 @@ export function OverviewMap({
     void version;
     const highlight: ReadonlySet<RackId> = summaryHighlight(state, geometry, pick).racks;
     const associated = associationRacks(state, geometry, associations);
-    return overviewCells(state, geometry, decls, registry, highlight, associated);
-  }, [state, version, geometry, pick, associations, decls, registry]);
+    // While a Filter is active, the Racks with a matching item carry the Filter mark (Req 14.7).
+    const matching = dimming.active ? dimming.matchingRacks : undefined;
+    return overviewCells(
+      state,
+      geometry,
+      decls,
+      registry,
+      highlight,
+      associated,
+      changedRacks,
+      matching,
+    );
+  }, [state, version, geometry, pick, associations, decls, registry, changedRacks, dimming]);
 
   if (state === null || geometry === null) {
-    return (
-      <section class={OVERLAY_CLASS} style={PANEL_STYLE} aria-labelledby={HEADING_ID}>
-        <h2 id={HEADING_ID} style={HEADING_STYLE}>
-          Overview map
-        </h2>
-        <p style={MUTED_STYLE}>No data hall is open.</p>
-      </section>
-    );
+    return <p style={MUTED_STYLE}>No data hall is open.</p>;
   }
 
   const view = mapView(geometry);
-  const size = mapPixelSize(view, MAP_MAX_WIDTH, MAP_MAX_HEIGHT);
+  const size = mapPixelSize(view, maxSize.width, maxSize.height);
   const { bounds } = geometry;
   const shownCursor = cursor ?? (pose === null ? geometry.entrance.position : pose.position);
   const cursorPoint: Vec2 = { x: shownCursor.x, z: shownCursor.z };
@@ -271,18 +434,15 @@ export function OverviewMap({
   };
 
   return (
-    <section class={OVERLAY_CLASS} style={PANEL_STYLE} aria-labelledby={HEADING_ID}>
-      <h2 id={HEADING_ID} style={HEADING_STYLE}>
-        Overview map
-      </h2>
-      <p id={HINT_ID} style={MUTED_STYLE}>
-        Select a point to move there. With the map focused, the arrow keys move the target and Enter
-        moves the camera.
+    <>
+      <p id={HINT_ID} style={VISUALLY_HIDDEN}>
+        {HINT_TEXT}
       </p>
       <div
         role="application"
         aria-label="Overview map of the data hall"
         aria-describedby={HINT_ID}
+        title={HINT_TEXT}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the application role takes the arrow keys and Enter that move the target and the camera
         tabIndex={0}
         style={{ display: "inline-block", cursor: "crosshair" }}
@@ -336,6 +496,6 @@ export function OverviewMap({
       <p role="status" aria-live="polite" style={focused ? MUTED_STYLE : VISUALLY_HIDDEN}>
         {focused ? cursorDescription(geometry, cursorPoint) : ""}
       </p>
-    </section>
+    </>
   );
 }

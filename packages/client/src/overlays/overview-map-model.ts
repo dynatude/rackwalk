@@ -24,7 +24,13 @@
 // lie outside the cell, in the aisles in front of and behind the Rack, so they never touch the
 // Rack_Kind outline, the fill pattern, the label, or the Health_State colour:
 // - the Health_Summary highlight is four corner brackets, close to the Rack;
-// - the association mark is a chevron on each side pointing at the Rack, farther out.
+// - the association mark is a chevron on each side pointing at the Rack, farther out;
+// - the change mark (hall-polish Req 16.4), shown for 3 seconds on each Rack that holds an
+//   Equipment item of a change set of more than 200 Health_State or Power_State changes, is a
+//   dashed bar across the Rack's width on each side, farthest out (`changeMarkRacks`);
+// - the Filter mark (hall-polish Req 14.7), shown while a Filter is active on each Rack that holds
+//   a matching Equipment item, is a thin zigzag across the Rack's width on each side, between the
+//   chevrons and the change mark.
 // Both stay within the Rack's own width along the Row and within half the narrowest aisle (1.2 m),
 // so the marks of neighbouring Racks and of the Row across the aisle never meet.
 import type {
@@ -52,6 +58,7 @@ import {
   plainFallback,
   resolveAppearance,
 } from "../render-model/appearances.js";
+import { CHANGE_PULSE_MAX } from "../render-model/change-pulse.js";
 import type { AssociationResult } from "../selection/associations.js";
 import { type DisplayedState, isEquipmentResolved } from "../state/displayed-state.js";
 
@@ -231,6 +238,10 @@ export interface OverviewCell {
   highlighted: boolean;
   /** Whether the Rack carries the association mark (Req 5.4). */
   associated: boolean;
+  /** Whether the Rack carries the change mark (hall-polish Req 16.4). */
+  changed: boolean;
+  /** Whether the Rack carries the Filter mark: a Filter is active and it holds a match (Req 14.7). */
+  matched: boolean;
 }
 
 /** The Rack_Kinds of the declarations by name; the first declaration of a name wins. */
@@ -280,6 +291,8 @@ export function overviewCells(
   registry: AppearanceRegistry,
   highlightRacks: ReadonlySet<RackId>,
   associationRacks: ReadonlySet<RackId>,
+  changedRacks: ReadonlySet<RackId> = NO_RACKS,
+  matchingRacks: ReadonlySet<RackId> = NO_RACKS,
 ): OverviewCell[] {
   const index = rackKindIndex(decls);
   const looks = new Map<KindName, { look: OverviewLook; label: string | undefined }>();
@@ -299,9 +312,34 @@ export function overviewCells(
       label: look.label,
       highlighted: highlightRacks.has(rack.id),
       associated: associationRacks.has(rack.id),
+      changed: changedRacks.has(rack.id),
+      matched: matchingRacks.has(rack.id),
     });
   }
   return cells;
+}
+
+const NO_RACKS: ReadonlySet<RackId> = new Set();
+
+/**
+ * The Racks that carry the change mark for one change set (hall-polish Req 16.4): none while it
+ * changed the Health_State or Power_State of at most `max` Equipment items, which all get the
+ * Change_Pulse; above that, every Rack of the geometry that holds one of them.
+ */
+export function changeMarkRacks(
+  state: DisplayedState,
+  geometry: Pick<HallGeometry, "racks">,
+  changed: readonly EntityKey[],
+  max: number = CHANGE_PULSE_MAX,
+): Set<RackId> {
+  const racks = new Set<RackId>();
+  if (changed.length <= max) return racks;
+  for (const key of changed) {
+    if (!isEquipmentResolved(state, key)) continue;
+    const rack = state.placements.get(key)?.rack;
+    if (rack !== undefined && geometry.racks.has(rack)) racks.add(rack);
+  }
+  return racks;
 }
 
 /**
@@ -446,6 +484,60 @@ export const CHEVRON_FAR = 0.55;
 export const CHEVRON_HALF_WIDTH = 0.2;
 /** The stroke width of both marks, in metres. */
 export const MARK_WIDTH = 0.07;
+/** The distance of the change mark from the Rack's front and rear edges, in metres. */
+export const CHANGE_MARK_DISTANCE = 0.75;
+/** The SVG `stroke-dasharray` of the change mark: a dashed bar, unlike the other marks. */
+export const CHANGE_MARK_DASH = "0.12 0.08";
+/** The distance of the Filter mark's centre line from the Rack's front and rear edges, in metres. */
+export const FILTER_MARK_DISTANCE = 0.65;
+/** The half height of the Filter mark's zigzag, in metres. */
+export const FILTER_MARK_AMPLITUDE = 0.03;
+/** The length along x of each stroke of the Filter mark's zigzag, about, in metres. */
+export const FILTER_MARK_STEP = 0.08;
+/** The stroke width of the Filter mark, thinner than the other marks, in metres. */
+export const FILTER_MARK_WIDTH = 0.03;
+
+/**
+ * The Filter mark of a Rack that holds a matching Equipment item (hall-polish Req 14.7): a zigzag
+ * across the Rack's width in the aisle in front of and behind the footprint, clear of the
+ * chevrons and the change mark, as one SVG path. Its pattern differs from the brackets, the
+ * chevrons, and the dashed bar.
+ */
+export function filterMarkPath(footprint: Rect): string {
+  const width = footprint.maxX - footprint.minX;
+  const steps = Math.max(2, Math.round(width / FILTER_MARK_STEP));
+  const parts: string[] = [];
+  for (const [edge, out] of [
+    [footprint.minZ, -1],
+    [footprint.maxZ, 1],
+  ] as const) {
+    const z = edge + out * FILTER_MARK_DISTANCE;
+    let d = `M${round(footprint.minX)} ${round(z + FILTER_MARK_AMPLITUDE)}`;
+    for (let i = 1; i <= steps; i++) {
+      const x = footprint.minX + (width * i) / steps;
+      const y = z + (i % 2 === 0 ? FILTER_MARK_AMPLITUDE : -FILTER_MARK_AMPLITUDE);
+      d += `L${round(x)} ${round(y)}`;
+    }
+    parts.push(d);
+  }
+  return parts.join("");
+}
+
+/**
+ * The change mark of a Rack (hall-polish Req 16.4): a dashed bar across the Rack's width in the
+ * aisle in front of and behind the footprint, beyond the chevrons, as one SVG path.
+ */
+export function changeMarkPath(footprint: Rect): string {
+  const parts: string[] = [];
+  for (const [edge, out] of [
+    [footprint.minZ, -1],
+    [footprint.maxZ, 1],
+  ] as const) {
+    const z = round(edge + out * CHANGE_MARK_DISTANCE);
+    parts.push(`M${round(footprint.minX)} ${z}H${round(footprint.maxX)}`);
+  }
+  return parts.join("");
+}
 
 /**
  * The Health_Summary highlight of a Rack (Req 3.8): four corner brackets in the aisles in front of

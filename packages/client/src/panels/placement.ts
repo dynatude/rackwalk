@@ -13,7 +13,9 @@
 //
 // Docking: the panel docks to the right by default. It changes side only when the projected face
 // would lie behind the panel on the current side and the other side leaves it clear, so the panel
-// does not jump from side to side as the camera turns. The leader line runs from the projected
+// does not jump from side to side as the camera turns. On its side, the panel keeps clear of the
+// rectangles of the Overlay_Panels that lie over the Hall_View (`dockRect`, hall-polish task 23).
+// The leader line runs from the projected
 // face to the panel's inner edge at the height of the panel's header; it is left out while the
 // face is behind the camera, outside the viewport, or under the panel.
 import type { EntityKey, PanelFace } from "@rackwalk/contract";
@@ -100,13 +102,81 @@ export function panelWidth(viewport: ViewportSize): number {
   return Math.max(0, Math.min(PANEL_WIDTH, viewport.width - 2 * PANEL_MARGIN));
 }
 
-/** The rectangle of the docked panel on the given side. */
-export function dockRect(side: DockSide, viewport: ViewportSize): ScreenRect {
+/** The gap kept between the docked panel and an Overlay_Panel it avoids, in CSS pixels. */
+export const AVOID_GAP = 8;
+/**
+ * The height from which a placement beside the Overlay_Panels is taken at once, in CSS pixels:
+ * enough for a Front_Panel's state and Operations, so the panel does not squeeze in below the
+ * side panel when there is room beside it.
+ */
+export const MIN_PANEL_HEIGHT = 400;
+
+/** The rectangle of the docked panel on the given side, at the viewport's edge. */
+function edgeRect(side: DockSide, viewport: ViewportSize): ScreenRect {
   const width = panelWidth(viewport);
   const height = Math.max(0, viewport.height - 2 * PANEL_MARGIN);
   const x =
     side === "left" ? PANEL_MARGIN : Math.max(PANEL_MARGIN, viewport.width - PANEL_MARGIN - width);
   return { x, y: PANEL_MARGIN, width, height };
+}
+
+const ascending = (a: number, b: number): number => a - b;
+
+/**
+ * The rectangle of the docked panel on the given side, clear of the `avoid` rectangles: the
+ * Overlay_Panels that lie over the Hall_View (hall-polish Requirement 11, criterion 1).
+ *
+ * Without `avoid` it is the full-height rectangle at the viewport's edge. Otherwise the candidate
+ * left edges are the dock edge and the edge beside each avoided rectangle, nearest the dock edge
+ * first; for each, the candidate tops are the top margin and the line below each avoided rectangle
+ * over that span, highest first. Each candidate runs down to the next avoided rectangle over its
+ * span, with AVOID_GAP, or to the bottom margin. The first candidate at least MIN_PANEL_HEIGHT
+ * tall (or the full height, where that is less) is taken; failing that, the tallest; failing
+ * that, the rectangle at the edge. Pure.
+ */
+export function dockRect(
+  side: DockSide,
+  viewport: ViewportSize,
+  avoid: readonly ScreenRect[] = [],
+): ScreenRect {
+  const edge = edgeRect(side, viewport);
+  const blocks = avoid.filter((r) => r.width > 0 && r.height > 0);
+  if (blocks.length === 0 || edge.width === 0) return edge;
+  const { width } = edge;
+  const maxX = viewport.width - PANEL_MARGIN - width;
+  const xs = [
+    ...new Set(
+      side === "left"
+        ? [edge.x, ...blocks.map((r) => r.x + r.width + AVOID_GAP)]
+            .filter((x) => x >= edge.x && x <= maxX)
+            .sort(ascending)
+        : [edge.x, ...blocks.map((r) => r.x - AVOID_GAP - width)]
+            .filter((x) => x <= edge.x && x >= PANEL_MARGIN)
+            .sort((a, b) => b - a),
+    ),
+  ];
+  const bottomLimit = viewport.height - PANEL_MARGIN;
+  const wanted = Math.min(MIN_PANEL_HEIGHT, edge.height);
+  let tallest: ScreenRect | null = null;
+  for (const x of xs) {
+    const over = blocks.filter((r) => r.x < x + width && r.x + r.width > x);
+    const tops = [...new Set([PANEL_MARGIN, ...over.map((r) => r.y + r.height + AVOID_GAP)])]
+      .filter((top) => top >= PANEL_MARGIN && top < bottomLimit)
+      .sort(ascending);
+    for (const top of tops) {
+      // Every avoided rectangle that does not end above `top` ends the candidate above it.
+      const bottom = Math.min(
+        bottomLimit,
+        ...over.filter((r) => r.y + r.height + AVOID_GAP > top).map((r) => r.y - AVOID_GAP),
+      );
+      const height = bottom - top;
+      if (!(height > 0)) continue;
+      const rect = { x, y: top, width, height };
+      if (height >= wanted) return rect;
+      if (tallest === null || height > tallest.height) tallest = rect;
+    }
+  }
+  return tallest ?? edge;
 }
 
 /** Whether the pixel lies within the horizontal span of the rectangle, edges included. */
@@ -116,17 +186,18 @@ function underPanel(anchor: Pixel, rect: ScreenRect): boolean {
 
 /**
  * The side the panel docks to: `previous`, unless the anchor lies under the panel on that side and
- * clear of the panel on the other side.
+ * clear of the panel on the other side, each panel placed clear of `avoid` as `dockRect` places it.
  */
 export function dockSide(
   anchor: Pixel | null,
   viewport: ViewportSize,
   previous: DockSide = "right",
+  avoid: readonly ScreenRect[] = [],
 ): DockSide {
   if (anchor === null) return previous;
   const other: DockSide = previous === "right" ? "left" : "right";
-  if (!underPanel(anchor, dockRect(previous, viewport))) return previous;
-  return underPanel(anchor, dockRect(other, viewport)) ? previous : other;
+  if (!underPanel(anchor, dockRect(previous, viewport, avoid))) return previous;
+  return underPanel(anchor, dockRect(other, viewport, avoid)) ? previous : other;
 }
 
 /** A leader line from the projected face to the panel. */
@@ -161,9 +232,10 @@ export function panelPlacement(
   anchor: Pixel | null,
   viewport: ViewportSize,
   previous: DockSide = "right",
+  avoid: readonly ScreenRect[] = [],
 ): PanelPlacement {
-  const side = dockSide(anchor, viewport, previous);
-  const rect = dockRect(side, viewport);
+  const side = dockSide(anchor, viewport, previous, avoid);
+  const rect = dockRect(side, viewport, avoid);
   return { side, rect, leader: leaderLine(anchor, side, rect) };
 }
 

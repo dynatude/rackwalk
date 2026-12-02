@@ -6,7 +6,10 @@
 // (Req 9.11). A change goes to `store.setViewLayer`, keyed by the Extension name, which stores it in
 // the Rackwalk_Settings and clears what depends on a View_Layer that is turned off (Req 10.13,
 // 10.14). An Extension without a View_Layer has no row, because its kinds are always shown.
-import type { JSX } from "preact";
+//
+// The shell puts the Color_By menu below the rows, in the same panel (`children`), so that the
+// folded controls take one fold for both (hall-polish, user decision of task 33).
+import type { ComponentChildren, JSX } from "preact";
 import type { AppStore } from "../app/store.js";
 import {
   HEADING_STYLE,
@@ -19,12 +22,14 @@ import {
 
 export interface ViewLayerControlProps {
   store: AppStore;
+  /** Further controls shown below the rows, in the same panel, such as the Color_By menu. */
+  children?: ComponentChildren;
 }
 
 const HEADING_ID = "rw-view-layers-heading";
 
 /** The View_Layer_Control; see the file header. */
-export function ViewLayerControl({ store }: ViewLayerControlProps): JSX.Element {
+export function ViewLayerControl({ store, children }: ViewLayerControlProps): JSX.Element {
   const layersOn = store.layersOn.value;
   const layers = store.declarations.value.flatMap((decl) =>
     decl.viewLayer === undefined ? [] : [{ extension: decl.name, name: decl.viewLayer }],
@@ -61,6 +66,7 @@ export function ViewLayerControl({ store }: ViewLayerControlProps): JSX.Element 
           })}
         </ul>
       )}
+      {children}
     </section>
   );
 }

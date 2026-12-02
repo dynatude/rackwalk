@@ -35,6 +35,25 @@ export function isStale(
   return serverNow - status.lastSuccessfulRefresh > stalenessThreshold(status);
 }
 
+/** The Activity_Values are stale after this many Activity_Intervals (hall-polish Req 26.18). */
+export const ACTIVITY_STALENESS_INTERVALS = 3;
+
+/**
+ * Whether the Activity_Values of the Cloud_Connection are stale at the given server time
+ * (hall-polish Req 26.18): the last successful activity read is more than 3 Activity_Intervals
+ * before `serverNow`. False while the activity reads are off (an interval of 0 or none given) and
+ * before the first read, whose missing values already draw as empty outlines.
+ */
+export function isActivityStale(
+  status: Pick<CloudConnectionStatus, "lastActivityRead" | "activityIntervalSeconds">,
+  serverNow: number,
+): boolean {
+  const interval = status.activityIntervalSeconds ?? 0;
+  const last = status.lastActivityRead;
+  if (!(interval > 0) || typeof last !== "number") return false;
+  return serverNow - last > ACTIVITY_STALENESS_INTERVALS * interval * 1000;
+}
+
 /**
  * The clock offset that one response gives: the server time of its HTTP `Date` header minus the
  * client time at which the response arrived, in milliseconds. Undefined when the header is

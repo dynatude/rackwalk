@@ -26,20 +26,28 @@ import {
 import {
   buildLinkInstances,
   cumulativeLengths,
+  LINK_BRIGHTNESS_RANGE,
   LINK_DOWN_DASH,
   LINK_HEALTH_PATTERNS,
   LINK_MIN_PIXEL_WIDTH,
   LINK_PATTERN_TABLE,
   LINK_RIBBON_WIDTH,
   LINK_SEGMENT_STRIDE,
+  LINK_SHADE,
+  LINK_SHADE_GLSL,
+  LINK_TIER_SLEEVE,
   type LinkInstance,
   type LinkInstanceContext,
   type LinkPattern,
+  linkBrightness,
   linkDashed,
   linkInstance,
   linkPatternLit,
   linkSegmentArray,
+  linkShade,
+  linkSleeveLit,
   SEGMENT_OFFSETS,
+  scaledLinearColour,
 } from "./link-instances.js";
 
 const e1 = "c1:host-1" as EntityKey;
@@ -152,11 +160,15 @@ describe("linkInstance", () => {
     expect(b?.pattern).toBe(LINK_HEALTH_PATTERNS.Unknown);
   });
 
-  it("writes the Health_State colour and pattern into every segment", () => {
+  it("writes the Health_State colour, at the Link's brightness, and pattern into every segment", () => {
     const { state, routes } = hall();
     state.health.items[cableA] = CRITICAL;
-    const segments = linkInstance(state, cableA, routes.get(cableA) ?? [], context())?.segments;
-    const colour = srgbHexToLinear(HEALTH_COLOURS.Critical).map((c) => Math.fround(c));
+    const instance = linkInstance(state, cableA, routes.get(cableA) ?? [], context());
+    const segments = instance?.segments;
+    expect(instance?.brightness).toBe(linkBrightness(cableA));
+    const colour = scaledLinearColour(HEALTH_COLOURS.Critical, linkBrightness(cableA)).map((c) =>
+      Math.fround(c),
+    );
     const count = (segments?.length ?? 0) / LINK_SEGMENT_STRIDE;
     expect(count).toBeGreaterThan(0);
     for (let i = 0; i < count; i++) {
@@ -168,6 +180,53 @@ describe("linkInstance", () => {
       ).toEqual(colour);
       expect(segments?.[o + SEGMENT_OFFSETS.pattern]).toBe(LINK_HEALTH_PATTERNS.Critical.index);
     }
+  });
+
+  it("applies the same brightness in every draw style", () => {
+    const { state, routes } = hall();
+    const points = routes.get(cableA) ?? [];
+    const colourOf = (c: LinkInstanceContext) =>
+      Array.from(
+        linkInstance(state, cableA, points, c)?.segments.subarray(
+          SEGMENT_OFFSETS.color,
+          SEGMENT_OFFSETS.color + 3,
+        ) ?? [],
+      );
+    const ribbon = colourOf(context());
+    expect(colourOf(context({ registry: EMPTY_APPEARANCE_REGISTRY }))).toEqual(ribbon);
+    expect(colourOf(context({ reducedDetail: true }))).toEqual(ribbon);
+    const expected = scaledLinearColour(HEALTH_COLOURS.Unknown, linkBrightness(cableA));
+    expect(ribbon).toEqual(expected.map((c) => Math.fround(c)));
+  });
+
+  it("linkBrightness gives each key a factor in [0.85, 1.15] that depends on the key alone and varies", () => {
+    const keys = Array.from({ length: 200 }, (_, i) => `c1:cable-${i}` as LinkKey);
+    const factors = keys.map(linkBrightness);
+    for (const f of factors) {
+      expect(f).toBeGreaterThanOrEqual(LINK_BRIGHTNESS_RANGE.min);
+      expect(f).toBeLessThanOrEqual(LINK_BRIGHTNESS_RANGE.max);
+    }
+    expect(keys.map(linkBrightness)).toEqual(factors);
+    expect(Math.min(...factors)).toBeLessThan(0.9);
+    expect(Math.max(...factors)).toBeGreaterThan(1.1);
+  });
+
+  it("scaledLinearColour scales all channels by one number, keeping the hue, and never past 1", () => {
+    for (const hex of Object.values(HEALTH_COLOURS)) {
+      const base = srgbHexToLinear(hex);
+      for (const f of [0.85, 1, 1.15]) {
+        const out = scaledLinearColour(hex, f);
+        const peak = Math.max(...base);
+        const scale = Math.min(f, 1 / peak);
+        out.forEach((c, i) => {
+          expect(c).toBeCloseTo((base[i] as number) * scale, 12);
+          expect(c).toBeLessThanOrEqual(1);
+        });
+      }
+    }
+    // Healthy has headroom, so 1.15 brightens it by the whole factor.
+    const healthy = srgbHexToLinear(HEALTH_COLOURS.Healthy);
+    expect(scaledLinearColour(HEALTH_COLOURS.Healthy, 1.15)[1]).toBeCloseTo(healthy[1] * 1.15, 12);
   });
 
   it("draws a ribbon in the appearance, a plain line without one, and pixel lines in reduced detail", () => {
@@ -439,5 +498,142 @@ describe("the down-dash", () => {
     const up = buildLinkInstances(state, routes, ctx, down);
     expect(up.byKey.get(cableA)?.dashed).toBe(false);
     expect(up.byKey.get(cableB)).toBe(down.byKey.get(cableB));
+  });
+});
+
+// ---- The tier cue (hall-polish task 9.7; Requirement 8, criterion 9) ---------------------------
+
+/** The fixture's Equipment_Kind takes the appearance that the tier cue names. */
+const TIER_DECLS: ExtensionDeclarationPublic[] = DECLS.map((decl) => ({
+  ...decl,
+  equipmentKinds: [{ name: "Server" as KindName, height: 1, appearanceId: "tier-switch" }],
+}));
+
+const tierRegistry = (tier: boolean) =>
+  buildAppearanceRegistry([
+    {
+      extension: "net",
+      appearances: {
+        link: [
+          {
+            id: "cable",
+            lineStyle: "patch",
+            downField: { field: "linkState", value: "Down" },
+            ...(tier ? { tierCue: { betweenEquipment: ["tier-switch"] } } : {}),
+          },
+        ],
+      },
+    },
+  ]).registry;
+
+const tierContext = (tier: boolean): LinkInstanceContext =>
+  context({ declarations: TIER_DECLS, registry: tierRegistry(tier) });
+
+/** The sleeve bands alone along the route, with or without the down-dash. */
+const sleeveDrawing = (dashed: boolean): string => drawing((along) => linkSleeveLit(dashed, along));
+
+/**
+ * The whole drawing of a Link at each sample: its own line (`#` or `.`), its sleeve flanks
+ * (`s` or `.`), and the highlight rails beside it (`r` or `.`, `rail` absent for none).
+ */
+function cableDrawing(instance: LinkInstance | undefined, rail?: number): string {
+  if (instance === undefined) throw new Error("no instance");
+  const out: string[] = [];
+  for (let i = 0; i < SAMPLE_COUNT; i++) {
+    const along = (i + 0.5) * SAMPLE_STEP;
+    const core = linkPatternLit(instance.pattern, instance.dashed, along) ? "#" : ".";
+    const sleeve = instance.tier && linkSleeveLit(instance.dashed, along) ? "s" : ".";
+    const rails = rail !== undefined && patternLit(rail, along / PATTERN_UNIT) ? "r" : ".";
+    out.push(`${core}${sleeve}${rails}`);
+  }
+  return out.join("");
+}
+
+describe("the tier cue", () => {
+  it("draws a cable with the tier cue differently for each Health_State, dashed or solid, and highlight", () => {
+    const { state, routes } = hall();
+    const points = routes.get(cableA) ?? [];
+    const highlights: (number | undefined)[] = [undefined, ...RAIL_PATTERNS.map(patternCode)];
+    for (const health of HEALTH_STATES) {
+      state.health.items[cableA] = healthEntry(health);
+      for (const down of [false, true]) {
+        reportLinkState(state, p2, down ? "Down" : "Up");
+        const withCue = linkInstance(state, cableA, points, tierContext(true));
+        const without = linkInstance(state, cableA, points, tierContext(false));
+        expect(withCue).toMatchObject({ health, dashed: down, tier: true });
+        expect(without).toMatchObject({ health, dashed: down, tier: false });
+        expect(withCue?.segments[SEGMENT_OFFSETS.tier]).toBe(1);
+        expect(without?.segments[SEGMENT_OFFSETS.tier]).toBe(0);
+        for (const rail of highlights) {
+          expect(cableDrawing(withCue, rail)).not.toBe(cableDrawing(without, rail));
+        }
+      }
+    }
+  });
+
+  it("differs from every Health_State pattern, the down-dash, and every highlight pattern", () => {
+    const others = [
+      ...HEALTH_STATES.flatMap((health) => [
+        linkDrawing(LINK_HEALTH_PATTERNS[health], false),
+        linkDrawing(LINK_HEALTH_PATTERNS[health], true),
+      ]),
+      ...RAIL_PATTERNS.map((p) => railDrawing(patternCode(p))),
+    ];
+    for (const dashed of [false, true]) {
+      const sleeve = sleeveDrawing(dashed);
+      expect(sleeve).toContain("#");
+      for (const other of others) expect(sleeve).not.toBe(other);
+    }
+    // The bands widen the line on both sides by at least a pixel, where the Health_State
+    // patterns and the down-dash cut it and the rails run beside it.
+    expect(LINK_TIER_SLEEVE.flankRatio).toBeGreaterThan(0);
+    expect(LINK_TIER_SLEEVE.minFlankPixels).toBeGreaterThanOrEqual(1);
+    // No band is drawn in a gap of the down-dash: the band at 8.5 m reaches into the gap from
+    // 8.52 m to 8.64 m (the 18th period of 0.48 m), and is drawn there only on a solid Link.
+    const period = LINK_DOWN_DASH.on + LINK_DOWN_DASH.off;
+    const gapStart = 17 * period + LINK_DOWN_DASH.on;
+    expect(linkSleeveLit(false, gapStart + 0.005)).toBe(true);
+    for (let along = gapStart + 0.0025; along < 18 * period; along += 0.005) {
+      expect(linkSleeveLit(true, along)).toBe(false);
+    }
+  });
+});
+
+describe("linkShade (hall-polish Requirement 8, criteria 6 and 11)", () => {
+  it("keeps the edge luminance between 55 and 80 percent of the centre's", () => {
+    expect(LINK_SHADE.edge).toBeGreaterThanOrEqual(0.55);
+    expect(LINK_SHADE.edge).toBeLessThanOrEqual(0.8);
+    for (const core of [1.5, 2, 3, 5, 12]) {
+      expect(linkShade(0, core)).toBe(1);
+      // The centre of the outermost pixel, half a pixel inside each edge.
+      expect(linkShade(core - 0.5, core)).toBeCloseTo(LINK_SHADE.edge, 10);
+      expect(linkShade(-(core - 0.5), core)).toBeCloseTo(LINK_SHADE.edge, 10);
+      expect(linkShade(core, core)).toBeCloseTo(LINK_SHADE.edge, 10);
+    }
+  });
+
+  it("darkens steadily from the centre to each edge", () => {
+    const core = 4;
+    let last = 1;
+    for (let side = 0; side <= core; side += 0.25) {
+      const f = linkShade(side, core);
+      expect(f).toBeLessThanOrEqual(last);
+      expect(f).toBeGreaterThanOrEqual(LINK_SHADE.edge);
+      last = f;
+    }
+  });
+
+  it("leaves Links under 3 px wide and Reduced_Detail_Mode lines unshaded", () => {
+    expect(linkShade(0.7, 0.75)).toBe(1);
+    expect(linkShade(0.5, 0.5)).toBe(1);
+    expect(linkShade(2, 3, false)).toBe(1);
+  });
+
+  it("states the same profile in GLSL", () => {
+    expect(LINK_SHADE_GLSL).toContain(
+      "float linkShade(float sidePixels, float corePixels, float shading)",
+    );
+    expect(LINK_SHADE_GLSL).toContain("0.35 * s * s");
+    expect(LINK_SHADE_GLSL).toContain("< 3.0");
   });
 });

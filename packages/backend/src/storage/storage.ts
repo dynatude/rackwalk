@@ -62,6 +62,13 @@ export interface StoredLayoutProblem {
 export interface StoredLayouts {
   /** The stored Layout of each Data_Hall, ordered by Data_Hall identifier. */
   readonly dataHalls: readonly DataHall[];
+  /**
+   * The Data_Halls of `dataHalls` whose stored Layout carries the Middle_Out_Order marker: the
+   * Layout_Mapper placed it in the Middle_Out_Order (hall-polish design choice 24). A stored Layout
+   * without the marker, such as a row written before the marker existed, was placed before the
+   * Middle_Out_Order, and its next mapping re-places it once (hall-polish Req 24.5, 24.6).
+   */
+  readonly middleOut: ReadonlySet<DataHallId>;
   readonly problems: readonly StoredLayoutProblem[];
 }
 
@@ -222,8 +229,13 @@ type OperationRecordIsJson = ExpectTrue<IsJson<OperationRecord>>;
 export interface Storage {
   /** Loads the stored Layout of every Data_Hall. Never throws for the content of a row. */
   loadLayouts(): StoredLayouts;
-  /** Stores the Layout of one Data_Hall, replacing the Layout stored for it before (Req 3.18). */
-  saveLayout(dataHall: DataHall): void;
+  /**
+   * Stores the Layout of one Data_Hall, replacing the Layout stored for it before (Req 3.18), with
+   * the Middle_Out_Order marker where `middleOut` is true, the default: every Layout that this
+   * build's Layout_Mapper gives is placed in the Middle_Out_Order (hall-polish design choice 24).
+   * `false` stores a Layout placed before the Middle_Out_Order as it was, such as one restored.
+   */
+  saveLayout(dataHall: DataHall, middleOut?: boolean): void;
   /**
    * Loads the Rackwalk_Settings stored for one User (Req 1.15). Never throws for the content of a
    * row: an unusable row reads as not found with a problem.
@@ -311,4 +323,19 @@ export interface Storage {
  */
 export function storedLayoutOf(stored: StoredLayouts, connectionId: ConnectionId): Layout {
   return { dataHalls: stored.dataHalls.filter((hall) => hall.connectionId === connectionId) };
+}
+
+/**
+ * The Data_Halls of one Cloud_Connection whose stored Layout carries the Middle_Out_Order marker,
+ * as `createWorldState` takes them (hall-polish design choice 24).
+ */
+export function storedMiddleOutOf(
+  stored: StoredLayouts,
+  connectionId: ConnectionId,
+): ReadonlySet<DataHallId> {
+  return new Set(
+    stored.dataHalls
+      .filter((hall) => hall.connectionId === connectionId && stored.middleOut.has(hall.id))
+      .map((hall) => hall.id),
+  );
 }

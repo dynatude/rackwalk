@@ -16,11 +16,15 @@
 //   does (Req 5.13), Tab and Shift+Tab over the Equipment items and over the panel in
 //   Interactive_Mode (`tabInHall`; Req 9.2, 9.14), the comma to face the other panel and, on a
 //   panel in Interactive_Mode, to put the other panel in Interactive_Mode instead (`otherPanel`;
-//   Req 9.12, 9.13), N for the Next_Issue_Control, M for the Overview_Map, and the
+//   Req 9.12, 9.13), N for the Next_Issue_Control, M for the Overview_Map, O for the
+//   Overhead_View (hall-polish Req 15.1, 15.2; in it no panel enters Interactive_Mode, while
+//   clicks still select and the tooltips and the Association_Panel keep working, Req 15.5), and the
 //   Focus_Switch_Key (`FocusModel`; Req 9.7, 9.8);
-// - a primary click through `pickRay` against the current draw set (`drawnItems`): the picked
+// - a primary click through `pickPointer` against the current draw set (`drawnItems`): the picked
 //   Equipment item, Component, or Link becomes the Selected_Item (Req 5.1, 5.18, 5.19), and a
-//   picked panel within Interaction_Distance enters Interactive_Mode (Req 4.1);
+//   picked panel within Interaction_Distance enters Interactive_Mode (Req 4.1); a click on a floor
+//   point of the Walkable_Area under which no Hall_Item lies walks the camera there along the
+//   `floorGuide` path (`walkToFloorPoint`; hall-polish Requirement 15, criterion 10);
 // - pointer movement through the same pick, at most once per animation frame (task 21.2): the
 //   Equipment item, Component, or Link under the pointer is reported through `showTooltip`, and so
 //   is the Hall_View target that has keyboard focus, at its projected position, while the pointer
@@ -29,10 +33,17 @@
 // - the right button as the hold-to-look Pointer_Look_Mode (design choice 12; Req 2.2);
 // - a Sideways_Scroll, a wheel on the canvas only, as a turn (`scrollPixels`, `turnBy`;
 //   `turning-needs-right-button`, Req 5): its `deltaX`, converted to CSS pixels by `deltaMode`,
-//   turns the camera by `LOOK_RADIANS_PER_PIXEL` per pixel, a positive `deltaX` to the right;
+//   turns the camera by `lookRadiansPerPixel` of the look sensitivity per pixel (hall-polish
+//   Req 17.8), a positive `deltaX` to the right;
 //   `deltaY` is never read. A wheel with `ctrlKey` (browser zoom, touchpad pinch) is left to the
-//   browser, and `preventDefault` is called exactly for the wheels that turn, so a wheel with a
-//   `deltaX` of 0 keeps its default action;
+//   browser, and `preventDefault` is called exactly for the wheels that turn or zoom, so a wheel
+//   with a `deltaX` and a `deltaY` of 0 keeps its default action;
+// - the zoom (hall-polish Requirement 15, criteria 6 to 8; task 19.9): Z held narrows the field of
+//   view (`pressZoom`, released through `isZoomKey`), and a wheel's `deltaY` without Control,
+//   converted to Scroll_Pixels as `deltaX` is (lines × 16, pages × the canvas height, the
+//   vertical page), zooms in 10 percent steps per 100 pixels (`zoomByPixels`). The camera of every
+//   pick and of the tooltip positions takes the zoomed `fovY`, and a change of it re-runs the
+//   hover pick;
 // - each camera pose: once the camera has come to rest beyond Interaction_Distance from the panel
 //   in Interactive_Mode, that panel leaves Interactive_Mode with the selection kept (Req 4.7).
 //
@@ -81,13 +92,13 @@ import {
 } from "../geometry/vec.js";
 import { INTERACTION_DISTANCE } from "../navigation/face-panel.js";
 import {
-  LOOK_RADIANS_PER_PIXEL,
   type LookDirection,
+  lookRadiansPerPixel,
   type NavigationClock,
   type NavigationController,
   type TurnDirection,
 } from "../navigation/navigation-controller.js";
-import { type PickHit, pickRay } from "../navigation/pick.js";
+import { type PickHit, type PointerPick, pickPointer } from "../navigation/pick.js";
 import type { TooltipTarget } from "../overlays/Tooltip.js";
 import { interactivePanelModel, panelOrder } from "../panels/panel-model.js";
 import { MIN_PROJECTED_W, type Pixel } from "../panels/placement.js";
@@ -97,11 +108,19 @@ import {
   type RenderSettings,
   renderSettings,
 } from "../render-model/draw-set.js";
+import {
+  type InteractionOutlines,
+  NO_OUTLINES,
+  type OutlineTarget,
+  sameOutlineTarget,
+} from "../render-model/highlight-instances.js";
 import { hallCamera } from "../renderer/camera.js";
 import type { Settings } from "../settings/settings.js";
 import type { DisplayedState } from "../state/displayed-state.js";
 import {
   type HallCommand,
+  isCodeBound,
+  isZoomKey,
   type KeyInput,
   LOOK_OF_COMMAND,
   lookOf,
@@ -140,6 +159,8 @@ export interface InputPointerEvent {
 /** A wheel event on the canvas, with `x`/`y` in CSS pixels from its top-left corner. */
 export interface InputWheelEvent {
   readonly deltaX: number;
+  /** The vertical scroll, positive downward, which zooms (hall-polish Req 15.7); absent: 0. */
+  readonly deltaY?: number;
   readonly deltaMode: number;
   readonly ctrlKey: boolean;
   readonly x: number;
@@ -178,7 +199,7 @@ export interface InputHandlers {
   pointerLeave(): void;
   /** The context menu of the canvas, which the right button would open. */
   contextMenu(event: { preventDefault(): void }): void;
-  /** A wheel event on the canvas; its `deltaX` turns the camera (Sideways_Scroll). */
+  /** A wheel event on the canvas; its `deltaX` turns the camera (Sideways_Scroll), `deltaY` zooms. */
   wheel(event: InputWheelEvent): void;
   /** Keyboard focus entered the Hall_View focus region. */
   focus(): void;
@@ -205,10 +226,47 @@ export interface InputEffects {
   /** Opens the Overview_Map (M). */
   openOverviewMap(): void;
   /**
+   * Opens the Keyboard_Help and moves DOM keyboard focus to it (?; hall-polish Req 10.17). The
+   * controller records the move into the Overlay_Panels first, so the Focus_Switch_Key returns
+   * to the Hall_View target that had focus.
+   */
+  openKeyboardHelp(): void;
+  /** Opens the Filter panel and moves DOM keyboard focus to it (I; hall-polish task 20.6). */
+  openFilterPanel?(): void;
+  /** Opens the Legend and moves DOM keyboard focus to it (L; hall-polish task 22.1). */
+  openLegend?(): void;
+  /** Opens the Settings_Panel and moves DOM keyboard focus to it (U; hall-polish task 32.1). */
+  openSettingsPanel?(): void;
+  /** Turns the sound on or off and stores the choice (V; hall-polish task 32.8; Req 22.2, 22.3). */
+  toggleSound?(): void;
+  /** Speaks the Position_Readout in the Screen_Reader_Live_Region (R; hall-polish Req 10.15). */
+  announcePosition?(): void;
+  /** Hides the Overlay_Panels, or shows them again (H; hall-polish Req 20.1, 20.2). */
+  togglePanels?(): void;
+  /** Whether the Overlay_Panels are hidden, so the Focus_Switch_Key shows them (Req 20.2). */
+  panelsHidden?(): boolean;
+  /**
+   * Shows the hidden Overlay_Panels and moves DOM keyboard focus to them once they are drawn, for
+   * the Focus_Switch_Key (Req 20.2).
+   */
+  showPanelsAndFocus?(): void;
+  /** Enters or leaves full screen (F; hall-polish Req 20.3). */
+  toggleFullScreen?(): void;
+  /** Saves the current Hall_View frame as a PNG (P; hall-polish Req 20.4). */
+  savePicture?(): void;
+  /** Starts the Guided_Walk (G; hall-polish Req 20.5). */
+  startGuidedWalk?(): void;
+  /**
    * Shows the tooltip of the item under the pointer or, while the pointer points at nothing, of
    * the Hall_View target that has keyboard focus; null hides it (Req 3.11, 3.20, 3.21).
    */
   showTooltip(target: TooltipTarget | null): void;
+  /**
+   * Sets the Hover_Outline on the item under the pointer and the Focus_Outline on the Hall_View
+   * target that has keyboard focus, the same targets as the tooltip's, for the highlight layer
+   * to draw in the next frame (hall-polish Req 10.1, 10.2); called only when they changed.
+   */
+  showOutlines?(outlines: InteractionOutlines): void;
 }
 
 /** The viewport size of the canvas, in CSS pixels. */
@@ -242,6 +300,7 @@ export type InputNavigation = Pick<
   | "moving"
   | "press"
   | "release"
+  | "setRunning"
   | "releaseAll"
   | "pressLook"
   | "releaseLook"
@@ -256,7 +315,16 @@ export type InputNavigation = Pick<
   | "faceRearPanel"
   | "faceOtherPanel"
   | "nextIssue"
+  | "back"
+  | "walkToFloorPoint"
   | "onPoseChange"
+  | "fovY"
+  | "pressZoom"
+  | "releaseZoom"
+  | "zoomByPixels"
+  | "onFovChange"
+  | "overheadView"
+  | "toggleOverheadView"
 >;
 
 export interface InputControllerDeps {
@@ -303,6 +371,29 @@ export type KeyAction =
   | { kind: "faceOtherPanel"; from: PanelFocus; swapInteractive: boolean }
   | { kind: "nextIssue" }
   | { kind: "overviewMap" }
+  | { kind: "keyboardHelp" }
+  /** Back to the most recent pose of the Viewpoint_History (hall-polish Req 15.12). */
+  | { kind: "back" }
+  /** The zoom key went down: narrow the field of view while held (hall-polish Req 15.6). */
+  | { kind: "zoomHold" }
+  /** Enter or leave the Overhead_View (O; hall-polish Req 15.1, 15.2). */
+  | { kind: "overheadView" }
+  /** Open the Filter panel (I; hall-polish task 20.6). */
+  | { kind: "filterPanel" }
+  /** Announce the Position_Readout (R; hall-polish Req 10.15). */
+  | { kind: "positionReadout" }
+  /** Open the Legend (L; hall-polish task 22.1). */
+  | { kind: "legend" }
+  /** Open the Settings_Panel (U; hall-polish task 32.1). */
+  | { kind: "settingsPanel" }
+  /** Turn the sound on or off (V; hall-polish task 32.8). */
+  | { kind: "toggleSound" }
+  /** The presentation aids (H, F, P; hall-polish task 22.7). */
+  | { kind: "hidePanels" }
+  | { kind: "fullScreen" }
+  | { kind: "picture" }
+  /** Start the Guided_Walk (G; hall-polish task 22.7). */
+  | { kind: "guidedWalk" }
   | { kind: "focusSwitch" };
 
 /** What `decideKey` reads. */
@@ -369,6 +460,32 @@ export function decideKey(command: HallCommand, ctx: KeyContext): KeyAction {
       return { kind: "nextIssue" };
     case "overviewMap":
       return { kind: "overviewMap" };
+    case "keyboardHelp":
+      return { kind: "keyboardHelp" };
+    case "back":
+      return { kind: "back" };
+    case "zoomHold":
+      return { kind: "zoomHold" };
+    case "overheadView":
+      return { kind: "overheadView" };
+    case "filterPanel":
+      return { kind: "filterPanel" };
+    case "positionReadout":
+      return { kind: "positionReadout" };
+    case "legend":
+      return { kind: "legend" };
+    case "settingsPanel":
+      return { kind: "settingsPanel" };
+    case "toggleSound":
+      return { kind: "toggleSound" };
+    case "hidePanels":
+      return { kind: "hidePanels" };
+    case "fullScreen":
+      return { kind: "fullScreen" };
+    case "picture":
+      return { kind: "picture" };
+    case "guidedWalk":
+      return { kind: "guidedWalk" };
     case "focusSwitch":
       return { kind: "focusSwitch" };
     default:
@@ -423,6 +540,37 @@ export function hitKey(hit: PickHit): ItemKey {
       return hit.componentKey;
     case "equipment":
       return hit.entityKey;
+  }
+}
+
+/**
+ * The Hover_Outline target of a pick: the Equipment item with the face under the pointer, or the
+ * Component or Link.
+ */
+export function hitOutline(hit: PickHit): OutlineTarget {
+  switch (hit.kind) {
+    case "link":
+      return { key: hit.linkKey };
+    case "component":
+      return { key: hit.componentKey };
+    case "equipment":
+      return { key: hit.entityKey, face: hit.face };
+  }
+}
+
+/**
+ * The Focus_Outline target of a Hall_View focus target: the focused panel's Equipment face, or the
+ * focused Component or Link; null for a control of the panel, which is none of them (Req 10.2).
+ */
+export function focusOutline(target: HallFocusTarget): OutlineTarget | null {
+  switch (target.kind) {
+    case "panel":
+      return { key: target.entityKey, face: target.face };
+    case "component":
+    case "link":
+      return { key: target.key };
+    case "control":
+      return null;
   }
 }
 
@@ -542,6 +690,7 @@ export class InputController {
   readonly #focus: FocusModel;
   readonly #unlisten: () => void;
   readonly #unpose: () => void;
+  readonly #unfov: () => void;
   /** The tab order that the panel in Interactive_Mode reported (`InteractivePanel.onTabOrder`). */
   #reported: HallTabPanel | null = null;
   #down: { x: number; y: number } | null = null;
@@ -557,6 +706,10 @@ export class InputController {
   #focusTip: HallFocusTarget | null = null;
   /** The tooltip last reported through `showTooltip`. */
   #shownTip: TooltipTarget | null = null;
+  /** The Hover_Outline target of the item under the pointer, as of the last pick. */
+  #hoverOutline: OutlineTarget | null = null;
+  /** The outlines last reported through `showOutlines`. */
+  #shownOutlines: InteractionOutlines = NO_OUTLINES;
   #disposed = false;
 
   constructor(deps: InputControllerDeps) {
@@ -575,6 +728,11 @@ export class InputController {
       blur: () => this.#blur(),
     });
     this.#unpose = deps.navigation.onPoseChange((pose) => this.#poseChanged(pose));
+    // A zoom change moves what lies under the pointer and where the focused item shows (Req 15.8).
+    this.#unfov = deps.navigation.onFovChange(() => {
+      this.#scheduleHover();
+      this.#reportTooltip();
+    });
   }
 
   /** The focus model of the Hall_View and the Overlay_Panels. */
@@ -594,6 +752,14 @@ export class InputController {
    * last had focus where it is still shown (Req 9.8).
    */
   focusSwitch(): void {
+    const { effects } = this.#deps;
+    // While the Overlay_Panels are hidden, the key shows them and moves focus to them (hall-polish
+    // Req 20.2), from either region; the last Hall_View target is kept for the way back.
+    if (effects.panelsHidden?.() === true && effects.showPanelsAndFocus !== undefined) {
+      this.overlaysFocused();
+      effects.showPanelsAndFocus();
+      return;
+    }
     const state = this.#deps.store.displayed.peek();
     const tabPanel = state === null ? null : this.#tabPanel(state);
     const result = this.#focus.switchFocus(
@@ -633,6 +799,7 @@ export class InputController {
     this.#disposed = true;
     this.#unlisten();
     this.#unpose();
+    this.#unfov();
     if (this.#hoverFrame !== null) this.#deps.frames.cancelFrame(this.#hoverFrame);
     this.#hoverFrame = null;
     this.#deps.navigation.releaseAll();
@@ -642,6 +809,9 @@ export class InputController {
   // ---- Keys -------------------------------------------------------------------------------------
 
   #keyDown(event: InputKeyEvent): void {
+    // Shift with a movement key runs (hall-polish Req 15.9): every key event reports Shift's state,
+    // including the press and release of Shift itself, which start no command.
+    this.#deps.navigation.setRunning(event.shiftKey);
     const command = matchKey(event, this.#deps.settings.get().focusSwitchKey);
     if (command === undefined) return;
     const state = this.#deps.store.displayed.peek();
@@ -660,12 +830,19 @@ export class InputController {
   }
 
   #keyUp(event: InputKeyEvent): void {
-    const movement = movementOf(event);
-    if (movement !== undefined) this.#deps.navigation.release(movement);
+    this.#deps.navigation.setRunning(event.shiftKey);
+    // Code bindings win (`matchKey`): a code-bound key released its movement or turn only, and
+    // its `key` is not read for a look release.
+    if (isCodeBound(event)) {
+      const movement = movementOf(event);
+      if (movement !== undefined) this.#deps.navigation.release(movement);
+      const turn = turnOf(event);
+      if (turn !== undefined) this.#deps.navigation.releaseTurn(turn);
+      return;
+    }
     const look = lookOf(event);
     if (look !== undefined) this.#deps.navigation.releaseLook(look);
-    const turn = turnOf(event);
-    if (turn !== undefined) this.#deps.navigation.releaseTurn(turn);
+    if (isZoomKey(event)) this.#deps.navigation.releaseZoom();
   }
 
   #apply(action: KeyAction): void {
@@ -718,6 +895,61 @@ export class InputController {
       case "overviewMap":
         effects.openOverviewMap();
         return;
+      case "keyboardHelp":
+        this.overlaysFocused();
+        effects.openKeyboardHelp();
+        return;
+      case "filterPanel":
+        if (effects.openFilterPanel === undefined) return;
+        this.overlaysFocused();
+        effects.openFilterPanel();
+        return;
+      case "legend":
+        if (effects.openLegend === undefined) return;
+        this.overlaysFocused();
+        effects.openLegend();
+        return;
+      case "settingsPanel":
+        if (effects.openSettingsPanel === undefined) return;
+        this.overlaysFocused();
+        effects.openSettingsPanel();
+        return;
+      case "toggleSound":
+        // Keyboard focus stays where it is; the key press itself lets the browser start the sound.
+        effects.toggleSound?.();
+        return;
+      case "positionReadout":
+        // Keyboard focus stays where it is; the live region speaks (hall-polish Req 10.15).
+        effects.announcePosition?.();
+        return;
+      case "hidePanels":
+        effects.togglePanels?.();
+        return;
+      case "fullScreen":
+        effects.toggleFullScreen?.();
+        return;
+      case "picture":
+        effects.savePicture?.();
+        return;
+      case "guidedWalk":
+        effects.startGuidedWalk?.();
+        return;
+      case "back":
+        navigation.back();
+        return;
+      case "zoomHold":
+        navigation.pressZoom();
+        return;
+      case "overheadView": {
+        // No panel stays in Interactive_Mode in the Overhead_View (Req 15.5).
+        const panel = store.interactive.peek();
+        if (!navigation.overheadView && panel !== null) {
+          store.exitInteractive();
+          this.#afterExit(panel);
+        }
+        navigation.toggleOverheadView();
+        return;
+      }
       case "focusSwitch":
         this.focusSwitch();
         return;
@@ -730,7 +962,8 @@ export class InputController {
   /** Space on a panel: faced from within Interaction_Distance first when needed (Req 4.1). */
   #enterInteractive(panel: PanelFocus): void {
     const geometry = this.#deps.navigation.geometry;
-    if (geometry === null) return;
+    // No panel enters Interactive_Mode in the Overhead_View (hall-polish Req 15.5).
+    if (geometry === null || this.#deps.navigation.overheadView) return;
     const ref: StorePanel = { equipment: panel.entityKey, face: panel.face };
     if (leavesInteraction(geometry, this.#deps.navigation.pose.position, ref)) {
       if (!this.#facePanel(panel)) return;
@@ -743,7 +976,9 @@ export class InputController {
     const face = this.#deps.navigation.faceOtherPanel(from.entityKey, from.face);
     if (face === undefined) return;
     const target = otherPanel(from);
-    if (swapInteractive) this.#deps.store.enterInteractive(target.entityKey, target.face);
+    if (swapInteractive && !this.#deps.navigation.overheadView) {
+      this.#deps.store.enterInteractive(target.entityKey, target.face);
+    }
     this.#moveFocus(target);
   }
 
@@ -755,6 +990,7 @@ export class InputController {
       this.#deps.navigation.beginLook();
       this.#looking = true;
       this.#hovered = null;
+      this.#hoverOutline = null;
       this.#reportTooltip();
     } else if (event.button === PRIMARY_BUTTON) {
       this.#down = { x: event.x, y: event.y };
@@ -772,23 +1008,31 @@ export class InputController {
   }
 
   /**
-   * A Sideways_Scroll turns the camera by `LOOK_RADIANS_PER_PIXEL` per Scroll_Pixel of `deltaX`,
-   * positive to the right. A pinch (`ctrlKey`) and a wheel without a turn keep their default;
-   * `deltaY` is never read (Req 5.1-5.7). The pose listener then runs the hover pick at the wheel
+   * A Sideways_Scroll turns the camera by `lookRadiansPerPixel` of the look sensitivity, read at
+   * each wheel, per Scroll_Pixel of `deltaX` (hall-polish Req 17.8), positive to the right; its `deltaY` zooms (hall-polish Req 15.7). A pinch (`ctrlKey`) and a
+   * wheel that neither turns nor zooms keep their default (Req 5.1-5.7). The pose listener then runs the hover pick at the wheel
    * position on the next frame (Req 8.1, 8.2).
    */
   #wheel(event: InputWheelEvent): void {
     if (event.ctrlKey) return;
-    const px = scrollPixels(event.deltaX, event.deltaMode, this.#deps.viewport().width);
-    if (px === 0) return;
+    const viewport = this.#deps.viewport();
+    const px = scrollPixels(event.deltaX, event.deltaMode, viewport.width);
+    // The vertical scroll zooms; a page is the canvas height (hall-polish Req 15.7).
+    const zoomPx = scrollPixels(event.deltaY ?? 0, event.deltaMode, viewport.height);
+    if (px === 0 && zoomPx === 0) return;
     event.preventDefault();
     this.#pointer = { x: event.x, y: event.y };
-    this.#deps.navigation.turnBy(-px * LOOK_RADIANS_PER_PIXEL);
+    if (px !== 0) {
+      const perPixel = lookRadiansPerPixel(this.#deps.settings.get().lookSensitivity);
+      this.#deps.navigation.turnBy(-px * perPixel);
+    }
+    if (zoomPx !== 0) this.#deps.navigation.zoomByPixels(zoomPx);
   }
 
   #pointerLeave(): void {
     this.#pointer = null;
     this.#hovered = null;
+    this.#hoverOutline = null;
     this.#reportTooltip();
   }
 
@@ -809,6 +1053,15 @@ export class InputController {
 
   /** The Hall_Item that the pointer at (`x`, `y`) picks in the current draw set, if any. */
   #pick(x: number, y: number): PickHit | undefined {
+    const hit = this.#pointerPick(x, y);
+    return hit === undefined || hit.kind === "floor" ? undefined : hit;
+  }
+
+  /**
+   * The Hall_Item that the pointer at (`x`, `y`) picks in the current draw set or, where it picks
+   * none, the floor point of the Walkable_Area under it (`pickPointer`; task 8.3).
+   */
+  #pointerPick(x: number, y: number): PointerPick | undefined {
     const { store, navigation } = this.#deps;
     const geometry = navigation.geometry;
     const state = store.displayed.peek();
@@ -816,7 +1069,7 @@ export class InputController {
     const viewport = this.#deps.viewport();
     const camera = this.#camera(geometry, viewport);
     const drawn = drawnItems(state, geometry, camera, this.#renderSettings());
-    return pickRay(
+    return pickPointer(
       geometry,
       state,
       pointerRay(camera, x, y, viewport),
@@ -830,17 +1083,27 @@ export class InputController {
     );
   }
 
-  /** A primary click: picks, selects, and enters Interactive_Mode (Req 4.1, 5.1, 5.18, 5.19). */
+  /**
+   * A primary click: picks, selects, and enters Interactive_Mode (Req 4.1, 5.1, 5.18, 5.19). A
+   * click on a floor point of the Walkable_Area under which no Hall_Item lies walks the camera
+   * there instead, with the selection kept (hall-polish Requirement 15, criterion 10).
+   */
   #click(x: number, y: number): void {
-    const { store } = this.#deps;
-    const decision = decidePointer(this.#pick(x, y));
+    const { store, navigation } = this.#deps;
+    const hit = this.#pointerPick(x, y);
+    if (hit?.kind === "floor") {
+      navigation.walkToFloorPoint({ x: hit.point.x, z: hit.point.z });
+      return;
+    }
+    const decision = decidePointer(hit);
     if (decision === undefined) return;
     if (decision.focus !== undefined) {
       this.#focus.focusHall(decision.focus);
       this.#setFocusTip(decision.focus);
       store.recordFocusedEquipment(decision.focus.entityKey);
     }
-    if (decision.interactive !== undefined) {
+    // In the Overhead_View a click still selects, and no panel enters Interactive_Mode (Req 15.5).
+    if (decision.interactive !== undefined && !navigation.overheadView) {
       store.enterInteractive(decision.interactive.entityKey, decision.interactive.face);
     }
     this.#select(decision.select);
@@ -871,6 +1134,7 @@ export class InputController {
     const hit = pointer === null || this.#looking ? undefined : this.#pick(pointer.x, pointer.y);
     this.#hovered =
       hit === undefined || pointer === null ? null : { key: hitKey(hit), at: { ...pointer } };
+    this.#hoverOutline = hit === undefined || pointer === null ? null : hitOutline(hit);
     this.#reportTooltip();
   }
 
@@ -905,9 +1169,27 @@ export class InputController {
     return at === null ? null : { key, at };
   }
 
+  /**
+   * Reports the Hover_Outline and the Focus_Outline: on the item under the pointer and on the
+   * Hall_View target that has keyboard focus, both at once where both exist; only when changed.
+   */
+  #reportOutlines(): void {
+    const show = this.#deps.effects.showOutlines;
+    if (show === undefined) return;
+    const hover = this.#hoverOutline;
+    const focus = this.#focusTip === null ? null : focusOutline(this.#focusTip);
+    const shown = this.#shownOutlines;
+    if (sameOutlineTarget(hover, shown.hover) && sameOutlineTarget(focus, shown.focus)) return;
+    const next: InteractionOutlines =
+      hover === null && focus === null ? NO_OUTLINES : { hover, focus };
+    this.#shownOutlines = next;
+    show(next);
+  }
+
   /** Reports the tooltip: the hovered item's, else the focused target's; only when it changed. */
   #reportTooltip(): void {
     if (this.#disposed) return;
+    this.#reportOutlines();
     const next = this.#hovered ?? this.#focusTooltip();
     const shown = this.#shownTip;
     if (
@@ -995,7 +1277,8 @@ export class InputController {
 
   #camera(geometry: HallGeometry, viewport: Viewport): Camera {
     const aspect = viewport.height > 0 ? viewport.width / viewport.height : 1;
-    return hallCamera(this.#deps.navigation.pose, aspect, geometry.bounds);
+    const { navigation } = this.#deps;
+    return hallCamera(navigation.pose, aspect, geometry.bounds, navigation.fovY);
   }
 
   #renderSettings(): RenderSettings {
@@ -1087,6 +1370,7 @@ export function domInputSource(targets: DomInputTargets): InputEventSource {
         const box = canvas.getBoundingClientRect();
         handlers.wheel({
           deltaX: event.deltaX,
+          deltaY: event.deltaY,
           deltaMode: event.deltaMode,
           ctrlKey: event.ctrlKey,
           x: event.clientX - box.left,

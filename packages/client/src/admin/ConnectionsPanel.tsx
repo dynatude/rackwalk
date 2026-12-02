@@ -45,6 +45,7 @@ import type { AdminApi, AdminApiFailure } from "./admin-api.js";
 import {
   ADAPTER_FIELDS,
   ADAPTER_TYPES,
+  activityIntervalLabel,
   type ConnectionForm,
   CREDENTIALS_FIELD,
   changeConnectionForm,
@@ -781,6 +782,20 @@ function ConnectionFormView(props: ConnectionFormViewProps): JSX.Element {
           )}
         </fieldset>
       ) : null}
+
+      <TextInput
+        field="activityIntervalSeconds"
+        label={activityIntervalLabel(v.adapterType)}
+        value={v.activityIntervalSeconds}
+        numeric
+        hint={
+          form.mode === "change" && v.adapterType !== "simulated"
+            ? "The seconds between two reads of the measured activity. Leave blank to keep the stored value."
+            : "The seconds between two reads of the measured activity. Leave blank for the default."
+        }
+        onInput={text("activityIntervalSeconds")}
+        {...optionalIssue(issueOf("activityIntervalSeconds"))}
+      />
 
       <TextInput
         field="excludedResourceTypes"

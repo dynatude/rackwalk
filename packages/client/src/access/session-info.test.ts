@@ -137,6 +137,49 @@ describe("parseSessionInfo", () => {
     expect(parsed?.settings?.viewLayersOn).toEqual({ network: false });
   });
 
+  it("reads the hall-polish settings field by field, with defaults for missing or bad ones", () => {
+    const changed = {
+      ...INFO.settings,
+      lookSensitivity: 2,
+      invertedLook: true,
+      fieldOfView: 70,
+      sound: true,
+      colorByMode: "vm-size",
+    };
+    expect(parseSessionInfo({ ...INFO, settings: changed })?.settings).toEqual(changed);
+
+    const {
+      lookSensitivity: _l,
+      invertedLook: _i,
+      fieldOfView: _f,
+      sound: _s,
+      colorByMode: _c,
+      ...earlier
+    } = DEFAULT_SETTINGS;
+    // A stored row of the earlier shape, and one with each added field out of range.
+    for (const settings of [
+      { ...earlier, walkingSpeed: 2 },
+      {
+        ...earlier,
+        walkingSpeed: 2,
+        lookSensitivity: 5,
+        invertedLook: "yes",
+        fieldOfView: 30,
+        sound: 1,
+        colorByMode: "rainbow",
+      },
+    ]) {
+      expect(parseSessionInfo({ ...INFO, settings })?.settings).toMatchObject({
+        walkingSpeed: 2,
+        lookSensitivity: DEFAULT_SETTINGS.lookSensitivity,
+        invertedLook: DEFAULT_SETTINGS.invertedLook,
+        fieldOfView: DEFAULT_SETTINGS.fieldOfView,
+        sound: DEFAULT_SETTINGS.sound,
+        colorByMode: DEFAULT_SETTINGS.colorByMode,
+      });
+    }
+  });
+
   it("rejects an unknown Role, a bad Cloud_Identity status, and a missing sessionTag", () => {
     expect(parseSessionInfo({ ...INFO, role: "Operator" })).toBeUndefined();
     expect(

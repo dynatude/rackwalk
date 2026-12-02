@@ -28,6 +28,17 @@ export interface ProviderResource {
   tags: Record<string, string>;
 }
 
+/**
+ * The tags as `name=value` entries in name order, by UTF-16 code units (generic-resources design
+ * choice 5). The Generic_Extension's Provider_Supports and the Compute Provider_Supports share it
+ * (hall-polish Req 25.2).
+ */
+export function tagEntries(tags: Record<string, string>): string[] {
+  return Object.keys(tags)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    .map((name) => `${name}=${tags[name] ?? ""}`);
+}
+
 /** The Regions whose resource list may be incomplete (generic-resources Requirement 4, criterion 6). */
 export interface IncompleteResourceRegion {
   region: string;

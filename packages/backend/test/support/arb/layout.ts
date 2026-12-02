@@ -51,6 +51,7 @@ import {
   COMPUTE_KINDS,
   CORE_SETTING_RANGES,
   type DataHall,
+  type DataHallId,
   type Entity,
   type EntityKey,
   type EquipmentPlacement,
@@ -105,6 +106,11 @@ export interface LayoutMapperInput {
   readonly options: LayoutOptions;
   readonly declarations: ResolvedDeclaration[];
   readonly hostsAbsent: boolean;
+  /**
+   * The Data_Halls of the Previous_Layout that carry the Middle_Out_Order marker (hall-polish
+   * design choice 24); absent where every one carries it, as `mapLayout` takes it.
+   */
+  readonly previousMiddleOut?: ReadonlySet<DataHallId> | undefined;
 }
 
 /** The one Layout_Definition of an input that the arbitraries give, or null where it has none. */

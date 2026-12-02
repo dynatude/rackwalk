@@ -27,13 +27,14 @@
 // `labelCases` and generated halls over `arbPublicDeclarations`, `arbClientParts` (Property 2:
 // `arbBoundedClientParts`, within the face-label bound of design.md, Part 1, item 6), and
 // `arbAtlasLayout`.
-import type { WireComponent } from "@rackwalk/contract";
+import type { ComponentKey, WireComponent } from "@rackwalk/contract";
 import fc from "fast-check";
 import { DataTexture, Group, InstancedMesh, RedFormat, ShaderMaterial } from "three";
 import { describe, expect, it } from "vitest";
 import { COMPUTE_CLIENT_PART } from "../src/extensions/compute/appearances.js";
 import { NETWORK_CLIENT_PART } from "../src/extensions/network/appearances.js";
 import { COMPONENT_FACE_OFFSET, componentFace } from "../src/geometry/component-position.js";
+import { DEFAULT_FACE_FURNITURE, faceLayout } from "../src/geometry/face-layout.js";
 import type { HallGeometry } from "../src/geometry/place-hall.js";
 import { buildAppearanceRegistry } from "../src/render-model/appearances.js";
 import {
@@ -287,6 +288,27 @@ function rectGap(a: FaceRect, b: FaceRect): number {
   return Math.max(du, dv);
 }
 
+/**
+ * Whether the face of the Component shows a marker and a face label that leave no free interval
+ * on the face, so that its Component area ignores the face label (bugfix
+ * component-labels-and-marker-overlap, design.md, Fix Implementation, Part 1, item 6). On the
+ * 0.480 m Equipment face of hall-polish this can happen within the bounds of the generators, and
+ * only then may a Component come near the face label (user decision during hall-polish task 6.3).
+ */
+function faceLabelIgnored(
+  geometry: HallGeometry,
+  state: DisplayedState,
+  key: ComponentKey,
+): boolean {
+  const placed = componentFace(geometry, state, key);
+  if (placed === undefined) return false;
+  const table = geometry.options.faceFurniture ?? DEFAULT_FACE_FURNITURE;
+  const furniture = table.of(placed.equipment.equipmentKind, placed.panelFace);
+  if (furniture.marker === undefined || furniture.label === undefined) return false;
+  const { width, height } = placed.face;
+  return faceLayout({ width, height }, furniture, table.measure).labelOverlap;
+}
+
 /** The failed assertions of Property 2 over every drawn Component of the hall. */
 function furnitureFailures(
   state: DisplayedState,
@@ -317,7 +339,10 @@ function furnitureFailures(
     const labelRect =
       instance.label === undefined ? undefined : textFootprint(instance.label, atlas, face);
     if (labelRect !== undefined) shapes.push({ name: "label", rect: labelRect });
-    const furniture = furnitureFootprints(eqFace, atlas, face);
+    const ignoreLabel = faceLabelIgnored(geometry, state, key);
+    const furniture = furnitureFootprints(eqFace, atlas, face).filter(
+      (f) => !(ignoreLabel && f.name === "face label"),
+    );
     for (const shape of shapes) {
       const where = `${shape.name} of ${key} (${fmtRect(shape.rect)})`;
       if (!inside(shape.rect, faceRect))

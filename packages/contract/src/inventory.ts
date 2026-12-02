@@ -147,6 +147,17 @@ export type VmFields = {
   lastPowerChange: number;
   /** Whether the VM can be suspended; present where the Capability_Set includes Suspend (Req 2.2). */
   canSuspend?: boolean;
+  /** The tags as `name=value` entries in tag-name order (hall-polish Req 25.1, 25.2). */
+  tags?: string[];
+  /**
+   * The stepped Activity_Values of the VM, present where the Capability_Set includes
+   * `vm-activity` and the Cloud_Adapter reports them (hall-polish Req 26.3, 26.10): percent of
+   * CPU and memory in use, and bits per second received and sent.
+   */
+  cpuUtilization?: number;
+  memoryUtilization?: number;
+  networkInBitsPerSecond?: number;
+  networkOutBitsPerSecond?: number;
 };
 
 /** The fields of a Host (Req 2.5, 2.6). */
@@ -156,6 +167,8 @@ export type HostFields = {
   /** Present where the provider reports utilization (Req 2.6). */
   cpuUtilization?: number;
   memoryUtilization?: number;
+  /** The tags as `name=value` entries in tag-name order (hall-polish Req 25.1, 25.2). */
+  tags?: string[];
 };
 
 /**

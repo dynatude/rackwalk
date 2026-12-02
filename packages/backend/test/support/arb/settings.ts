@@ -15,13 +15,24 @@
 //   or too long key, a value that is no boolean, or no object, an unknown key, or a missing key.
 //   Each stays invalid after a JSON round trip, which turns NaN and the infinities into `null` and
 //   drops `undefined`.
+//   The added fields of hall-polish (`ADDED_SETTINGS_FIELDS`) are broken by value only, since a
+//   body or a stored row may leave each of them out.
+// - `arbPartialSettings` gives settings within the ranges that leave out a subset of the added
+//   fields, and `arbStoredRow` a stored row of the earlier shape, with none of them (hall-polish
+//   Requirement 17, criteria 11, 12, and 14; design.md, Property 27).
 // - `isWithinSettingsRanges` checks a value against the ranges directly, without the schema, so a
-//   test can check what the schema accepts.
+//   test can check what the schema accepts; `isWithinParsedSettingsRanges` does the same for what
+//   the schema yields, which may leave out an added field.
 //
 // The strings are well-formed UTF-16: a client sends its settings as UTF-8 JSON.
 import {
+  ADDED_SETTINGS_FIELDS,
+  type AddedSettingsField,
+  COLOR_BY_MODES,
   COMPONENT_DRAW_DISTANCE_RANGE,
+  FIELD_OF_VIEW_RANGE,
   FOCUS_SWITCH_KEY_MAX_LENGTH,
+  LOOK_SENSITIVITY_RANGE,
   type RackwalkSettings,
   type RackwalkSettingsRange,
   VIEW_LAYER_KEY_MAX_LENGTH,
@@ -32,6 +43,24 @@ import fc from "fast-check";
 
 /** The keys of `RackwalkSettings`, sorted. */
 export const SETTINGS_KEYS: readonly (keyof RackwalkSettings)[] = Object.freeze([
+  "colorByMode",
+  "componentDrawDistance",
+  "fieldOfView",
+  "focusSwitchKey",
+  "invertedLook",
+  "lookSensitivity",
+  "reducedDetailMode",
+  "reducedMotion",
+  "sound",
+  "viewLayersOn",
+  "walkingSpeed",
+]);
+
+/** The Rackwalk_Settings of the earlier shape, before hall-polish added its fields. */
+export type EarlierRackwalkSettings = Omit<RackwalkSettings, AddedSettingsField>;
+
+/** The keys of `RackwalkSettings` before hall-polish added its fields, sorted. */
+export const EARLIER_SETTINGS_KEYS: readonly (keyof EarlierRackwalkSettings)[] = Object.freeze([
   "componentDrawDistance",
   "focusSwitchKey",
   "reducedDetailMode",
@@ -172,9 +201,62 @@ export function arbRackwalkSettings(
       componentDrawDistance: arbInRange(COMPONENT_DRAW_DISTANCE_RANGE),
       viewLayersOn: arbViewLayersOn(options),
       reducedDetailMode: fc.boolean(),
+      lookSensitivity: arbInRange(LOOK_SENSITIVITY_RANGE),
+      invertedLook: fc.boolean(),
+      fieldOfView: arbInRange(FIELD_OF_VIEW_RANGE),
+      sound: fc.boolean(),
+      colorByMode: fc.constantFrom(...COLOR_BY_MODES),
     },
     { noNullPrototype: true },
   );
+}
+
+/** `settings` without the fields of `ADDED_SETTINGS_FIELDS`. */
+export function earlierShapeOf(settings: Readonly<RackwalkSettings>): EarlierRackwalkSettings {
+  return {
+    walkingSpeed: settings.walkingSpeed,
+    reducedMotion: settings.reducedMotion,
+    focusSwitchKey: settings.focusSwitchKey,
+    componentDrawDistance: settings.componentDrawDistance,
+    viewLayersOn: settings.viewLayersOn,
+    reducedDetailMode: settings.reducedDetailMode,
+  };
+}
+
+/**
+ * A `PUT /api/settings` body or a stored row within the ranges that leaves out a subset of the
+ * added fields, from none to all of them (hall-polish Requirement 17, criteria 11 and 12).
+ */
+export function arbPartialSettings(
+  options: ViewLayersOnOptions = {},
+): fc.Arbitrary<Record<string, unknown>> {
+  return fc
+    .tuple(arbRackwalkSettings(options), fc.subarray([...ADDED_SETTINGS_FIELDS]))
+    .map(([settings, leftOut]) => {
+      const value: Record<string, unknown> = { ...settings };
+      for (const field of leftOut) delete value[field];
+      return value;
+    });
+}
+
+/** One `user_settings` row of the earlier shape: the settings and their stored JSON. */
+export interface StoredRowOfEarlierShape {
+  readonly settings: EarlierRackwalkSettings;
+  readonly settingsJson: string;
+}
+
+/**
+ * A stored `user_settings` row of the earlier shape within the ranges: exactly the fields of
+ * `EARLIER_SETTINGS_KEYS`, as a build before hall-polish wrote them (hall-polish Requirement 17,
+ * criteria 12 and 14; design.md, Property 27).
+ */
+export function arbStoredRow(
+  options: ViewLayersOnOptions = {},
+): fc.Arbitrary<StoredRowOfEarlierShape> {
+  return arbRackwalkSettings(options).map((full) => {
+    const settings = earlierShapeOf(full);
+    return { settings, settingsJson: JSON.stringify(settings) };
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -206,6 +288,13 @@ const arbBadFocusSwitchKey: fc.Arbitrary<unknown> = fc.oneof(
     null,
   ),
   fc.string({ minLength: FOCUS_SWITCH_KEY_MAX_LENGTH + 1, maxLength: 40 }),
+);
+
+const arbBadColorByMode: fc.Arbitrary<unknown> = fc.oneof(
+  fc.constantFrom("", "None", "NONE", "vm_size", " none", "none ", 0, null, true, ["none"]),
+  fc
+    .string({ maxLength: 20 })
+    .filter((value) => !(COLOR_BY_MODES as readonly string[]).includes(value)),
 );
 
 const arbBadViewLayersOn: fc.Arbitrary<unknown> = fc.oneof(
@@ -254,7 +343,26 @@ const arbBreakage: fc.Arbitrary<Breakage> = fc.oneof(
     key: "viewLayersOn" as const,
     value,
   })),
-  fc.constantFrom(...SETTINGS_KEYS).map((key) => ({ kind: "missing" as const, key })),
+  arbOutOfRange(LOOK_SENSITIVITY_RANGE).map((value) => ({
+    kind: "replace" as const,
+    key: "lookSensitivity" as const,
+    value,
+  })),
+  arbOutOfRange(FIELD_OF_VIEW_RANGE).map((value) => ({
+    kind: "replace" as const,
+    key: "fieldOfView" as const,
+    value,
+  })),
+  fc
+    .tuple(fc.constantFrom("invertedLook" as const, "sound" as const), arbNotBoolean)
+    .map(([key, value]) => ({ kind: "replace" as const, key, value })),
+  arbBadColorByMode.map((value) => ({
+    kind: "replace" as const,
+    key: "colorByMode" as const,
+    value,
+  })),
+  // Only an earlier field is required: each added field may be left out (ADDED_SETTINGS_FIELDS).
+  fc.constantFrom(...EARLIER_SETTINGS_KEYS).map((key) => ({ kind: "missing" as const, key })),
   fc
     .tuple(
       fc.constantFrom("theme", "walkingspeed", "WalkingSpeed", "settings", "version"),
@@ -306,13 +414,43 @@ function inRange(value: unknown, range: Readonly<RackwalkSettingsRange>): boolea
 
 /**
  * Whether `value` is a plain object with exactly the keys of `RackwalkSettings`, each within the
- * ranges of hall-view design choice 27 and design choice 15.
+ * ranges of hall-view design choice 27, design choice 15, and hall-polish Requirement 17,
+ * criterion 7.
  */
 export function isWithinSettingsRanges(value: unknown): value is RackwalkSettings {
   if (!isPlainObject(value)) return false;
   if (JSON.stringify(Object.keys(value).sort()) !== JSON.stringify(SETTINGS_KEYS)) return false;
+  return fieldsWithinRanges(value);
+}
+
+/**
+ * Whether `value` is what `rackwalkSettingsSchema` may yield: a plain object with every key of
+ * `EARLIER_SETTINGS_KEYS`, any subset of `ADDED_SETTINGS_FIELDS`, and no other key, each field it
+ * holds within the ranges of `isWithinSettingsRanges`.
+ */
+export function isWithinParsedSettingsRanges(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  const keys = Object.keys(value);
+  const allowed = new Set<string>(SETTINGS_KEYS);
+  if (!keys.every((key) => allowed.has(key))) return false;
+  if (!EARLIER_SETTINGS_KEYS.every((key) => Object.hasOwn(value, key))) return false;
+  return fieldsWithinRanges(value);
+}
+
+/** Whether each earlier field, and each added field that `value` holds, is within its range. */
+function fieldsWithinRanges(value: Record<string, unknown>): boolean {
+  const has = (key: AddedSettingsField) => Object.hasOwn(value, key);
+  const addedWithinRanges =
+    (!has("lookSensitivity") || inRange(value.lookSensitivity, LOOK_SENSITIVITY_RANGE)) &&
+    (!has("fieldOfView") || inRange(value.fieldOfView, FIELD_OF_VIEW_RANGE)) &&
+    (!has("invertedLook") || typeof value.invertedLook === "boolean") &&
+    (!has("sound") || typeof value.sound === "boolean") &&
+    (!has("colorByMode") ||
+      (typeof value.colorByMode === "string" &&
+        (COLOR_BY_MODES as readonly string[]).includes(value.colorByMode)));
   const { focusSwitchKey, viewLayersOn } = value;
   return (
+    addedWithinRanges &&
     inRange(value.walkingSpeed, WALKING_SPEED_RANGE) &&
     inRange(value.componentDrawDistance, COMPONENT_DRAW_DISTANCE_RANGE) &&
     typeof value.reducedMotion === "boolean" &&

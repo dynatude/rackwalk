@@ -29,12 +29,14 @@
 // Cloud_Connection, the problems that the running components already hold, wrapped in the
 // `AdministratorRecord` union, and re-derives none.
 import {
+  type ActivityReadFailed,
   type AdminRecord,
   type AdminRecordsResponse,
   COMPUTE_KINDS,
   type Component,
   type ComponentKey,
   type ConnectionId,
+  type ConsoleLinkRefused,
   type Entity,
   type EntityKey,
   type ExpectTrue,
@@ -45,8 +47,10 @@ import {
   type LayoutFileError,
   type LayoutIdentifierUnmatched,
   type LayoutOptions,
+  type LayoutRePlaced,
   type Link,
   type LinkKey,
+  type ProductionAdapterType,
   type ProviderId,
   type RecordedProblem,
   type TopologyDefinitionFile,
@@ -497,7 +501,10 @@ export type AdministratorRecord =
   | { source: "health"; problem: UnmatchedHealthSignals }
   | { source: "layout"; problem: LayoutEntrySkipped | LayoutIdentifierUnmatched }
   | { source: "stored-layout"; problem: StoredLayoutProblem }
-  | { source: "state-sync"; problem: StateSyncProblem };
+  | { source: "state-sync"; problem: StateSyncProblem }
+  | { source: "console-link"; problem: ConsoleLinkRefused }
+  | { source: "re-placed"; problem: LayoutRePlaced }
+  | { source: "activity"; problem: ActivityReadFailed };
 
 /** The records of every Cloud_Connection, as `GET /api/admin/records` sends them. */
 export interface AdministratorRecords {
@@ -513,6 +520,8 @@ export interface RecordsWorldState {
   readonly health: { readonly unmatched: readonly UnmatchedHealthSignals[] };
   readonly problems: {
     readonly layout: readonly (LayoutEntrySkipped | LayoutIdentifierUnmatched)[];
+    /** The one-time re-placements of the Data_Halls (hall-polish Req 24.5); none where absent. */
+    readonly rePlaced?: readonly LayoutRePlaced[];
   };
 }
 
@@ -520,8 +529,14 @@ export interface RecordsWorldState {
 export interface RecordSources {
   /** The configured and saved Cloud_Connections, in the order in which the records list them. */
   readonly connections: readonly { readonly id: ConnectionId; readonly name: string }[];
-  /** The Inventory_Service, with the `topology-entry-superseded` records in its problems. */
-  readonly inventory: { recordedProblems(connectionId: ConnectionId): readonly RecordedProblem[] };
+  /**
+   * The Inventory_Service, with the `topology-entry-superseded` records in its problems and, where
+   * it has them, the failed activity reads (hall-polish Req 26.13).
+   */
+  readonly inventory: {
+    recordedProblems(connectionId: ConnectionId): readonly RecordedProblem[];
+    activityProblems?(connectionId: ConnectionId): readonly ActivityReadFailed[];
+  };
   /** The State_Sync: the WorldState of each Cloud_Connection and the State_Sync's own problems. */
   readonly stateSync: {
     state(connectionId: ConnectionId): RecordsWorldState | undefined;
@@ -529,15 +544,24 @@ export interface RecordSources {
   };
   /** The stored rows that were not used as a Previous_Layout at startup, of every Cloud_Connection. */
   readonly storedLayoutProblems: readonly StoredLayoutProblem[];
+  /**
+   * The addresses that Provider_Supports built outside the Console_Link rules (hall-polish
+   * Req 19.6), as the Console_Link route recorded them; none where absent.
+   */
+  readonly consoleLinks?: {
+    recordedProblems(connectionId: ConnectionId): readonly ConsoleLinkRefused[];
+  };
 }
 
 /**
  * The records shown to Administrators, per Cloud_Connection (design choice 15). Each group holds,
  * in this order, the Inventory_Service's `recordedProblems` (the Unavailable errors, the
  * `incomplete-data` records, the skipped items, memberships, and pair relationships, and the
- * `topology-entry-superseded` records), the WorldState's `health.unmatched` and `problems.layout`,
- * the stored-Layout problems, and the State_Sync's `recordedProblems`, each in the order its owner
- * gives. The WorldState's copies of the Inventory_Service's problems are not read again, so no
+ * `topology-entry-superseded` records), its failed activity reads (hall-polish Req 26.13), the
+ * WorldState's `health.unmatched`, `problems.layout`, and
+ * `problems.rePlaced` (the one-time re-placements of hall-polish Req 24.5),
+ * the stored-Layout problems, the State_Sync's `recordedProblems`, and the Console_Link records
+ * (hall-polish Req 19.6), each in the order its owner gives. The WorldState's copies of the Inventory_Service's problems are not read again, so no
  * problem appears twice. `AuditLogProblem`s are left out (design choice 15).
  *
  * Every listed Cloud_Connection has a group, empty where nothing is recorded. A stored-Layout
@@ -564,6 +588,9 @@ export function collectRecords(sources: RecordSources): AdministratorRecords {
     for (const problem of sources.inventory.recordedProblems(connection.id)) {
       records.push({ source: "inventory", problem });
     }
+    for (const problem of sources.inventory.activityProblems?.(connection.id) ?? []) {
+      records.push({ source: "activity", problem });
+    }
     const state = sources.stateSync.state(connection.id);
     if (state !== undefined) {
       for (const problem of state.health.unmatched) {
@@ -572,12 +599,18 @@ export function collectRecords(sources: RecordSources): AdministratorRecords {
       for (const problem of state.problems.layout) {
         records.push({ source: "layout", problem });
       }
+      for (const problem of state.problems.rePlaced ?? []) {
+        records.push({ source: "re-placed", problem });
+      }
     }
     for (const problem of storedByConnection.get(connection.id) ?? []) {
       records.push({ source: "stored-layout", problem });
     }
     for (const problem of sources.stateSync.recordedProblems(connection.id)) {
       records.push({ source: "state-sync", problem });
+    }
+    for (const problem of sources.consoleLinks?.recordedProblems(connection.id) ?? []) {
+      records.push({ source: "console-link", problem });
     }
     byConnection.push({ connectionId: connection.id, connectionName: connection.name, records });
   }
@@ -592,6 +625,85 @@ export function collectRecords(sources: RecordSources): AdministratorRecords {
     });
   }
   return { byConnection };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Console_Links built outside the rules (hall-polish Req 19.6)
+// ---------------------------------------------------------------------------------------------
+
+/** What the Console_Link route reports of one address that `allowedConsoleLink` refused. */
+export interface RefusedConsoleLink {
+  readonly connectionId: ConnectionId;
+  readonly itemKey: EntityKey | ComponentKey;
+  readonly itemKind: KindName;
+  readonly adapterType: ProductionAdapterType;
+  readonly region: string;
+  /** The address as the builder returned it; only its scheme and host are kept. */
+  readonly address: string;
+  /** Epoch milliseconds. */
+  readonly at: number;
+}
+
+/** The scheme and host of an address, where it parses as a URL; nothing else of it. */
+function schemeAndHost(address: string): { scheme?: string; host?: string } {
+  let parsed: URL;
+  try {
+    parsed = new URL(address);
+  } catch {
+    return {};
+  }
+  return {
+    scheme: parsed.protocol,
+    ...(parsed.hostname !== "" ? { host: parsed.hostname } : {}),
+  };
+}
+
+/**
+ * The records of the addresses that Provider_Supports built outside the Console_Link rules: one
+ * per kind of each Cloud_Connection, for the most recent address, with their count, so that a
+ * builder that keeps building such addresses adds no record per request. A record keeps the
+ * scheme and host of the address and never the address itself, which can carry a user name, a
+ * password, or a query (`ConsoleLinkRefused`).
+ */
+export class ConsoleLinkRecords {
+  readonly #byConnection = new Map<ConnectionId, Map<KindName, ConsoleLinkRefused>>();
+
+  /** Records one address that `allowedConsoleLink` refused. */
+  record(refused: RefusedConsoleLink): void {
+    let byKind = this.#byConnection.get(refused.connectionId);
+    if (byKind === undefined) {
+      byKind = new Map();
+      this.#byConnection.set(refused.connectionId, byKind);
+    }
+    const count = (byKind.get(refused.itemKind)?.count ?? 0) + 1;
+    const { scheme, host } = schemeAndHost(refused.address);
+    byKind.set(refused.itemKind, {
+      kind: "console-link-refused",
+      connectionId: refused.connectionId,
+      problem:
+        `The ${refused.adapterType} Provider_Support of the kind ${quoted(refused.itemKind)} ` +
+        `built a Console_Link${host !== undefined ? ` for the host ${quoted(host)}` : ""} ` +
+        "outside the rules for Console_Links, so no Console_Link was returned",
+      itemKey: refused.itemKey,
+      itemKind: refused.itemKind,
+      adapterType: refused.adapterType,
+      region: refused.region,
+      ...(scheme !== undefined ? { scheme } : {}),
+      ...(host !== undefined ? { host } : {}),
+      count,
+      at: refused.at,
+    });
+  }
+
+  /** The records of one Cloud_Connection, in the order in which their kinds were first recorded. */
+  recordedProblems(connectionId: ConnectionId): readonly ConsoleLinkRefused[] {
+    return [...(this.#byConnection.get(connectionId)?.values() ?? [])];
+  }
+
+  /** Drops the records of a Cloud_Connection that was removed. */
+  removeConnection(connectionId: ConnectionId): void {
+    this.#byConnection.delete(connectionId);
+  }
 }
 
 // The backend records are the wire records of the contract.

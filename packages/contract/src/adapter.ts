@@ -13,6 +13,7 @@
 import type { CapabilitySet } from "./capability.js";
 import type {
   ComputeEntity,
+  ConsoleLinkTarget,
   OperationPermission,
   OperationTarget,
   RawComponent,
@@ -29,7 +30,7 @@ import type {
   VmKind,
 } from "./inventory.js";
 import type { ExpectTrue, IsJson } from "./json.js";
-import type { ItemKey, KindName, OperationName, ProviderId } from "./keys.js";
+import type { FeatureId, ItemKey, KindName, OperationName, ProviderId } from "./keys.js";
 import type { ErrorCategory } from "./operations.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -359,6 +360,103 @@ export interface AdapterOperations {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Measured activity (hall-polish Requirement 26; design choice 26)
+// ---------------------------------------------------------------------------------------------
+
+const ACTIVITY_FEATURE_LITERALS = {
+  /**
+   * The Cloud_Adapter reads the Activity_Values of VMs: `cpuUtilization`, `memoryUtilization`,
+   * `networkInBitsPerSecond`, and `networkOutBitsPerSecond` (Req 26.3). The Compute_Extension
+   * declares it.
+   */
+  vmActivity: "vm-activity",
+  /**
+   * The Cloud_Adapter reads the Activity_Values of Virtual_Interfaces and Network_Ports:
+   * `trafficInBitsPerSecond` and `trafficOutBitsPerSecond` (Req 26.4). The Network_Extension
+   * declares it.
+   */
+  interfaceActivity: "interface-activity",
+} as const;
+
+type ActivityFeatures = {
+  readonly [K in keyof typeof ACTIVITY_FEATURE_LITERALS]: (typeof ACTIVITY_FEATURE_LITERALS)[K] &
+    FeatureId;
+};
+
+/**
+ * The Capability_Set features of measured activity, each as a FeatureId that keeps its literal
+ * value. A Cloud_Adapter includes each only where its Provider_Support covers it and the
+ * Activity_Interval of the Cloud_Connection is above 0 (Req 26.5).
+ */
+export const ACTIVITY_FEATURES = ACTIVITY_FEATURE_LITERALS as ActivityFeatures;
+
+/** The identifier of a feature of measured activity. */
+export type ActivityFeatureId = ActivityFeatures[keyof ActivityFeatures];
+
+/** Both features of measured activity, in the order of `ACTIVITY_FEATURES`. */
+export const ACTIVITY_FEATURE_IDS: readonly ActivityFeatureId[] = Object.values(ACTIVITY_FEATURES);
+
+/**
+ * The stepped Activity_Values of one entity or Component (Req 26.3, 26.4, 26.10). Each value is
+ * already stepped by the Cloud_Adapter: a percentage is a multiple of 10 from 0 to 100, and a
+ * traffic value is 0 or a power of ten of bits per second from 1,000 to 100,000,000,000. A value
+ * that the provider does not measure is absent, such as `memoryUtilization` on AWS (Req 26.6).
+ * The names are those of the declared fields, so the values fold into the item's `fields`.
+ */
+export interface ActivityValues {
+  /** Percent of CPU in use, of a VM or a Host. */
+  cpuUtilization?: number;
+  /** Percent of memory in use, of a VM or a Host. */
+  memoryUtilization?: number;
+  /** Bits per second that a VM receives. */
+  networkInBitsPerSecond?: number;
+  /** Bits per second that a VM sends. */
+  networkOutBitsPerSecond?: number;
+  /** Bits per second that a Virtual_Interface or Network_Port receives. */
+  trafficInBitsPerSecond?: number;
+  /** Bits per second that a Virtual_Interface or Network_Port sends. */
+  trafficOutBitsPerSecond?: number;
+}
+
+/** The field name of each Activity_Value, in the order of `ActivityValues`. */
+export const ACTIVITY_VALUE_FIELDS = [
+  "cpuUtilization",
+  "memoryUtilization",
+  "networkInBitsPerSecond",
+  "networkOutBitsPerSecond",
+  "trafficInBitsPerSecond",
+  "trafficOutBitsPerSecond",
+] as const satisfies readonly (keyof ActivityValues)[];
+
+/** The field name of one Activity_Value. */
+export type ActivityValueField = (typeof ACTIVITY_VALUE_FIELDS)[number];
+
+/** The Activity_Value fields that hold a percentage; the others hold bits per second. */
+export const ACTIVITY_PERCENT_FIELDS = [
+  "cpuUtilization",
+  "memoryUtilization",
+] as const satisfies readonly ActivityValueField[];
+
+/**
+ * The Activity_Values of one entity or Component as reported, by the provider identifier and the
+ * kind, as the raw report gives items; the Inventory_Service keys them (Req 2.7).
+ */
+export interface RawActivity {
+  category: "entity" | "component";
+  kind: KindName;
+  providerId: ProviderId;
+  values: ActivityValues;
+}
+
+/**
+ * One read of the Activity_Values of a Cloud_Connection (Req 26.5): the items that report at least
+ * one Activity_Value, each once. An item that the read leaves out keeps its last values.
+ */
+export interface ActivityRead {
+  items: RawActivity[];
+}
+
+// ---------------------------------------------------------------------------------------------
 // The Cloud_Adapter
 // ---------------------------------------------------------------------------------------------
 
@@ -399,6 +497,22 @@ export interface CloudAdapter {
   readonly cloudSignIn: CloudSignInDescriptor | null;
   /** Present exactly where the Capability_Set holds an Operation (vm-operations design). */
   readonly operations?: AdapterOperations;
+  /**
+   * The address that the Provider_Support of the target's kind builds for the target at the
+   * provider's console, or undefined where it builds none (hall-polish Req 19.5). Makes no
+   * provider request. Only a Production_Adapter has it; the Simulated_Adapter builds no
+   * Console_Link (Req 19.10). The caller returns the address only where `allowedConsoleLink`
+   * accepts it (Req 19.6).
+   */
+  consoleLink?(target: ConsoleLinkTarget): string | undefined;
+  /**
+   * Reads the stepped Activity_Values of the Cloud_Connection with the Cloud_Connection's
+   * credentials (hall-polish Req 26.5, 26.10). Present exactly where the Capability_Set includes
+   * an activity feature of `ACTIVITY_FEATURES`; the Inventory_Service calls it once per
+   * Activity_Interval while that is above 0. A failure resolves to an `AdapterFailure`, after
+   * which the Inventory_Service keeps the last values (Req 26.13).
+   */
+  readActivity?(): Promise<AdapterResult<ActivityRead>>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -426,3 +540,10 @@ type ReadResultIsJson = ExpectTrue<IsJson<AdapterResult<ReadResult>>>;
 type AuthResultIsJson = ExpectTrue<IsJson<AuthResult>>;
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
 type SignInDescriptorIsJson = ExpectTrue<IsJson<CloudSignInDescriptor>>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type ActivityReadIsJson = ExpectTrue<IsJson<AdapterResult<ActivityRead>>>;
+// Every Activity_Value field is named in ACTIVITY_VALUE_FIELDS.
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type ActivityFieldsComplete = ExpectTrue<
+  keyof ActivityValues extends ActivityValueField ? true : false
+>;

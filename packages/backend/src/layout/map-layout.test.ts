@@ -204,9 +204,11 @@ describe("mapLayout without a Previous_Layout", () => {
       dataHallId(CONNECTION, "region-2"),
     ]);
     expect(hallOf(layout, "region-2").rows).toEqual([]);
+    // Each Rack fills middle-out (hall-polish Req 24.1): Host_Rack of 20 from 11, 10; VM_Rack of 40
+    // from 21, 20.
     expect(summary(layout)).toEqual([
-      "1 az-a: 1:Host_Rack[h1@1 h2@2] 2:VM_Rack[v1@1 v2@2]",
-      "2 az-b: 1:VM_Rack[v3@1]",
+      "1 az-a: 1:Host_Rack[h2@10 h1@11] 2:VM_Rack[v2@20 v1@21]",
+      "2 az-b: 1:VM_Rack[v3@21]",
     ]);
     const [first] = hallOf(layout).rows;
     expect(first?.id).toBe(rowId(HALL, 1));
@@ -231,7 +233,8 @@ describe("mapLayout without a Previous_Layout", () => {
     ];
 
     expect(summary(map(entities, { registry: COMPUTE_REGISTRY, options }))).toEqual([
-      "1 az-a: 1:Host_Rack[h1@1 h2@2] 2:Host_Rack[h3@1]",
+      // The Middle_Out_Order of 2 Rack_Slots is 2, 1.
+      "1 az-a: 1:Host_Rack[h2@1 h1@2] 2:Host_Rack[h3@2]",
       "2 az-a: 1:VM_Rack[v1@1] 2:VM_Rack[v2@1]",
     ]);
   });
@@ -239,9 +242,10 @@ describe("mapLayout without a Previous_Layout", () => {
   it("places Equipment of no single Availability_Zone in the Rows that its Equipment_Kind gives, in consecutive Rack_Slots of its height (Req 3.24, 3.27, 3.28)", () => {
     const layout = map([appliance("a1"), appliance("a2"), vm("v1", "az-a"), resource("r1")]);
 
+    // Height 2 in 40 Rack_Slots: the runs from 20, 21, 19, 22 come first, and 21 and 19 overlap a1.
     expect(summary(layout)).toEqual([
-      "1 -: 1:Fixture_Appliance_Rack[a1@1 a2@3]",
-      "2 az-a: 1:VM_Rack[v1@1] 2:Fixture_Resource_Rack[r1@1]",
+      "1 -: 1:Fixture_Appliance_Rack[a1@20 a2@22]",
+      "2 az-a: 1:VM_Rack[v1@21] 2:Fixture_Resource_Rack[r1@21]",
     ]);
     const [applianceRow] = hallOf(layout).rows;
     expect(applianceRow?.racks[0]?.placements.map(({ slotSpan }) => slotSpan)).toEqual([2, 2]);
@@ -324,7 +328,9 @@ describe("mapLayout with a Previous_Layout", () => {
       },
     );
 
-    expect(summary(after)).toEqual(["1 az-a: 1:Host_Rack[h1@1 h0@2 h3@3 h4@4]"]);
+    // Before: h1@11, h2@10, h3@12. h0 takes h2's freed Rack_Slot 10, the first free one in the
+    // Middle_Out_Order, and h4 the next one, 9.
+    expect(summary(after)).toEqual(["1 az-a: 1:Host_Rack[h4@9 h0@10 h1@11 h3@12]"]);
     expect(hallOf(after).rows.map(({ id, racks }) => [id, racks.map((rack) => rack.id)])).toEqual(
       hallOf(before).rows.map(({ id, racks }) => [id, racks.map((rack) => rack.id)]),
     );
@@ -332,11 +338,11 @@ describe("mapLayout with a Previous_Layout", () => {
 
   it("moves Equipment whose Availability_Zone changed to a Rack of the same Rack_Kind in an allowed Row and keeps the emptied Rack (Req 3.14; design choice 5)", () => {
     const before = map([vm("v1", "az-a"), vm("v2", "az-b")]);
-    expect(summary(before)).toEqual(["1 az-a: 1:VM_Rack[v1@1]", "2 az-b: 1:VM_Rack[v2@1]"]);
+    expect(summary(before)).toEqual(["1 az-a: 1:VM_Rack[v1@21]", "2 az-b: 1:VM_Rack[v2@21]"]);
 
     const after = map([vm("v1", "az-b"), vm("v2", "az-b")], { previous: before });
 
-    expect(summary(after)).toEqual(["1 az-a: 1:VM_Rack[]", "2 az-b: 1:VM_Rack[v2@1 v1@2]"]);
+    expect(summary(after)).toEqual(["1 az-a: 1:VM_Rack[]", "2 az-b: 1:VM_Rack[v1@20 v2@21]"]);
   });
 
   it("drops the Racks of Rack_Kinds no longer declared and each Row that held only such Racks, keeping the other Racks in place (Req 9.19)", () => {
@@ -350,13 +356,13 @@ describe("mapLayout with a Previous_Layout", () => {
     ];
     const enabled = map(entities, { previous: first });
     expect(summary(enabled)).toEqual([
-      "1 -: 1:Fixture_Appliance_Rack[a1@1]",
-      "2 az-a: 1:VM_Rack[v1@1] 2:Fixture_Resource_Rack[r1@1] 3:Host_Rack[h1@1]",
+      "1 -: 1:Fixture_Appliance_Rack[a1@20]",
+      "2 az-a: 1:VM_Rack[v1@21] 2:Fixture_Resource_Rack[r1@21] 3:Host_Rack[h1@11]",
     ]);
 
     const disabled = map(entities, { registry: COMPUTE_REGISTRY, previous: enabled });
 
-    expect(summary(disabled)).toEqual(["2 az-a: 1:VM_Rack[v1@1] 3:Host_Rack[h1@1]"]);
+    expect(summary(disabled)).toEqual(["2 az-a: 1:VM_Rack[v1@21] 3:Host_Rack[h1@11]"]);
     expect(disabled).toEqual(
       withoutRackKinds(enabled, [FIXTURE_KINDS.applianceRack, FIXTURE_KINDS.resourceRack]),
     );
@@ -398,7 +404,7 @@ describe("mapLayout and the enabled Extensions", () => {
   it("holds only Host_Racks, VM_Racks, and Servers in Rows of one Availability_Zone with the Compute_Extension alone (Req 9.17)", () => {
     const layout = map(entities, { registry: COMPUTE_REGISTRY });
 
-    expect(summary(layout)).toEqual(["1 az-a: 1:Host_Rack[h1@1] 2:VM_Rack[v1@1]"]);
+    expect(summary(layout)).toEqual(["1 az-a: 1:Host_Rack[h1@11] 2:VM_Rack[v1@21]"]);
   });
 
   it("holds no Rack while no Extension is enabled, even with a Previous_Layout (Req 9.36)", () => {
@@ -507,9 +513,9 @@ describe("mapLayout with a Layout_Definition", () => {
 
     expect(result.skipped).toEqual([]);
     expect(summary(result.layout)).toEqual([
-      "1 az-a: 1:VM_Rack[v2@1 v1@3] 3:Host_Rack[h1@2]",
+      "1 az-a: 1:VM_Rack[v1@3 v2@21] 3:Host_Rack[h1@2]",
       "3 -: 1:Fixture_Appliance_Rack[a1@2] 2:Fixture_Appliance_Rack[]",
-      "4 az-b: 1:VM_Rack[vb@1]",
+      "4 az-b: 1:VM_Rack[vb@21]",
       "5 az-c: ",
     ]);
     const [first] = hallOf(result.layout).rows;
@@ -523,20 +529,21 @@ describe("mapLayout with a Layout_Definition", () => {
 
   it("applies an entry in place of the Previous_Layout and places the Equipment that it displaces as if new (Req 3.21)", () => {
     const before = map([vm("v1", "az-a"), vm("v2", "az-a"), vm("v3", "az-a")]);
-    expect(summary(before)).toEqual(["1 az-a: 1:VM_Rack[v1@1 v2@2 v3@3]"]);
+    expect(summary(before)).toEqual(["1 az-a: 1:VM_Rack[v2@20 v1@21 v3@22]"]);
 
     const definition = definitionOf({
       rows: [{ position: 1, availabilityZone: "az-a" }],
       racks: [{ rowPosition: 1, position: 1, rackKind: COMPUTE_KINDS.vmRack }],
       // v3 takes the Rack_Slot of v1, and v2 moves within the Rack.
-      entries: [placed("v3", VM_SERVER, 1, 1, 1), placed("v2", VM_SERVER, 1, 1, 5)],
+      entries: [placed("v3", VM_SERVER, 1, 1, 21), placed("v2", VM_SERVER, 1, 1, 5)],
     });
     const after = mapWith([vm("v1", "az-a"), vm("v2", "az-a"), vm("v3", "az-a")], definition, {
       previous: before,
     });
 
     expect(after.skipped).toEqual([]);
-    expect(summary(after.layout)).toEqual(["1 az-a: 1:VM_Rack[v3@1 v1@2 v2@5]"]);
+    // v1 is placed as new: Rack_Slot 21 is v3's, so v1 takes 20, which v2 left.
+    expect(summary(after.layout)).toEqual(["1 az-a: 1:VM_Rack[v2@5 v1@20 v3@21]"]);
     expect(hallOf(after.layout).rows[0]?.racks[0]?.id).toBe(hallOf(before).rows[0]?.racks[0]?.id);
   });
 
@@ -562,16 +569,16 @@ describe("mapLayout with a Layout_Definition", () => {
 
     expect(skipped).toEqual([]);
     expect(summary(layout)).toEqual([
-      "1 -: 1:Fixture_Appliance_Rack[a1@1]",
-      "2 az-a: 1:VM_Rack[v1@1 v2@2]",
-      "3 az-a: 1:VM_Rack[v3@1]",
+      "1 -: 1:Fixture_Appliance_Rack[a1@20]",
+      "2 az-a: 1:VM_Rack[v2@1 v1@2]",
+      "3 az-a: 1:VM_Rack[v3@2]",
     ]);
     const slotCounts = (regionName: string): number[] =>
       hallOf(layout, regionName).rows.flatMap(({ racks }) =>
         racks.map(({ slotCount }) => slotCount),
       );
     expect(slotCounts(REGION)).toEqual([40, 2, 2]);
-    expect(summary(layout, "region-2")).toEqual(["1 az-x: 1:VM_Rack[v4@1 v5@2]"]);
+    expect(summary(layout, "region-2")).toEqual(["1 az-x: 1:VM_Rack[v5@20 v4@21]"]);
     expect(slotCounts("region-2")).toEqual([40]);
   });
 
@@ -616,9 +623,9 @@ describe("mapLayout with a Layout_Definition", () => {
     ]);
     expect(result.skipped.map(({ entry }) => entry)).toEqual(entries.slice(1));
     expect(summary(result.layout)).toEqual([
-      "1 az-a: 1:VM_Rack[v1@1 v2@2 v3@3] 2:Host_Rack[h1@1]",
-      "2 -: 1:Fixture_Appliance_Rack[a1@1]",
-      "3 az-b: 1:VM_Rack[vb@1]",
+      "1 az-a: 1:VM_Rack[v2@20 v1@21 v3@22] 2:Host_Rack[h1@1]",
+      "2 -: 1:Fixture_Appliance_Rack[a1@20]",
+      "3 az-b: 1:VM_Rack[vb@21]",
     ]);
     for (const left of [...Object.values(invalid).map((entry) => [entry]), pair]) {
       const without = entries.filter((entry) => !left.includes(entry));
@@ -637,8 +644,8 @@ describe("mapLayout with a Layout_Definition", () => {
       vm("vb", "az-b"),
     ]);
     expect(summary(before)).toEqual([
-      "1 az-a: 1:Host_Rack[h1@1] 2:VM_Rack[v1@1] 3:Fixture_Resource_Rack[r1@1]",
-      "2 az-b: 1:VM_Rack[vb@1]",
+      "1 az-a: 1:Host_Rack[h1@11] 2:VM_Rack[v1@21] 3:Fixture_Resource_Rack[r1@21]",
+      "2 az-b: 1:VM_Rack[vb@21]",
     ]);
 
     const definition = definitionOf({
@@ -654,7 +661,7 @@ describe("mapLayout with a Layout_Definition", () => {
     );
 
     expect(summary(layout)).toEqual([
-      "1 az-a: 1:VM_Rack[] 2:VM_Rack[v1@1] 3:Fixture_Resource_Rack[r1@1] 4:Host_Rack[h1@1]",
+      "1 az-a: 1:VM_Rack[] 2:VM_Rack[v1@21] 3:Fixture_Resource_Rack[r1@21] 4:Host_Rack[h1@11]",
     ]);
     const row = rowId(HALL, 1);
     expect(hallOf(layout).rows[0]?.racks.map(({ id }) => id)).toEqual([
@@ -677,8 +684,8 @@ describe("mapLayout with a Layout_Definition", () => {
 
     expect(summary(layout)).toEqual([
       "1 az-b: 1:VM_Rack[]",
-      "2 az-b: 1:VM_Rack[v2@1]",
-      "3 az-a: 1:VM_Rack[v1@1]",
+      "2 az-b: 1:VM_Rack[v2@21]",
+      "3 az-a: 1:VM_Rack[v1@21]",
     ]);
     expect(hallOf(layout).rows[0]?.id).toBe(rowId(HALL, 1));
   });
@@ -699,7 +706,7 @@ describe("mapLayout with a Layout_Definition", () => {
     });
     const { layout } = mapWith([vm("v1", "az-a")], definition, { hostsAbsent: true });
 
-    expect(summary(layout)).toEqual(["1 az-a: 2:VM_Rack[v1@1]"]);
+    expect(summary(layout)).toEqual(["1 az-a: 2:VM_Rack[v1@21]"]);
   });
 
   // The Property 12 counterexample of task 6.9: the listed Row gave the Row of the Previous_Layout
@@ -727,7 +734,7 @@ describe("mapLayout with a Layout_Definition", () => {
         });
 
         expect(skipped).toEqual([]);
-        expect(summary(layout), `mapping ${mapping}`).toEqual(["1 az-a: 1:VM_Rack[vm-1@1]"]);
+        expect(summary(layout), `mapping ${mapping}`).toEqual(["1 az-a: 1:VM_Rack[vm-1@21]"]);
         expect(hallOf(layout).rows[0]?.id).toBe(rowId(HALL, 1));
         if (mapping > 1) {
           expect(layout, `mapping ${mapping}`).toEqual(previous);
@@ -769,7 +776,7 @@ describe("mapLayout with a Layout_Definition", () => {
       entities,
       definitionOf({ ...listed, connectionId: "conn-2" as ConnectionId, entries: [entry] }),
     );
-    expect(otherConnection).toEqual({ layout: withoutDefinition, skipped: [] });
+    expect(otherConnection).toEqual({ layout: withoutDefinition, skipped: [], rePlaced: [] });
   });
 });
 
@@ -862,21 +869,23 @@ describe("task 6.14: Layout_Mapper cases (Req 3.9, 3.23, 3.30, 3.33, 3.35; desig
     const entities = [
       appliance("a1"),
       appliance("a2"),
-      ...["h2", "h3", "h4"].map((id) => host(id, "az-a")),
+      ...["h1", "h2", "h3"].map((id) => host(id, "az-a")),
       ...["v1", "v2", "v3", "v4"].map((id) => vm(id, "az-a")),
     ];
+    // The Middle_Out_Order (hall-polish Req 24.1) of 4 Rack_Slots is 3, 2, 4, 1, of 2 Rack_Slots
+    // 2, 1, and of height 2 in 5 Rack_Slots 3, 2, 4, 1.
     const wide = optionsOf(FIXTURE_REGISTRY, {
       hostSlotsPerRack: 4,
       vmSlotsPerRack: 2,
       racksPerRow: 3,
-      rackKindSlots: { [FIXTURE_KINDS.applianceRack]: 4 },
+      rackKindSlots: { [FIXTURE_KINDS.applianceRack]: 5 },
     });
-    // h1 leaves after the first mapping, so Rack_Slot 1 of the Host_Rack is free.
-    const first = map([host("h1", "az-a"), ...entities], { options: wide });
+    // h4 leaves after the first mapping, so Rack_Slot 1 of the Host_Rack is free.
+    const first = map([host("h4", "az-a"), ...entities], { options: wide });
     const before = map(entities, { options: wide, previous: first });
     expect(summary(before)).toEqual([
-      "1 -: 1:Fixture_Appliance_Rack[a1@1 a2@3]",
-      "2 az-a: 1:Host_Rack[h2@2 h3@3 h4@4] 2:VM_Rack[v1@1 v2@2] 3:VM_Rack[v3@1 v4@2]",
+      "1 -: 1:Fixture_Appliance_Rack[a2@1 a1@3]",
+      "2 az-a: 1:Host_Rack[h2@2 h1@3 h3@4] 2:VM_Rack[v2@1 v1@2] 3:VM_Rack[v4@1 v3@2]",
     ]);
 
     const narrow = optionsOf(FIXTURE_REGISTRY, {
@@ -887,19 +896,19 @@ describe("task 6.14: Layout_Mapper cases (Req 3.9, 3.23, 3.30, 3.33, 3.35; desig
     });
     const after = map(entities, { options: narrow, previous: before });
 
-    // a2 reaches Rack_Slot 4 of 3, h3 and h4 lie past Rack_Slot 2, and v3 and v4 are in Rack 3 of
-    // a Row of 2 Racks. h3 takes the free Rack_Slot 1, and the others go to new Racks and a new Row.
+    // a1 reaches Rack_Slot 4 of 3, h1 and h3 lie past Rack_Slot 2, and v3 and v4 are in Rack 3 of
+    // a Row of 2 Racks. h1 takes the free Rack_Slot 1, and the others go to new Racks and a new Row.
     expect(summary(after)).toEqual([
-      "1 -: 1:Fixture_Appliance_Rack[a1@1] 2:Fixture_Appliance_Rack[a2@1]",
-      "2 az-a: 1:Host_Rack[h3@1 h2@2] 2:VM_Rack[v1@1 v2@2]",
-      "3 az-a: 1:Host_Rack[h4@1] 2:VM_Rack[v3@1 v4@2]",
+      "1 -: 1:Fixture_Appliance_Rack[a2@1] 2:Fixture_Appliance_Rack[a1@2]",
+      "2 az-a: 1:Host_Rack[h1@1 h2@2] 2:VM_Rack[v2@1 v1@2]",
+      "3 az-a: 1:Host_Rack[h3@2] 2:VM_Rack[v4@1 v3@2]",
     ]);
     expect(hallOf(after).rows.map(({ racks }) => racks.map(({ slotCount }) => slotCount))).toEqual([
       [3, 3],
       [2, 2],
       [2, 2],
     ]);
-    const displaced = ["a2", "h3", "h4", "v3", "v4"];
+    const displaced = ["a1", "h1", "h3", "v3", "v4"];
     expect(after).toEqual(
       map(entities, { options: narrow, previous: withoutPlacementsOf(before, displaced) }),
     );
@@ -911,8 +920,8 @@ describe("task 6.14: Layout_Mapper cases (Req 3.9, 3.23, 3.30, 3.33, 3.35; desig
       options,
     });
     expect(summary(before)).toEqual([
-      "1 -: 1:Fixture_Appliance_Rack[a1@1]",
-      "2 az-a: 1:Host_Rack[h1@1] 2:VM_Rack[v1@1] 3:VM_Rack[v2@1]",
+      "1 -: 1:Fixture_Appliance_Rack[a1@20]",
+      "2 az-a: 1:Host_Rack[h1@11] 2:VM_Rack[v1@1] 3:VM_Rack[v2@1]",
     ]);
 
     // a1 and v1 go: the only Rack of Row 1 and the middle VM_Rack of Row 2 lose their last item.
@@ -921,7 +930,7 @@ describe("task 6.14: Layout_Mapper cases (Req 3.9, 3.23, 3.30, 3.33, 3.35; desig
 
     expect(summary(emptied)).toEqual([
       "1 -: 1:Fixture_Appliance_Rack[]",
-      "2 az-a: 1:Host_Rack[h1@1] 2:VM_Rack[] 3:VM_Rack[v2@1]",
+      "2 az-a: 1:Host_Rack[h1@11] 2:VM_Rack[] 3:VM_Rack[v2@1]",
     ]);
     expect(emptied).toEqual(withoutPlacementsOf(before, ["a1", "v1"]));
     expect(map(remaining, { options, previous: emptied })).toEqual(emptied);
@@ -932,8 +941,8 @@ describe("task 6.14: Layout_Mapper cases (Req 3.9, 3.23, 3.30, 3.33, 3.35; desig
     });
 
     expect(summary(refilled)).toEqual([
-      "1 -: 1:Fixture_Appliance_Rack[a2@1]",
-      "2 az-a: 1:Host_Rack[h1@1] 2:VM_Rack[v3@1] 3:VM_Rack[v2@1]",
+      "1 -: 1:Fixture_Appliance_Rack[a2@20]",
+      "2 az-a: 1:Host_Rack[h1@11] 2:VM_Rack[v3@1] 3:VM_Rack[v2@1]",
     ]);
     expect(idsOf(refilled)).toEqual(idsOf(before));
   });
@@ -943,19 +952,19 @@ describe("task 6.14: Layout_Mapper cases (Req 3.9, 3.23, 3.30, 3.33, 3.35; desig
     const hosts = [host("h1", "az-a"), host("h2", "az-b")];
     const before = map([...hosts, ...others]);
     expect(summary(before)).toEqual([
-      "1 -: 1:Fixture_Appliance_Rack[a1@1]",
-      "2 az-a: 1:Host_Rack[h1@1] 2:VM_Rack[v1@1] 3:Fixture_Resource_Rack[r1@1]",
-      "3 az-b: 1:Host_Rack[h2@1]",
-      "4 az-c: 1:VM_Rack[v2@1]",
+      "1 -: 1:Fixture_Appliance_Rack[a1@20]",
+      "2 az-a: 1:Host_Rack[h1@11] 2:VM_Rack[v1@21] 3:Fixture_Resource_Rack[r1@21]",
+      "3 az-b: 1:Host_Rack[h2@11]",
+      "4 az-c: 1:VM_Rack[v2@21]",
     ]);
 
     // A full refresh reports no Host, and the State_Sync sets hostsAbsent.
     const absent = map(others, { previous: before, hostsAbsent: true });
 
     expect(summary(absent)).toEqual([
-      "1 -: 1:Fixture_Appliance_Rack[a1@1]",
-      "2 az-a: 2:VM_Rack[v1@1] 3:Fixture_Resource_Rack[r1@1]",
-      "4 az-c: 1:VM_Rack[v2@1]",
+      "1 -: 1:Fixture_Appliance_Rack[a1@20]",
+      "2 az-a: 2:VM_Rack[v1@21] 3:Fixture_Resource_Rack[r1@21]",
+      "4 az-c: 1:VM_Rack[v2@21]",
     ]);
     expect(absent).toEqual(withoutRackKinds(before, [COMPUTE_KINDS.hostRack]));
     // Until a Host is reported again, each mapping gives the same Layout.
@@ -965,10 +974,10 @@ describe("task 6.14: Layout_Mapper cases (Req 3.9, 3.23, 3.30, 3.33, 3.35; desig
     const back = map([...hosts, ...others], { previous: absent });
 
     expect(summary(back)).toEqual([
-      "1 -: 1:Fixture_Appliance_Rack[a1@1]",
-      "2 az-a: 2:VM_Rack[v1@1] 3:Fixture_Resource_Rack[r1@1] 4:Host_Rack[h1@1]",
-      "4 az-c: 1:VM_Rack[v2@1]",
-      "5 az-b: 1:Host_Rack[h2@1]",
+      "1 -: 1:Fixture_Appliance_Rack[a1@20]",
+      "2 az-a: 2:VM_Rack[v1@21] 3:Fixture_Resource_Rack[r1@21] 4:Host_Rack[h1@11]",
+      "4 az-c: 1:VM_Rack[v2@21]",
+      "5 az-b: 1:Host_Rack[h2@11]",
     ]);
     expect(withoutRackKinds(back, [COMPUTE_KINDS.hostRack])).toEqual(absent);
     const hostRacks = hallOf(back).rows.flatMap(({ racks }) =>
@@ -983,9 +992,9 @@ describe("task 6.14: Layout_Mapper cases (Req 3.9, 3.23, 3.30, 3.33, 3.35; desig
     const after = map([vm("v0", "az-a"), vm("v1", "az-b"), vm("v2", "az-c")], { previous: before });
 
     expect(summary(after)).toEqual([
-      "1 az-b: 1:VM_Rack[v1@1]",
-      "2 az-c: 1:VM_Rack[v2@1]",
-      "3 az-a: 1:VM_Rack[v0@1]",
+      "1 az-b: 1:VM_Rack[v1@21]",
+      "2 az-c: 1:VM_Rack[v2@21]",
+      "3 az-a: 1:VM_Rack[v0@21]",
     ]);
     expect(hallOf(after).rows.slice(0, 2)).toEqual(hallOf(before).rows);
     expect(hallOf(after).rows[2]?.id).toBe(rowId(HALL, 3));
@@ -996,7 +1005,7 @@ describe("task 6.14: Layout_Mapper cases (Req 3.9, 3.23, 3.30, 3.33, 3.35; desig
     const params = { registry: COMPUTE_REGISTRY };
     const withFixture = map([appliance("a1"), vm("v1", "az-b"), vm("v2", "az-c")]);
     const gap = map([vm("v1", "az-b"), vm("v2", "az-c")], { ...params, previous: withFixture });
-    expect(summary(gap)).toEqual(["2 az-b: 1:VM_Rack[v1@1]", "3 az-c: 1:VM_Rack[v2@1]"]);
+    expect(summary(gap)).toEqual(["2 az-b: 1:VM_Rack[v1@21]", "3 az-c: 1:VM_Rack[v2@21]"]);
 
     const added = map([vm("v0", "az-a"), vm("v1", "az-b"), vm("v2", "az-c")], {
       ...params,
@@ -1004,9 +1013,9 @@ describe("task 6.14: Layout_Mapper cases (Req 3.9, 3.23, 3.30, 3.33, 3.35; desig
     });
 
     expect(summary(added)).toEqual([
-      "2 az-b: 1:VM_Rack[v1@1]",
-      "3 az-c: 1:VM_Rack[v2@1]",
-      "4 az-a: 1:VM_Rack[v0@1]",
+      "2 az-b: 1:VM_Rack[v1@21]",
+      "3 az-c: 1:VM_Rack[v2@21]",
+      "4 az-a: 1:VM_Rack[v0@21]",
     ]);
     expect(hallOf(added).rows.map(({ id }) => id)).toEqual([
       rowId(HALL, 2),
@@ -1028,8 +1037,8 @@ describe("task 6.14: Layout_Mapper cases (Req 3.9, 3.23, 3.30, 3.33, 3.35; desig
     const compute = [host("h1", "az-a"), vm("v1", "az-a"), vm("v2", "az-b")];
     const before = map(compute, { registry: COMPUTE_REGISTRY });
     expect(summary(before)).toEqual([
-      "1 az-a: 1:Host_Rack[h1@1] 2:VM_Rack[v1@1]",
-      "2 az-b: 1:VM_Rack[v2@1]",
+      "1 az-a: 1:Host_Rack[h1@11] 2:VM_Rack[v1@21]",
+      "2 az-b: 1:VM_Rack[v2@21]",
     ]);
 
     const enabled = map([...compute, appliance("a1"), resource("r1", "az-b")], {
@@ -1037,9 +1046,9 @@ describe("task 6.14: Layout_Mapper cases (Req 3.9, 3.23, 3.30, 3.33, 3.35; desig
     });
 
     expect(summary(enabled)).toEqual([
-      "1 az-a: 1:Host_Rack[h1@1] 2:VM_Rack[v1@1]",
-      "2 az-b: 1:VM_Rack[v2@1] 2:Fixture_Resource_Rack[r1@1]",
-      "3 -: 1:Fixture_Appliance_Rack[a1@1]",
+      "1 az-a: 1:Host_Rack[h1@11] 2:VM_Rack[v1@21]",
+      "2 az-b: 1:VM_Rack[v2@21] 2:Fixture_Resource_Rack[r1@21]",
+      "3 -: 1:Fixture_Appliance_Rack[a1@20]",
     ]);
     expect(
       withoutRackKinds(enabled, [FIXTURE_KINDS.applianceRack, FIXTURE_KINDS.resourceRack]),

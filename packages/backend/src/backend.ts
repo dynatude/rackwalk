@@ -63,7 +63,9 @@
 // OperationService, which tracks the stored active Operations again (vm-operations Req 5.25), listens on
 // the configured host and port, and then starts the 1-second Session sweeper (design choice 5)
 // and the scheduler, whose `start` runs the first refresh of every Cloud_Connection at once
-// (Req 2.1). It resolves with the bound address. A
+// (Req 2.1), and then the Inventory_Service's activity reads, each on its own timer, whose values
+// reach the State_Sync through `activitySink` (hall-polish Req 26.5, 26.14). It resolves with the
+// bound address. A
 // second call returns the same promise; a call after `stop` rejects. Where listening fails, the
 // backend stops itself and the promise rejects with a `ListenError` that names the address and
 // the error code only.
@@ -72,7 +74,9 @@
 // 1. the scheduler: no new attempt, every timer cancelled, and the attempts in flight awaited for
 //    at most `stopTimeoutMs`, since an attempt that hangs at the provider would hold the shutdown
 //    forever (`RefreshScheduler.stop`). A late result finds the State_Sync closed: the scheduler
-//    records an `apply-failed` problem and nothing is applied or stored.
+//    records an `apply-failed` problem and nothing is applied or stored. The Inventory_Service's
+//    activity reads stop with it (`stopActivity`), bounded the same way; their late results are
+//    dropped.
 // 1a. the OperationService (`close`): every timer stops; the stored rows stay for the next start.
 // 2. the State_Sync (`close`): every Change_Event subscription ends, which stops the
 //    Simulated_Adapter's ticker, and every grouping window is dropped.
@@ -105,6 +109,7 @@ import type { AddressInfo } from "node:net";
 import { dirname, resolve } from "node:path";
 import {
   type AuditOutputConfig,
+  activityIntervalSecondsOf,
   CLOUD_IDENTITIES_MESSAGE_TYPE,
   CORE_SETTING_RANGES,
   type ExtensionModule,
@@ -131,6 +136,7 @@ import {
   AdministrationService,
 } from "./administration/administration-service.js";
 import { DefinitionStore } from "./administration/definition-store.js";
+import { ConsoleLinkRecords } from "./administration/records.js";
 import { registerAdminRoutes } from "./administration/routes.js";
 import { SavedConnectionStore } from "./administration/saved-connection-store.js";
 import { SavedSecretResolver } from "./administration/saved-secret-resolver.js";
@@ -174,10 +180,11 @@ import {
   type StoredLayoutProblem,
   type StoredLayouts,
   storedLayoutOf,
+  storedMiddleOutOf,
 } from "./storage/storage.js";
 import { fanOut } from "./sync/fan-out.js";
 import { currentDataHallsOf, type HubProblem, UpdateHub } from "./sync/hub.js";
-import { RefreshScheduler, type SchedulerProblem } from "./sync/scheduler.js";
+import { activitySink, RefreshScheduler, type SchedulerProblem } from "./sync/scheduler.js";
 import { StateSync, type StateSyncProblem } from "./sync/state-sync.js";
 import { createWorldState, type WorldSettings } from "./sync/world-state.js";
 
@@ -937,6 +944,9 @@ export async function createBackend(
     // Administration (administration design.md, "What administration adds to the existing
     // flows"): the service changes the stores and the running components above.
     const settings = worldSettingsOf(loaded);
+    // The addresses that Provider_Supports built outside the Console_Link rules (hall-polish
+    // Req 19.6): the Console_Link route records them, and the records route shows them.
+    const consoleLinkRecords = new ConsoleLinkRecords();
     const administration = new AdministrationService({
       registry,
       configured,
@@ -946,6 +956,7 @@ export async function createBackend(
       inventory,
       sync,
       storedLayoutProblems: stored.problems,
+      consoleLinks: consoleLinkRecords,
       search,
       scheduler,
       hallData,
@@ -960,7 +971,10 @@ export async function createBackend(
         ? { cloudSignInFlows: options.cloudSignInFlows }
         : {}),
       onProblem,
-      onConnectionRemoved: (id) => operations.removeConnection(id),
+      onConnectionRemoved: (id) => {
+        operations.removeConnection(id);
+        consoleLinkRecords.removeConnection(id);
+      },
     });
     const server = await createServer({
       hub,
@@ -997,7 +1011,16 @@ export async function createBackend(
       },
       ...(tls !== undefined ? { tls } : { plainHttpForTests: true }),
       trustProxy: parsed.server.trustProxy,
-      hallRoutes: { hallData, search },
+      hallRoutes: {
+        hallData,
+        search,
+        consoleLinks: {
+          stateSync: sync,
+          connections: inventory,
+          records: consoleLinkRecords,
+          clock,
+        },
+      },
       ...(parsed.server.clientAssetsDir !== undefined
         ? { clientAssetsDir: resolve(baseDirectory, parsed.server.clientAssetsDir) }
         : {}),
@@ -1117,7 +1140,9 @@ function wire(parts: Parts): Backend {
         },
         capabilitySet,
         refreshInterval: loaded.refreshInterval,
+        activityIntervalSeconds: activityIntervalSecondsOf(connection),
         storedLayout: storedLayoutOf(parts.stored, connection.id),
+        storedMiddleOut: storedMiddleOutOf(parts.stored, connection.id),
       });
       sync.addConnection(initial, adapter);
       search.load(initial);
@@ -1143,6 +1168,7 @@ function wire(parts: Parts): Backend {
     if (stopping === undefined) {
       parts.sessions.startSweeper();
       scheduler.start();
+      parts.inventory.startActivity(activitySink(sync));
     }
     return {
       host: parts.host,
@@ -1169,6 +1195,14 @@ function wire(parts: Parts): Backend {
         parts.onProblem({
           kind: "stop-timed-out",
           problem: `A refresh attempt was still running ${parts.stopTimeoutMs} ms after the shutdown began; its result is not applied.`,
+        });
+      }
+    });
+    await step(async () => {
+      if (!(await within(parts.inventory.stopActivity(), parts.stopTimeoutMs))) {
+        parts.onProblem({
+          kind: "stop-timed-out",
+          problem: `An activity read was still running ${parts.stopTimeoutMs} ms after the shutdown began; its result is not applied.`,
         });
       }
     });

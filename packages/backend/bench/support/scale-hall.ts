@@ -35,7 +35,9 @@
 // VMs to fault, 250 Fixture_Ports to a 100% error rate, 200 Fixture_Interfaces and 100
 // Fixture_Resources to warning, and 50 Fixture_Cables to a 10 dB loss), and each round takes other
 // Hall_Items. The State_Sync groups a round into one update (hall-model Req 8.11), the 1,000-change
-// update of hall-view Requirement 8, criterion 3.
+// update of hall-view Requirement 8, criterion 3. The probe keeps the Simulated_Adapter's read of
+// the Activity_Values from the Inventory_Service (`AdapterProbe.readActivity`), so no activity
+// timer reads on its own, and the Requirement 7 benchmark makes its one full read itself.
 //
 // The profiles (generic-resources design choice 16). Everything above describes the `fixture`
 // profile, the default. The `generic` profile enables the Compute_Extension and the
@@ -51,8 +53,18 @@
 // so 416 Switches, 44,800 Network_Ports, 80,000 Virtual_Interfaces, 22,400 Network_Cables, and
 // 4,000 Networks. Its rounds turn 500 Virtual_Interfaces to `connectionState` Disconnected and
 // 500 Network_Ports to `linkState` Down, each in the declared field and the Health_Signal of the
-// same name, since the Simulated_Adapter reports both with the same value. A profile gives the
-// module list, the `extensions` section, the Simulated_Adapter counts, the counts that a benchmark
+// same name, since the Simulated_Adapter reports both with the same value. The `all` profile
+// (hall-polish Requirement 27, criterion 1; decisions item 47) enables the Compute_Extension, the
+// Network_Extension, and the Generic_Extension in one Data_Hall: one Region of 5
+// Availability_Zones with 400 Hosts and 4,000 VMs each, 97 leaf Switches per zone and 15 spine
+// Switches, 8 Network_Ports per Host, 4 Virtual_Interfaces per VM, 800 Networks per zone, and the
+// Generic counts 3,600 per zone and 2,000 without a zone, with the Simulated Activity_Interval at
+// its default of 60 seconds. So 500 Switches, 46,550 Network_Ports, 80,000 Virtual_Interfaces,
+// 23,275 Network_Cables, 4,000 Networks, and 20,000 Generic_Resources in at least 500
+// Generic_Racks, below the network scale of Assumption 7 where `ALL_SCALE` says why. Its rounds
+// turn 250 VMs to fault, 250 Network_Ports to `linkState` Down, 250 Virtual_Interfaces to
+// `connectionState` Disconnected, and 250 Generic_Resources to warning. A profile gives the
+// module list, the count of Availability_Zones, the `extensions` section, the Simulated_Adapter counts, the counts that a benchmark
 // checks before it measures (`ScaleExpectation`), the line of its own counts that the benchmarks
 // report (`scaleCountsLine`), and the change mix of a round. Both benchmarks read the profile from
 // `RACKWALK_BENCH_PROFILE` (`benchProfile`).
@@ -63,6 +75,9 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import {
+  ACTIVITY_INTERVAL_RANGES,
+  type ActivityRead,
+  type AdapterResult,
   type ChangeEvent,
   type ChangeEventSink,
   type CloudAdapter,
@@ -148,9 +163,14 @@ export const CLIENT_ASSETS_DIR = fileURLToPath(
 // ---------------------------------------------------------------------------------------------
 
 /** What the scale hall enables and generates (file header, "The profiles"). */
-export type ScaleHallProfile = "fixture" | "generic" | "network";
+export type ScaleHallProfile = "fixture" | "generic" | "network" | "all";
 
-export const SCALE_HALL_PROFILES: readonly ScaleHallProfile[] = ["fixture", "generic", "network"];
+export const SCALE_HALL_PROFILES: readonly ScaleHallProfile[] = [
+  "fixture",
+  "generic",
+  "network",
+  "all",
+];
 
 /** The environment variable from which both benchmarks read the profile. */
 export const BENCH_PROFILE_VARIABLE = "RACKWALK_BENCH_PROFILE";
@@ -237,6 +257,62 @@ const NETWORK_SCALE = {
   networks: 4_000,
 } as const;
 
+/** The Availability_Zones of the `all` profile's one Region (hall-polish decisions item 47). */
+const ALL_ZONES = 5;
+
+/**
+ * The Simulated_Adapter counts of the `all` profile (hall-polish Requirement 27, criterion 1;
+ * decisions item 47): the network counts closest to Assumption 7 within the Network_Extension's
+ * ranges, and the Generic counts of 20,000 Generic_Resources over 5 zones.
+ */
+const ALL_EXTENSION_COUNTS = {
+  [NETWORK_EXTENSION_NAME]: {
+    [NETWORK_COUNTS.leafSwitchesPerZone]: 97,
+    [NETWORK_COUNTS.spineSwitchesPerDataHall]: 15,
+    [NETWORK_COUNTS.networkPortsPerHost]: 8,
+    [NETWORK_COUNTS.virtualInterfacesPerVm]: 4,
+    [NETWORK_COUNTS.networksPerZone]: 800,
+  },
+  [GENERIC_EXTENSION_NAME]: {
+    [GENERIC_COUNTS.resourcesPerAvailabilityZone]: 3_600,
+    [GENERIC_COUNTS.resourcesPerDataHallWithoutZone]: 2_000,
+    [GENERIC_COUNTS.percentWithoutStatus]: 0,
+  },
+} as const;
+
+/**
+ * What the `all` profile generates (hall-polish decisions item 47).
+ *
+ * The shortfall against Assumption 7. The Switches, Virtual_Interfaces, Networks, Hosts, VMs, and
+ * Generic_Resources meet the scale target. The Network_Ports fall 3,450 short of 50,000 and the
+ * Network_Cables 1,725 short of 25,000, because the simulation builds a leaf-and-spine fabric:
+ * each Host port is cabled to a leaf Switch (two Network_Ports per cable) and each leaf Switch to
+ * each spine Switch (two more per cable), so Network_Ports = 2 × 8 × 2,000 + 2 × leaves × spines.
+ * The Network_Extension caps `networkPortsPerHost` at 8 and `spineSwitchesPerDataHall` at 16, and
+ * `leafSwitchesPerZone` is the same in every zone. Within 500 Switches over 5 zones, 97 leaf
+ * Switches per zone and 15 spine Switches give 500 Switches exactly, and no split within the
+ * ranges reaches 50,000 Network_Ports (user decision, 2026-12-02).
+ */
+const ALL_SCALE = {
+  hosts: SCALE_TARGET.hosts,
+  vms: SCALE_TARGET.vms,
+  /** 97 leaf Switches × 5 zones + 15 spine Switches. */
+  switches: 500,
+  /** 8 per Host and its leaf end (2 × 16,000), and both ends of 485 × 15 uplinks (2 × 7,275). */
+  networkPorts: 46_550,
+  /** 4 × 20,000 VMs. */
+  virtualInterfaces: 80_000,
+  /** 16,000 Host cables and 7,275 leaf-to-spine cables. */
+  networkCables: 23_275,
+  /** 800 × 5 zones. */
+  networks: 4_000,
+  /** 3,600 × 5 zones + 2,000 without a zone. */
+  genericResources: 20_000,
+} as const;
+
+/** 90 per zone for 3,600 at 40 Rack_Slots, and 50 for the 2,000 without a zone. */
+const ALL_MIN_GENERIC_RACKS = 500;
+
 /**
  * One part of a round: `count` items of the candidates, each with one Health_Signal set to the
  * value and, where `field` is given, the declared field of that name set to the same value.
@@ -251,6 +327,10 @@ interface ChangeGroup {
 
 interface ProfileSetup {
   readonly modules: readonly ExtensionModule[];
+  /** The Availability_Zones of the one Region, over which the Hosts and VMs are spread evenly. */
+  readonly zones: number;
+  /** The Simulated Activity_Interval in seconds; absent leaves the setting out of the section. */
+  readonly activityIntervalSeconds?: number;
   readonly extensions: Readonly<Record<string, { readonly enabled: boolean }>>;
   readonly extensionCounts: Readonly<Record<string, Readonly<Record<string, number>>>>;
   readonly expected: ScaleExpectation;
@@ -279,6 +359,7 @@ const asLinks = (items: readonly RawLink[]): RawItem[] =>
 const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
   fixture: {
     modules: [computeExtension, fixtureExtension],
+    zones: ZONES,
     extensions: { [FIXTURE_EXTENSION_NAME]: { enabled: true } },
     extensionCounts: { [FIXTURE_EXTENSION_NAME]: FIXTURE_SCALE_COUNTS },
     expected: { exact: { ...SCALE_TARGET }, atLeast: {} },
@@ -326,6 +407,7 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
   },
   generic: {
     modules: [computeExtension, genericExtension],
+    zones: ZONES,
     extensions: { [GENERIC_EXTENSION_NAME]: { enabled: true } },
     extensionCounts: { [GENERIC_EXTENSION_NAME]: GENERIC_SCALE_COUNTS },
     expected: {
@@ -361,6 +443,7 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
   },
   network: {
     modules: [computeExtension, networkExtension],
+    zones: ZONES,
     extensions: { [NETWORK_EXTENSION_NAME]: { enabled: true } },
     extensionCounts: { [NETWORK_EXTENSION_NAME]: NETWORK_SCALE_COUNTS },
     expected: {
@@ -389,6 +472,62 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
           signal: NETWORK_SIGNALS.linkState,
           field: NETWORK_FIELDS.linkState,
           value: NETWORK_STATE.linkState.down,
+        },
+      ];
+    },
+  },
+  all: {
+    modules: [computeExtension, networkExtension, genericExtension],
+    zones: ALL_ZONES,
+    activityIntervalSeconds: ACTIVITY_INTERVAL_RANGES.simulated.default,
+    extensions: {
+      [NETWORK_EXTENSION_NAME]: { enabled: true },
+      [GENERIC_EXTENSION_NAME]: { enabled: true },
+    },
+    extensionCounts: ALL_EXTENSION_COUNTS,
+    expected: {
+      exact: { ...ALL_SCALE },
+      atLeast: { genericRacks: ALL_MIN_GENERIC_RACKS },
+    },
+    countsLine: (scale) =>
+      `${formatCount(scale.switches)} Switches in ${formatCount(scale.networkRacks)} Network_Racks, ` +
+      `${formatCount(scale.networkPorts)} Network_Ports, ` +
+      `${formatCount(scale.virtualInterfaces)} Virtual_Interfaces, ` +
+      `${formatCount(scale.networkCables)} Network_Cables, ${formatCount(scale.networks)} Networks, ` +
+      `${formatCount(scale.memberships)} Network memberships, ` +
+      `${formatCount(scale.genericResources)} Generic_Resources in ` +
+      `${formatCount(scale.genericRacks)} Generic_Racks`,
+    groups: (raw) => {
+      const components = (kind: string) => raw.components.filter((item) => item.kind === kind);
+      const resourceTypes = new Set<string>(PROVIDER_TYPES);
+      return [
+        {
+          count: 250,
+          candidates: asEntities(vmsOf(raw)),
+          signal: STATUS_SIGNAL,
+          value: "fault",
+        },
+        {
+          count: 250,
+          candidates: asComponents(components(NETWORK_KINDS.networkPort)),
+          signal: NETWORK_SIGNALS.linkState,
+          field: NETWORK_FIELDS.linkState,
+          value: NETWORK_STATE.linkState.down,
+        },
+        {
+          count: 250,
+          candidates: asComponents(components(NETWORK_KINDS.virtualInterface)),
+          signal: NETWORK_SIGNALS.connectionState,
+          field: NETWORK_FIELDS.connectionState,
+          value: NETWORK_STATE.connectionState.disconnected,
+        },
+        {
+          count: 250,
+          candidates: asResources(
+            raw.fallbackResources.filter(({ providerType }) => resourceTypes.has(providerType)),
+          ),
+          signal: STATUS_SIGNAL,
+          value: "warning",
         },
       ];
     },
@@ -547,12 +686,15 @@ export function scaleHallConfig(
         simulated: {
           seed: 170_301,
           regionCount: 1,
-          availabilityZonesPerRegion: ZONES,
-          hostsPerAvailabilityZone: SCALE_TARGET.hosts / ZONES,
-          vmsPerAvailabilityZone: SCALE_TARGET.vms / ZONES,
+          availabilityZonesPerRegion: setup.zones,
+          hostsPerAvailabilityZone: SCALE_TARGET.hosts / setup.zones,
+          vmsPerAvailabilityZone: SCALE_TARGET.vms / setup.zones,
           migrationRate: 0,
           faultRate: 0,
           extensionCounts: setup.extensionCounts,
+          ...(setup.activityIntervalSeconds === undefined
+            ? {}
+            : { activityIntervalSeconds: setup.activityIntervalSeconds }),
         },
       },
     ],
@@ -569,6 +711,13 @@ export class AdapterProbe {
   raw: RawInventory | undefined;
   /** When the backend received that read (`performance.now()`). */
   rawAt: number | undefined;
+  /**
+   * The Simulated_Adapter's read of the Activity_Values (hall-polish Req 26.5), where its
+   * Capability_Set includes an activity feature. The probe keeps it from the Inventory_Service, so
+   * no activity timer reads on its own and nothing changes but what a benchmark sends; a benchmark
+   * calls it to make one read at a time of its choosing.
+   */
+  readActivity: (() => Promise<AdapterResult<ActivityRead>>) | undefined;
   readonly #sinks = new Set<ChangeEventSink>();
 
   subscribe(sink: ChangeEventSink): () => void {
@@ -602,6 +751,8 @@ export function probingConstructor(probe: AdapterProbe): AdapterConstructor {
   return (connection, context) => {
     const inner = simulatedAdapterConstructor(connection, context);
     const subscribe = inner.subscribeChangeEvents;
+    const readActivity = inner.readActivity;
+    probe.readActivity = readActivity === undefined ? undefined : () => readActivity.call(inner);
     const adapter: CloudAdapter = {
       capabilitySet: inner.capabilitySet,
       cloudSignIn: inner.cloudSignIn,

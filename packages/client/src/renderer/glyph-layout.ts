@@ -41,8 +41,24 @@ export const FALLBACK_GLYPH = "?";
 /** The width of every atlas, in pixels. WebGL 2 needs no power-of-two size. */
 export const ATLAS_WIDTH = 1024;
 
-/** Empty pixels between neighbouring glyphs, so linear filtering never reads a neighbour. */
-export const ATLAS_PADDING = 1;
+/**
+ * The mip levels of each atlas, 0 to 3: a label is left out below 4 pixels of em height, so a
+ * glyph drawn at 32 pixels is minified at most 8 times (hall-polish design choice 10).
+ */
+export const ATLAS_MIP_LEVELS = 4;
+
+/**
+ * The grid of the glyph cells, in texels: each cell starts on it and spans a whole number of grid
+ * steps, so that one texel of the coarsest level, `2 ** (ATLAS_MIP_LEVELS - 1)` texels across,
+ * covers at most one cell (hall-polish design choice 10).
+ */
+export const ATLAS_CELL_GRID = 2 ** (ATLAS_MIP_LEVELS - 1);
+
+/**
+ * Empty texels between neighbouring glyph cells: one texel of the coarsest level, so that
+ * neither the box filter of a level nor linear filtering within it reads a neighbour.
+ */
+export const ATLAS_PADDING = ATLAS_CELL_GRID;
 
 /** The middle of the em box above the baseline, in em (an ascent of 0.8 em and a descent of 0.2 em). */
 export const EM_MIDDLE_ABOVE_BASELINE = 0.3;
@@ -106,40 +122,96 @@ export interface PackedShelves {
 
 /**
  * Packs rectangles into shelves of a bitmap `width` pixels wide, tallest first, with `padding`
- * empty pixels around each. Deterministic: equal heights keep their input order. Throws a
- * RangeError when an item does not fit the width.
+ * empty pixels around each. With a `grid` above 1, each rectangle's cell starts on the grid and is
+ * rounded up to a multiple of `grid` pixels, the gaps between cells are rounded up to the grid
+ * too, and so is the height. Deterministic: equal heights keep their input order. Throws a
+ * RangeError when an item does not fit the width, or when `grid` does not divide `width`.
  */
 export function packShelves(
   sizes: readonly { width: number; height: number }[],
   width: number,
   padding: number,
+  grid = 1,
 ): PackedShelves {
+  if (!Number.isInteger(grid) || grid < 1 || width % grid !== 0) {
+    throw new RangeError(`An atlas ${width} px wide has no grid of ${grid} px.`);
+  }
+  const snap = (v: number) => Math.ceil(v / grid) * grid;
   const order = sizes.map((_, i) => i);
   order.sort((a, b) => (sizes[b]?.height ?? 0) - (sizes[a]?.height ?? 0) || a - b);
   const positions: { x: number; y: number }[] = sizes.map(() => ({ x: 0, y: 0 }));
-  let shelfY = padding;
+  const start = snap(padding);
+  let shelfY = start;
   let shelfHeight = 0;
-  let x = padding;
+  let x = start;
   for (const i of order) {
     const size = sizes[i] as { width: number; height: number };
-    if (size.width + 2 * padding > width) {
+    const cellWidth = snap(size.width);
+    if (start + cellWidth + padding > width) {
       throw new RangeError(`A ${size.width} px wide glyph does not fit an atlas ${width} px wide.`);
     }
-    if (x + size.width + padding > width) {
-      shelfY += shelfHeight + padding;
+    if (x + cellWidth + padding > width) {
+      shelfY = snap(shelfY + shelfHeight + padding);
       shelfHeight = 0;
-      x = padding;
+      x = start;
     }
     positions[i] = { x, y: shelfY };
-    x += size.width + padding;
-    shelfHeight = Math.max(shelfHeight, size.height);
+    x = snap(x + cellWidth + padding);
+    shelfHeight = Math.max(shelfHeight, snap(size.height));
   }
-  return { positions, width, height: Math.max(1, shelfY + shelfHeight + padding) };
+  return { positions, width, height: Math.max(grid, snap(shelfY + shelfHeight + padding)) };
+}
+
+/** One level of an atlas's mip chain: `width` × `height` bytes, row 0 at the top. */
+export interface AtlasMipLevel {
+  data: Uint8Array;
+  width: number;
+  height: number;
 }
 
 /**
- * Packs the glyphs that tiny-sdf drew into one atlas. `buffer` is the distance buffer that tiny-sdf
- * drew around the ink. A character listed twice keeps its first glyph.
+ * Levels 0 to `levels - 1` of a single-channel bitmap: level 0 is `data` itself, and each further
+ * level is the 2 × 2 box filter of the level above it, rounded to the nearest byte. Throws a
+ * RangeError unless `width` and `height` are multiples of `2 ** (levels - 1)`.
+ */
+export function atlasMipLevels(
+  data: Uint8Array,
+  width: number,
+  height: number,
+  levels: number = ATLAS_MIP_LEVELS,
+): AtlasMipLevel[] {
+  const step = 2 ** (levels - 1);
+  if (!Number.isInteger(levels) || levels < 1 || width % step !== 0 || height % step !== 0) {
+    throw new RangeError(`A ${width} × ${height} atlas has no ${levels} whole mip levels.`);
+  }
+  const chain: AtlasMipLevel[] = [{ data, width, height }];
+  for (let n = 1; n < levels; n += 1) {
+    const above = chain[n - 1] as AtlasMipLevel;
+    const w = above.width / 2;
+    const h = above.height / 2;
+    const out = new Uint8Array(w * h);
+    for (let y = 0; y < h; y += 1) {
+      const top = 2 * y * above.width;
+      const bottom = top + above.width;
+      for (let x = 0; x < w; x += 1) {
+        const sum =
+          (above.data[top + 2 * x] as number) +
+          (above.data[top + 2 * x + 1] as number) +
+          (above.data[bottom + 2 * x] as number) +
+          (above.data[bottom + 2 * x + 1] as number);
+        out[y * w + x] = (sum + 2) >> 2;
+      }
+    }
+    chain.push({ data: out, width: w, height: h });
+  }
+  return chain;
+}
+
+/**
+ * Packs the glyphs that tiny-sdf drew into one atlas, each glyph at the top-left corner of its
+ * cell on the `ATLAS_CELL_GRID`, so that `atlasMipLevels` can build every level of
+ * `ATLAS_MIP_LEVELS` without bleed. `buffer` is the distance buffer that tiny-sdf drew around the
+ * ink. A character listed twice keeps its first glyph.
  */
 export function assembleAtlas(
   drawn: readonly { char: string; glyph: SdfGlyph }[],
@@ -158,6 +230,7 @@ export function assembleAtlas(
     unique.map(({ glyph }) => glyph),
     width,
     ATLAS_PADDING,
+    ATLAS_CELL_GRID,
   );
   const data = new Uint8Array(width * packed.height);
   const glyphs = new Map<string, GlyphMetrics>();
@@ -349,7 +422,15 @@ export interface TextLabel {
   align?: TextAlign;
   /** The box the text must fit, from the label origin; `layoutText` shrinks the text to fit it. */
   bounds?: TextBounds;
+  /**
+   * The weight of the atlas that draws the label: Medium unless stated; Bold for the
+   * Short_Rack_Name and the Row sign titles (hall-polish design choice 10).
+   */
+  weight?: TextWeight;
 }
+
+/** The two weights of the Hall_View atlases (hall-polish design choice 10). */
+export type TextWeight = "medium" | "bold";
 
 /** The per-instance arrays of a set of labels, one instance per glyph with ink. */
 export interface TextInstances {

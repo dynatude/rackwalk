@@ -20,7 +20,12 @@
 //   the symbol of the value `Unknown` where the Component reports no value of the field or a value
 //   that the cue gives no symbol. The icon and the glyph then share the marker's front side by
 //   side, the icon on the left, so both fit on the marker whatever the cell size. A plain marker
-//   has no cue.
+//   has no cue;
+// - where the appearance gives a `trafficMark` and the Capability_Set reports both of its fields
+//   (`trafficMarkShown`, hall-polish task 32.6; Requirement 26, criterion 17), the traffic mark
+//   beside the marker (`trafficMarkRect`): an inbound row above an outbound row of pips, drawn as
+//   the Quantity_Gauges are, and as empty outlines while the context's `activityStale` holds
+//   (criterion 18). Where the cell leaves no room beside the marker, no mark is drawn.
 //
 // The marker's centre is also the point of the per-instance distance test in the vertex shader,
 // the same point that `visibleComponents` measures against the effective Component_Draw_Distance.
@@ -56,18 +61,30 @@ import {
   componentFace,
 } from "../geometry/component-position.js";
 import type { EquipmentGeometry, HallGeometry } from "../geometry/place-hall.js";
-import { add3, type Mat4, mat4FromBasis, scale3, type Vec3 } from "../geometry/vec.js";
+import {
+  add3,
+  type Mat4,
+  mat4FromBasis,
+  type PlaneRect,
+  scale3,
+  type Vec3,
+} from "../geometry/vec.js";
 import { componentHealth } from "../health/displayed-health.js";
 import { HEALTH_COLOURS, TEXT_COLOURS } from "../overlays/palette.js";
 import { srgbHexToLinear, type TextBounds, type TextLabel } from "../renderer/glyph-layout.js";
 import type { DisplayedState } from "../state/displayed-state.js";
+import { trafficMarkShown } from "./activity.js";
 import {
   type AppearanceRegistry,
   type ResolvedAppearance,
   resolveAppearance,
   type StateCue,
+  type TrafficMark,
 } from "./appearances.js";
+import { type DimSource, dimColour, dimFactorOf, isDimmed } from "./dim.js";
+import { gaugeQuads, type QuadInstance } from "./equipment-instances.js";
 import { HEALTH_ICON_INDEX, HEALTH_ICON_SHAPE, type HealthIconShape } from "./health-icons.js";
+import { type GaugeRect, layoutTrafficMark } from "./quantity.js";
 import { CUE_SYMBOL_INDEX, type CueSymbol, isCueSymbol } from "./state-cues.js";
 
 // ---- Dimensions -------------------------------------------------------------------------------
@@ -107,6 +124,12 @@ export const LABEL_SIDE_GAP = 0.001;
 export const LABEL_SEPARATOR = " \u00b7 ";
 /** The text of a field marked for display whose value the item does not report. */
 export const FIELD_NOT_REPORTED = "not reported";
+/** The widest a traffic mark gets, as a share of the marker edge (hall-polish Req 26.17). */
+export const TRAFFIC_MARK_WIDTH_SHARE = 0.8;
+/** The narrowest traffic mark that is drawn, in metres; a narrower free width draws none. */
+export const TRAFFIC_MARK_MIN_WIDTH = 0.001;
+/** The width of the outline bars of a traffic mark row, as a share of the row height. */
+export const TRAFFIC_OUTLINE_SHARE = 0.12;
 
 // ---- Health_State icons -----------------------------------------------------------------------
 // The icon on a drawn Component takes its shape from the shared table of `health-icons.ts`, the
@@ -124,6 +147,11 @@ export interface ComponentInstanceContext {
   /** The public Extension_Declarations of the Data_Hall list. */
   declarations: readonly ExtensionDeclarationPublic[];
   registry: AppearanceRegistry;
+  /**
+   * Whether the Activity_Values of the Cloud_Connection are stale, so the traffic marks draw as
+   * empty outlines (hall-polish Req 26.18); absent: not stale.
+   */
+  activityStale?: boolean;
 }
 
 /** The shape group of the plain marker. */
@@ -159,11 +187,18 @@ export interface ComponentInstance {
   shapeKey: string;
   /** The label below the marker; absent when it would hold no text. */
   label: TextLabel | undefined;
+  /**
+   * The quads of the traffic mark beside the marker (`trafficMarkQuads`): the outline bars and
+   * pips of its inbound and outbound rows; empty where none is laid out (hall-polish Req 26.17).
+   */
+  traffic: readonly QuadInstance[];
   /** The records the instance was built from, for the reuse check. */
   sources: {
     component: WireComponent;
     health: HealthEntry;
     equipment: EquipmentGeometry;
+    /** The displayed Capability_Set, which decides whether the traffic mark is laid out. */
+    capabilitySet: DisplayedState["capabilitySet"];
   };
 }
 
@@ -286,6 +321,43 @@ export function labelBox(
 }
 
 /**
+ * Where a traffic mark lies beside the marker of a Component's cell, in metres from the cell centre
+ * along the face's `right` and `up` (hall-polish Req 26.17): from `LABEL_GAP` right of the marker,
+ * as wide as the cell leaves free up to `LABEL_SIDE_GAP` from its right edge but at most
+ * `TRAFFIC_MARK_WIDTH_SHARE` of the marker edge, and as tall as the marker. Undefined where that
+ * width is under `TRAFFIC_MARK_MIN_WIDTH`, so no mark is drawn.
+ */
+export function trafficMarkRect(
+  area: Pick<ComponentArea, "u0" | "u1" | "v0" | "v1">,
+  cell: Pick<ComponentCell, "columns" | "rows" | "column" | "row">,
+  size: number,
+): GaugeRect | undefined {
+  const rect = cellRect(area, cell);
+  const uc = area.u0 + ((cell.column + 0.5) / cell.columns) * (area.u1 - area.u0);
+  const u0 = size / 2 + LABEL_GAP;
+  const width = Math.min(rect.u1 - LABEL_SIDE_GAP - uc - u0, size * TRAFFIC_MARK_WIDTH_SHARE);
+  if (!(width >= TRAFFIC_MARK_MIN_WIDTH)) return undefined;
+  return { u0, u1: u0 + width, v0: -size / 2, v1: size / 2 };
+}
+
+/**
+ * The quads of a traffic mark laid out in `rect` of `frame` (`layoutTrafficMark`), drawn as the
+ * Quantity_Gauges are (`gaugeQuads`): each row an outline with its lit and unlit pips, and an empty
+ * outline for a row without a value and for both rows while `activityStale` holds (Req 26.18).
+ */
+export function trafficMarkQuads(
+  frame: PlaneRect,
+  mark: TrafficMark,
+  fields: FieldValues,
+  rect: GaugeRect,
+  activityStale: boolean,
+): QuadInstance[] {
+  return layoutTrafficMark(mark, fields, rect, activityStale).flatMap((layout) =>
+    gaugeQuads(frame, layout, (layout.outline.v1 - layout.outline.v0) * TRAFFIC_OUTLINE_SHARE),
+  );
+}
+
+/**
  * The instance of one Component, or undefined when the Component is unresolved or its entity has
  * no Equipment in the geometry.
  */
@@ -301,6 +373,7 @@ export function componentInstance(
   if (component === undefined || placed === undefined || cell === undefined) return undefined;
   const { face } = placed;
   const area = componentArea(geometry, placed.equipment, placed.panelFace);
+  if (area === undefined) return undefined;
   const center = cellPoint(area, cell);
   const size = markerSize(area, cell);
   const health = componentHealth(state, key);
@@ -330,6 +403,30 @@ export function componentInstance(
           color: LABEL_COLOUR,
           bounds: box.bounds,
         };
+  // The traffic mark, laid out only where the Capability_Set reports both of its fields
+  // (hall-polish Req 26.17), in the face plane at the cell centre.
+  const mark = appearance.source === "plain" ? undefined : appearance.appearance.trafficMark;
+  const markRect =
+    mark !== undefined && trafficMarkShown(mark, kindDecl?.fields ?? [], state.capabilitySet)
+      ? trafficMarkRect(area, cell, size)
+      : undefined;
+  const traffic =
+    mark === undefined || markRect === undefined
+      ? []
+      : trafficMarkQuads(
+          {
+            center: cellPoint(area, cell, 0),
+            right: face.right,
+            up: face.up,
+            normal: face.normal,
+            width: markRect.u1 - markRect.u0,
+            height: markRect.v1 - markRect.v0,
+          },
+          mark,
+          component.fields,
+          markRect,
+          context.activityStale === true,
+        );
   return {
     key,
     entityKey: component.entityKey,
@@ -350,7 +447,13 @@ export function componentInstance(
     appearance,
     shapeKey: plain ? PLAIN_MARKER_SHAPE : markerShapeKey(appearance.appearance.markerStyle),
     label,
-    sources: { component, health, equipment: placed.equipment },
+    traffic,
+    sources: {
+      component,
+      health,
+      equipment: placed.equipment,
+      capabilitySet: state.capabilitySet,
+    },
   };
 }
 
@@ -366,7 +469,8 @@ function reusable(
   return (
     component === previous.sources.component &&
     componentHealth(state, previous.key) === previous.sources.health &&
-    geometry.equipment.get(previous.entityKey) === previous.sources.equipment
+    geometry.equipment.get(previous.entityKey) === previous.sources.equipment &&
+    state.capabilitySet === previous.sources.capabilitySet
   );
 }
 
@@ -386,7 +490,8 @@ export function buildComponentInstances(
   const sameContext =
     previous !== undefined &&
     previous.context.declarations === context.declarations &&
-    previous.context.registry === context.registry;
+    previous.context.registry === context.registry &&
+    (previous.context.activityStale === true) === (context.activityStale === true);
   const instances: ComponentInstance[] = [];
   const byKey = new Map<ComponentKey, ComponentInstance>();
   for (const key of keys) {
@@ -420,6 +525,10 @@ export interface MarkerArrays {
   centers: Float32Array;
   /** 1 float per instance: `HEALTH_ICON_INDEX` of the icon shape. */
   icons: Float32Array;
+  /** 1 float per instance: the dim factor of the marker colour, 1 unless dimmed (Req 14.2). */
+  dims: Float32Array;
+  /** 1 float per instance: the dim factor of the icon colour, 1 unless dimmed. */
+  iconDims: Float32Array;
 }
 
 /** The per-instance arrays of the state-cue glyphs of the instances that have a cue. */
@@ -432,6 +541,21 @@ export interface CueArrays {
   centers: Float32Array;
   /** 1 float per instance: `CUE_SYMBOL_INDEX` of the cue symbol. */
   glyphs: Float32Array;
+  /** 1 float per instance: the dim factor of the glyph colour, 1 unless dimmed (Req 14.2). */
+  dims: Float32Array;
+}
+
+/** The per-instance arrays of the quads of the traffic marks, in instance order. */
+export interface TrafficArrays {
+  count: number;
+  /** 16 floats per quad: the unit quad onto the outline bar or pip. */
+  matrices: Float32Array;
+  /** 3 floats per quad: the linear RGB of its colour. */
+  colors: Float32Array;
+  /** 3 floats per quad: its Component's position, for the vertex-shader distance test. */
+  centers: Float32Array;
+  /** 1 float per quad: the dim factor of its colour, 1 unless dimmed (Req 14.2). */
+  dims: Float32Array;
 }
 
 /** The quad of a glyph of edge `share * size` on the marker's front, `offset * size` along `right`. */
@@ -450,15 +574,25 @@ function frontGlyphMatrix(m: ComponentInstance, share: number, offset: number): 
  * The GPU arrays of the instances, one entry per shape group in the order the groups first
  * appear, the state-cue glyphs of the instances that have a cue, in instance order, and the
  * labels of all instances. A unit box centred on the origin maps onto a marker, and a unit quad
- * centred on the origin and facing +z onto an icon or a cue glyph.
+ * centred on the origin and facing +z onto an icon or a cue glyph. The Components of the Dimmed_Items
+ * of `dim` take the dim factors of their colours against the frame of their Equipment's Rack, and
+ * their labels the dimmed colour (hall-polish Req 14.2); every other Component the factor 1.
  */
-export function componentArrays(instances: readonly ComponentInstance[]): {
+export function componentArrays(
+  instances: readonly ComponentInstance[],
+  dim?: DimSource,
+): {
   groups: MarkerArrays[];
   cues: CueArrays;
+  traffic: TrafficArrays;
   labels: TextLabel[];
 } {
   const byShape = new Map<string, ComponentInstance[]>();
   const labels: TextLabel[] = [];
+  const tintOf = (m: ComponentInstance): string | undefined =>
+    isDimmed(dim, m.entityKey) ? dim?.frameTintOf(m.entityKey) : undefined;
+  const factor = (colour: string, tint: string | undefined): number =>
+    tint === undefined ? 1 : dimFactorOf(colour, tint);
   const cued = instances.filter((m) => m.cue !== undefined);
   const cues: CueArrays = {
     count: cued.length,
@@ -466,6 +600,7 @@ export function componentArrays(instances: readonly ComponentInstance[]): {
     matrices: new Float32Array(cued.length * 16),
     centers: new Float32Array(cued.length * 3),
     glyphs: new Float32Array(cued.length),
+    dims: new Float32Array(cued.length),
   };
   cued.forEach((m, i) => {
     cues.matrices.set(
@@ -474,7 +609,28 @@ export function componentArrays(instances: readonly ComponentInstance[]): {
     );
     cues.centers.set([m.center.x, m.center.y, m.center.z], i * 3);
     cues.glyphs[i] = m.cue === undefined ? -1 : CUE_SYMBOL_INDEX[m.cue];
+    cues.dims[i] = factor(ICON_COLOUR, tintOf(m));
   });
+  const quadCount = instances.reduce((n, m) => n + m.traffic.length, 0);
+  const traffic: TrafficArrays = {
+    count: quadCount,
+    matrices: new Float32Array(quadCount * 16),
+    colors: new Float32Array(quadCount * 3),
+    centers: new Float32Array(quadCount * 3),
+    dims: new Float32Array(quadCount),
+  };
+  let q = 0;
+  for (const m of instances) {
+    if (m.traffic.length === 0) continue;
+    const tint = tintOf(m);
+    for (const quad of m.traffic) {
+      traffic.matrices.set(quad.matrix, q * 16);
+      traffic.colors.set(srgbHexToLinear(quad.color), q * 3);
+      traffic.centers.set([m.center.x, m.center.y, m.center.z], q * 3);
+      traffic.dims[q] = factor(quad.color, tint);
+      q += 1;
+    }
+  }
   for (const instance of instances) {
     let group = byShape.get(instance.shapeKey);
     if (group === undefined) {
@@ -482,7 +638,14 @@ export function componentArrays(instances: readonly ComponentInstance[]): {
       byShape.set(instance.shapeKey, group);
     }
     group.push(instance);
-    if (instance.label !== undefined) labels.push(instance.label);
+    if (instance.label !== undefined) {
+      const tint = tintOf(instance);
+      labels.push(
+        tint === undefined
+          ? instance.label
+          : { ...instance.label, color: dimColour(instance.label.color, tint) },
+      );
+    }
   }
   const groups: MarkerArrays[] = [];
   for (const [shapeKey, members] of byShape) {
@@ -496,8 +659,13 @@ export function componentArrays(instances: readonly ComponentInstance[]): {
       colors: new Float32Array(count * 3),
       centers: new Float32Array(count * 3),
       icons: new Float32Array(count),
+      dims: new Float32Array(count),
+      iconDims: new Float32Array(count),
     };
     members.forEach((m, i) => {
+      const tint = tintOf(m);
+      arrays.dims[i] = factor(m.colour, tint);
+      arrays.iconDims[i] = factor(ICON_COLOUR, tint);
       arrays.markerMatrices.set(
         mat4FromBasis(
           scale3(m.right, m.size),
@@ -519,5 +687,5 @@ export function componentArrays(instances: readonly ComponentInstance[]): {
     });
     groups.push(arrays);
   }
-  return { groups, cues, labels };
+  return { groups, cues, traffic, labels };
 }

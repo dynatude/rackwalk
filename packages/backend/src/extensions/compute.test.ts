@@ -1,4 +1,7 @@
 import {
+  ACTIVITY_FEATURES,
+  ACTIVITY_VALUE_FIELDS,
+  type ActivityValueField,
   COMPUTE_FEATURE_IDS,
   COMPUTE_FEATURES,
   COMPUTE_KIND_NAMES,
@@ -122,7 +125,7 @@ describe("the Compute_Extension module", () => {
     ]);
   });
 
-  it("declares the fields of HostFields and VmFields with labels and no search-field mark (Req 2.2, 2.5, 2.6)", () => {
+  it("declares the fields of HostFields and VmFields with labels and no mark, then tags (Req 2.2, 2.5, 2.6)", () => {
     const hostFields = ["maintenanceMode", "cpuUtilization", "memoryUtilization"] satisfies Array<
       keyof HostFields
     >;
@@ -133,20 +136,44 @@ describe("the Compute_Extension module", () => {
       "ipAddresses",
       "lastPowerChange",
       "canSuspend",
+      "cpuUtilization",
+      "memoryUtilization",
+      "networkInBitsPerSecond",
+      "networkOutBitsPerSecond",
     ] satisfies Array<keyof VmFields>;
     const host = entityKind(COMPUTE_KINDS.host);
     const vm = entityKind(COMPUTE_KINDS.vm);
 
-    expect(host.fields.map((field) => field.name)).toEqual(hostFields);
-    expect(vm.fields.map((field) => field.name)).toEqual(vmFields);
+    expect(host.fields.map((field) => field.name)).toEqual([...hostFields, "tags"]);
+    expect(vm.fields.map((field) => field.name)).toEqual([...vmFields, "tags"]);
     for (const field of [...host.fields, ...vm.fields]) {
       expect(field.label).not.toBe("");
-      expect(field.searchField).toBeUndefined();
+      if (field.name !== "tags") {
+        expect(field.searchField).toBeUndefined();
+      }
+      expect(field.forDisplay).toBeUndefined();
     }
     expect(vm.fields.find((field) => field.name === "ipAddresses")?.valueType).toBe("string-list");
     expect(host.fields.find((field) => field.name === "maintenanceMode")?.valueType).toBe(
       "boolean",
     );
+    // The VM Activity_Values are declared under vm-activity; no Host field names a feature
+    // (hall-polish Req 26.3, 26.17).
+    const activity = vmFields.slice(-4);
+    for (const field of vm.fields) {
+      expect(field.feature, field.name).toBe(
+        (activity as string[]).includes(field.name) ? "vm-activity" : undefined,
+      );
+    }
+    for (const field of host.fields) expect(field.feature, field.name).toBeUndefined();
+  });
+
+  it("declares the tags of Hosts and VMs as a string-list search field, not for display (hall-polish Req 25.1, 25.7)", () => {
+    for (const name of [COMPUTE_KINDS.host, COMPUTE_KINDS.vm]) {
+      expect(entityKind(name).fields.filter((field) => field.name === "tags")).toEqual([
+        { name: "tags", label: "Tags", valueType: "string-list", searchField: true },
+      ]);
+    }
   });
 
   it("declares the Health_Signal status of Hosts and VMs (Req 2.9)", () => {
@@ -161,7 +188,7 @@ describe("the Compute_Extension module", () => {
     expect(JSON.parse(JSON.stringify(declaration))).toEqual(declaration);
   });
 
-  it("has an AWS and an Azure Provider_Support that read VMs only and carry out the VM Operations, with no claimed feature", () => {
+  it("has an AWS and an Azure Provider_Support that read VMs only and carry out the VM Operations, each claiming vm-activity alone", () => {
     expect(computeExtension.providerSupports.aws?.operations).toEqual([
       ...AWS_VM_OPERATION_ENTRIES,
     ]);
@@ -172,8 +199,13 @@ describe("the Compute_Extension module", () => {
     for (const support of Object.values(computeExtension.providerSupports)) {
       expect(support?.readers.map((reader) => reader.kinds)).toEqual([[COMPUTE_KINDS.vm]]);
       expect(support?.operations.map((entry) => entry.operation)).toEqual(VM_OPERATIONS);
-      expect(support?.features).toBeUndefined();
     }
+    // The AWS client reads vm-activity through CloudWatch, the Azure client through
+    // metrics:getBatch (hall-polish Req 26.6, 26.7).
+    expect(computeExtension.providerSupports.aws?.features).toEqual([ACTIVITY_FEATURES.vmActivity]);
+    expect(computeExtension.providerSupports.azure?.features).toEqual([
+      ACTIVITY_FEATURES.vmActivity,
+    ]);
   });
 });
 
@@ -251,10 +283,11 @@ describe("the Capability_Set features of the Compute_Extension", () => {
   const featureById = (id: string) =>
     declaration.capabilityFeatures.find((candidate) => candidate.id === id);
 
-  it("declares each feature of COMPUTE_FEATURES once", () => {
-    expect(declaration.capabilityFeatures.map((feature) => feature.id)).toEqual(
-      COMPUTE_FEATURE_IDS,
-    );
+  it("declares each feature of COMPUTE_FEATURES once, then vm-activity", () => {
+    expect(declaration.capabilityFeatures.map((feature) => feature.id)).toEqual([
+      ...COMPUTE_FEATURE_IDS,
+      ACTIVITY_FEATURES.vmActivity,
+    ]);
   });
 
   it("reports VM under virtual-machines and Host and the Hosting_Association under hosts only", () => {
@@ -404,6 +437,84 @@ describe("the simulation definition of the Compute_Extension", () => {
         expect(Object.keys(result.fields ?? {})).toEqual(["maintenanceMode"]);
       }
       expect(result.healthSignals).toBeUndefined();
+    }
+  });
+});
+
+describe("the activity fields of the Compute_Extension (hall-polish Req 26.3, 26.15)", () => {
+  const VM_ACTIVITY_FIELDS = [
+    "cpuUtilization",
+    "memoryUtilization",
+    "networkInBitsPerSecond",
+    "networkOutBitsPerSecond",
+  ] satisfies Array<keyof VmFields & ActivityValueField>;
+
+  it("declares the four VM Activity_Values as number fields with no mark, under vm-activity", () => {
+    const vm = entityKind(COMPUTE_KINDS.vm);
+    for (const name of VM_ACTIVITY_FIELDS) {
+      const field = vm.fields.find((candidate) => candidate.name === name);
+      expect(field?.valueType, name).toBe("number");
+      expect(field?.forDisplay, name).toBeUndefined();
+      expect(field?.searchField, name).toBeUndefined();
+    }
+    // Like host-maintenance, the feature gates fields and holds no kind or Operation, so only a
+    // Provider_Support that names it in `features` covers it.
+    expect(
+      declaration.capabilityFeatures.find((f) => f.id === ACTIVITY_FEATURES.vmActivity),
+    ).toEqual({ id: ACTIVITY_FEATURES.vmActivity, kinds: [], operations: [] });
+    expect(declaration.operations.map((o) => o.feature)).not.toContain(
+      ACTIVITY_FEATURES.vmActivity,
+    );
+  });
+
+  it("declares no Health_Signal named as an Activity_Value", () => {
+    const signals = declaration.entityKinds.flatMap((kind) =>
+      kind.healthSignals.map((s) => s.name),
+    );
+    for (const name of ACTIVITY_VALUE_FIELDS) {
+      expect(signals).not.toContain(name);
+    }
+  });
+
+  it("declares no default Health_Rule whose result changes with an Activity_Value (Req 26.15)", () => {
+    const statuses = [undefined, "ok", "warning", "fault", "unreadable"];
+    const powerStates = [undefined, "Running", "Stopped", "Suspended", "Pending", "Unknown"];
+    const activityVariants: FieldValues[] = [
+      { cpuUtilization: 0, memoryUtilization: 0, networkInBitsPerSecond: 0 },
+      { cpuUtilization: 100, memoryUtilization: 100 },
+      {
+        cpuUtilization: 50,
+        memoryUtilization: 90,
+        networkInBitsPerSecond: 1_000,
+        networkOutBitsPerSecond: 100_000_000_000,
+      },
+    ];
+    for (const rule of declaration.healthRules) {
+      const evaluate = condition(rule.condition);
+      for (const status of statuses) {
+        for (const powerState of powerStates) {
+          const own = status === undefined ? {} : { status };
+          const base: FieldValues = powerState === undefined ? {} : { powerState };
+          const without = evaluate(input(own, base));
+          for (const activity of activityVariants) {
+            // The Activity_Values as fields, where they arrive, and as signals of the same names.
+            expect(evaluate(input(own, { ...base, ...activity })), rule.id).toBe(without);
+            expect(evaluate(input({ ...own, ...activity }, base)), rule.id).toBe(without);
+          }
+        }
+      }
+      expect(rule.settings ?? []).toEqual([]);
+    }
+  });
+});
+
+describe("the Compute_Extension's Health_Rule summaries (hall-polish Req 11.16)", () => {
+  it("declares a summary of 1 to 80 characters for every default Health_Rule", () => {
+    expect(declaration.healthRules.length).toBeGreaterThan(0);
+    for (const { id, summary } of declaration.healthRules) {
+      expect(typeof summary, id).toBe("string");
+      expect(summary?.length, id).toBeGreaterThanOrEqual(1);
+      expect(summary?.length, id).toBeLessThanOrEqual(80);
     }
   });
 });

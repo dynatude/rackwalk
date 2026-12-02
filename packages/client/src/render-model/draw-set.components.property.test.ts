@@ -216,7 +216,10 @@ describe("Feature: hall-view, Property 18: Drawn Components are the visible in-d
           );
         }
       }),
-      { numRuns: 200 },
+      // 500 runs: at 200, the runs that see an off-layer, a rear, or a reduced-shortened
+      // Component in view numbered as few as 1 to 3 over 20 seeds, so a coverage check below
+      // failed now and then on an unlucky seed. Each run takes about 3 ms.
+      { numRuns: 500 },
     );
     // No half of the property was vacuous across the runs.
     expect(seen.expected).toBeGreaterThan(0);

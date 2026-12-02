@@ -13,7 +13,7 @@ import {
   textOf,
 } from "../../test/support/overlay-dom.js";
 import { COMMAND_DESCRIPTIONS, keyboardHelp } from "../input/key-map.js";
-import { KeyboardHelp } from "./KeyboardHelp.js";
+import { KEYBOARD_HELP_SUMMARY_ID, KeyboardHelp } from "./KeyboardHelp.js";
 
 afterEach(cleanUpOverlays);
 
@@ -48,6 +48,10 @@ describe("KeyboardHelp (Req 9.9)", () => {
     expect(keysOf(root, "Look up")).toEqual(["Page Up"]);
     expect(keysOf(root, "Look down")).toEqual(["Page Down"]);
     expect(keysOf(root, "Level the view")).toEqual(["End"]);
+    // hall-polish task 19.5: the key that opens the Keyboard_Help (Req 10.17, 15.15).
+    expect(keysOf(root, COMMAND_DESCRIPTIONS.keyboardHelp)).toEqual(["?"]);
+    // hall-polish task 19.7: the Back key (Req 15.12, 15.15).
+    expect(keysOf(root, COMMAND_DESCRIPTIONS.back)).toEqual(["Backspace"]);
     expect(describeViolations(await axeViolations(root))).toEqual([]);
   });
 
@@ -86,6 +90,21 @@ describe("KeyboardHelp (Req 9.9)", () => {
     ]);
     expect(group.querySelectorAll("kbd")).toHaveLength(0);
     expect(describeViolations(await axeViolations(root))).toEqual([]);
+  });
+
+  it("gives its summary the focus id and reports each toggle of the disclosure", () => {
+    const toggles: boolean[] = [];
+    const root = mount(
+      h(KeyboardHelp, { focusSwitchKey: "F6", onToggle: (open) => toggles.push(open) }),
+    );
+    const summary = query<HTMLElement>(root, `#${KEYBOARD_HELP_SUMMARY_ID}`);
+    expect(summary.tagName).toBe("SUMMARY");
+    summary.focus();
+    expect(document.activeElement).toBe(summary);
+    const details = query<HTMLDetailsElement>(root, "details");
+    // Setting `open` fires the disclosure's own toggle event, as a click on the summary does.
+    details.open = true;
+    expect(toggles).toEqual([true]);
   });
 
   it("lists the configured Focus_Switch_Key and starts closed by default", () => {

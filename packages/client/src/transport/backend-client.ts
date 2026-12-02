@@ -4,6 +4,9 @@
 //
 // - The Data_Hall list and the Layout and state each return the response's HTTP `Date` header
 //   with the client receive time, from which the caller takes the clock offset (design choice 19).
+// - The Layout and state is read as a stream where the response has a body stream, reporting the
+//   bytes received so far and then the `building` stage, with a yield before the parse so that
+//   stage can paint (hall-polish task 21.2; Req 10.11).
 // - A response that is not 2xx rejects with a `BackendHttpError` carrying the status, so the
 //   caller can treat a 404 for the Layout and state as a removed Data_Hall (Requirement 6,
 //   criterion 11).
@@ -31,6 +34,9 @@
 // - `createAdminRequests` holds the admin requests (administration design, "Admin routes"): an
 //   upload sends the file's text unchanged through `postText`, and an export reads the file as
 //   text with its download name through `getText`.
+// - `fetchConsoleLink` sends the key of an entity or Component to `HALL_DATA_ROUTES.consoleLink`
+//   and copies the `ConsoleLinkResponse` field by field (hall-polish Req 19.4, 19.5); a body of
+//   another shape rejects, as a failing status does.
 import {
   ADMIN_ROUTES,
   type AdminConnectionRequestBody,
@@ -42,11 +48,15 @@ import {
   type CloudIdentitiesMessage,
   type CloudIdentityStatus,
   type CloudSignInResultMessage,
+  CONSOLE_LINK_KEY_PARAMETER,
+  type ComponentKey,
   type ConnectionId,
   type ConnectionSaved,
   type ConnectionView,
+  type ConsoleLinkResponse,
   type DataHallId,
   type DataHallListResponse,
+  type EntityKey,
   encodeSearchCursor,
   HALL_DATA_ROUTES,
   isCloudIdentitiesMessage,
@@ -80,11 +90,26 @@ import {
 // Injected dependencies
 // ---------------------------------------------------------------------------------------------
 
+/** The part of a body stream reader that the client calls; the browser's reader satisfies it. */
+export interface BodyReaderLike {
+  read(): Promise<{ done: boolean; value?: Uint8Array | undefined }>;
+}
+
+/** The part of a response body stream that the client calls; `ReadableStream` satisfies it. */
+export interface BodyStreamLike {
+  getReader(): BodyReaderLike;
+}
+
 /** The part of a fetch `Response` that the client reads. */
 export interface ResponseLike {
   readonly ok: boolean;
   readonly status: number;
   readonly headers: { get(name: string): string | null };
+  /**
+   * The body as a stream, which the Layout and state request reads chunk by chunk to report the
+   * bytes received (hall-polish Req 10.11). Absent or null: the client reads `json()`.
+   */
+  readonly body?: BodyStreamLike | null;
   json(): Promise<unknown>;
   /** The body as text, as an exported Layout_Definition or Topology_Definition file is read. */
   text(): Promise<string>;
@@ -127,6 +152,33 @@ export interface BackendClientDeps {
   logger: TransportLogger;
   /** The client clock in epoch milliseconds; `Date.now` unless a test injects one. */
   now?: () => number;
+  /**
+   * Resolves once the page has had a chance to paint, so the `building` stage of a streamed Layout
+   * and state shows before the client parses it. Absent: the next animation frame, then a task.
+   */
+  yieldToPaint?: () => Promise<void>;
+}
+
+/** Where a streamed Layout and state stands (hall-polish Req 10.11). */
+export interface LoadProgress {
+  /** `receiving` while chunks arrive; `building` once the body is complete. */
+  stage: "receiving" | "building";
+  /** The bytes of the body received so far. */
+  bytes: number;
+}
+
+/** The next animation frame where the page has one, then a task; the default `yieldToPaint`. */
+function defaultYieldToPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    const frame = globalThis.requestAnimationFrame as
+      | ((callback: () => void) => unknown)
+      | undefined;
+    const task = (): void => {
+      globalThis.setTimeout(resolve, 0);
+    };
+    if (typeof frame === "function") frame(task);
+    else task();
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -196,8 +248,21 @@ export interface TextResponse {
 
 export interface BackendClient {
   fetchDataHallList(): Promise<Fetched<DataHallListResponse>>;
-  fetchLayoutAndState(id: DataHallId): Promise<Fetched<LayoutAndState>>;
+  /**
+   * The Layout and state of a Data_Hall. Where the response has a body stream, the client reads it
+   * chunk by chunk and reports to `onProgress` the bytes so far and then the `building` stage
+   * (hall-polish Req 10.11).
+   */
+  fetchLayoutAndState(
+    id: DataHallId,
+    onProgress?: (progress: LoadProgress) => void,
+  ): Promise<Fetched<LayoutAndState>>;
   search(request: SearchRequest): Promise<SearchResponse>;
+  /**
+   * The Console_Link of the entity or Component `key` (hall-polish Req 19.4, 19.5). Rejects with a
+   * `BackendHttpError` for a status that is not 2xx and with an `Error` for a body of another shape.
+   */
+  fetchConsoleLink(key: EntityKey | ComponentKey): Promise<ConsoleLinkResponse>;
   connect(handlers: SocketHandlers): SocketHandle;
   /**
    * Sends a GET to `path` on the backend and resolves with the parsed JSON body. Rejects with a
@@ -588,6 +653,34 @@ export function searchUrl(baseUrl: string, request: SearchRequest): string {
   return url.toString();
 }
 
+/** The Console_Link route URL with the key of the entity or Component (hall-polish Req 19.5). */
+export function consoleLinkUrl(baseUrl: string, key: EntityKey | ComponentKey): string {
+  const url = new URL(HALL_DATA_ROUTES.consoleLink, baseUrl);
+  url.searchParams.set(CONSOLE_LINK_KEY_PARAMETER, key);
+  return url.toString();
+}
+
+/**
+ * A `ConsoleLinkResponse` copied field by field, or undefined where the value is none. A field
+ * that the contract does not declare is not passed on.
+ */
+export function parseConsoleLinkResponse(value: unknown): ConsoleLinkResponse | undefined {
+  if (!isRecord(value)) return undefined;
+  const link = value.consoleLink;
+  if (link === null) return { consoleLink: null };
+  if (
+    !isRecord(link) ||
+    typeof link.address !== "string" ||
+    (link.adapterType !== "aws" && link.adapterType !== "azure") ||
+    typeof link.region !== "string"
+  ) {
+    return undefined;
+  }
+  return {
+    consoleLink: { address: link.address, adapterType: link.adapterType, region: link.region },
+  };
+}
+
 /** The body of a request: a value sent as JSON, or text sent unchanged. */
 type RequestBody = { json: unknown } | { text: string };
 
@@ -714,6 +807,7 @@ export function createBackendClient(deps: BackendClientDeps): BackendClient {
   // Called unbound: the browser's `fetch` throws when called with another object as `this`.
   const fetchFn = deps.fetch;
   const now = deps.now ?? Date.now;
+  const yieldToPaint = deps.yieldToPaint ?? defaultYieldToPaint;
   const SocketCtor = deps.WebSocket;
 
   // --- The end of the Session -----------------------------------------------------------------
@@ -835,6 +929,46 @@ export function createBackendClient(deps: BackendClientDeps): BackendClient {
     };
   }
 
+  /**
+   * A GET whose body is read as a stream where the response has one, reporting the bytes so far
+   * and then the `building` stage to `onProgress`; without a stream, as `getFetched`.
+   */
+  async function getStreamed<T>(
+    path: string,
+    onProgress: ((progress: LoadProgress) => void) | undefined,
+  ): Promise<Fetched<T>> {
+    const response = await fetchFn(path, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      credentials: "same-origin",
+    });
+    await checkStatus(response, path);
+    const reader = response.body?.getReader();
+    let body: unknown;
+    if (reader === undefined) {
+      body = await response.json();
+    } else {
+      const decoder = new TextDecoder();
+      let text = "";
+      let bytes = 0;
+      onProgress?.({ stage: "receiving", bytes });
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        if (chunk.value !== undefined) {
+          bytes += chunk.value.byteLength;
+          text += decoder.decode(chunk.value, { stream: true });
+          onProgress?.({ stage: "receiving", bytes });
+        }
+      }
+      text += decoder.decode();
+      onProgress?.({ stage: "building", bytes });
+      await yieldToPaint();
+      body = JSON.parse(text);
+    }
+    return { body: body as T, dateHeader: response.headers.get("Date"), receivedAt: now() };
+  }
+
   function connect(handlers: SocketHandlers): SocketHandle {
     const socket = new SocketCtor(stateSyncUrl(baseUrl));
     let state: "connecting" | "open" | "closed" = "connecting";
@@ -920,9 +1054,18 @@ export function createBackendClient(deps: BackendClientDeps): BackendClient {
   return {
     fetchDataHallList: () =>
       getFetched<DataHallListResponse>(new URL(HALL_DATA_ROUTES.dataHallList, baseUrl).toString()),
-    fetchLayoutAndState: (id) =>
-      getFetched<LayoutAndState>(new URL(layoutAndStatePath(id), baseUrl).toString()),
+    fetchLayoutAndState: (id, onProgress) =>
+      getStreamed<LayoutAndState>(new URL(layoutAndStatePath(id), baseUrl).toString(), onProgress),
     search: async (request) => (await getJson(searchUrl(baseUrl, request))).body as SearchResponse,
+    fetchConsoleLink: async (key) => {
+      const parsed = parseConsoleLinkResponse((await getJson(consoleLinkUrl(baseUrl, key))).body);
+      if (parsed === undefined) {
+        throw new Error(
+          "The backend answered the Console_Link route with a body of another shape.",
+        );
+      }
+      return parsed;
+    },
     connect,
     get: async (path) => (await getJson(new URL(path, baseUrl).toString())).body,
     post: (path, body, options) =>

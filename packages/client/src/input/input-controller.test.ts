@@ -17,17 +17,19 @@ import { fixedHall, fixedHallResponse } from "../../test/support/fixed-hall.js";
 import { receiveHall, receiveList } from "../../test/support/store-feed.js";
 import { AppStore } from "../app/store.js";
 import { clampToWalkable, EYE_HEIGHT, PITCH_LIMIT } from "../geometry/place-hall.js";
-import { transformPoint4, vec2, vec3 } from "../geometry/vec.js";
+import { add3, scale3, transformPoint4, vec2, vec3 } from "../geometry/vec.js";
 import { facePanel } from "../navigation/face-panel.js";
 import {
   LOOK_RADIANS_PER_PIXEL,
   type NavigationClock,
   NavigationController,
+  OVERHEAD_HEIGHT,
   TURN_KEY_RADIANS_PER_SECOND,
   wrapAngle,
 } from "../navigation/navigation-controller.js";
 import type { TooltipTarget } from "../overlays/Tooltip.js";
-import { hallCamera } from "../renderer/camera.js";
+import { drawnEquipment } from "../render-model/draw-set.js";
+import { HALL_FOV_Y_DEGREES, hallCamera, ZOOM_MIN_FACTOR, zoomedFovY } from "../renderer/camera.js";
 import { LocalStorageSettings } from "../settings/settings.js";
 import {
   cameraViewProjection,
@@ -178,8 +180,23 @@ function setup({ animated = false } = {}) {
       effects.overlays += 1;
     },
     openOverviewMap: () => {},
+    keyboardHelps: 0,
+    openKeyboardHelp: () => {
+      effects.keyboardHelps += 1;
+    },
     tooltips: [] as (TooltipTarget | null)[],
     showTooltip: (target: TooltipTarget | null) => effects.tooltips.push(target),
+    // The presentation aids (hall-polish task 22.7).
+    hidden: false,
+    shownWithFocus: 0,
+    togglePanels: () => {
+      effects.hidden = !effects.hidden;
+    },
+    panelsHidden: () => effects.hidden,
+    showPanelsAndFocus: () => {
+      effects.hidden = false;
+      effects.shownWithFocus += 1;
+    },
   };
   const input = new InputController({
     source: {
@@ -287,6 +304,7 @@ function setup({ animated = false } = {}) {
     blur,
     wheel,
     hoverRuns,
+    settings,
   };
 }
 
@@ -462,6 +480,41 @@ describe("InputController", () => {
     expect(effects.overlays).toBe(1);
     input.focusSwitch();
     expect(effects.focused.at(-1)).toEqual({ kind: "panel", entityKey: hostA, face: "front" });
+  });
+
+  // hall-polish task 19.5 (Requirement 10, criterion 17): ? opens the Keyboard_Help with focus.
+  it("opens the Keyboard_Help on ?, and the Focus_Switch_Key returns to the Hall_View target", () => {
+    const { input, effects, press, send } = setup();
+    press("Tab", "Tab");
+    const target = effects.focused.at(-1);
+    expect(target).toEqual({ kind: "panel", entityKey: hostA, face: "front" });
+    const event = send("keyDown", "Slash", "?", (e) => {
+      e.shiftKey = true;
+    });
+    expect(event.prevented).toBe(true);
+    expect(effects.keyboardHelps).toBe(1);
+    expect(effects.tooltips.at(-1)).toBeNull();
+    input.focusSwitch();
+    expect(effects.focused.at(-1)).toEqual(target);
+    expect(effects.overlays).toBe(0);
+  });
+
+  // hall-polish task 22.7 (Requirement 20, criteria 1 and 2).
+  it("hides the panels on H, and the Focus_Switch_Key shows them and focuses them", () => {
+    const { input, effects, press } = setup();
+    press("Tab", "Tab");
+    const target = effects.focused.at(-1);
+    press("KeyH", "h");
+    expect(effects.hidden).toBe(true);
+    press("KeyH", "h");
+    expect(effects.hidden).toBe(false);
+    press("KeyH", "h");
+    press("F6", "F6");
+    expect(effects.hidden).toBe(false);
+    expect(effects.shownWithFocus).toBe(1);
+    // Focus is in the Overlay_Panels now; the next switch returns to the Hall_View target.
+    input.focusSwitch();
+    expect(effects.focused.at(-1)).toEqual(target);
   });
 });
 
@@ -676,6 +729,20 @@ describe("InputController Turn_Keys and Sideways_Scroll", () => {
     }
   });
 
+  // hall-polish task 32.2: Requirement 17, criterion 8.
+  it("multiplies the Sideways_Scroll turn by the look sensitivity, read at each wheel", () => {
+    const { navigation, wheel, settings } = setup();
+    for (const sensitivity of [0.25, 2, 4]) {
+      settings.update({ lookSensitivity: sensitivity });
+      const start = navigation.pose;
+      wheel(100);
+      expect(turned(navigation, start.heading)).toBeCloseTo(
+        -100 * sensitivity * LOOK_RADIANS_PER_PIXEL,
+        9,
+      );
+    }
+  });
+
   it("calls preventDefault exactly for the wheels that turn", () => {
     const { navigation, wheel } = setup();
     const start = navigation.pose;
@@ -685,8 +752,8 @@ describe("InputController Turn_Keys and Sideways_Scroll", () => {
       wheel(Number.NaN),
       wheel(Number.POSITIVE_INFINITY),
       wheel(Number.NEGATIVE_INFINITY, { deltaMode: 1 }),
-      wheel(0, { deltaY: 120 }),
-      wheel(0, { deltaY: -3, deltaMode: 1 }),
+      // A vertical wheel now zooms (hall-polish Req 15.7), except with Control.
+      wheel(0, { deltaY: 120, ctrlKey: true }),
     ];
     for (const event of kept) expect(event.prevented).toBe(false);
     expect(navigation.pose).toEqual(start);
@@ -758,5 +825,106 @@ describe("InputController Turn_Keys and Sideways_Scroll", () => {
     expect(at).not.toBeNull();
     expect(effects.tooltips.at(-1)).toEqual({ key: hostA, at });
     expect(at?.x).not.toBe(before?.at.x);
+  });
+});
+
+// hall-polish task 19.13: the zoom applies to picking and to the draw set (Requirement 15,
+// criterion 8), a primary click on the floor walks there and Back returns (criteria 10, 12, 13),
+// and the Overhead_View key (criteria 1 and 2).
+describe("InputController movement additions", () => {
+  const aspect = VIEWPORT.width / VIEWPORT.height;
+  const narrowFov = zoomedFovY(HALL_FOV_Y_DEGREES, ZOOM_MIN_FACTOR);
+
+  /** The pixel of `point` in the view of the navigation's current pose and field of view. */
+  function pixelOf(
+    navigation: NavigationController,
+    geometry: ReturnType<typeof setup>["geometry"],
+    point: { x: number; y: number; z: number },
+  ) {
+    const camera = hallCamera(navigation.pose, aspect, geometry.bounds, navigation.fovY);
+    const at = screenPointOf(cameraViewProjection(camera), point, VIEWPORT);
+    if (at === null) throw new Error("the point is behind the camera");
+    return at;
+  }
+
+  it("picks with the zoomed field of view while Z is held", () => {
+    const zoomed = setup();
+    zoomed.navigation.goTo(hostA);
+    zoomed.send("keyDown", "KeyZ", "z");
+    expect(zoomed.navigation.fovY).toBeCloseTo(narrowFov, 12);
+    const face = zoomed.geometry.equipment.get(hostA)?.frontFace;
+    if (face === undefined) throw new Error("hostA is drawn");
+    // A point inside hostA's face, near its edge: under the zoom it lies far from the centre.
+    const at = pixelOf(
+      zoomed.navigation,
+      zoomed.geometry,
+      add3(face.center, scale3(face.right, 0.2)),
+    );
+    zoomed.click(at.x, at.y);
+    expect(zoomed.store.selection.peek()).toEqual({ kind: "item", key: hostA });
+
+    // Without the zoom the same pixel looks past hostA's face.
+    const plain = setup();
+    plain.navigation.goTo(hostA);
+    plain.click(at.x, at.y);
+    expect(plain.store.selection.peek()).not.toEqual({ kind: "item", key: hostA });
+  });
+
+  it("culls the draw set with the zoomed field of view", () => {
+    const { navigation, geometry, store, send } = setup();
+    navigation.goTo(hostA);
+    // Turned so that hostA lies about 40 degrees off the view axis: inside the full field of view,
+    // outside the zoomed one.
+    navigation.turnBy(0.7);
+    const state = store.displayed.peek();
+    if (state === null) throw new Error("the hall is loaded");
+    const drawn = () =>
+      drawnEquipment(
+        state,
+        geometry,
+        hallCamera(navigation.pose, aspect, geometry.bounds, navigation.fovY),
+      );
+    expect(drawn()).toContain(hostA);
+    send("keyDown", "KeyZ", "z");
+    expect(drawn()).not.toContain(hostA);
+    send("keyUp", "KeyZ", "z");
+    expect(drawn()).toContain(hostA);
+  });
+
+  it("walks to a clicked floor point with the selection kept, and Backspace returns", () => {
+    const { navigation, geometry, store, click, press } = setup();
+    const start = navigation.pose;
+    const selection = store.selection.peek();
+    const ahead = clampToWalkable(
+      geometry,
+      vec2(
+        start.position.x + Math.sin(start.heading) * 4,
+        start.position.z + Math.cos(start.heading) * 4,
+      ),
+    );
+    const at = pixelOf(navigation, geometry, vec3(ahead.x, 0, ahead.z));
+    click(at.x, at.y);
+    // Reduced motion: the camera is there at once, at eye height, with the heading kept.
+    expect(navigation.moving).toBe(false);
+    expect(navigation.pose.position.x).toBeCloseTo(ahead.x, 6);
+    expect(navigation.pose.position.z).toBeCloseTo(ahead.z, 6);
+    expect(navigation.pose.position.y).toBe(EYE_HEIGHT);
+    expect(navigation.pose.heading).toBe(start.heading);
+    expect(store.selection.peek()).toEqual(selection);
+    expect(navigation.historyEntries().map((entry) => entry.move)).toEqual(["floor-click"]);
+
+    press("Backspace", "Backspace");
+    expect(navigation.pose).toEqual(start);
+    expect(navigation.historySize).toBe(0);
+  });
+
+  it("enters and leaves the Overhead_View with O", () => {
+    const { navigation, press } = setup();
+    press("KeyO", "o");
+    expect(navigation.overheadView).toBe(true);
+    expect(navigation.pose.position.y).toBe(OVERHEAD_HEIGHT);
+    press("KeyO", "o");
+    expect(navigation.overheadView).toBe(false);
+    expect(navigation.pose.position.y).toBe(EYE_HEIGHT);
   });
 });

@@ -149,6 +149,12 @@ const CHANGED_SETTINGS: RackwalkSettings = {
   componentDrawDistance: 20,
   viewLayersOn: { network: false, generic: true },
   reducedDetailMode: true,
+  // The hall-polish fields away from their defaults, so the round trips carry them too.
+  lookSensitivity: 1.5,
+  invertedLook: true,
+  fieldOfView: 50,
+  sound: true,
+  colorByMode: "vm-size",
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -354,6 +360,71 @@ describe("PUT /api/settings", () => {
       statusCode: 500,
       error: "Internal Server Error",
       message: SESSION_ROUTE_FAILED_MESSAGE,
+    });
+  });
+
+  it.each([
+    ["lookSensitivity", 5],
+    ["fieldOfView", 30],
+    ["colorByMode", "rainbow"],
+    ["sound", "yes"],
+    ["invertedLook", 1],
+  ])(
+    "answers 400 for the added field %s out of range (hall-polish Req 17.11)",
+    async (key, value) => {
+      const h = await harness();
+      const session = h.sessions.start("Member");
+      expectInvalidSettings(
+        await putSettings(h, session, JSON.stringify({ ...DEFAULT_SETTINGS, [key]: value })),
+      );
+      expect(h.storage.loadSettings(session.session.userId).found).toBe(false);
+    },
+  );
+
+  it("fills each added field that the body leaves out from the stored settings (hall-polish Req 17.11)", async () => {
+    const h = await harness();
+    const session = h.sessions.start("Member");
+    const stored: RackwalkSettings = {
+      ...CHANGED_SETTINGS,
+      lookSensitivity: 2,
+      invertedLook: true,
+      fieldOfView: 70,
+      sound: true,
+      colorByMode: "availability-zone",
+    };
+    h.storage.saveSettings(session.session.userId, stored, h.time.now());
+    const {
+      lookSensitivity: _l,
+      invertedLook: _i,
+      fieldOfView: _f,
+      sound: _s,
+      colorByMode: _c,
+      ...earlier
+    } = DEFAULT_SETTINGS;
+    // The body sets one added field and leaves the others out.
+    const body = { ...earlier, walkingSpeed: 3, sound: false };
+    expect((await putSettings(h, session, JSON.stringify(body))).statusCode).toBe(204);
+    expect(h.storage.loadSettings(session.session.userId)).toStrictEqual({
+      found: true,
+      settings: { ...stored, ...earlier, walkingSpeed: 3, sound: false },
+    });
+  });
+
+  it("fills each added field that the body leaves out with its default where none are stored", async () => {
+    const h = await harness();
+    const session = h.sessions.start("Member");
+    const {
+      lookSensitivity: _l,
+      invertedLook: _i,
+      fieldOfView: _f,
+      sound: _s,
+      colorByMode: _c,
+      ...earlier
+    } = CHANGED_SETTINGS;
+    expect((await putSettings(h, session, JSON.stringify(earlier))).statusCode).toBe(204);
+    expect(h.storage.loadSettings(session.session.userId)).toStrictEqual({
+      found: true,
+      settings: { ...DEFAULT_SETTINGS, ...earlier },
     });
   });
 

@@ -15,48 +15,69 @@
 //   Data_Hall is navigable is timed from its receipt to the first frame that shows it. The update
 //   is applied synchronously on receipt, and an animation frame requested at receipt runs after the
 //   renderer's frame in the same rendering step, because the renderer's request is older; the
-//   time read in that callback is the time at which the frame was drawn.
+//   time read in that callback is the time at which the frame was drawn. The timing also records
+//   whether a Change_Pulse runs in that frame (hall-polish Requirement 27, criterion 4).
+// - `reduced` (hall-polish task 34.2): the Reduced_Detail_Mode is active for the whole run, as the
+//   Settings_Panel turns it on (the shorter Component_Draw_Distance and every row of the
+//   Requirement 27 table, without multisampling), and the stored Rackwalk_Settings stay unchanged.
+// - `&rows=<row>,...` (hall-polish task 34.2): the rows of `REDUCED_DETAIL_ROWS` whose
+//   Reduced_Detail treatment applies with the mode inactive (`RenderSettings.reducedRows`), so that
+//   each row of the table is turned off on its own; unknown names are ignored.
 //
 // The flow, one animation frame at a time: once the Data_Hall list arrives, the bench opens the
-// Data_Hall. The first frame with its geometry draws it, and the start of the next frame is the
-// time of the first navigable frame, in milliseconds from navigation start (the time base of
-// `performance.now()`). From that frame on the frame timestamps are recorded: the first 30 hold the
-// start pose as the warm-up, the 30th starts the walk clock, and the walk runs on visible time,
-// paused while the tab is hidden, until it has lasted its duration. Then `windowStats` gives the
-// window averages, the slowest window, the frame-time percentiles, and the longest time below 20
-// frames per second. Everything is on `window.__rackwalkBench`.
-import type { DataHallId, StateSyncUpdate } from "@rackwalk/contract";
-import type { BenchHooks, StartResult } from "../app/bootstrap.js";
+// Data_Hall as the Hall_Selector does, with the Arrival_Transition. The first frame with its
+// geometry draws it, the first frame of the Arrival_Transition, and the start of the next frame is
+// the time of the first navigable frame, in milliseconds from navigation start (the time base of
+// `performance.now()`): the Arrival_Transition counts as navigable from its first frame, because
+// the movement keys end it (hall-polish Requirement 27, criterion 3). From that frame on the frame
+// timestamps are recorded: the first 30 hold the start pose as the warm-up, the 30th starts the
+// walk clock, and the walk runs on visible time, paused while the tab is hidden, until it has
+// lasted its duration. Then `windowStats` gives the window averages, the slowest window, the
+// frame-time percentiles, and the longest time below 20 frames per second. The draw calls of each
+// frame of the walk come from the renderer's counters (`renderer.info`; Requirement 27,
+// criterion 5). Everything is on `window.__rackwalkBench`.
+import type { DataHallId, ExtensionDeclarationPublic, StateSyncUpdate } from "@rackwalk/contract";
+import type { BenchHooks, BenchRendererCounters, StartResult } from "../app/bootstrap.js";
 import type { HallGeometry, Pose } from "../geometry/place-hall.js";
+import type { ArriveOptions } from "../navigation/navigation-controller.js";
 import type { HiddenInterval } from "../perf/fps-trigger.js";
+import { REDUCED_DETAIL_ROWS, type ReducedDetailRow } from "../render-model/draw-set.js";
 import type { DataHallListState } from "../state/data-hall-list.js";
 import type { DisplayedState } from "../state/displayed-state.js";
 import { type BenchmarkWalk, benchmarkWalk, walkPoseAt } from "./benchmark-walk.js";
 import { BENCH_WARMUP_FRAMES, type WindowStats, windowStats } from "./window-stats.js";
 
-export const BENCH_VARIANTS = ["lines", "nocull", "update"] as const;
+export const BENCH_VARIANTS = ["lines", "nocull", "update", "reduced"] as const;
 export type BenchVariant = (typeof BENCH_VARIANTS)[number];
 
 export interface BenchOptions {
   variants: BenchVariant[];
   /** The Data_Hall to walk; null for the first of the list. */
   dataHall: DataHallId | null;
+  /** The `rows` option: the Reduced_Detail rows applied with the mode inactive; absent: none. */
+  reducedRows?: ReducedDetailRow[];
+}
+
+function words(params: URLSearchParams, name: string): Set<string> {
+  return new Set(
+    params
+      .getAll(name)
+      .flatMap((value) => value.split(","))
+      .map((word) => word.trim()),
+  );
 }
 
 /** The bench options of the page URL's query, or null when it holds no `bench`. Pure. */
 export function parseBenchOptions(search: string): BenchOptions | null {
   const params = new URLSearchParams(search);
   if (!params.has("bench")) return null;
-  const words = new Set(
-    params
-      .getAll("bench")
-      .flatMap((value) => value.split(","))
-      .map((word) => word.trim()),
-  );
+  const variants = words(params, "bench");
+  const rows = words(params, "rows");
   const hall = params.get("hall");
   return {
-    variants: BENCH_VARIANTS.filter((variant) => words.has(variant)),
+    variants: BENCH_VARIANTS.filter((variant) => variants.has(variant)),
     dataHall: hall === null || hall === "" ? null : (hall as DataHallId),
+    reducedRows: REDUCED_DETAIL_ROWS.filter((row) => rows.has(row)),
   };
 }
 
@@ -69,15 +90,39 @@ export interface UpdateTiming {
   latency: number | null;
   /** The changes of the update's `hall` parts for the open Data_Hall. */
   changes: number;
+  /** Whether a Change_Pulse runs in the frame that shows the update; null before that frame. */
+  pulsing: boolean | null;
+}
+
+/** The draw calls per frame of the walk, from the renderer's counters. */
+export interface DrawCallStats {
+  frames: number;
+  min: number;
+  max: number;
+  mean: number;
+}
+
+/** The View_Layers of the open Data_Hall when it became navigable. */
+export interface BenchViewLayers {
+  /** The names of the enabled Extensions whose declaration has a View_Layer. */
+  declared: string[];
+  /** The names of the Extensions whose View_Layer is on. */
+  on: string[];
 }
 
 export interface BenchResults {
   status: BenchStatus;
   variants: BenchVariant[];
+  /** The `rows` option: the Reduced_Detail rows applied with the mode inactive. */
+  reducedRows: ReducedDetailRow[];
   error: string | null;
   dataHall: DataHallId | null;
   /** The first navigable frame, in milliseconds from navigation start. */
   navigable: number | null;
+  /** Whether the Arrival_Transition played in the first frame that drew the Data_Hall. */
+  arrival: boolean | null;
+  viewLayers: BenchViewLayers | null;
+  drawCalls: DrawCallStats | null;
   walk: Omit<BenchmarkWalk, "segments"> | null;
   walkStartedAt: number | null;
   walkEndedAt: number | null;
@@ -110,10 +155,14 @@ export interface BenchClient {
   readonly store: {
     readonly dataHallList: Peekable<DataHallListState | null>;
     readonly displayed: Peekable<DisplayedState | null>;
+    readonly declarations: Peekable<readonly ExtensionDeclarationPublic[]>;
+    readonly layersOn: Peekable<ReadonlySet<string>>;
   };
   readonly navigation: {
     readonly geometry: HallGeometry | null;
-    openDataHall(id: DataHallId): boolean;
+    /** Whether the Arrival_Transition is playing. */
+    readonly arriving: boolean;
+    openDataHall(id: DataHallId, arrival?: ArriveOptions): boolean;
   };
 }
 
@@ -130,16 +179,23 @@ export class BenchMode {
   #hiddenSince: number | null = null;
   #hiddenTotal = 0;
   #origin = 0;
+  #counters: BenchRendererCounters | null = null;
+  #drawCallSum = 0;
 
   constructor(env: BenchEnvironment, options: BenchOptions) {
     this.#env = env;
     this.#options = options;
+    const reducedRows = [...(options.reducedRows ?? [])];
     this.results = {
       status: "loading",
       variants: [...options.variants],
+      reducedRows,
       error: null,
       dataHall: null,
       navigable: null,
+      arrival: null,
+      viewLayers: null,
+      drawCalls: null,
       walk: null,
       walkStartedAt: null,
       walkEndedAt: null,
@@ -152,6 +208,11 @@ export class BenchMode {
       pose: () => this.#pose(),
       cullDisabled: variants.has("nocull"),
       simpleLines: variants.has("lines"),
+      reducedDetail: variants.has("reduced"),
+      reducedRows: new Set(reducedRows),
+      attachRenderer: (counters) => {
+        this.#counters = counters;
+      },
       onUpdateReceived: (update) => {
         if (variants.has("update")) this.#timeUpdate(update);
       },
@@ -220,7 +281,8 @@ export class BenchMode {
       if (list === null) return;
       const id = this.#options.dataHall ?? list.dataHalls.keys().next().value ?? null;
       if (id === null || !list.dataHalls.has(id)) return;
-      if (!client.navigation.openDataHall(id)) return;
+      // As the Hall_Selector opens it: with the Arrival_Transition (hall-polish Req 10.6).
+      if (!client.navigation.openDataHall(id, {})) return;
       this.#requested = id;
       this.results.dataHall = id;
       return;
@@ -229,10 +291,20 @@ export class BenchMode {
     const state = client.store.displayed.peek();
     if (geometry?.dataHallId !== this.#requested || state?.dataHallId !== this.#requested) return;
     if (!this.#drawn) {
-      // The renderer draws the Data_Hall in this frame; the next frame starts once it is shown.
+      // The renderer draws the Data_Hall in this frame, the first of the Arrival_Transition; the
+      // next frame starts once it is shown.
       this.#drawn = true;
+      this.results.arrival = client.navigation.arriving;
       return;
     }
+    const layersOn = client.store.layersOn.peek();
+    this.results.viewLayers = {
+      declared: client.store.declarations
+        .peek()
+        .filter((declaration) => declaration.viewLayer !== undefined)
+        .map(({ name }) => name),
+      on: [...layersOn],
+    };
     const walk = benchmarkWalk(geometry, state);
     this.#walk = walk;
     this.results.walk = {
@@ -260,10 +332,27 @@ export class BenchMode {
       this.results.status = "walking";
       return;
     }
+    this.#countDrawCalls();
     if (visible - this.#origin < walk.duration) return;
     this.results.walkEndedAt = timestamp;
     this.results.stats = windowStats(this.#frames, this.results.hiddenIntervals);
     this.results.status = "done";
+  }
+
+  /** Adds the draw calls of the renderer's last frame to the walk's draw-call statistics. */
+  #countDrawCalls(): void {
+    const calls = this.#counters?.drawCalls() ?? null;
+    if (calls === null || !Number.isFinite(calls)) return;
+    const stats = this.results.drawCalls;
+    this.#drawCallSum += calls;
+    if (stats === null) {
+      this.results.drawCalls = { frames: 1, min: calls, max: calls, mean: calls };
+      return;
+    }
+    stats.frames += 1;
+    stats.min = Math.min(stats.min, calls);
+    stats.max = Math.max(stats.max, calls);
+    stats.mean = this.#drawCallSum / stats.frames;
   }
 
   #timeUpdate(update: StateSyncUpdate): void {
@@ -279,12 +368,14 @@ export class BenchMode {
       shownAt: null,
       latency: null,
       changes,
+      pulsing: null,
     };
     this.results.updates.push(timing);
     this.#env.requestFrame(() => {
       const shownAt = this.#env.now();
       timing.shownAt = shownAt;
       timing.latency = shownAt - timing.receivedAt;
+      timing.pulsing = this.#counters?.pulsing() ?? null;
     });
   }
 }

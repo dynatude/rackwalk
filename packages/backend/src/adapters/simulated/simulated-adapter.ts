@@ -33,10 +33,19 @@
 // holds an Operation; `simulated-operations.ts` implements it over this adapter's world, and a
 // successful Operation's change reaches the subscribers as one Change_Event.
 //
+// Activity (hall-polish Req 26.5, 26.8 to 26.10). `readActivity` is present exactly where the
+// Capability_Set includes an activity feature, which `simulatedCapabilitySet` leaves out while the
+// Activity_Interval is 0. Each call is a read request; on success it reports the walks of
+// `measuredActivityAt` at the clock's time, stepped through `stepActivity`.
+//
 // A sink that throws does not stop the delivery to other sinks or the call that advanced the
 // adapter: the error goes to `onSinkError`, which by default throws it again in a microtask so that
 // it is not lost.
 import {
+  ACTIVITY_FEATURE_IDS,
+  ACTIVITY_INTERVAL_DEFAULT_SECONDS,
+  type ActivityRead,
+  type ActivityValues,
   type AdapterOperations,
   type AdapterResult,
   type AuthResult,
@@ -59,14 +68,23 @@ import {
 } from "@rackwalk/contract";
 import { entityKey } from "../../core/keys.js";
 import type { ExtensionRegistry } from "../../extensions/registry.js";
+import { stepActivity } from "../activity-steps.js";
 import { simulatedCapabilitySet } from "./capabilities.js";
-import { generateWorld, type SimWorld } from "./generate.js";
 import {
+  generateWorld,
+  type SimActivityItem,
+  type SimWorld,
+  simulatedActivityItems,
+} from "./generate.js";
+import {
+  type ActivityWalk,
   advance,
   answerAuthentication,
   answerRead,
+  createActivityWalk,
   createSchedule,
   currentOrder,
+  measuredActivityAt,
   type ReadAnswer,
   rawItemOf,
   type ScheduleState,
@@ -164,8 +182,21 @@ export class SimulatedAdapter implements CloudAdapter {
   readonly seed: number;
   /** Present exactly where the Capability_Set holds an Operation (vm-operations Req 1.1). */
   readonly operations?: AdapterOperations;
+  /**
+   * Present exactly where the Capability_Set includes an activity feature, which holds while the
+   * Activity_Interval is above 0 (hall-polish Req 26.5).
+   */
+  readonly readActivity?: () => Promise<AdapterResult<ActivityRead>>;
 
   readonly #connectionId: SimulatedConnection["id"];
+  readonly #registry: Pick<ExtensionRegistry, "declarations">;
+  /** The activity walks of the seed; built at the first activity read. */
+  #activityWalk: ActivityWalk | undefined;
+  /** The items with Activity_Values; the world's item set does not change, so built once. */
+  #activityItems: readonly SimActivityItem[] | undefined;
+  /** The stepped values last reported for each item, by category and provider identifier (Req 26.10). */
+  readonly #reportedActivity = new Map<string, ActivityValues>();
+  readonly #activityIntervalMs: number;
   readonly #clock: SimulationClock;
   readonly #ticker: SimulationTicker | undefined;
   readonly #onSinkError: (error: unknown) => void;
@@ -187,6 +218,9 @@ export class SimulatedAdapter implements CloudAdapter {
       );
     }
     this.#connectionId = connection.id;
+    this.#registry = registry;
+    this.#activityIntervalMs =
+      settings.activityInterval ?? ACTIVITY_INTERVAL_DEFAULT_SECONDS.simulated * 1_000;
     this.#clock = clock;
     this.#ticker = options.ticker;
     this.#onSinkError = options.onSinkError ?? rethrowLater;
@@ -200,6 +234,12 @@ export class SimulatedAdapter implements CloudAdapter {
     this.#state = createSchedule(world, settings, registry.declarations, connection.id);
     if (this.capabilitySet.includes(CHANGE_EVENTS_FEATURE)) {
       this.subscribeChangeEvents = (sink) => this.#subscribe(sink);
+    }
+    if (
+      this.#activityIntervalMs > 0 &&
+      ACTIVITY_FEATURE_IDS.some((id) => this.capabilitySet.includes(id))
+    ) {
+      this.readActivity = () => this.#readActivity();
     }
     const capabilities = new Set(this.capabilitySet);
     const hasOperation = registry.declarations.some((resolved) =>
@@ -281,6 +321,33 @@ export class SimulatedAdapter implements CloudAdapter {
   }
 
   // --- internals ---
+
+  /**
+   * One read of the Activity_Values (hall-polish Req 26.5, 26.8, 26.10). It is a read request, so it
+   * takes the schedule's next answer like any other read (Req 1.10, 1.11, 1.25), and a failure
+   * leaves the reported values as they were. On success it measures the walks of every item at the
+   * clock's time and reports each through `stepActivity`, given the values it reported before.
+   */
+  #readActivity(): Promise<AdapterResult<ActivityRead>> {
+    const answer = this.#read();
+    if (answer.outcome !== "ok") {
+      return Promise.resolve(answer);
+    }
+    this.#activityWalk ??= createActivityWalk(this.seed, this.#activityIntervalMs);
+    this.#activityItems ??= simulatedActivityItems(
+      this.#state.world,
+      this.#registry.declarations,
+      this.capabilitySet,
+    );
+    const measured = measuredActivityAt(this.#activityWalk, this.#activityItems, this.#state.time);
+    const items = measured.map((raw) => {
+      const key = `${raw.category}\u0000${raw.providerId}`;
+      const values = stepActivity(raw, this.#reportedActivity.get(key));
+      this.#reportedActivity.set(key, values);
+      return { ...raw, values };
+    });
+    return Promise.resolve({ outcome: "ok", value: { items } });
+  }
 
   /** Advances the schedule to the clock's time, sends its Change_Events, and returns that time. */
   #advance(): number {

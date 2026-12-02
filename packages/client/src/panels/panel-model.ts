@@ -86,6 +86,12 @@ export const PANEL_CONTROLS = {
   rearPanel: "rear-panel",
   /** The Cloud_Sign_In control (vm-operations Req 2.7, 7.8). */
   cloudSignIn: "cloud-sign-in",
+  /** The Copy identifier control of a selected Component's details (hall-polish Req 19.1). */
+  copyIdentifier: "copy-identifier",
+  /** The open-at-the-provider control of the Equipment item's details (hall-polish Req 19.4). */
+  entityConsoleLink: "entity-console-link",
+  /** The open-at-the-provider control of a selected Component's details (hall-polish Req 19.4). */
+  componentConsoleLink: "console-link",
   close: "close",
 } as const;
 
@@ -139,7 +145,12 @@ export interface InteractivePanelModel {
 /**
  * The model of the panel in Interactive_Mode, or undefined when no panel is in Interactive_Mode or
  * the displayed state does not hold its entity. `detailsOpen` applies to a Front_Panel only.
- * Without `operations` the panel shows no Operations, as before vm-operations.
+ * Without `operations` the panel shows no Operations, as before vm-operations. With
+ * `options.copyIdentifier`, a selected Component's details hold the Copy identifier control
+ * (hall-polish Req 19.1), first in their tab order. With `options.consoleLink.entity`, the open
+ * View_Details hold the open-at-the-provider control first in their tab order, and with
+ * `options.consoleLink.component`, a selected Component's details hold it after the Copy
+ * identifier control (Req 19.4); the caller sets them where a Console_Link has arrived.
  */
 export function interactivePanelModel(
   hallState: DisplayedState,
@@ -148,6 +159,10 @@ export function interactivePanelModel(
   detailsOpen: boolean,
   decls: readonly ExtensionDeclarationPublic[],
   operations?: OperationContext,
+  options: {
+    copyIdentifier?: boolean;
+    consoleLink?: { entity?: boolean; component?: boolean };
+  } = {},
 ): InteractivePanelModel | undefined {
   if (panel === null) return undefined;
   // The panel shows the optimistic Pending state of accepted Operations (vm-operations Req 5.1).
@@ -212,6 +227,9 @@ export function interactivePanelModel(
     if (detailsOpen) details = equipmentDetails(state, equipment, decls);
   }
   if (details !== undefined) {
+    if (options.consoleLink?.entity === true) {
+      entries.push({ kind: "control", id: PANEL_CONTROLS.entityConsoleLink });
+    }
     for (const component of details.components) {
       if (onFace.has(component.key)) continue;
       detailsTabComponents.add(component.key);
@@ -222,6 +240,12 @@ export function interactivePanelModel(
 
   const selectedDetails =
     selectedComponent === undefined ? undefined : componentDetails(state, selectedComponent, decls);
+  if (selectedDetails !== undefined && options.copyIdentifier === true) {
+    entries.push({ kind: "control", id: PANEL_CONTROLS.copyIdentifier });
+  }
+  if (selectedDetails !== undefined && options.consoleLink?.component === true) {
+    entries.push({ kind: "control", id: PANEL_CONTROLS.componentConsoleLink });
+  }
   for (const group of selectedDetails?.groupEntities ?? []) {
     entries.push({ kind: "control", id: groupControlId(group.key) });
   }

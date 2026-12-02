@@ -82,6 +82,7 @@ function setup() {
       focusHallTarget: () => {},
       focusOverlays: () => {},
       openOverviewMap: () => {},
+      openKeyboardHelp: () => {},
       showTooltip: () => {},
     },
     viewport: () => ({ width: 1600, height: 900 }),

@@ -42,6 +42,13 @@
 // - `operations`: the Operation_Service adds, replaces, or removes active Operations
 //   (`applyOperations`; vm-operations Req 5.8, 5.15, 5.17, design choice 4). Only the WorldState's
 //   `operations` change; the step's update comes from the reducer (`apply-operations.ts`).
+// - `activity`: up to a given number of the pending Activity_Values of one Data_Hall folded into
+//   the fields of its entities and Components (hall-polish Req 26.11; decisions item 50, option
+//   A). The Inventory_Service offers the changed values of each activity read (`offerActivity`),
+//   which wait in one `ActivityQueue` per Data_Hall, the latest value winning; the refresh
+//   scheduler calls `sendActivity` once per second, which runs one `activity` step per Data_Hall
+//   with pending values, so each update holds at most the given number of items of one Data_Hall.
+//   The step's update comes from the reducer (`apply-activity.ts`).
 // After every step that applied, the `onStep` listener receives the WorldState, after the sink
 // (vm-operations design choice 5).
 // A step whose reducer returns the WorldState unchanged, for example a window of Change_Events
@@ -92,7 +99,10 @@
 // A save that throws does not stop the State_Sync: the step's update is still sent, the failure is
 // recorded as a `layout-not-stored` problem, and the next step tries the Data_Hall again because
 // its Layout still differs from the one last stored. A Data_Hall that leaves the Layout keeps its
-// stored row, which is its Previous_Layout should its Region return.
+// stored row, which is its Previous_Layout should its Region return. A Data_Hall whose stored
+// Layout lacks the Middle_Out_Order marker is stored once after the first full refresh even where
+// its Layout is unchanged, so the stored row gains the marker and the one-time re-placement of
+// hall-polish Requirement 24, criterion 5 is not repeated after the next restart (criterion 6).
 //
 // Failures inside a step. A reducer that throws (a Change_Event or read result that gives the
 // values of another key, or a refresh of another Cloud_Connection) leaves the WorldState as it was
@@ -100,6 +110,7 @@
 // out. A sink that throws is recorded as `sink-failed`; the step stays applied. No problem text
 // holds a credential value or the content of an event.
 import type {
+  ActivityValues,
   AdapterFailure,
   AdapterResult,
   ChangeEvent,
@@ -118,6 +129,8 @@ import type {
 import type { Clock, Timers } from "../adapters/runtime.js";
 import { entityKey } from "../core/keys.js";
 import type { Storage } from "../storage/storage.js";
+import { ActivityQueue } from "./activity-queue.js";
+import { activityHallOf, applyActivity, lastSentActivity } from "./apply-activity.js";
 import { applyReadResult, type ReductionDraft, reduceChangeEvent } from "./apply-event.js";
 import { applyOperations, type OperationsChange } from "./apply-operations.js";
 import { applyRefresh, type FullRefresh } from "./apply-refresh.js";
@@ -150,7 +163,8 @@ export type StepKind =
   | "definitions"
   | "rename"
   | "removal"
-  | "operations";
+  | "operations"
+  | "activity";
 
 /**
  * The applied Layout_Definitions of a Cloud_Connection, at most one per Data_Hall, which the
@@ -274,6 +288,12 @@ interface Entry {
   state: WorldState;
   /** The Layout last stored for each Data_Hall, or loaded from storage at startup. */
   readonly stored: Map<DataHallId, DataHall>;
+  /**
+   * The Data_Halls of `stored` whose stored Layout lacks the Middle_Out_Order marker (hall-polish
+   * design choice 24). Each is stored again after its first mapping, with the marker, even where
+   * the re-placement left its Layout as it was, so that it is re-placed at most once (Req 24.6).
+   */
+  readonly unmarked: Set<DataHallId>;
   /** The outstanding `layout-not-stored` problems, by Data_Hall. */
   readonly storeProblems: Map<DataHallId, StateSyncProblem>;
   /** The Change_Events of the open grouping window, in order of receipt. */
@@ -283,6 +303,8 @@ interface Entry {
   /** Cancels the timer that closes the open grouping window; absent while none is open. */
   cancelWindow: (() => void) | undefined;
   unsubscribe: Unsubscribe | undefined;
+  /** The pending Activity_Values of each Data_Hall (file header, `activity`). */
+  readonly activity: Map<DataHallId, ActivityQueue>;
 }
 
 type StepOutcome =
@@ -371,8 +393,12 @@ export class StateSync {
       throw new RangeError(`The State_Sync already holds Cloud_Connection ${connectionId}`);
     }
     const stored = new Map<DataHallId, DataHall>();
+    const unmarked = new Set<DataHallId>();
     for (const hall of (initial.storedLayout ?? initial.layout).dataHalls) {
       stored.set(hall.id, hall);
+      if (initial.storedLayout !== null && !initial.storedMiddleOut.has(hall.id)) {
+        unmarked.add(hall.id);
+      }
     }
     const entry: Entry = {
       connectionId,
@@ -380,11 +406,13 @@ export class StateSync {
       adapter,
       state: initial,
       stored,
+      unmarked,
       storeProblems: new Map(),
       buffer: [],
       held: [],
       cancelWindow: undefined,
       unsubscribe: undefined,
+      activity: new Map(),
     };
     this.#entries.set(connectionId, entry);
     entry.unsubscribe = adapter.subscribeChangeEvents?.((event) => this.#receive(entry, event));
@@ -423,6 +451,7 @@ export class StateSync {
     entry.cancelWindow = undefined;
     entry.buffer = [];
     entry.held = [];
+    entry.activity.clear();
   }
 
   /** Removes every Cloud_Connection. */
@@ -544,6 +573,93 @@ export class StateSync {
       (prev, next) => update ?? diff(prev, next),
     );
     return outcome.ok ? outcome.update : undefined;
+  }
+
+  /**
+   * Offers the changed Activity_Values of one activity read (hall-polish Req 26.11; file header,
+   * `activity`): each item joins the `ActivityQueue` of its Data_Hall, where a later read replaces
+   * an unsent value and an item whose values equal those last sent, which its fields hold in the
+   * WorldState, leaves the queue. An item that the WorldState does not hold is left out; the full
+   * refresh that adds it carries its values. Sends nothing; `sendActivity` does. Does nothing for
+   * a Cloud_Connection that the pipeline does not hold, such as one removed while its read ran.
+   */
+  offerActivity(connectionId: ConnectionId, values: ReadonlyMap<ItemKey, ActivityValues>): void {
+    const entry = this.#entries.get(connectionId);
+    if (entry === undefined) {
+      return;
+    }
+    const byHall = new Map<DataHallId, Map<ItemKey, ActivityValues>>();
+    for (const [key, itemValues] of values) {
+      const hall = activityHallOf(entry.state, key);
+      if (hall === undefined) {
+        continue;
+      }
+      let changes = byHall.get(hall);
+      if (changes === undefined) {
+        changes = new Map();
+        byHall.set(hall, changes);
+      }
+      changes.set(key, itemValues);
+    }
+    const lastSent = lastSentActivity(entry.state);
+    for (const [hall, changes] of byHall) {
+      let queue = entry.activity.get(hall);
+      if (queue === undefined) {
+        queue = new ActivityQueue();
+        entry.activity.set(hall, queue);
+      }
+      queue.offer(changes, lastSent);
+    }
+  }
+
+  /** The number of items with unsent Activity_Values of a Cloud_Connection, over its Data_Halls. */
+  activityPending(connectionId: ConnectionId): number {
+    let pending = 0;
+    for (const queue of this.#entries.get(connectionId)?.activity.values() ?? []) {
+      pending += queue.pending;
+    }
+    return pending;
+  }
+
+  /**
+   * Takes up to `max` items from the `ActivityQueue` of each Data_Hall of the Cloud_Connection and
+   * applies each Data_Hall's items as one `activity` step with one update (file header). The
+   * refresh scheduler calls it once per second. Returns the updates sent, in code-unit order of the
+   * Data_Hall identifiers. Does nothing for a Cloud_Connection that the pipeline does not hold.
+   */
+  sendActivity(connectionId: ConnectionId, max: number): StateSyncUpdate[] {
+    const entry = this.#entries.get(connectionId);
+    if (entry === undefined) {
+      return [];
+    }
+    const updates: StateSyncUpdate[] = [];
+    const halls = [...entry.activity.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const hall of halls) {
+      const queue = entry.activity.get(hall) as ActivityQueue;
+      if (!entry.state.layout.dataHalls.some(({ id }) => id === hall)) {
+        entry.activity.delete(hall); // The Data_Hall left the Layout; its values go nowhere.
+        continue;
+      }
+      if (queue.pending === 0) {
+        continue;
+      }
+      const taken = queue.take(max);
+      let update: StateSyncUpdate | undefined;
+      const outcome = this.#step(
+        entry,
+        "activity",
+        (state) => {
+          const result = applyActivity(state, hall, taken);
+          update = result.update;
+          return result.state;
+        },
+        (prev, next) => update ?? diff(prev, next),
+      );
+      if (outcome.ok && outcome.update !== undefined) {
+        updates.push(outcome.update);
+      }
+    }
+    return updates;
   }
 
   /**
@@ -734,16 +850,20 @@ export class StateSync {
     }
     for (const hall of entry.state.layout.dataHalls) {
       const last = entry.stored.get(hall.id);
-      if (last === hall) {
+      // A stored Layout without the Middle_Out_Order marker is stored again with it (Req 24.6).
+      const marked = !entry.unmarked.has(hall.id);
+      if (marked && last === hall) {
         continue;
       }
-      if (last !== undefined && sameData(last, hall)) {
+      if (marked && last !== undefined && sameData(last, hall)) {
         entry.stored.set(hall.id, hall);
         continue;
       }
       try {
+        // Every Layout of the Layout_Mapper is placed in the Middle_Out_Order.
         this.#storage.saveLayout(hall);
         entry.stored.set(hall.id, hall);
+        entry.unmarked.delete(hall.id);
         entry.storeProblems.delete(hall.id);
       } catch (error) {
         const problem: StateSyncProblem = {

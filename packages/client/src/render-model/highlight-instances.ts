@@ -25,6 +25,10 @@
 // (`LINK_HEALTH_PATTERNS`), while every highlight lies around its Hall_Item, outside it. Their
 // colours are none of the Health_State colours either (`HIGHLIGHT_COLOURS`). Where one Hall_Item
 // carries several highlights, they lie at different distances from it, so each stays readable.
+// The Hover_Outline and the Focus_Outline (hall-polish task 15.1) come from `buildOutlines`, on
+// the one hovered or focused Equipment face, Component, or Link (`InteractionOutlines`).
+// Every highlight line carries a dark rim of `OUTLINE_RIM_PIXELS` on each side (`highlightCross`),
+// so it keeps its contrast over light Color_By faces (hall-polish task 10.7, user decision).
 //
 // The highlights of a kind whose View_Layer is off are omitted (Requirement 10, criterion 18): a
 // Component of a Component_Kind, or a Link of a Link_Kind, that an Extension with an off View_Layer
@@ -56,6 +60,7 @@ import { routeLink } from "../geometry/link-route.js";
 import type { HallGeometry } from "../geometry/place-hall.js";
 import { add3, distance3, scale3, sub3, type Vec3 } from "../geometry/vec.js";
 import type { HighlightSet } from "../health/summary.js";
+import { OUTLINE_RIM } from "../overlays/palette.js";
 import { srgbHexToLinear } from "../renderer/glyph-layout.js";
 import type { AssociationCategory, AssociationResult } from "../selection/associations.js";
 import type { Selection } from "../selection/types.js";
@@ -73,6 +78,8 @@ import { linkKindOf } from "./link-instances.js";
 export type HighlightPattern =
   | { kind: "solid" }
   | { kind: "dots" }
+  /** Even long dashes, the pattern of the See_Through_Outline (hall-polish Req 13.10). */
+  | { kind: "dashes" }
   /** Groups of `dashes` dashes, each group followed by a longer gap. */
   | { kind: "dash-groups"; dashes: number };
 
@@ -82,18 +89,26 @@ export const PATTERN_GAP = 1;
 export const PATTERN_GROUP_GAP = 3.5;
 export const PATTERN_DOT = 0.5;
 export const PATTERN_DOT_PERIOD = 1.5;
+/** The long dash of the `dashes` pattern and its period: two thirds lit, unlike every other. */
+export const PATTERN_LONG_DASH = 3;
+export const PATTERN_LONG_DASH_PERIOD = 4.5;
 /** One pattern unit on Equipment outlines and Link rails, in metres. */
 export const PATTERN_UNIT = 0.02;
 /** The pattern units along one side of a Component outline. */
 export const COMPONENT_SIDE_UNITS = 8;
 
-/** The code of a pattern in the segment data: 0 solid, -1 dots, n for groups of n dashes. */
+/**
+ * The code of a pattern in the segment data: 0 solid, -1 dots, -2 long dashes, n for groups of n
+ * dashes.
+ */
 export function patternCode(pattern: HighlightPattern): number {
   switch (pattern.kind) {
     case "solid":
       return 0;
     case "dots":
       return -1;
+    case "dashes":
+      return -2;
     case "dash-groups":
       return pattern.dashes;
   }
@@ -106,6 +121,7 @@ function mod(a: number, b: number): number {
 /** Whether the pattern of `code` is drawn at `along` pattern units; `HIGHLIGHT_PATTERN_GLSL` agrees. */
 export function patternLit(code: number, along: number): boolean {
   if (code > -0.5 && code < 0.5) return true;
+  if (code < -1.5) return mod(along, PATTERN_LONG_DASH_PERIOD) < PATTERN_LONG_DASH;
   if (code < 0) return mod(along, PATTERN_DOT_PERIOD) < PATTERN_DOT;
   const dashes = Math.round(code);
   const group = dashes * (PATTERN_DASH + PATTERN_GAP) - PATTERN_GAP;
@@ -122,6 +138,7 @@ float highlightMod(float a, float b) {
 }
 bool highlightPatternLit(float code, float along) {
   if (code > -0.5 && code < 0.5) return true;
+  if (code < -1.5) return highlightMod(along, ${glslFloat(PATTERN_LONG_DASH_PERIOD)}) < ${glslFloat(PATTERN_LONG_DASH)};
   if (code < 0.0) return highlightMod(along, ${glslFloat(PATTERN_DOT_PERIOD)}) < ${glslFloat(PATTERN_DOT)};
   float dashes = floor(code + 0.5);
   float group = dashes * ${glslFloat(PATTERN_DASH + PATTERN_GAP)} - ${glslFloat(PATTERN_GAP)};
@@ -130,18 +147,85 @@ bool highlightPatternLit(float code, float along) {
 }
 `;
 
-// ---- Styles -----------------------------------------------------------------------------------
-
-export type HighlightRole = "selected" | "association" | "summary";
+// ---- Rim --------------------------------------------------------------------------------------
 
 /**
- * The colours of the highlights: white, cyan, and magenta, none of them a Health_State colour.
- * The patterns and shapes, not the colours, are what tell them apart (see the file header).
+ * The dark rim on both sides of every highlight line (hall-polish task 10.7, user decision): each
+ * line of an outline, corner bracket, or Link rail is drawn `OUTLINE_RIM_PIXELS` wider on each
+ * side, and those extra pixels take `OUTLINE_RIM_COLOUR`, so the outline is seen against the rim
+ * on whatever face, Color_By colour, or Rack_Frame lies around it (Requirement 10, criterion 3;
+ * Requirement 13, criterion 10; Property 18). The rim follows the pattern: a gap of a dashed or
+ * dotted outline draws no rim either, so the patterns stay as they are.
  */
-export const HIGHLIGHT_COLOURS: Readonly<Record<HighlightRole, string>> = {
+export const OUTLINE_RIM_COLOUR: string = OUTLINE_RIM;
+/** The width of the rim on each side of a highlight line, in pixels. */
+export const OUTLINE_RIM_PIXELS = 1;
+
+/** What a highlight line draws at a distance across it: its colour, the rim, or nothing. */
+export type HighlightCross = "lit" | "rim" | "none";
+
+/**
+ * What a highlight line whose half width is `halfPixels` draws `sidePixels` from its middle, in
+ * pixels across the line; `hollow` is the share of the half width that a Link's band leaves empty
+ * about its middle (`LINK_HOLLOW_SHARE`, or 0 for a full line). The lit band runs from
+ * `hollow × halfPixels` to `halfPixels`, with `OUTLINE_RIM_PIXELS` of rim beyond each of its
+ * edges. `HIGHLIGHT_RIM_GLSL` agrees.
+ */
+export function highlightCross(
+  sidePixels: number,
+  halfPixels: number,
+  hollow: number,
+): HighlightCross {
+  const d = Math.abs(sidePixels);
+  const inner = hollow * halfPixels;
+  if (d > halfPixels + OUTLINE_RIM_PIXELS || d < inner - OUTLINE_RIM_PIXELS) return "none";
+  return d > halfPixels || d < inner ? "rim" : "lit";
+}
+
+const glslVec3 = ([r, g, b]: readonly number[]): string =>
+  `vec3(${[r, g, b].map((c) => (c ?? 0).toFixed(6)).join(", ")})`;
+
+/**
+ * GLSL: the rim width `HIGHLIGHT_RIM_PIXELS`, the linear rim colour `HIGHLIGHT_RIM_COLOR`, and
+ * `float highlightCross(float side, float halfPixels, float hollow)`, which gives 0 for nothing,
+ * 1 for the rim, and 2 for the lit line, as `highlightCross`.
+ */
+export const HIGHLIGHT_RIM_GLSL = /* glsl */ `
+const float HIGHLIGHT_RIM_PIXELS = ${glslFloat(OUTLINE_RIM_PIXELS)};
+const vec3 HIGHLIGHT_RIM_COLOR = ${glslVec3(srgbHexToLinear(OUTLINE_RIM_COLOUR))};
+float highlightCross(float side, float halfPixels, float hollow) {
+  float d = abs(side);
+  float inner = hollow * halfPixels;
+  if (d > halfPixels + HIGHLIGHT_RIM_PIXELS || d < inner - HIGHLIGHT_RIM_PIXELS) return 0.0;
+  return (d > halfPixels || d < inner) ? 1.0 : 2.0;
+}
+`;
+
+// ---- Styles -----------------------------------------------------------------------------------
+
+export type HighlightRole =
+  | "selected"
+  | "association"
+  | "summary"
+  | "hover"
+  | "focus"
+  | "see-through"
+  | "change-pulse";
+
+/**
+ * The colours of the highlights: white, cyan, magenta, light grey for the Hover_Outline, pale
+ * yellow for the Focus_Outline, and grey for the Change_Pulse, none of them a Health_State colour
+ * (the Change_Pulse is white or grey only, hall-polish Req 16.2). The See_Through_Outline keeps the
+ * colour of the highlight that it continues. The patterns, shapes, and outline widths, not the
+ * colours, are what tell them apart (see the file header and `HOVER_STYLE` below).
+ */
+export const HIGHLIGHT_COLOURS: Readonly<Record<Exclude<HighlightRole, "see-through">, string>> = {
   selected: "#ffffff",
   association: "#4fd8ff",
   summary: "#e070ff",
+  hover: "#d7dde4",
+  focus: "#fff1b8",
+  "change-pulse": "#c8ccd2",
 };
 
 /** The share of a Link's band width, about its middle, that the rails leave empty. */
@@ -203,6 +287,84 @@ export const SUMMARY_STYLE: HighlightStyle = {
   linkMinPixels: 18,
   linkPattern: { kind: "dots" },
 };
+
+// The styles of hall-polish Requirement 10, criterion 4, told apart without colour perception:
+// - the Selected_Item highlight: a solid outline of 3 pixels at least;
+// - the Hover_Outline: a solid outline of half that width, 1.5 pixels, closer to the face than any
+//   Association_Highlight;
+// - the Focus_Outline: a solid outline of 5 pixels at least, outside every other highlight;
+// - each Association_Highlight: groups of k + 1 dashes; the Health_Summary: corner brackets;
+// - the See_Through_Outline (`seeThroughStyle`): long dashes, two thirds lit, at half the width of
+//   the highlight that it continues behind whatever hides the Hall_Item (Req 13.10), a pattern
+//   that no highlight in view uses;
+// - the Change_Pulse: a dotted outline, grey, on Equipment only; `render-model/change-pulse.ts`
+//   grows its margin over the pulse.
+
+export const HOVER_STYLE: HighlightStyle = {
+  role: "hover",
+  colour: HIGHLIGHT_COLOURS.hover,
+  shape: "outline",
+  pattern: { kind: "solid" },
+  equipmentMargin: 0.0055,
+  componentScale: 1.5,
+  lineWidth: 0.002,
+  lineMinPixels: 1.5,
+  linkWidth: 0.014,
+  linkMinPixels: 6,
+  linkPattern: { kind: "solid" },
+};
+
+export const FOCUS_STYLE: HighlightStyle = {
+  role: "focus",
+  colour: HIGHLIGHT_COLOURS.focus,
+  shape: "outline",
+  pattern: { kind: "solid" },
+  equipmentMargin: 0.02,
+  componentScale: 2.6,
+  lineWidth: 0.007,
+  lineMinPixels: 5,
+  linkWidth: 0.058,
+  linkMinPixels: 22,
+  linkPattern: { kind: "solid" },
+};
+
+/** The Change_Pulse at its start; `render-model/change-pulse.ts` grows the margin from here. */
+export const CHANGE_PULSE_STYLE: HighlightStyle = {
+  role: "change-pulse",
+  colour: HIGHLIGHT_COLOURS["change-pulse"],
+  shape: "outline",
+  pattern: { kind: "dots" },
+  equipmentMargin: 0.024,
+  componentScale: 2.9,
+  lineWidth: 0.004,
+  lineMinPixels: 3,
+  linkWidth: 0.05,
+  linkMinPixels: 18,
+  linkPattern: { kind: "dots" },
+};
+
+/** The pattern of every See_Through_Outline. */
+export const SEE_THROUGH_PATTERN: HighlightPattern = { kind: "dashes" };
+/** The share of the in-view outline width that the See_Through_Outline takes. */
+export const SEE_THROUGH_WIDTH_SHARE = 0.5;
+
+/**
+ * The See_Through_Outline of a highlight: the same geometry and colour, drawn behind whatever hides
+ * the Hall_Item in long dashes at half the width (hall-polish Req 13.10; decisions item 7). The
+ * corner brackets of the Health_Summary stay brackets.
+ */
+export function seeThroughStyle(inView: HighlightStyle): HighlightStyle {
+  return {
+    ...inView,
+    role: "see-through",
+    pattern: SEE_THROUGH_PATTERN,
+    lineWidth: inView.lineWidth * SEE_THROUGH_WIDTH_SHARE,
+    lineMinPixels: inView.lineMinPixels * SEE_THROUGH_WIDTH_SHARE,
+    linkWidth: inView.linkWidth * SEE_THROUGH_WIDTH_SHARE,
+    linkMinPixels: inView.linkMinPixels * SEE_THROUGH_WIDTH_SHARE,
+    linkPattern: SEE_THROUGH_PATTERN,
+  };
+}
 
 /** The Association_Highlight style of the k-th Association_Kind or Link_Kind (see the header). */
 export function associationStyle(index: number): HighlightStyle {
@@ -275,6 +437,35 @@ export interface HighlightInput {
   associations: AssociationResult;
   /** `summaryHighlight(state, geometry, pick)`. */
   summary: HighlightSet;
+}
+
+/** What one Hall_Item's highlight is built from: no selection, association, or summary. */
+export type ItemInput = Pick<HighlightInput, "state" | "geometry" | "declarations" | "layersOn">;
+
+type PanelFaceName = "front" | "rear";
+
+/**
+ * The Hall_Item of a Hover_Outline or a Focus_Outline (hall-polish Req 10.1, 10.2): an Equipment
+ * item with the face under the pointer or with keyboard focus, which alone takes the outline, or
+ * a Component or a Link, which carries no face.
+ */
+export interface OutlineTarget {
+  key: ItemKey;
+  face?: PanelFaceName;
+}
+
+/** The Hall_Item under the pointer and the one with keyboard focus in the Hall_View, or null. */
+export interface InteractionOutlines {
+  hover: OutlineTarget | null;
+  focus: OutlineTarget | null;
+}
+
+export const NO_OUTLINES: InteractionOutlines = Object.freeze({ hover: null, focus: null });
+
+/** Whether two outline targets name the same Hall_Item and face. */
+export function sameOutlineTarget(a: OutlineTarget | null, b: OutlineTarget | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.key === b.key && a.face === b.face;
 }
 
 class SegmentWriter {
@@ -431,9 +622,10 @@ function targetOf(state: DisplayedState, key: ItemKey): HighlightTarget | undefi
 }
 
 function equipmentSegments(
-  input: HighlightInput,
+  input: Pick<HighlightInput, "geometry">,
   key: EntityKey,
   style: HighlightStyle,
+  only: PanelFaceName | undefined = undefined,
 ): number[] | undefined {
   const equipment = input.geometry.equipment.get(key);
   if (equipment === undefined) return undefined;
@@ -445,7 +637,13 @@ function equipmentSegments(
     0,
     undefined,
   );
-  for (const face of [equipment.frontFace, equipment.rearFace]) {
+  const faces =
+    only === "front"
+      ? [equipment.frontFace]
+      : only === "rear"
+        ? [equipment.rearFace]
+        : [equipment.frontFace, equipment.rearFace];
+  for (const face of faces) {
     const halfWidth = face.width / 2 + style.equipmentMargin;
     const halfHeight = face.height / 2 + style.equipmentMargin;
     const center = add3(face.center, scale3(face.normal, EQUIPMENT_OUTLINE_OFFSET));
@@ -461,7 +659,7 @@ function equipmentSegments(
 }
 
 function componentSegments(
-  input: HighlightInput,
+  input: ItemInput,
   key: ComponentKey,
   style: HighlightStyle,
   kinds: KindIndex,
@@ -475,6 +673,7 @@ function componentSegments(
   if (placed === undefined || cell === undefined) return undefined;
   const { face } = placed;
   const area = componentArea(geometry, placed.equipment, placed.panelFace);
+  if (area === undefined) return undefined;
   const position = cellPoint(area, cell);
   const side = markerSize(area, cell) * style.componentScale;
   const center = add3(position, scale3(face.normal, MARKER_DEPTH / 2 + COMPONENT_OUTLINE_STANDOFF));
@@ -494,7 +693,7 @@ function componentSegments(
 }
 
 function linkSegments(
-  input: HighlightInput,
+  input: ItemInput,
   key: LinkKey,
   style: HighlightStyle,
   kinds: KindIndex,
@@ -531,17 +730,18 @@ export function highlightInstance(
 }
 
 function instanceWith(
-  input: HighlightInput,
+  input: ItemInput,
   key: ItemKey,
   style: HighlightStyle,
   kind: HighlightInstance["kind"],
   kinds: KindIndex,
+  face: PanelFaceName | undefined = undefined,
 ): HighlightInstance | undefined {
   const target = targetOf(input.state, key);
   let values: number[] | undefined;
   switch (target) {
     case "equipment":
-      values = equipmentSegments(input, key as EntityKey, style);
+      values = equipmentSegments(input, key as EntityKey, style, face);
       break;
     case "component":
       values = componentSegments(input, key as ComponentKey, style, kinds);
@@ -599,6 +799,64 @@ export function buildHighlights(input: HighlightInput): HighlightModel {
     segmentCount += instance.segments.length / HIGHLIGHT_SEGMENT_STRIDE;
   }
   return { instances, segmentCount };
+}
+
+/**
+ * The Hover_Outline on the Hall_Item under the pointer and the Focus_Outline on the one with
+ * keyboard focus (hall-polish Req 10.1 to 10.4), in `HOVER_STYLE` and `FOCUS_STYLE`: on an
+ * Equipment item, around the one face that is hovered or focused; each only where the
+ * Hall_Renderer draws its Hall_Item, as every other highlight. Both carry the dark rim of every
+ * highlight line (Req 10.3). Kept apart from `buildHighlights` so that a hover, which can change
+ * every frame, rebuilds only these two instances.
+ */
+export function buildOutlines(input: ItemInput, outlines: InteractionOutlines): HighlightModel {
+  const kinds = indexKinds(input.declarations, input.layersOn);
+  const instances: HighlightInstance[] = [];
+  for (const [target, style] of [
+    [outlines.hover, HOVER_STYLE],
+    [outlines.focus, FOCUS_STYLE],
+  ] as const) {
+    if (target === null) continue;
+    const instance = instanceWith(input, target.key, style, undefined, kinds, target.face);
+    if (instance !== undefined) instances.push(instance);
+  }
+  return { instances, segmentCount: countSegments(instances) };
+}
+
+/**
+ * The Change_Pulse on both faces of each Equipment item of `keys` (hall-polish Req 16.1 to 16.3),
+ * in `style`, which is `CHANGE_PULSE_STYLE` with the margin of the pulse's current frame; only
+ * where the Hall_Renderer draws the Equipment item.
+ */
+export function buildPulses(
+  input: ItemInput,
+  keys: Iterable<EntityKey>,
+  style: HighlightStyle = CHANGE_PULSE_STYLE,
+): HighlightModel {
+  const kinds = indexKinds(input.declarations, input.layersOn);
+  const instances: HighlightInstance[] = [];
+  for (const key of keys) {
+    if (targetOf(input.state, key) !== "equipment") continue;
+    const instance = instanceWith(input, key, style, undefined, kinds);
+    if (instance !== undefined) instances.push(instance);
+  }
+  return { instances, segmentCount: countSegments(instances) };
+}
+
+/** The instances of `a` followed by those of `b`, in one model. */
+export function concatHighlights(a: HighlightModel, b: HighlightModel): HighlightModel {
+  if (b.instances.length === 0) return a;
+  if (a.instances.length === 0) return b;
+  return {
+    instances: [...a.instances, ...b.instances],
+    segmentCount: a.segmentCount + b.segmentCount,
+  };
+}
+
+function countSegments(instances: readonly HighlightInstance[]): number {
+  let count = 0;
+  for (const instance of instances) count += instance.segments.length / HIGHLIGHT_SEGMENT_STRIDE;
+  return count;
 }
 
 /**

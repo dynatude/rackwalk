@@ -32,6 +32,7 @@ import {
   COMPUTE_KINDS,
   type ConfiguredHealthRule,
   type ConnectionId,
+  type DataHallId,
   type EntityKey,
   type IncompleteData,
   type Inventory,
@@ -40,6 +41,7 @@ import {
   type Layout,
   type LayoutDefinition,
   type LayoutOptions,
+  type LayoutRePlaced,
   type OperationId,
   type PairAssociations,
   type ProviderOrder,
@@ -86,6 +88,13 @@ export interface WorldProblems {
   readonly connectionErrors: readonly CloudConnectionError[];
   /** The Layout_Definition entries that the last mapping skipped; `recompute` sets them. */
   readonly layout: readonly SkippedEntry[];
+  /**
+   * The one-time re-placement of each Data_Hall whose stored Layout lacked the Middle_Out_Order
+   * marker (hall-polish Req 24.5), one per Data_Hall, in Data_Hall order. `recompute` adds or
+   * replaces the record of each Data_Hall that a mapping re-places and keeps the others, so the
+   * record stands after the mapping that drops the stored Layout.
+   */
+  readonly rePlaced: readonly LayoutRePlaced[];
 }
 
 /**
@@ -117,6 +126,12 @@ export interface WorldState {
    * applied, so the stored positions survive a restart (Req 3.19, 3.20). Null afterwards.
    */
   readonly storedLayout: Layout | null;
+  /**
+   * The Data_Halls of `storedLayout` whose stored Layout carries the Middle_Out_Order marker
+   * (hall-polish design choice 24). `recompute` passes them to `mapLayout` with the stored Layout,
+   * which re-places the other Data_Halls once (hall-polish Req 24.5, 24.6).
+   */
+  readonly storedMiddleOut: ReadonlySet<DataHallId>;
   /** Whether a full refresh has been applied; `applyRefresh` sets it. */
   readonly fullRefreshApplied: boolean;
   /** The Health_States with their reasons, as the last `recompute` computed them (Req 4.1, 4.11). */
@@ -155,8 +170,18 @@ export interface WorldStateInit {
   readonly capabilitySet: CapabilitySet;
   /** The Refresh_Interval of the Cloud_Connection, in milliseconds. */
   readonly refreshInterval: number;
+  /**
+   * The Activity_Interval of the Cloud_Connection in seconds (`activityIntervalSecondsOf`), which
+   * the Cloud_Connection_Status carries (hall-polish Req 26.14). Absent: 0, the reads are off.
+   */
+  readonly activityIntervalSeconds?: number | undefined;
   /** The Layout that storage holds for the Cloud_Connection's Data_Halls; none means empty (Req 3.20). */
   readonly storedLayout?: Layout | undefined;
+  /**
+   * The Data_Halls of `storedLayout` whose stored Layout carries the Middle_Out_Order marker
+   * (`storedMiddleOutOf`). Absent: every Data_Hall of `storedLayout` carries it.
+   */
+  readonly storedMiddleOut?: ReadonlySet<DataHallId> | undefined;
 }
 
 /** An Inventory of the Cloud_Connection that holds nothing. */
@@ -189,6 +214,7 @@ export const NO_PROBLEMS: WorldProblems = {
   incompleteData: [],
   connectionErrors: [],
   layout: [],
+  rePlaced: [],
 };
 
 /** The index of no holder. */
@@ -206,6 +232,8 @@ export function createWorldState(init: WorldStateInit): WorldState {
     inventory: emptyInventory(init.connectionId),
     layout: { dataHalls: [] },
     storedLayout: init.storedLayout ?? { dataHalls: [] },
+    storedMiddleOut:
+      init.storedMiddleOut ?? new Set((init.storedLayout?.dataHalls ?? []).map(({ id }) => id)),
     fullRefreshApplied: false,
     health: emptyHealth(),
     lastApplied: new Map(),
@@ -215,6 +243,8 @@ export function createWorldState(init: WorldStateInit): WorldState {
       refreshInterval: init.refreshInterval,
       readRequestsFailing: false,
       unavailable: false,
+      lastActivityRead: null,
+      activityIntervalSeconds: init.activityIntervalSeconds ?? 0,
     },
     hostsAbsent: false,
     problems: NO_PROBLEMS,
@@ -262,6 +292,8 @@ export function recompute(state: WorldState, now: number): WorldState {
     options: settings.layoutOptions,
     declarations,
     hostsAbsent: state.hostsAbsent,
+    // The mapper's own Layout carries the marker; only a stored Layout can lack it.
+    ...(state.storedLayout !== null ? { previousMiddleOut: state.storedMiddleOut } : {}),
   });
   const health = computeHealth({
     inventory,
@@ -276,8 +308,27 @@ export function recompute(state: WorldState, now: number): WorldState {
     layout: mapped.layout,
     storedLayout: state.fullRefreshApplied ? null : state.storedLayout,
     health,
-    problems: { ...state.problems, layout: mapped.skipped },
+    problems: {
+      ...state.problems,
+      layout: mapped.skipped,
+      rePlaced: withRePlaced(state.problems.rePlaced, mapped.rePlaced),
+    },
   };
+}
+
+/** The re-placement records with those of a mapping added, one per Data_Hall, in Data_Hall order. */
+function withRePlaced(
+  recorded: readonly LayoutRePlaced[],
+  added: readonly LayoutRePlaced[],
+): readonly LayoutRePlaced[] {
+  if (added.length === 0) {
+    return recorded;
+  }
+  const byHall = new Map(recorded.map((record) => [record.dataHall, record] as const));
+  for (const record of added) {
+    byHall.set(record.dataHall, record);
+  }
+  return [...byHall.values()].sort((a, b) => compareCodeUnits(a.dataHall, b.dataHall));
 }
 
 // ---------------------------------------------------------------------------------------------

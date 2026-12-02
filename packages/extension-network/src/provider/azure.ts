@@ -17,6 +17,8 @@
 //   zones of their Region.
 // Azure exposes no Hosts, so the reader reports no Network_Port, Switch, or Network_Cable
 // (Req 5.15). An interface without a MAC address keeps its other fields (`shared.ts`).
+// `features` names `interface-activity`: the backend's Azure read client reads the traffic of each
+// Virtual_Interface's network interface through `metrics:getBatch` (hall-polish Req 26.7).
 //
 // The two Operation entries run under the operation client that the Production_Adapter builds
 // from the requesting User's Cloud_Identity (`ProviderOperationContext.client`). Every Azure
@@ -37,11 +39,18 @@
 //   every action is granted, Refused where any is not (Req 8.11; decisions item 44).
 // A step that ARM refuses rejects with ARM's error unchanged, so that the Production_Adapter
 // classifies it. No credential reaches this module.
+//
+// `azureVirtualInterfaceConsoleLink` builds the Console_Link of a Virtual_Interface (hall-polish
+// Req 19.9, design choice 20) from its resource identifier alone, without a provider request: the
+// Azure portal's overview of the network interface resource,
+// `https://portal.azure.com/#@/resource<resourceId>/overview`, with each segment of the identifier
+// percent-encoded. An identifier that is no network interface resource identifier gets none.
 import type {
   AzureInterfaceOperationClient,
   AzureNetworkInterfaceDescription,
   AzureNetworkReadClient,
   ComputeItems,
+  ConsoleLinkTarget,
   OperationPermission,
   ProviderId,
   ProviderKindReader,
@@ -51,8 +60,8 @@ import type {
   ProviderPermission,
   ProviderSupport,
 } from "@rackwalk/contract";
-import { COMPUTE_KINDS } from "@rackwalk/contract";
-import { NETWORK_OPERATIONS } from "../declaration.js";
+import { ACTIVITY_FEATURES, COMPUTE_KINDS } from "@rackwalk/contract";
+import { NETWORK_KINDS, NETWORK_OPERATIONS } from "../declaration.js";
 import {
   combinePermissions,
   InterfaceOperationError,
@@ -288,15 +297,42 @@ export const AZURE_CONNECT_INTERFACE: ProviderOperationSupport<AzureInterfaceOpe
 export const AZURE_INTERFACE_OPERATION_ENTRIES: readonly ProviderOperationSupport<AzureInterfaceOperationClient>[] =
   Object.freeze([AZURE_DISCONNECT_INTERFACE, AZURE_CONNECT_INTERFACE]);
 
+// ---------------------------------------------------------------------------------------------
+// The Console_Link (hall-polish Req 19.9)
+// ---------------------------------------------------------------------------------------------
+
+/** An ARM network interface resource identifier, without case. */
+const NETWORK_INTERFACE_ID =
+  /^\/subscriptions\/[^/]+\/resourceGroups\/[^/]+\/providers\/Microsoft\.Network\/networkInterfaces\/[^/]+$/i;
+
 /**
- * The Azure Provider_Support: it covers `network-interfaces` through its reader's kinds and
- * `interface-operations` through its two entries, and not `network-cabling`.
+ * The Console_Link of a Virtual_Interface: the Azure portal's overview of the network interface
+ * resource, with each segment of the identifier percent-encoded, or undefined for any other kind
+ * and for an identifier that is no network interface resource identifier. Pure.
+ */
+export function azureVirtualInterfaceConsoleLink(target: ConsoleLinkTarget): string | undefined {
+  if (target.kind !== NETWORK_KINDS.virtualInterface) return undefined;
+  const id = target.providerId;
+  if (!NETWORK_INTERFACE_ID.test(id)) return undefined;
+  const segments = id.slice(1).split("/");
+  if (segments.some((segment) => segment === "." || segment === "..")) return undefined;
+  const path = segments.map((segment) => `/${encodeURIComponent(segment)}`).join("");
+  return `https://portal.azure.com/#@/resource${path}/overview`;
+}
+
+/**
+ * The Azure Provider_Support: it covers `network-interfaces` through its reader's kinds,
+ * `interface-operations` through its two entries, and `interface-activity` through `features`,
+ * because the backend's Azure read client reads the traffic of each network interface through
+ * `metrics:getBatch` (hall-polish Req 26.7); not `network-cabling`.
  * The reader uses the Cloud_Connection's read client and the entries the User's Cloud_Identity
- * client.
+ * client. `consoleLink` builds the Console_Link of each Virtual_Interface.
  */
 export const AZURE_NETWORK_SUPPORT: ProviderSupport<
   AzureNetworkReadClient & AzureInterfaceOperationClient
 > = {
   readers: [AZURE_NETWORK_READER],
   operations: [...AZURE_INTERFACE_OPERATION_ENTRIES],
+  features: [ACTIVITY_FEATURES.interfaceActivity],
+  consoleLink: azureVirtualInterfaceConsoleLink,
 };

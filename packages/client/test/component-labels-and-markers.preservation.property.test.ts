@@ -208,7 +208,10 @@ const BASELINE_ABOUT =
   "SHA-256 digests of the outputs of the unfixed code for the preservation cases of the bugfix " +
   "component-labels-and-marker-overlap " +
   "(test/component-labels-and-markers.preservation.property.test.ts). Recorded once with " +
-  "RACKWALK_RECORD_BASELINE=1 before the fix; never re-record after it.";
+  "RACKWALK_RECORD_BASELINE=1 before the fix; never re-record after it. The spec hall-polish " +
+  "re-recorded it once with RACKWALK_RECORD_BASELINE=1 for its Rack_Frame geometry and the " +
+  "0.480 m Equipment face (decisions item 16), and once more for the Cooling_Units at the outer " +
+  "Row ends (task 8.2, decisions item 28), which move every Rack along x on purpose.";
 
 interface BaselineFs {
   readFile(path: URL, encoding: "utf8"): Promise<string>;

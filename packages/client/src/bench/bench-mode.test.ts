@@ -1,10 +1,16 @@
 // A smoke test of the bench helpers and the bench mode (hall-view tasks.md, task 19.1). The full
 // unit tests of the path and the window statistics are task 19.2.
-import type { ComponentKey, DataHallSummary, EntityKey } from "@rackwalk/contract";
+import type {
+  ComponentKey,
+  DataHallSummary,
+  EntityKey,
+  ExtensionDeclarationPublic,
+} from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { type FixedRow, fixedComponent, fixedHall } from "../../test/support/fixed-hall.js";
 import { isWalkable } from "../geometry/place-hall.js";
 import { vec2 } from "../geometry/vec.js";
+import type { ArriveOptions } from "../navigation/navigation-controller.js";
 import { type BenchClient, BenchMode, parseBenchOptions } from "./bench-mode.js";
 import { benchmarkWalk, walkPoseAt } from "./benchmark-walk.js";
 import { windowStats } from "./window-stats.js";
@@ -72,6 +78,7 @@ describe("bench smoke", () => {
       parseBenchOptions("?bench=nocull") ?? { variants: [], dataHall: null },
     );
     let opened = false;
+    let arrival: ArriveOptions | undefined;
     const client: BenchClient = {
       store: {
         dataHallList: {
@@ -81,26 +88,74 @@ describe("bench smoke", () => {
           }),
         },
         displayed: { peek: () => (opened ? state : null) },
+        declarations: {
+          peek: () =>
+            [
+              { name: "Compute", viewLayer: {} },
+              { name: "Network", viewLayer: {} },
+              { name: "Plain" },
+            ] as unknown as ExtensionDeclarationPublic[],
+        },
+        layersOn: { peek: () => new Set(["Compute", "Network"]) },
       },
       navigation: {
         get geometry() {
           return opened ? geometry : null;
         },
-        openDataHall: () => {
+        get arriving() {
+          return opened;
+        },
+        openDataHall: (_id, options) => {
           opened = true;
+          arrival = options;
           return true;
         },
       },
     };
     expect(mode.hooks.cullDisabled).toBe(true);
+    expect(mode.hooks.reducedDetail).toBe(false);
+    expect(mode.hooks.reducedRows.size).toBe(0);
+    let frame = 0;
+    mode.hooks.attachRenderer({ drawCalls: () => 100 + (frame++ % 3), pulsing: () => false });
     mode.attach(client);
     while (queue.length > 0 && now < 200_000) {
       now += 16;
       queue.shift()?.(now);
     }
     expect(mode.results.status).toBe("done");
+    // Opened with the Arrival_Transition, navigable from its first frame.
+    expect(arrival).toEqual({});
+    expect(mode.results.arrival).toBe(true);
     expect(mode.results.navigable).toBe(48);
+    expect(mode.results.viewLayers).toEqual({
+      declared: ["Compute", "Network"],
+      on: ["Compute", "Network"],
+    });
+    expect(mode.results.drawCalls).toMatchObject({ min: 100, max: 102 });
+    expect(mode.results.drawCalls?.frames).toBeGreaterThan(1000);
     expect(mode.results.stats?.slowestWindow?.fps).toBeCloseTo(62.5, 0);
     expect(mode.hooks.pose()).toEqual(walkPoseAt(benchmarkWalk(geometry, state), Infinity));
+  });
+
+  it("reads the reduced variant and the Reduced_Detail rows of the URL", () => {
+    const options = parseBenchOptions("?bench=reduced,update&rows=lighting,nope,linkStyle");
+    expect(options).toEqual({
+      variants: ["update", "reduced"],
+      dataHall: null,
+      reducedRows: ["lighting", "linkStyle"],
+    });
+    const mode = new BenchMode(
+      {
+        now: () => 0,
+        requestFrame: () => undefined,
+        hidden: () => false,
+        onVisibilityChange: () => undefined,
+      },
+      options ?? { variants: [], dataHall: null },
+    );
+    expect(mode.hooks.reducedDetail).toBe(true);
+    expect([...mode.hooks.reducedRows]).toEqual(["lighting", "linkStyle"]);
+    expect(mode.results.reducedRows).toEqual(["lighting", "linkStyle"]);
+    expect(parseBenchOptions("?bench")?.reducedRows).toEqual([]);
   });
 });

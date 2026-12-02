@@ -1,6 +1,16 @@
-import { type ComponentKey, NETWORK_STATE, type WireComponent } from "@rackwalk/contract";
+import {
+  type ComponentKey,
+  type KindName,
+  NETWORK_STATE,
+  type WireComponent,
+} from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
-import { buildAppearanceRegistry, PLAIN_OVERVIEW_LOOK } from "../../render-model/appearances.js";
+import {
+  buildAppearanceRegistry,
+  PLAIN_OVERVIEW_LOOK,
+  resolveRackLook,
+  shapeFeaturesOf,
+} from "../../render-model/appearances.js";
 import { cueSymbolOf } from "../../render-model/component-instances.js";
 import { linkDashed } from "../../render-model/link-instances.js";
 import {
@@ -24,6 +34,7 @@ import {
   NETWORK_EXTENSION_NAME,
   PORT_MARKER_STYLE,
   SWITCH_FACE_STYLE,
+  SWITCH_MARKER,
 } from "./appearances.js";
 
 const LINK = NETWORK_STATE.linkState;
@@ -56,6 +67,31 @@ describe("the Network client part", () => {
     if (appearance === undefined) throw new Error(`${id} is not registered`);
     return appearance;
   };
+
+  it("registers the Rack_Look frame tints of the Compute, Network, and Generic Rack_Kinds (hall-polish Req 2.9, 2.11)", () => {
+    const tintOf = (name: string, overviewAppearanceId: string) =>
+      resolveRackLook(registry, { name: name as KindName, overviewAppearanceId });
+    expect(tintOf("Host_Rack", COMPUTE_APPEARANCE_IDS.hostRack)).toMatchObject({
+      source: "appearance",
+      frameTint: "#283643",
+      band: { outline: "solid", pattern: "none" },
+    });
+    expect(tintOf("VM_Rack", COMPUTE_APPEARANCE_IDS.vmRack)).toMatchObject({
+      source: "appearance",
+      frameTint: "#3b313f",
+      band: { outline: "double", pattern: "none" },
+    });
+    expect(tintOf("Network_Rack", NETWORK_APPEARANCE_IDS.networkRack)).toMatchObject({
+      source: "appearance",
+      frameTint: "#1f3938",
+      band: { outline: "thick", pattern: "cross-hatch" },
+    });
+    expect(tintOf("Generic_Rack", GENERIC_APPEARANCE_IDS.rack)).toMatchObject({
+      source: "appearance",
+      frameTint: "#3e3226",
+      band: { outline: "dashed", pattern: "dots" },
+    });
+  });
   const switchEquipment = () =>
     required(
       registry.equipment(NETWORK_APPEARANCE_IDS.switchEquipment),
@@ -98,6 +134,33 @@ describe("the Network client part", () => {
     expect(networkPort().markerStyle).toBe(PORT_MARKER_STYLE);
     expect(virtualInterface().markerStyle).toBe(INTERFACE_MARKER_STYLE);
     expect(networkCable().lineStyle).toBe(CABLE_LINE_STYLE);
+  });
+
+  it("registers the traffic mark on Network_Ports and Virtual_Interfaces only, beside the Compute gauges and modes, without a conflict (hall-polish Req 4.1, 26.17)", () => {
+    expect(conflicts).toEqual([]);
+    const expected = {
+      inField: "trafficInBitsPerSecond",
+      outField: "trafficOutBitsPerSecond",
+      scale: { kind: "decade", min: 1e3, max: 1e11, marks: 3 },
+    };
+    expect(networkPort().trafficMark).toEqual(expected);
+    expect(virtualInterface().trafficMark).toEqual(expected);
+    expect(switchEquipment().gauges).toBeUndefined();
+    // The Network part registers no Color_By_Mode, so the registry keeps the Compute modes alone.
+    expect(NETWORK_CLIENT_PART.colorByModes).toBeUndefined();
+    expect(registry.colorByModes().map((m) => [m.extension, m.mode.id])).toEqual([
+      [COMPUTE_EXTENSION_NAME, "vm-size"],
+      [COMPUTE_EXTENSION_NAME, "host-cpu"],
+      [COMPUTE_EXTENSION_NAME, "host-memory"],
+      [COMPUTE_EXTENSION_NAME, "vm-cpu-activity"],
+    ]);
+    const vmServer = registry.equipment(COMPUTE_APPEARANCE_IDS.vmServer);
+    expect(vmServer?.gauges?.map((g) => g.field)).toEqual([
+      "vcpuCount",
+      "memoryBytes",
+      "cpuUtilization",
+      "memoryUtilization",
+    ]);
   });
 
   it("gives Network_Racks an Overview_Map look unlike every other Rack_Kind and the plain cell (Req 10.3)", () => {
@@ -173,5 +236,37 @@ describe("the Network client part", () => {
     expect(linkDashed(downField, [up, up], false)).toBe(false);
     expect(linkDashed(downField, [up, unreported], false)).toBe(false);
     expect(linkDashed(downField, [undefined, up], false)).toBe(false);
+  });
+});
+
+describe("the Switch shape features (hall-polish Req 3.3)", () => {
+  const { registry } = buildAppearanceRegistry([NETWORK_CLIENT_PART]);
+  const switchAppearance = () => {
+    const appearance = registry.equipment(NETWORK_APPEARANCE_IDS.switchEquipment);
+    if (appearance === undefined) throw new Error("network-switch is not registered");
+    return appearance;
+  };
+
+  it("draws rows of square port outlines across the front, with the Switch marker", () => {
+    const appearance = switchAppearance();
+    expect(appearance.marker).toBe(SWITCH_MARKER);
+    const features = shapeFeaturesOf(appearance, {});
+    expect(features.map((f) => f.name)).toEqual(["port-outlines"]);
+    const ports = features[0];
+    expect(ports?.fill).toBe("outline");
+    expect(ports?.faces).toContain("front");
+    expect(ports?.cells?.rows).toBeGreaterThan(1);
+    // Across the front: the outlines span at least a third of the face width.
+    for (const r of ports?.rects ?? []) {
+      expect(r.u1 - r.u0).toBeGreaterThanOrEqual(1 / 3);
+      expect(r.u0).toBeGreaterThanOrEqual(-0.5);
+      expect(r.u1).toBeLessThanOrEqual(0.5);
+      expect(r.v0).toBeGreaterThanOrEqual(-0.5);
+      expect(r.v1).toBeLessThanOrEqual(0.5);
+    }
+    // No bezel, handles, vents, or drive bays of a Server.
+    for (const name of ["bezel", "handles", "vent-slots", "drive-bays"]) {
+      expect(features.some((f) => f.name === name)).toBe(false);
+    }
   });
 });

@@ -28,14 +28,15 @@
 // - No value, key, or ciphertext appears in a result, an error, or a log. This module logs
 //   nothing.
 import { randomUUID } from "node:crypto";
-import type {
-  CloudAdapterType,
-  CloudConnection,
-  ConnectionId,
-  ConnectionView,
-  FeatureId,
-  SecretReference,
-  SimSettings,
+import {
+  activityIntervalSecondsOf,
+  type CloudAdapterType,
+  type CloudConnection,
+  type ConnectionId,
+  type ConnectionView,
+  type FeatureId,
+  type SecretReference,
+  type SimSettings,
 } from "@rackwalk/contract";
 import { z } from "zod";
 import type { Clock } from "../adapters/runtime.js";
@@ -61,6 +62,11 @@ export interface SavedConnectionSettings {
   readonly endpoint?: string;
   /** Present exactly when `adapterType` is `simulated`. */
   readonly simSettings?: SimSettings;
+  /**
+   * The Activity_Interval of an AWS or Azure Cloud_Connection in milliseconds (hall-polish
+   * Req 26.1); absent means the default of 0. A simulated one keeps it in `simSettings`.
+   */
+  readonly activityInterval?: number;
   readonly capabilityRemovals: readonly FeatureId[];
   readonly excludedResourceTypes: readonly string[];
   /** The scalar Cloud_Sign_In options, present where the Cloud_Connection has any Cloud_Sign_In settings. */
@@ -136,6 +142,8 @@ interface StoredConnectionDocument {
   adapterType: CloudAdapterType;
   endpoint?: string;
   simSettings?: SimSettings;
+  /** Milliseconds; AWS and Azure only (hall-polish Req 26.1). */
+  activityInterval?: number;
   capabilityRemovals: FeatureId[];
   excludedResourceTypes: string[];
   cloudSignIn?: { options: SignInOptions };
@@ -161,6 +169,8 @@ const simSettingsSchema = z.object({
   operationFailurePercentage: countSchema.optional(),
   operationPermittedGroups: z.array(z.string()).optional(),
   extensionCounts: z.record(z.string(), z.record(z.string(), countSchema)),
+  /** Milliseconds; a row from before hall-polish has none, which means the default of 60 s. */
+  activityInterval: countSchema.optional(),
 });
 
 const documentSchema = z
@@ -169,6 +179,7 @@ const documentSchema = z
     adapterType: z.enum(["simulated", "aws", "azure"]),
     endpoint: z.string().optional(),
     simSettings: simSettingsSchema.optional(),
+    activityInterval: countSchema.optional(),
     capabilityRemovals: z.array(z.string()),
     excludedResourceTypes: z.array(z.string()),
     cloudSignIn: z.object({ options: z.record(z.string(), scalarSchema) }).optional(),
@@ -323,6 +334,9 @@ export class SavedConnectionStore {
       excludedResourceTypes: [...doc.excludedResourceTypes],
       ...(doc.endpoint !== undefined ? { endpoint: doc.endpoint } : {}),
       ...(doc.simSettings !== undefined ? { simSettings: structuredClone(doc.simSettings) } : {}),
+      ...(doc.simSettings === undefined && doc.activityInterval !== undefined
+        ? { activityInterval: doc.activityInterval }
+        : {}),
       ...(hasSignIn
         ? { cloudSignIn: { options: { ...options }, credentials: signInCredentials } }
         : {}),
@@ -336,7 +350,9 @@ export class SavedConnectionStore {
       credentialNames,
       definedInConfiguration: false,
       ...(doc.endpoint !== undefined ? { endpoint: doc.endpoint } : {}),
-      ...(doc.simSettings !== undefined ? { simSettings: structuredClone(doc.simSettings) } : {}),
+      ...(doc.simSettings !== undefined
+        ? { simSettings: structuredClone(doc.simSettings) }
+        : { activityIntervalSeconds: activityIntervalSecondsOf(connection) }),
       ...(hasSignIn ? { cloudSignIn: { options: { ...options }, secretNames } } : {}),
     };
     return { connection, view, updatedAt };
@@ -368,6 +384,9 @@ function documentOf(settings: SavedConnectionSettings): StoredConnectionDocument
     ...(settings.endpoint !== undefined ? { endpoint: settings.endpoint } : {}),
     ...(settings.simSettings !== undefined
       ? { simSettings: structuredClone(settings.simSettings) }
+      : {}),
+    ...(settings.simSettings === undefined && settings.activityInterval !== undefined
+      ? { activityInterval: settings.activityInterval }
       : {}),
     ...(settings.cloudSignInOptions !== undefined
       ? { cloudSignIn: { options: { ...settings.cloudSignInOptions } } }

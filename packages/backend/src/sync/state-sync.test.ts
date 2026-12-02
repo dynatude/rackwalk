@@ -29,7 +29,7 @@ import { dataHallId, entityKey } from "../core/keys.js";
 import { resolveLayoutOptions } from "../layout/options.js";
 import { SqliteStorage } from "../storage/sqlite-storage.js";
 import type { Storage, StoredLayouts } from "../storage/storage.js";
-import { storedLayoutOf } from "../storage/storage.js";
+import { storedLayoutOf, storedMiddleOutOf } from "../storage/storage.js";
 import type { FullRefresh } from "./apply-refresh.js";
 import {
   CHANGE_EVENT_WINDOW_MS,
@@ -177,7 +177,12 @@ function worldOf(connectionId: ConnectionId, stored?: StoredLayouts): WorldState
     },
     capabilitySet: FEATURES,
     refreshInterval: REFRESH_INTERVAL,
-    ...(stored === undefined ? {} : { storedLayout: storedLayoutOf(stored, connectionId) }),
+    ...(stored === undefined
+      ? {}
+      : {
+          storedLayout: storedLayoutOf(stored, connectionId),
+          storedMiddleOut: storedMiddleOutOf(stored, connectionId),
+        }),
   });
 }
 
@@ -215,11 +220,11 @@ class RecordingStorage implements Pick<Storage, "saveLayout"> {
   saved: DataHallId[] = [];
   failing = false;
 
-  saveLayout(dataHall: DataHall): void {
+  saveLayout(dataHall: DataHall, middleOut?: boolean): void {
     if (this.failing) {
       throw Object.assign(new Error("database or disk is full"), { code: "SQLITE_FULL" });
     }
-    this.inner.saveLayout(dataHall);
+    this.inner.saveLayout(dataHall, middleOut);
     this.saved.push(dataHall.id);
   }
 }
@@ -615,6 +620,41 @@ describe("StateSync stored Layouts (Req 3.18)", () => {
 
     expect(after.emissions).toHaveLength(1);
     expect(after.storage.saved).toEqual([]);
+  });
+
+  it("stores a stored Layout without the Middle_Out_Order marker once with it, and records the re-placement (hall-polish Req 24.5, 24.6)", () => {
+    const halls = [hallOf(C1, "region-1"), hallOf(C1, "region-2")];
+    const before = harness();
+    before.add(C1);
+    before.sync.applyFullRefresh(C1, refreshOf(C1, 10));
+    // The stored rows as a build before the Middle_Out_Order left them: without the marker.
+    for (const hall of before.storage.inner.loadLayouts().dataHalls) {
+      before.storage.inner.saveLayout(hall, false);
+    }
+    const unmarked = before.storage.inner.loadLayouts();
+    expect(unmarked.middleOut).toEqual(new Set());
+
+    const after = harness();
+    after.add(C1, unmarked);
+    after.sync.applyFullRefresh(C1, refreshOf(C1, 10));
+    // Each Data_Hall is stored once with the marker, also where the re-placement changed nothing.
+    expect(after.storage.saved.sort()).toEqual(halls);
+    expect(after.storage.inner.loadLayouts().middleOut).toEqual(new Set(halls));
+    expect(after.sync.state(C1)?.problems.rePlaced.map(({ dataHall }) => dataHall)).toEqual(halls);
+
+    // A later step keeps the record and stores nothing more.
+    after.storage.saved = [];
+    after.sync.applyFullRefresh(C1, refreshOf(C1, 11));
+    expect(after.storage.saved).toEqual([]);
+    expect(after.sync.state(C1)?.problems.rePlaced.map(({ dataHall }) => dataHall)).toEqual(halls);
+
+    // After the next restart, the marked rows are not re-placed again.
+    const third = harness();
+    third.add(C1, after.storage.inner.loadLayouts());
+    third.sync.applyFullRefresh(C1, refreshOf(C1, 12));
+    expect(third.storage.saved).toEqual([]);
+    expect(third.sync.state(C1)?.problems.rePlaced).toEqual([]);
+    expect(third.sync.state(C1)?.layout.dataHalls).toEqual(after.sync.state(C1)?.layout.dataHalls);
   });
 
   it("keeps sending updates when storing fails, and stores the Layout with a later step", () => {

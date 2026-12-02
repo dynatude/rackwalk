@@ -17,7 +17,22 @@
 // under 20 frames per second, `onLowFrameRate` is called; the caller makes the once-per-Session
 // offer through `ReducedDetailOffer`.
 //
+// The loop draws on demand (hall-polish task 16.4; Architecture, "The frame loop becomes
+// on-demand"; Requirement 21, criteria 1 to 5). The caller marks the frame dirty (`markDirty`) when
+// an input of a frame changes and reports the start and end of each animation (`setAnimating`,
+// which marks the frame dirty at both). Each refresh asks the `FrameNeed` whether a frame is
+// wanted, draws only such a frame, and hands the answer to the `DetectorFeed`, which feeds the
+// monitor only the frames of continuous drawing in a visible tab. A refresh is also wanted when a
+// Critical indicator that the last drawn frame showed blinking (`RenderLayer.blinking`) changes its
+// blink phase. The tab's visibility goes to the `FrameClock` and to the `DetectorFeed`; resizing,
+// a layer added or removed, the Reduced_Detail_Mode, and a shown tab mark the frame dirty here.
+//
 // The layers of tasks 15.2 to 15.5 add their objects to `scene` and implement `RenderLayer`.
+//
+// The clear colour is the fog colour of `render-model/shading.ts`, and before each draw every
+// material of the scene gets the fog and the `LIGHTING` block of `lighting.ts` (hall-polish task
+// 13.3), which takes the frame's projection and target size. The shadow map stays off: the
+// lighting is shader terms only, and each Rack and Equipment mesh is drawn once (design choice 8).
 //
 // `HallSync` applies the store's hall events to those layers (task 15.6; design choices 4 and 25;
 // Requirement 6, criteria 1 to 3; Requirement 8, criterion 3). A new displayed state places the
@@ -52,16 +67,22 @@ import {
   placeHall,
 } from "../geometry/place-hall.js";
 import type { Rect } from "../geometry/vec.js";
+import { DetectorFeed } from "../perf/detector-feed.js";
 import { FpsMonitor } from "../perf/fps-trigger.js";
+import { type Animation, FrameNeed } from "../perf/frame-need.js";
 import type { Camera } from "../render-model/draw-set.js";
+import { criticalLedLit } from "../render-model/equipment-instances.js";
+import { FOG_COLOUR } from "../render-model/shading.js";
 import type { DisplayedState, HallChangeSet } from "../state/displayed-state.js";
 import { hallCamera, threeCameraParams } from "./camera.js";
 import type { ComponentLayer } from "./component-layer.js";
+import type { DecorationLayer } from "./decoration-layer.js";
 import type { EquipmentHall, EquipmentLayer } from "./equipment-layer.js";
 import { FrameClock } from "./frame-clock.js";
-import { buildGlyphAtlas, type GlyphAtlas } from "./glyph-atlas.js";
+import { buildGlyphAtlases, type GlyphAtlas, type GlyphAtlases } from "./glyph-atlas.js";
 import { planHallChange } from "./hall-change-plan.js";
 import type { HighlightLayer } from "./highlight-layer.js";
+import { installHallLighting, updateLightingView } from "./lighting.js";
 import type { LinkLayer } from "./link-layer.js";
 import type { StaticHallLayer } from "./static-hall.js";
 import { drawingBufferSize, requireWebGL2, targetSamples } from "./viewport.js";
@@ -74,6 +95,8 @@ export interface FrameContext {
   time: number;
   delta: number;
   reducedDetail: boolean;
+  /** The drawing buffer height in pixels, for the size laws of `text-size.ts`; absent: 1080. */
+  viewportHeight?: number;
 }
 
 /** A part of the hall drawing, such as the static hall or the Equipment. */
@@ -81,6 +104,11 @@ export interface RenderLayer {
   /** Updates the layer's objects in `HallRenderer.scene` for one frame. */
   update(frame: FrameContext): void;
   dispose(): void;
+  /**
+   * Whether the layer's last update drew a Critical indicator that blinks, so the frame loop draws
+   * at each blink phase change (hall-polish Requirement 21, criterion 3); absent: none.
+   */
+  blinking?(): boolean;
 }
 
 export interface HallRendererOptions {
@@ -89,11 +117,16 @@ export interface HallRendererOptions {
   pose(): Pose;
   /** The floor inside the walls of the open Data_Hall, or `null` when none is open. */
   hallBounds(): Rect | null;
+  /**
+   * The vertical field of view of the current frame in radians, narrowed by the zoom
+   * (hall-polish Req 15.6 to 15.8); absent: HALL_FOV_Y.
+   */
+  fovY?(): number;
   /** Called once, when ten consecutive seconds of visible time are each under 20 frames per second. */
   onLowFrameRate(): void;
   reducedDetail?: boolean;
-  /** The clear colour behind the hall, `#rrggbb`. */
-  background?: string;
+  /** The font family of the glyph atlas, loaded before the renderer is created (`fonts.ts`). */
+  fontFamily?: string;
 }
 
 const COPY_VERTEX_SHADER = /* glsl */ `
@@ -126,8 +159,15 @@ function fullScreenTriangle(): BufferGeometry {
 
 export class HallRenderer {
   readonly scene = new Scene();
-  /** The glyph atlas, built once at load and shared by every label layer. */
-  readonly glyphs: GlyphAtlas;
+  /**
+   * The Medium and the Bold glyph atlas, built once at load in `fontFamily` and shared by every
+   * label layer (hall-polish design choice 10).
+   */
+  readonly atlases: GlyphAtlases;
+  /** The Medium atlas, which every label layer but the static hall draws with. */
+  get glyphs(): GlyphAtlas {
+    return this.atlases.medium;
+  }
   readonly #options: HallRendererOptions;
   readonly #renderer: WebGLRenderer;
   readonly #camera = new PerspectiveCamera();
@@ -136,11 +176,21 @@ export class HallRenderer {
   readonly #copyMaterial: ShaderMaterial;
   readonly #copyGeometry = fullScreenTriangle();
   readonly #clock = new FrameClock();
-  readonly #monitor = new FpsMonitor();
+  readonly #need = new FrameNeed();
+  readonly #feed = new DetectorFeed(new FpsMonitor());
+  /** The animations that run, as `setAnimating` reported them, with the count of their sources. */
+  readonly #animations = new Map<Animation, number>();
+  /** Whether the last drawn frame showed a blinking Critical indicator. */
+  #blinking = false;
+  /** The blink phase of the last drawn frame (`criticalLedLit`). */
+  #drawnPhase = true;
+  /** The clock time of the last drawn frame, or `null` before the first. */
+  #drawnTime: number | null = null;
   readonly #layers: RenderLayer[] = [];
   readonly #resizeObserver: ResizeObserver;
   #target: WebGLRenderTarget;
   #reducedDetail: boolean;
+  #drawCalls = 0;
   #width = 1;
   #height = 1;
   #frameRequest: number | null = null;
@@ -162,7 +212,9 @@ export class HallRenderer {
     // Yaw about the world vertical first, then the pitch about the camera's own right axis
     // (`camera.ts`, `threeCameraParams`).
     this.#camera.rotation.order = "YXZ";
-    this.scene.background = new Color(options.background ?? "#1b1f24");
+    // The clear colour is the fog colour, so far surfaces fade into it (hall-polish Requirement 5,
+    // criterion 10).
+    this.scene.background = new Color(FOG_COLOUR);
     this.#reducedDetail = options.reducedDetail ?? false;
     this.#target = this.#createTarget();
     this.#copyMaterial = new ShaderMaterial({
@@ -175,7 +227,9 @@ export class HallRenderer {
     const copy = new Mesh(this.#copyGeometry, this.#copyMaterial);
     copy.frustumCulled = false;
     this.#copyScene.add(copy);
-    this.glyphs = buildGlyphAtlas();
+    this.atlases = buildGlyphAtlases(
+      options.fontFamily === undefined ? {} : { fontFamily: options.fontFamily },
+    );
     this.#resizeObserver = new ResizeObserver(() => this.#resize());
     this.#resizeObserver.observe(options.canvas);
     this.#resize();
@@ -187,10 +241,25 @@ export class HallRenderer {
     return this.#reducedDetail;
   }
 
+  /**
+   * The draw calls of the last drawn frame, the scene pass and the copy pass, from the renderer's
+   * counters (`renderer.info.render.calls`; hall-polish Requirement 27, criterion 5); 0 before the
+   * first frame.
+   */
+  get drawCalls(): number {
+    return this.#drawCalls;
+  }
+
+  /** Whether at least one source runs `animation` (`setAnimating`). */
+  animating(animation: Animation): boolean {
+    return this.#animations.has(animation);
+  }
+
   /** Swaps the render target for one with or without multisampling (design choice 16). */
   setReducedDetail(on: boolean): void {
     if (on === this.#reducedDetail || this.#disposed) return;
     this.#reducedDetail = on;
+    this.#need.markDirty();
     if (this.#target.samples === targetSamples(on)) return;
     this.#target.dispose();
     this.#target = this.#createTarget();
@@ -199,17 +268,55 @@ export class HallRenderer {
 
   addLayer(layer: RenderLayer): void {
     this.#layers.push(layer);
+    this.#need.markDirty();
   }
 
   removeLayer(layer: RenderLayer): void {
     const index = this.#layers.indexOf(layer);
     if (index >= 0) this.#layers.splice(index, 1);
+    this.#need.markDirty();
+  }
+
+  /** An input of the frame changed: the next refresh draws a frame (Requirement 21, criterion 2). */
+  markDirty(): void {
+    this.#need.markDirty();
+  }
+
+  /**
+   * One source of `animation` started (`on`) or ended. The animation runs while any source runs
+   * it, and its start and its end mark the frame dirty, so its last state is drawn (Requirement 21,
+   * criterion 4).
+   */
+  setAnimating(animation: Animation, on: boolean): void {
+    const sources = this.#animations.get(animation) ?? 0;
+    const next = on ? sources + 1 : Math.max(0, sources - 1);
+    if (next === sources) return;
+    if (next === 0) this.#animations.delete(animation);
+    else this.#animations.set(animation, next);
+    if ((sources === 0) !== (next === 0)) this.#need.setAnimating(animation, next > 0);
+    this.#need.markDirty();
+  }
+
+  /**
+   * Draws the current frame and reads it as a PNG at the drawing buffer's resolution (hall-polish
+   * Requirement 20, criterion 4). The draw and `toBlob` run in one task: the context keeps no
+   * drawing buffer between frames (`preserveDrawingBuffer` is off), and `toBlob` copies the canvas
+   * bitmap when it is called, so the buffer is still filled. The canvas holds the Hall_View alone;
+   * the Overlay_Panels are DOM and are not in it. Resolves null when the browser gives no image.
+   */
+  captureFrame(): Promise<Blob | null> {
+    if (this.#disposed) return Promise.resolve(null);
+    // The time of the last drawn frame and no delta, so no animation steps for the picture.
+    this.#draw(this.#drawnTime ?? 0, 0);
+    const canvas = this.#options.canvas;
+    return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
   }
 
   /** Starts the frame loop. */
   start(): void {
     if (this.#running || this.#disposed) return;
     this.#running = true;
+    this.#need.markDirty();
     this.#request();
   }
 
@@ -226,7 +333,8 @@ export class HallRenderer {
     document.removeEventListener("visibilitychange", this.#onVisibilityChange);
     this.#resizeObserver.disconnect();
     for (const layer of this.#layers.splice(0)) layer.dispose();
-    this.glyphs.dispose();
+    this.atlases.medium.dispose();
+    this.atlases.bold.dispose();
     this.#target.dispose();
     this.#copyMaterial.dispose();
     this.#copyGeometry.dispose();
@@ -256,17 +364,19 @@ export class HallRenderer {
     // The canvas's CSS size comes from the page; only the drawing buffer is set here.
     this.#renderer.setSize(size.width, size.height, false);
     this.#target.setSize(size.width, size.height);
+    this.#need.markDirty();
   }
 
   readonly #onVisibilityChange = (): void => {
     const now = performance.now();
     if (document.hidden) {
       this.#clock.hide(now);
-      this.#monitor.hide(now);
+      this.#feed.tabHidden(now, true);
       this.#cancel();
     } else {
       this.#clock.show(now);
-      this.#monitor.show(now);
+      this.#feed.tabHidden(now, false);
+      this.#need.markDirty();
       if (this.#running) this.#request();
     }
   };
@@ -287,8 +397,18 @@ export class HallRenderer {
     if (!this.#running) return;
     const frameTime = this.#clock.frame(timestamp);
     if (frameTime !== null) {
-      if (this.#monitor.frame(timestamp)) this.#options.onLowFrameRate();
-      this.#draw(frameTime.time, frameTime.delta);
+      const { time } = frameTime;
+      const phase = criticalLedLit(time, false);
+      const refresh = this.#need.refresh(this.#blinking && phase !== this.#drawnPhase);
+      if (refresh.wanted) {
+        // Cleared before the draw, so an input that changes during the draw is drawn next.
+        this.#need.tookFrame();
+        this.#draw(time, this.#drawnTime === null ? 0 : time - this.#drawnTime);
+        this.#drawnTime = time;
+        this.#drawnPhase = phase;
+        this.#blinking = this.#layers.some((layer) => layer.blinking?.() === true);
+      }
+      if (this.#feed.refresh(timestamp, refresh, refresh.wanted)) this.#options.onLowFrameRate();
     }
     this.#request();
   };
@@ -298,14 +418,27 @@ export class HallRenderer {
       this.#options.pose(),
       this.#width / this.#height,
       this.#options.hallBounds(),
+      this.#options.fovY?.(),
     );
     this.#applyCamera(camera);
-    const frame: FrameContext = { camera, time, delta, reducedDetail: this.#reducedDetail };
+    const frame: FrameContext = {
+      camera,
+      time,
+      delta,
+      reducedDetail: this.#reducedDetail,
+      viewportHeight: this.#height,
+    };
     for (const layer of this.#layers) layer.update(frame);
+    // Every material of the scene takes the fog and the `LIGHTING` block (`lighting.ts`).
+    installHallLighting(this.scene);
+    updateLightingView(this.#camera, this.#width, this.#height);
     this.#renderer.setRenderTarget(this.#target);
     this.#renderer.render(this.scene, this.#camera);
+    // `renderer.info` resets at each `render`, so the frame's count is the sum of both passes.
+    const sceneCalls = this.#renderer.info.render.calls;
     this.#renderer.setRenderTarget(null);
     this.#renderer.render(this.#copyScene, this.#copyCamera);
+    this.#drawCalls = sceneCalls + this.#renderer.info.render.calls;
   }
 
   #applyCamera(camera: Camera): void {
@@ -333,6 +466,8 @@ export class HallRenderer {
 /** The layers that the hall events reach, as tasks 15.2 to 15.5 build them. */
 export interface HallSyncLayers {
   staticHall: Pick<StaticHallLayer, "setHall" | "rebuild">;
+  /** The room around the Racks (hall-polish task 13.2); built again with the static hall. */
+  decoration?: Pick<DecorationLayer, "setHall">;
   equipment: Pick<EquipmentLayer, "setHall" | "rebuild">;
   components: Pick<ComponentLayer, "rebuild">;
   links: Pick<LinkLayer, "rebuild">;
@@ -356,6 +491,11 @@ export interface HallSyncOptions {
    * caller clamps the camera into the new Walkable_Area (Requirement 6, criterion 9).
    */
   onGeometry?(geometry: HallGeometry | null, previous: HallGeometry | null): void;
+  /**
+   * Called after each load, change set, and close has reached the layers, so the caller marks the
+   * frame dirty (hall-polish Requirement 21, criterion 1).
+   */
+  onApplied?(): void;
 }
 
 /**
@@ -418,23 +558,33 @@ export class HallSync {
       case "changed":
         if (event.state === this.#state && this.#geometry?.dataHallId === event.state.dataHallId) {
           this.#change(event.state, event.changes);
+          this.#options.onApplied?.();
         } else {
           this.#load(event.state);
         }
         return;
       case "closed":
-        if (this.#state?.dataHallId === event.dataHallId) this.#close(this.#state);
+        if (this.#state?.dataHallId === event.dataHallId) {
+          this.#close(this.#state);
+          this.#options.onApplied?.();
+        }
         return;
     }
   }
 
   #load(state: DisplayedState): void {
+    this.#loadLayers(state);
+    this.#options.onApplied?.();
+  }
+
+  #loadLayers(state: DisplayedState): void {
     const previous = this.#geometry;
     const geometry = placeHall(state.layout, this.#geometryOptions());
     this.#state = state;
     this.#geometry = geometry;
     const { layers } = this.#options;
     layers.staticHall.setHall(geometry, state);
+    layers.decoration?.setHall(geometry);
     layers.equipment.setHall(this.#equipmentHall(state, geometry));
     // The Component and Link layers start over on a new state object by themselves.
     layers.highlights.rebuild();
@@ -446,8 +596,10 @@ export class HallSync {
     const plan = planHallChange(previous, state, changes, this.#geometryOptions());
     this.#geometry = plan.geometry;
     const { layers } = this.#options;
-    if (plan.staticHall) layers.staticHall.setHall(plan.geometry, state);
-    else if (plan.beacons.size > 0) layers.staticHall.rebuild(plan.beacons, state);
+    if (plan.staticHall) {
+      layers.staticHall.setHall(plan.geometry, state);
+      layers.decoration?.setHall(plan.geometry);
+    } else if (plan.beacons.size > 0) layers.staticHall.rebuild(plan.beacons, state);
     layers.equipment.rebuild(plan.equipment, this.#equipmentHall(state, plan.geometry));
     layers.components.rebuild(plan.components);
     layers.links.rebuild(plan.links);
@@ -461,6 +613,7 @@ export class HallSync {
     this.#geometry = null;
     const { layers } = this.#options;
     layers.staticHall.setHall(null, state);
+    layers.decoration?.setHall(null);
     layers.equipment.setHall(null);
     layers.highlights.rebuild();
     this.#options.onGeometry?.(null, previous);

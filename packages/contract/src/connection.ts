@@ -82,6 +82,39 @@ export interface SimSettings {
    * name and count name (Req 1.26, 1.28). A count that is absent takes the declared default.
    */
   extensionCounts: Record<string, Record<string, number>>;
+  /**
+   * The Activity_Interval, 0 or 10 to 3,600 seconds, given here in milliseconds (hall-polish
+   * Req 26.1; decisions item 15). 0 turns the activity reads off. The ConfigLoader always sets it;
+   * absent means the default of 60 seconds (`ACTIVITY_INTERVAL_DEFAULT_SECONDS.simulated`).
+   */
+  activityInterval?: number;
+}
+
+/**
+ * The default Activity_Interval of each adapter type, in seconds (hall-polish glossary): on in the
+ * Simulated_Adapter, off for the Production_Adapters (decisions item 34).
+ */
+export const ACTIVITY_INTERVAL_DEFAULT_SECONDS = {
+  simulated: 60,
+  production: 0,
+} as const;
+
+/**
+ * The Activity_Interval of a Cloud_Connection in seconds (hall-polish Req 26.1): the value of its
+ * adapter settings, or the default of its adapter type where they give none.
+ */
+export function activityIntervalSecondsOf(
+  connection: Pick<CloudConnection, "adapterType" | "simSettings" | "activityInterval">,
+): number {
+  if (connection.adapterType === "simulated") {
+    const configured = connection.simSettings?.activityInterval;
+    return configured === undefined
+      ? ACTIVITY_INTERVAL_DEFAULT_SECONDS.simulated
+      : configured / 1_000;
+  }
+  return connection.activityInterval === undefined
+    ? ACTIVITY_INTERVAL_DEFAULT_SECONDS.production
+    : connection.activityInterval / 1_000;
 }
 
 /**
@@ -111,6 +144,13 @@ export interface CloudConnection {
   credentials: Record<string, SecretReference>;
   /** Present exactly when `adapterType` is `simulated` (Req 1.1). */
   simSettings?: SimSettings;
+  /**
+   * The Activity_Interval of an AWS or Azure Cloud_Connection, 0 or 300 to 3,600 seconds, given
+   * here in milliseconds (hall-polish Req 26.1; decisions item 15). Absent for a simulated
+   * Cloud_Connection, whose Activity_Interval is in `simSettings`; absent otherwise means the
+   * default of 0, which turns the activity reads off.
+   */
+  activityInterval?: number;
   /**
    * The Capability_Set items that the Backend_Configuration removes for this Cloud_Connection
    * (Req 1.12). Empty by default.
@@ -143,6 +183,18 @@ export interface CloudConnectionStatus {
    * the mark, which names a Secret_Reference at most and never holds a credential value.
    */
   unavailableError?: string;
+  /**
+   * Epoch ms of the last successful read of the Activity_Values; null before the first one
+   * (hall-polish Req 26.14; decisions item 15). A failed read keeps the earlier time (Req 26.13).
+   * Absent only in a status from a build before hall-polish.
+   */
+  lastActivityRead?: number | null;
+  /**
+   * The Activity_Interval of the Cloud_Connection in seconds, 0 where the activity reads are off,
+   * by which the Rackwalk_Client judges the staleness of the Activity_Values (hall-polish
+   * Req 26.18). Absent only in a status from a build before hall-polish.
+   */
+  activityIntervalSeconds?: number;
 }
 
 // ---------------------------------------------------------------------------------------------

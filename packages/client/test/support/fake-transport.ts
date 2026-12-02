@@ -208,6 +208,7 @@ export function createFakeBackend(): FakeBackend {
     getText: notUsed,
     put: notUsed,
     delete: notUsed,
+    fetchConsoleLink: notUsed,
     onSessionEnded: (listener) => {
       sessionEndedListeners.add(listener);
       return () => {

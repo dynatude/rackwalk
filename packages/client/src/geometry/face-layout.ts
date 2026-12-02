@@ -10,8 +10,11 @@
 //
 // `faceLayout` derives from the same positions the Component area of a face: the widest u-interval
 // inside the edge margins that no furniture uses, each piece widened by `COMPONENT_CLEARANCE`, and
-// `COMPONENT_GRID_HEIGHT_SHARE` of the face height. Every reserved piece is treated as a
-// full-height column, so the area is one rectangle on faces of every height.
+// `COMPONENT_GRID_HEIGHT_SHARE` of the face height, or an empty area where nothing is free even
+// without the face label (user decision during hall-polish task 7.2). Every reserved piece is treated as a
+// full-height column, so the area is one rectangle on faces of every height. The shape features
+// and the gauge area of an appearance (`FaceFurniture.shapes`, hall-polish design choice 5) are
+// reserved the same way where they reach into the grid's height.
 //
 // Face-local coordinates: (u, v) in metres from the face centre, u along `right`, v along `up`.
 import { COMPUTE_KINDS, type KindName, type PanelFace } from "@rackwalk/contract";
@@ -43,8 +46,12 @@ export const MARKER_TEXT_MAX_HEIGHT = 0.03;
 export const LABEL_MAX_HEIGHT = 0.025;
 /** The share of the face height that the em of a face label or of the marker text may take. */
 export const TEXT_HEIGHT_SHARE = 0.6;
-/** Where a face label is centred, as a share of the face width right of the face centre. */
-export const LABEL_CENTRE_SHARE = 0.1;
+/**
+ * Where a face label is centred, as a share of the face width right of the face centre: 0.096 m
+ * on the 0.480 m face, so that a label of `LABEL_FULL_SIZE_LENGTH` code points clears the marker
+ * text (user decision during hall-polish task 6.3; it was 0.1 on the former 0.6 m face).
+ */
+export const LABEL_CENTRE_SHARE = 0.2;
 /**
  * The most code points that a face label draws at its full em height; a longer label is drawn at
  * `LABEL_FULL_SIZE_LENGTH / length` of it, so it takes the same width (generic-resources design
@@ -100,6 +107,19 @@ export type FaceFurnitureLabel =
   /** A field label, reserved at the width bound of `LABEL_FULL_SIZE_LENGTH` code points. */
   | { kind: "field" };
 
+/**
+ * A face-relative rectangle: u along the face's `right` and v along its `up`, each a share of the
+ * face width or height from the face centre, so -0.5 to 0.5 spans the face (hall-polish design
+ * choice 5). A rectangle within those bounds lies within the Equipment box (Requirement 3,
+ * criterion 9).
+ */
+export interface FaceRect {
+  readonly u0: number;
+  readonly u1: number;
+  readonly v0: number;
+  readonly v1: number;
+}
+
 /** What one face of an Equipment_Kind shows besides the plate, the Status_LED, and the icon. */
 export interface FaceFurniture {
   /** The face marker text, such as "VM", or undefined for no marker. */
@@ -108,6 +128,11 @@ export interface FaceFurniture {
   power: boolean;
   /** The face label, or undefined for none. */
   label: FaceFurnitureLabel | undefined;
+  /**
+   * The face-relative rectangles of the shape features and of the gauge area on this face, which
+   * the Component area leaves free (hall-polish Requirement 3, criterion 10); absent for none.
+   */
+  shapes?: readonly FaceRect[];
 }
 
 /** The `FaceFurniture` of each face of each Equipment_Kind, with the measure that sizes the texts. */
@@ -160,10 +185,15 @@ export interface FaceLayout {
   positions: FurniturePositions;
   /** The u-extents of the face furniture, each widened by `COMPONENT_CLEARANCE`. */
   reserved: readonly UInterval[];
-  area: ComponentAreaRange;
+  /**
+   * The Component area, or undefined for an empty one: no interval is free even after the face
+   * label is ignored, so no Component of the face gets a position (user decision during
+   * hall-polish task 7.2, Requirement 3, criterion 10).
+   */
+  area: ComponentAreaRange | undefined;
   /**
    * True when no free interval remained and the area ignores the face label, so Components can
-   * overlap it (design.md, Fix Implementation, Part 1, item 6).
+   * overlap it (design.md, Fix Implementation, Part 1, item 6). False when the area is empty.
    */
   labelOverlap: boolean;
 }
@@ -280,14 +310,29 @@ export function faceLayout(
   const lo = -size.width / 2 + EDGE_MARGIN;
   const hi = size.width / 2 - EDGE_MARGIN;
   const v1 = (COMPONENT_GRID_HEIGHT_SHARE * size.height) / 2;
-  const reserved = [...left, ...right, ...label];
+  // A shape feature or gauge area that reaches into the grid's height is reserved as a column
+  // like the furniture; one wholly above or below it, such as a bezel rail in the top or bottom
+  // margin, already lies outside every Component cell (hall-polish design choice 5).
+  const shapes: UInterval[] = [];
+  for (const r of furniture.shapes ?? []) {
+    if (r.v1 * size.height > -v1 && r.v0 * size.height < v1) {
+      shapes.push(widened(r.u0 * size.width, r.u1 * size.width));
+    }
+  }
+  const reserved = [...left, ...right, ...shapes, ...label];
   const free = widestFree(reserved, lo, hi);
   if (free !== undefined) {
     return { positions: p, reserved, area: { ...free, v0: -v1, v1 }, labelOverlap: false };
   }
   // No free interval: ignore the face label (design.md, Fix Implementation, Part 1, item 6).
-  const fallback = widestFree([...left, ...right], lo, hi) ?? { u0: lo, u1: hi };
-  return { positions: p, reserved, area: { ...fallback, v0: -v1, v1 }, labelOverlap: true };
+  const fallback = widestFree([...left, ...right, ...shapes], lo, hi);
+  if (fallback !== undefined) {
+    return { positions: p, reserved, area: { ...fallback, v0: -v1, v1 }, labelOverlap: true };
+  }
+  // Nothing is free even without the face label, as on a face that its shape features fill: the
+  // area is empty rather than the whole face, so no Component covers the furniture or a shape
+  // feature (user decision during hall-polish task 7.2, Requirement 3, criterion 10).
+  return { positions: p, reserved, area: undefined, labelOverlap: false };
 }
 
 // ---- Measures and defaults --------------------------------------------------------------------

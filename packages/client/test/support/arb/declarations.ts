@@ -153,10 +153,13 @@ export const COMPUTE_EXTENSION_NAME = "Compute";
 
 const field = (name: string, label: string): FieldDeclPublic => ({ name, label });
 
+/** The tags of Hosts and VMs, the one Compute field with a mark (hall-polish design choice 25). */
+const TAGS_FIELD: FieldDeclPublic = { name: "tags", label: "Tags", searchField: true };
+
 /**
  * The public part of the Compute_Extension, as the backend's Extension_Registry projects it from
- * `packages/backend/src/extensions/compute.ts`: no field carries a mark, no View_Layer, and no
- * Operation until vm-operations declares them.
+ * `packages/backend/src/extensions/compute.ts`: only `tags` carries a mark, the search-field mark
+ * (hall-polish design choice 25), no View_Layer, and no Operation until vm-operations declares them.
  */
 export const COMPUTE_PUBLIC_DECLARATION: ExtensionDeclarationPublic = {
   name: COMPUTE_EXTENSION_NAME,
@@ -167,6 +170,7 @@ export const COMPUTE_PUBLIC_DECLARATION: ExtensionDeclarationPublic = {
         field("maintenanceMode", "Maintenance mode"),
         field("cpuUtilization", "CPU utilization"),
         field("memoryUtilization", "Memory utilization"),
+        TAGS_FIELD,
       ],
       features: [COMPUTE_FEATURES.hosts],
     },
@@ -179,6 +183,11 @@ export const COMPUTE_PUBLIC_DECLARATION: ExtensionDeclarationPublic = {
         field("ipAddresses", "IP addresses"),
         field("lastPowerChange", "Last power change"),
         field("canSuspend", "Can be suspended"),
+        field("cpuUtilization", "CPU utilization"),
+        field("memoryUtilization", "Memory utilization"),
+        field("networkInBitsPerSecond", "Network in (bit/s)"),
+        field("networkOutBitsPerSecond", "Network out (bit/s)"),
+        TAGS_FIELD,
       ],
       features: [COMPUTE_FEATURES.virtualMachines],
     },
@@ -210,6 +219,7 @@ const COMPUTE_STRUCTURE: DeclarationStructure = {
         { name: "maintenanceMode", valueType: "boolean" },
         { name: "cpuUtilization", valueType: "number" },
         { name: "memoryUtilization", valueType: "number" },
+        { name: "tags", valueType: "string-list" },
       ],
     },
     {
@@ -224,6 +234,11 @@ const COMPUTE_STRUCTURE: DeclarationStructure = {
         { name: "ipAddresses", valueType: "string-list" },
         { name: "lastPowerChange", valueType: "number" },
         { name: "canSuspend", valueType: "boolean" },
+        { name: "cpuUtilization", valueType: "number" },
+        { name: "memoryUtilization", valueType: "number" },
+        { name: "networkInBitsPerSecond", valueType: "number" },
+        { name: "networkOutBitsPerSecond", valueType: "number" },
+        { name: "tags", valueType: "string-list" },
       ],
     },
   ],
@@ -269,6 +284,9 @@ const COMPUTE_STRUCTURE: DeclarationStructure = {
     },
   ],
   membershipKinds: [],
+  // The Compute_Extension also declares `vm-activity` (hall-polish Req 26.3), which is left out
+  // here: adding a feature changes the Capability_Sets that the arbitraries draw from a seed, and so
+  // every case of the recorded preservation baselines. A test of the activity gauges adds it.
   features: [...COMPUTE_FEATURE_IDS],
 };
 

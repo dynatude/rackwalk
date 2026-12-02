@@ -32,6 +32,10 @@
 // last full read and selecting the item, because a Provider_Support reader has no single-item read
 // (hall-model Req 8.16, 8.17). A key that the last full read did not report is read as a VM.
 //
+// Console_Links (hall-polish Req 19.5). `consoleLink` calls the builder of the Provider_Support of
+// the Extension that declares the target's kind, without a provider request; the Console_Link
+// route checks what it returns against `allowedConsoleLink` (Req 19.6).
+//
 // Change_Events. The class exposes no `subscribeChangeEvents`: neither Production_Adapter emits
 // Change_Events, and the full refreshes keep the Inventory current (Req 2.11; design choice 13).
 //
@@ -46,7 +50,19 @@
 // `ProviderClient.classifyOperationError` and never retried (Req 7.1). `checkPermissions` answers
 // Unknown where an entry has no check, the check rejects, or no client can be built. Operations do
 // not pass the `ReadGate`'s pause (Req 7.9): they call the entries directly.
+//
+// Activity (hall-polish Req 26.5, 26.10). `readActivity` is present exactly where the
+// Capability_Set includes an activity feature, which `productionAdapterConstructor` leaves out
+// while the Cloud_Connection's Activity_Interval is 0. Each call asks the client for the measured
+// values of the Hosts, VMs, and Components of the last full read, for the activity features in the
+// Capability_Set, and reports each item through `stepActivity`, given the values it reported
+// before. A failure leaves those values as they were; a refused read is a provider error, as in
+// `readOne`, and a rate-limit response is the client's classification, as for every other read.
 import {
+  ACTIVITY_FEATURE_IDS,
+  type ActivityFeatureId,
+  type ActivityRead,
+  type ActivityValues,
   type AdapterFailure,
   type AdapterOperationRequest,
   type AdapterOperations,
@@ -61,6 +77,7 @@ import {
   type CompletionReport,
   type ComputeEntity,
   type ComputeItems,
+  type ConsoleLinkTarget,
   type ErrorCategory,
   type IncompleteRead,
   type ItemKey,
@@ -74,6 +91,7 @@ import {
   type ProviderOperationResult,
   type ProviderOperationSupport,
   type ProviderOrder,
+  type RawActivity,
   type RawComponent,
   type RawComputeRelationships,
   type RawEntity,
@@ -89,6 +107,7 @@ import {
 } from "@rackwalk/contract";
 import { entityKey } from "../core/keys.js";
 import { COMPUTE_EXTENSION_NAME } from "../extensions/compute-name.js";
+import { stepActivity } from "./activity-steps.js";
 import { classifyFallbackResources } from "./fallback-classifier.js";
 import type { ProductionAdapterContext } from "./provider-support.js";
 import { capabilitySetOperations } from "./simulated/capabilities.js";
@@ -135,6 +154,28 @@ export interface ProviderClient {
    * the provider's message.
    */
   classifyOperationError(error: unknown): ClassifiedOperationError;
+  /**
+   * Reads the measured, unstepped Activity_Values of the items among `targets` with the
+   * Cloud_Connection's credentials (hall-polish Req 26.5). Present where the provider client can
+   * read activity; a failed request rejects, and `classifyReadError` classifies the error.
+   */
+  readActivity?(targets: ActivityTargets): Promise<RawActivity[]>;
+}
+
+/** A Component of the last full read whose activity a provider client may read. */
+export type ActivityComponent = Pick<RawComponent, "providerId" | "kind" | "entityProviderId">;
+
+/** What a provider client's activity read covers. */
+export interface ActivityTargets {
+  /** The Hosts and VMs of the last full read; empty before the first one. */
+  readonly compute: ComputeItems;
+  /**
+   * The Components of the last full read, such as Virtual_Interfaces, for `interface-activity`;
+   * absent or empty before the first one.
+   */
+  readonly components?: readonly ActivityComponent[];
+  /** The activity features in the Capability_Set; the client reads only these. */
+  readonly features: readonly ActivityFeatureId[];
 }
 
 /** An Operation failure as the client classifies it. */
@@ -321,6 +362,13 @@ export class ProductionAdapter implements CloudAdapter {
   readonly cloudSignIn: CloudSignInDescriptor | null;
   /** Absent, not undefined, where the adapter offers no Operation (`declare` defines no field). */
   declare readonly operations?: AdapterOperations;
+  /**
+   * Reads the stepped Activity_Values; present exactly where the Capability_Set includes an
+   * activity feature (hall-polish Req 26.5).
+   */
+  declare readonly readActivity?: () => Promise<AdapterResult<ActivityRead>>;
+  /** The stepped values last reported for each item, by category and provider identifier. */
+  readonly #reportedActivity = new Map<string, ActivityValues>();
   readonly #connection: ProductionAdapterInput["connection"];
   readonly #context: ProductionAdapterContext;
   readonly #client: ProviderClient;
@@ -334,6 +382,8 @@ export class ProductionAdapter implements CloudAdapter {
   #relationships = new Map<ProviderId, Relationships>();
   /** The `ComputeItems` of the last full read. */
   #compute: ComputeItems = EMPTY_COMPUTE;
+  /** The Components of the last full read, for the activity reads. */
+  #activityComponents: readonly ActivityComponent[] = [];
 
   constructor(input: ProductionAdapterInput) {
     this.#connection = input.connection;
@@ -355,6 +405,55 @@ export class ProductionAdapter implements CloudAdapter {
         ) => this.#checkPermissions(entries, clientFor, target, operations, credentials),
       });
     }
+    const activityFeatures = ACTIVITY_FEATURE_IDS.filter((id) => this.capabilitySet.includes(id));
+    if (activityFeatures.length > 0) {
+      if (input.client.readActivity === undefined) {
+        throw new TypeError(
+          `The Production_Adapter of the Cloud_Connection ${JSON.stringify(input.connection.id)} ` +
+            "has activity features in its Capability_Set and a provider client that reads no activity",
+        );
+      }
+      this.readActivity = () => this.#readActivity(activityFeatures);
+    }
+  }
+
+  async #readActivity(
+    features: readonly ActivityFeatureId[],
+  ): Promise<AdapterResult<ActivityRead>> {
+    let measured: RawActivity[];
+    try {
+      measured =
+        (await this.#client.readActivity?.({
+          compute: this.#compute,
+          components: this.#activityComponents,
+          features,
+        })) ?? [];
+    } catch (error) {
+      let classified: ClassifiedReadError | undefined;
+      try {
+        classified = this.#client.classifyReadError(error);
+      } catch {
+        classified = undefined;
+      }
+      if (classified === undefined) {
+        return {
+          outcome: "provider-error",
+          problem: "The provider request that reads activity failed",
+        };
+      }
+      return classified.outcome === "refused"
+        ? { outcome: "provider-error", problem: classified.problem }
+        : classified;
+    }
+    const items: RawActivity[] = [];
+    for (const raw of measured) {
+      const key = `${raw.category}\u0000${raw.providerId}`;
+      const values = stepActivity(raw, this.#reportedActivity.get(key));
+      if (Object.keys(values).length === 0) continue;
+      this.#reportedActivity.set(key, values);
+      items.push({ ...raw, values });
+    }
+    return { outcome: "ok", value: { items } };
   }
 
   /**
@@ -470,6 +569,27 @@ export class ProductionAdapter implements CloudAdapter {
       }),
     );
     return new Map(answers);
+  }
+
+  /**
+   * The address that the builder of the Provider_Support of the Extension that declares the
+   * target's kind returns, or undefined where that Provider_Support has no builder, the kind is
+   * of no enabled Extension, or the builder throws or returns no string (hall-polish Req 19.5).
+   * Makes no provider request; the caller checks the address against the rules (Req 19.6).
+   */
+  consoleLink(target: ConsoleLinkTarget): string | undefined {
+    const extension = this.#context.registry.kind(target.kind)?.extension;
+    if (extension === undefined) return undefined;
+    const support = this.#context.providerSupports.find(
+      (entry) => entry.extension === extension,
+    )?.support;
+    if (support?.consoleLink === undefined) return undefined;
+    try {
+      const address: unknown = support.consoleLink(target);
+      return typeof address === "string" ? address : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   async authenticate(): Promise<AuthResult> {
@@ -738,6 +858,11 @@ export class ProductionAdapter implements CloudAdapter {
     this.#sources = sources;
     this.#relationships = relationships;
     this.#compute = compute;
+    this.#activityComponents = components.map(({ providerId, kind, entityProviderId }) => ({
+      providerId,
+      kind,
+      entityProviderId,
+    }));
     return {
       order,
       ...placesOf([...folded, ...fallbackResources]),

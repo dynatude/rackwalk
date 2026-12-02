@@ -11,6 +11,10 @@
 // - without `hosts` while the hide-Hosts setting is enabled, because the Simulated_Adapter then
 //   exposes no Host and no Hosting_Association (Req 1.14), and a Cloud_Adapter exposes Hosts exactly
 //   when its Capability_Set includes `hosts` (design choice 16);
+// - without the activity features `vm-activity` and `interface-activity` while the
+//   Activity_Interval is 0, because the Simulated_Adapter then reads no Activity_Values
+//   (hall-polish Req 26.5). An absent Activity_Interval is the default of 60 seconds, so the
+//   features are in while the Extensions that declare them are enabled;
 // - minus each item that the Backend_Configuration removes for the Cloud_Connection (Req 1.12).
 //
 // The registry holds the enabled Extensions only, so a feature that only a disabled Extension
@@ -26,6 +30,7 @@
 // - The result lists each item once: Change_Events first, then the features in the order of the
 //   registry's declarations and of each declaration's features.
 import {
+  ACTIVITY_FEATURE_IDS,
   type CapabilitySet,
   CHANGE_EVENTS_FEATURE,
   COMPUTE_FEATURES,
@@ -36,8 +41,16 @@ import type { ExtensionRegistry } from "../../extensions/registry.js";
 
 /** The parts of a Cloud_Connection that decide the Simulated_Adapter's Capability_Set. */
 export interface SimulatedCapabilityConnection {
-  /** The Simulated_Adapter settings; `hideHosts` absent or false means the Hosts are exposed. */
-  readonly simSettings?: { readonly hideHosts?: boolean | undefined } | undefined;
+  /**
+   * The Simulated_Adapter settings; `hideHosts` absent or false means the Hosts are exposed, and
+   * `activityInterval` (milliseconds) absent means the default of 60 seconds.
+   */
+  readonly simSettings?:
+    | {
+        readonly hideHosts?: boolean | undefined;
+        readonly activityInterval?: number | undefined;
+      }
+    | undefined;
   /** The Capability_Set items that the Backend_Configuration removes (Req 1.12). */
   readonly capabilityRemovals: readonly FeatureId[];
 }
@@ -55,6 +68,11 @@ export function simulatedCapabilitySet(
   const removed = new Set<FeatureId>(connection.capabilityRemovals);
   if (connection.simSettings?.hideHosts === true) {
     removed.add(COMPUTE_FEATURES.hosts);
+  }
+  if (connection.simSettings?.activityInterval === 0) {
+    for (const id of ACTIVITY_FEATURE_IDS) {
+      removed.add(id);
+    }
   }
   const items = new Set<FeatureId>([CHANGE_EVENTS_FEATURE]);
   for (const declaration of registry.declarations) {

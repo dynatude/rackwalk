@@ -15,10 +15,15 @@
 // them changed. The same body tests unsaved changes (Req 1.5).
 //
 // `formIssues` flags what the backend would reject before the request is sent: a required field
-// left empty, a value outside its range, with the setting and the range (Req 1.12). The backend
-// still checks every request. A secret value never appears in an issue.
+// left empty, a value outside its range, with the setting and the range (Req 1.12), and an
+// Activity_Interval that is neither 0 nor within the range of the adapter type (hall-polish
+// Req 26.2). The backend still checks every request. A secret value never appears in an issue.
 import {
+  ACTIVITY_INTERVAL_DEFAULT_SECONDS,
   type AdminConnectionRequestBody,
+  activityIntervalAllowed,
+  activityIntervalMessage,
+  activityIntervalRangeOf,
   type CloudAdapterType,
   CORE_SETTING_RANGES,
   type ConnectionId,
@@ -231,6 +236,20 @@ export function simFieldLabel(spec: SimNumberSpec): string {
   return `${spec.label}, ${settingRangeText(spec.range)}${optional}`;
 }
 
+/**
+ * The label of the Activity_Interval field of an adapter type, with its values and default
+ * (hall-polish Req 26.1, 26.2), such as `Activity_Interval, 0 (off) or from 10 to 3,600 seconds,
+ * default 60`.
+ */
+export function activityIntervalLabel(adapterType: CloudAdapterType): string {
+  const range = activityIntervalRangeOf(adapterType);
+  const fallback =
+    adapterType === "simulated"
+      ? ACTIVITY_INTERVAL_DEFAULT_SECONDS.simulated
+      : ACTIVITY_INTERVAL_DEFAULT_SECONDS.production;
+  return `${range.setting}, 0 (off) or ${settingRangeText(range)}, default ${fallback}`;
+}
+
 /** The simulation counts that one enabled Extension's simulation definition declares (Req 1.2). */
 export interface ExtensionSimulationCounts {
   /** The Extension's name, as `extensionCounts` keys it. */
@@ -268,6 +287,12 @@ export interface ConnectionFormValues {
   /** The Cloud_Sign_In secrets by setting name; blank keeps a stored one. */
   signInSecrets: Readonly<Record<string, string>>;
   sim: SimFormValues;
+  /**
+   * The Activity_Interval in seconds, of every adapter type (hall-polish Req 26.1): a simulated
+   * one goes into the Simulated_Adapter settings, an AWS or Azure one beside them. Blank takes the
+   * default on a create and keeps the stored value on a change of an AWS or Azure one.
+   */
+  activityIntervalSeconds: string;
   /** The types of resources to leave out, one per line (Req 1.19). */
   excludedResourceTypes: string;
 }
@@ -297,6 +322,7 @@ export type TextFieldId =
   | "endpoint"
   | "excludedResourceTypes"
   | "operationPermittedGroups"
+  | "activityIntervalSeconds"
   | `credential.${string}`
   | `signInOption.${string}`
   | `signInSecret.${string}`
@@ -367,6 +393,7 @@ function emptyValues(
       operationPermittedGroups: "",
       extensionCounts: countValues(declared),
     },
+    activityIntervalSeconds: "",
     excludedResourceTypes: "",
   };
 }
@@ -456,6 +483,14 @@ export function changeConnectionForm(
       operationPermittedGroups: (sim?.operationPermittedGroups ?? []).join("\n"),
       extensionCounts: countValues(declared, sim?.extensionCounts),
     },
+    // The value in effect, so a change that sends the Simulated_Adapter settings whole keeps it.
+    activityIntervalSeconds: String(
+      view.adapterType === "simulated"
+        ? sim?.activityInterval === undefined
+          ? ACTIVITY_INTERVAL_DEFAULT_SECONDS.simulated
+          : sim.activityInterval / 1000
+        : (view.activityIntervalSeconds ?? ACTIVITY_INTERVAL_DEFAULT_SECONDS.production),
+    ),
     excludedResourceTypes: view.excludedResourceTypes.join("\n"),
   };
   return {
@@ -487,6 +522,7 @@ export function setText(form: ConnectionForm, field: TextFieldId, value: string)
   if (field === "name") values = { ...v, name: value };
   else if (field === "endpoint") values = { ...v, endpoint: value };
   else if (field === "excludedResourceTypes") values = { ...v, excludedResourceTypes: value };
+  else if (field === "activityIntervalSeconds") values = { ...v, activityIntervalSeconds: value };
   else if (field === "operationPermittedGroups") {
     values = { ...v, sim: { ...v.sim, operationPermittedGroups: value } };
   } else if (credential !== undefined) {
@@ -684,6 +720,14 @@ export function formIssues(
     }
   }
   if (v.adapterType === "simulated") issues.push(...simIssues(v.sim, declared));
+  // 0, or the range of the adapter type (hall-polish Req 26.2).
+  const activity = parseNumber(v.activityIntervalSeconds);
+  if (activity !== undefined && !activityIntervalAllowed(v.adapterType, activity)) {
+    issues.push({
+      field: "activityIntervalSeconds",
+      message: activityIntervalMessage(v.adapterType),
+    });
+  }
   return issues;
 }
 
@@ -691,8 +735,11 @@ export function formIssues(
 // Requests (Req 1.1, 1.2, 1.3, 1.5, 1.19)
 // ---------------------------------------------------------------------------------------------
 
-/** The `simulated` object of a request, in the units of the request schema. */
-function simulatedOf(sim: SimFormValues): Record<string, unknown> {
+/**
+ * The `simulated` object of a request, in the units of the request schema, with the
+ * Activity_Interval where it is given; blank takes the default.
+ */
+function simulatedOf(sim: SimFormValues, activityIntervalText: string): Record<string, unknown> {
   const n = (key: SimNumberKey) => parseNumber(sim.numbers[key]);
   const body: Record<string, unknown> = {
     hideHosts: sim.hideHosts,
@@ -732,6 +779,8 @@ function simulatedOf(sim: SimFormValues): Record<string, unknown> {
     if (Object.keys(own).length > 0) extensionCounts[extension] = own;
   }
   body.extensionCounts = extensionCounts;
+  const activityIntervalSeconds = parseNumber(activityIntervalText);
+  if (activityIntervalSeconds !== undefined) body.activityIntervalSeconds = activityIntervalSeconds;
   return body;
 }
 
@@ -787,9 +836,20 @@ export function saveRequest(form: ConnectionForm): AdminConnectionRequestBody {
   if (Object.keys(signIn).length > 0) body.cloudSignIn = signIn;
 
   if (v.adapterType === "simulated") {
-    const simulated = simulatedOf(v.sim);
-    if (create || JSON.stringify(simulated) !== JSON.stringify(simulatedOf(initial.sim))) {
+    const simulated = simulatedOf(v.sim, v.activityIntervalSeconds);
+    const before = simulatedOf(initial.sim, initial.activityIntervalSeconds);
+    if (create || JSON.stringify(simulated) !== JSON.stringify(before)) {
       body.simulated = simulated;
+    }
+  } else {
+    // AWS and Azure: blank sends nothing, so a create takes the default of 0 and a change keeps
+    // the stored value (hall-polish Req 26.1).
+    const activity = parseNumber(v.activityIntervalSeconds);
+    if (
+      activity !== undefined &&
+      (create || activity !== parseNumber(initial.activityIntervalSeconds))
+    ) {
+      body.activityIntervalSeconds = activity;
     }
   }
 

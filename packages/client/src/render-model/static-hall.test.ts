@@ -1,11 +1,18 @@
 import type { HallHealth, HealthState, RackId } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { fixedHall, fixedHallResponse } from "../../test/support/fixed-hall.js";
-import { placeHall, RACK_HEIGHT, RACK_WIDTH, type TraySegment } from "../geometry/place-hall.js";
+import {
+  placeHall,
+  RACK_FRAME,
+  RACK_HEIGHT,
+  RACK_WIDTH,
+  type TraySegment,
+} from "../geometry/place-hall.js";
 import { transformPoint, vec3 } from "../geometry/vec.js";
 import type { HealthSource } from "../health/displayed-health.js";
 import { HEALTH_COLOURS } from "../overlays/palette.js";
 import { fromLayoutAndState } from "../state/displayed-state.js";
+import { PLAIN_RACK_LOOK } from "./appearances.js";
 import { HEALTH_ICON, HEALTH_ICON_SHAPE, HEALTH_ICON_SHAPES } from "./health-icons.js";
 import {
   BLINK_PERIOD_MS,
@@ -17,9 +24,12 @@ import {
   fitTextHeight,
   floorBoxes,
   NO_AVAILABILITY_ZONE_TEXT,
+  RACK_BAND_BOTTOM,
+  RACK_KIND_EM_HEIGHT,
   RACK_LABEL_MARGIN,
-  RACK_LABEL_STRIP_HEIGHT,
-  rackLabelText,
+  RACK_NAME_EM_HEIGHT,
+  rackBoxes,
+  rackLabelLines,
   STATIC_HALL_COLOURS,
   type TextMeasure,
   TRAY_RUNG_PITCH,
@@ -65,43 +75,71 @@ function boxMax(b: BoxInstance) {
 }
 
 describe("buildStaticHall", () => {
-  it("draws one opaque body and one label strip per Rack at the placed box", () => {
+  it("draws the Rack_Frame of each Rack at the placed box, with Blanking_Panels in its empty Rack_Slots", () => {
     const { state, geometry } = hall();
     const model = buildStaticHall(geometry, state, measure);
-    const bodies = model.boxes.filter((b) => b.color === STATIC_HALL_COLOURS.rack);
-    const strips = model.boxes.filter((b) => b.color === STATIC_HALL_COLOURS.rackLabelStrip);
-    expect(bodies).toHaveLength(8);
-    expect(strips).toHaveLength(8);
     for (const placed of geometry.racks.values()) {
-      const body = bodies.find(
-        (b) =>
-          Math.abs(boxMin(b).x - placed.box.min.x) < 1e-6 &&
-          Math.abs(boxMin(b).z - placed.box.min.z) < 1e-6,
-      );
-      expect(body).toBeDefined();
-      if (body === undefined) continue;
-      expect(boxMax(body).x).toBeCloseTo(placed.box.max.x);
-      expect(boxMax(body).z).toBeCloseTo(placed.box.max.z);
-      expect(boxMin(body).y).toBeCloseTo(0);
-      expect(boxMax(body).y).toBeCloseTo(RACK_HEIGHT);
+      const boxes = rackBoxes(placed);
+      // Two side panels, four posts, the top cap, and the plinth; then a Blanking_Panel on the
+      // front and the rear of each of the 20 empty Rack_Slots (hall-polish, decisions item 16).
+      expect(boxes).toHaveLength(8 + 2 * 20);
+      for (const b of boxes) expect(model.boxes).toContainEqual(b);
+      const frame = boxes.slice(0, 8);
+      for (const b of frame) expect(b.color).toBe(PLAIN_RACK_LOOK.frameTint);
+      const mins = frame.map(boxMin);
+      const maxs = frame.map(boxMax);
+      expect(Math.min(...mins.map((p) => p.x))).toBeCloseTo(placed.box.min.x);
+      expect(Math.max(...maxs.map((p) => p.x))).toBeCloseTo(placed.box.max.x);
+      expect(Math.min(...mins.map((p) => p.z))).toBeCloseTo(placed.box.min.z);
+      expect(Math.max(...maxs.map((p) => p.z))).toBeCloseTo(placed.box.max.z);
+      expect(Math.min(...mins.map((p) => p.y))).toBeCloseTo(0);
+      expect(Math.max(...maxs.map((p) => p.y))).toBeCloseTo(RACK_HEIGHT);
     }
   });
 
-  it("labels each Rack on its front and rear with its identifier and Rack_Kind, fitted to the strip", () => {
+  it("labels each Rack on the front and rear of its top cap with its identifier and Rack_Kind, fitted to the cap", () => {
     const { state, geometry } = hall();
     const model = buildStaticHall(geometry, state, measure);
     for (const placed of geometry.racks.values()) {
-      const labels = model.labels.filter((l) => l.text === rackLabelText(placed));
-      expect(labels.map((l) => l.frame.normal)).toEqual([
+      const { name, second } = rackLabelLines(placed, geometry.dataHallId);
+      expect(name).toBe(placed.id);
+      expect(second).toBe("Rack");
+      const names = model.labels.filter((l) => l.text === name);
+      const onThisRack = (l: { frame: { center: { x: number; z: number } } }) =>
+        l.frame.center.x >= placed.footprint.minX &&
+        l.frame.center.x <= placed.footprint.maxX &&
+        l.frame.center.z >= placed.footprint.minZ - 0.01 &&
+        l.frame.center.z <= placed.footprint.maxZ + 0.01;
+      const kinds = model.labels.filter((l) => l.text === second && onThisRack(l));
+      expect(names.map((l) => l.frame.normal)).toEqual([
         placed.frontFace.normal,
         placed.rearFace.normal,
       ]);
-      for (const label of labels) {
-        expect(label.text).toBe(`${placed.id} · Rack`);
-        expect(label.frame.center.y).toBeGreaterThan(RACK_HEIGHT);
-        expect(label.frame.center.y).toBeLessThan(RACK_HEIGHT + RACK_LABEL_STRIP_HEIGHT);
+      expect(kinds.map((l) => l.frame.normal)).toEqual([
+        placed.frontFace.normal,
+        placed.rearFace.normal,
+      ]);
+      for (const label of names) {
+        expect(label.height).toBe(RACK_NAME_EM_HEIGHT);
+        expect(label.weight).toBe("bold");
+      }
+      for (const label of kinds) expect(label.height).toBe(RACK_KIND_EM_HEIGHT);
+      for (const label of [...names, ...kinds]) {
+        // In the top cap, below the Rack_Look band; nothing but the beacon rises above 2.0 m.
+        expect(label.frame.center.y - label.height / 2).toBeGreaterThanOrEqual(
+          RACK_FRAME.slotsTop - EPS,
+        );
+        expect(label.frame.center.y + label.height / 2).toBeLessThanOrEqual(RACK_BAND_BOTTOM + EPS);
         expect(measure(label.text, label.height)).toBeLessThanOrEqual(
           RACK_WIDTH - 2 * RACK_LABEL_MARGIN + EPS,
+        );
+      }
+      // The name stands above the Rack_Kind line without overlapping it.
+      const [name0, kind0] = [names[0], kinds[0]];
+      expect(name0 && kind0).toBeTruthy();
+      if (name0 && kind0) {
+        expect(name0.frame.center.y - name0.height / 2).toBeGreaterThanOrEqual(
+          kind0.frame.center.y + kind0.height / 2,
         );
       }
     }

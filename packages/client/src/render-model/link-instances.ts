@@ -5,8 +5,8 @@
 // Each Link of `visibleLinkRoutes` becomes one instance along its route through the Cable_Trays
 // (`routeLink`), drawn in one of three styles:
 // - `ribbon`: a Link_Kind whose appearance the Rackwalk_Client provides, while the
-//   Reduced_Detail_Mode is inactive, is a ribbon 6 mm wide and never thinner than 1.5 px
-//   (Requirement 10, criterion 9);
+//   Reduced_Detail_Mode is inactive, is a ribbon 6 mm wide, or as wide as its appearance's
+//   `widthBy` gives, and never thinner than 1.5 px (Requirement 10, criterion 9);
 // - `plain-line`: a Link_Kind without an appearance is a plain line of a constant 1.5 px, labelled
 //   with the Link_Kind's name in the tooltip (Requirement 10, criterion 10; the tooltip is
 //   `panels/tooltip-content.ts`);
@@ -14,7 +14,10 @@
 //   its route (design choice 16).
 // The Link's Health_State shows in its colour (`HEALTH_COLOURS`) and in a dash pattern of its own
 // (`LINK_HEALTH_PATTERNS`), so the Health_States differ without colour perception in every style
-// (Requirement 3, criterion 17).
+// (Requirement 3, criterion 17). Each Link's colour is scaled by a brightness factor in
+// [0.85, 1.15] from a hash of its key, with the hue kept, in every draw style, so a bundle of Links
+// of one Health_State does not read as one slab (hall-polish Requirement 8, criteria 5 and 11;
+// decisions item 4).
 //
 // The down-dash (network-topology design choice 12; Requirement 10, criteria 6 and 7; decisions
 // item 29): a Link whose appearance gives a `downField` is cut into long runs with long gaps
@@ -25,6 +28,22 @@
 // (`highlight-instances.ts`), and its runs and gaps are longer than any dash or gap of the rails.
 // While the Reduced_Detail_Mode draws every Link as a single-pixel line, the down-dash is dropped
 // and the Health_State pattern alone shows.
+//
+// Width and tier cue (hall-polish Requirement 8, criteria 7 to 9; task 9.5): a ribbon takes its
+// world width from its appearance's `widthBy` over a numeric field of the Link, else
+// `LINK_RIBBON_WIDTH`, and is never thinner than `LINK_MIN_PIXEL_WIDTH`; it carries the tier cue
+// where its appearance's `tierCue` names the Equipment appearances at both of its ends, drawn as
+// the sleeve bands of `LINK_TIER_SLEEVE`. Both are kind-free, and both are dropped while the
+// Reduced_Detail_Mode is active (criterion 11).
+//
+// Shading (criterion 6): a Link at least 3 px wide is darkened across its width toward its edges
+// (`linkShade`, `LINK_SHADE`); while the Reduced_Detail_Mode is active the Link layer draws each
+// Link as a `pixel-line` with its brightness and Health_State pattern and no shading, width, or
+// tier cue (criterion 11).
+//
+// Dash length (criterion 10; decisions item 3): the Link layer lengthens the whole drawing of a
+// Link, its Health_State pattern, down-dash, and sleeve bands together, by `linkPatternScale` at
+// each fragment's pixels per metre, so each dash and gap is at least `LINK_MIN_DASH_PIXELS` long.
 //
 // A Link is drawn as one segment per pair of consecutive route points. Each segment carries the
 // distance along the route at both of its ends, so a dash pattern runs on across the bends.
@@ -54,9 +73,12 @@ import type { DisplayedState } from "../state/displayed-state.js";
 import {
   type AppearanceRegistry,
   type DownField,
+  linkHasTierCue,
+  linkWidthOf,
   type ResolvedAppearance,
   resolveAppearance,
 } from "./appearances.js";
+import { type DimSource, dimFactorOfLinear, frameFrontLuminance, isDimmed } from "./dim.js";
 
 // ---- Widths -----------------------------------------------------------------------------------
 
@@ -146,6 +168,137 @@ bool linkPatternLit(vec4 p, float dashed, float along) {
 }
 `;
 
+// ---- Tier cue ---------------------------------------------------------------------------------
+
+/**
+ * The sleeve bands of the tier cue (hall-polish Requirement 8, criteria 8 and 9), in metres along
+ * the route: a band of `band` every `spacing`, where the Link is widened on both sides by
+ * `flankRatio` of its drawn width, and by at least `minFlankPixels`. The bands widen the line,
+ * while the Health_State patterns and the down-dash cut it and the highlight rails run beside it
+ * along its whole length, so the cue differs from all of them. The core of the line inside a band
+ * keeps its Health_State pattern. On a Link with the down-dash, a band is drawn only where it lies
+ * wholly inside a run: a band that a gap would cut is left out whole (user decision), so no band
+ * is drawn in a gap and no band is cut into pieces shorter than `band`.
+ */
+export const LINK_TIER_SLEEVE = {
+  spacing: 0.5,
+  band: 0.03,
+  flankRatio: 0.5,
+  minFlankPixels: 1,
+} as const;
+
+/**
+ * Slack, in metres, for rounding where a band starts on a multiple of the down-dash period. It is
+ * wide enough for 32-bit floats along a route of a few hundred metres, and far below the 0.01 m
+ * by which the band starts that `LINK_TIER_SLEEVE` and `LINK_DOWN_DASH` give miss the end of a run.
+ */
+const SLEEVE_EPSILON = 1e-4;
+
+/**
+ * Whether the sleeve flanks of a Link with the tier cue are drawn at `along` metres along its
+ * route; `LINK_SLEEVE_GLSL` agrees. On a dashed Link, the band holding `along` is drawn only
+ * where the whole band lies inside a run of the down-dash.
+ */
+export function linkSleeveLit(dashed: boolean, along: number): boolean {
+  const { spacing, band } = LINK_TIER_SLEEVE;
+  const start = spacing * Math.floor(along / spacing);
+  if (along - start >= band) return false;
+  if (!dashed) return true;
+  const period = LINK_DOWN_DASH.on + LINK_DOWN_DASH.off;
+  const offset = floorMod(start, period);
+  // A band starting within rounding of a period's end starts the next run.
+  const t = period - offset < SLEEVE_EPSILON ? 0 : offset;
+  return t + band <= LINK_DOWN_DASH.on + SLEEVE_EPSILON;
+}
+
+// ---- Dash length on screen (decisions item 3) -------------------------------------------------
+
+/** The shortest that a dash or a gap of a Link pattern is drawn, in pixels (Req 8.10). */
+export const LINK_MIN_DASH_PIXELS = 3;
+
+/**
+ * The shortest dash or gap, in metres, of the drawing of a Link: its Health_State pattern, the
+ * down-dash where `dashed`, and the sleeve bands where `tier`; `Infinity` for a solid Link without
+ * either.
+ */
+export function linkShortestDash(pattern: LinkPattern, dashed: boolean, tier: boolean): number {
+  const lengths: number[] = [];
+  const [on1, off1, on2, off2] = pattern.dashes;
+  if (off1 + off2 > 0) lengths.push(on1, off1, on2, off2);
+  if (dashed) lengths.push(LINK_DOWN_DASH.on, LINK_DOWN_DASH.off);
+  if (tier) lengths.push(LINK_TIER_SLEEVE.band, LINK_TIER_SLEEVE.spacing - LINK_TIER_SLEEVE.band);
+  return Math.min(Infinity, ...lengths.filter((n) => n > 0));
+}
+
+/**
+ * The factor by which the whole drawing of a Link is lengthened where it lies at
+ * `pixelsPerMetre`, so that each dash and gap of `shortest` metres or longer is at least
+ * `LINK_MIN_DASH_PIXELS` long (hall-polish Requirement 8, criterion 10; decisions item 3): 1 where
+ * the lengths in metres already give that, else the least power of two that does. Powers of two
+ * keep the pattern steady while the camera moves, changing only where the needed factor passes
+ * one; `LINK_PATTERN_SCALE_GLSL` agrees.
+ */
+export function linkPatternScale(shortest: number, pixelsPerMetre: number): number {
+  if (!(shortest > 0) || !Number.isFinite(shortest) || !(pixelsPerMetre > 0)) return 1;
+  const needed = LINK_MIN_DASH_PIXELS / (shortest * pixelsPerMetre);
+  return needed <= 1 ? 1 : 2 ** Math.ceil(Math.log2(needed));
+}
+
+/**
+ * GLSL: `float linkPatternScale(float shortest, float pixelsPerMetre)`, as `linkPatternScale`,
+ * with 0 for a Link without dashes; and `bool linkSleeveLit(float dashed, float along)`, as
+ * `linkSleeveLit`. Needs `linkMod` from `LINK_PATTERN_GLSL`.
+ */
+export const LINK_SLEEVE_GLSL = /* glsl */ `
+float linkPatternScale(float shortest, float pixelsPerMetre) {
+  if (shortest <= 0.0 || pixelsPerMetre <= 0.0) return 1.0;
+  float needed = ${glslFloat(LINK_MIN_DASH_PIXELS)} / (shortest * pixelsPerMetre);
+  return needed <= 1.0 ? 1.0 : exp2(ceil(log2(needed)));
+}
+bool linkSleeveLit(float dashed, float along) {
+  float start = ${glslFloat(LINK_TIER_SLEEVE.spacing)} * floor(along / ${glslFloat(LINK_TIER_SLEEVE.spacing)});
+  if (along - start >= ${glslFloat(LINK_TIER_SLEEVE.band)}) return false;
+  if (dashed < 0.5) return true;
+  float period = ${glslFloat(LINK_DOWN_DASH.on + LINK_DOWN_DASH.off)};
+  float offset = linkMod(start, period);
+  float t = period - offset < ${glslFloat(SLEEVE_EPSILON)} ? 0.0 : offset;
+  return t + ${glslFloat(LINK_TIER_SLEEVE.band)} <= ${glslFloat(LINK_DOWN_DASH.on)} + ${glslFloat(SLEEVE_EPSILON)};
+}
+`;
+
+// ---- Shading across a Link (hall-polish Requirement 8, criterion 6) ----------------------------
+
+/**
+ * The shading across a Link: a Link drawn at least `minPixelWidth` wide is darkened toward its
+ * edges, its colour scaled by 1 at the centre and by `edge` at the outermost pixel, so the edge
+ * luminance is 65 percent of the centre's (criterion 6 asks 55 to 80). Scaling linear RGB by one
+ * factor scales the luminance by that factor and keeps the hue. Not drawn while the
+ * Reduced_Detail_Mode is active (criterion 11).
+ */
+export const LINK_SHADE = { edge: 0.65, minPixelWidth: 3 } as const;
+
+/**
+ * The factor by which the colour of a Link whose core is `corePixels` wide on each side of its
+ * centre line is scaled at `sidePixels` from that line; `LINK_SHADE_GLSL` agrees. The factor falls
+ * as 1 − (1 − edge)·s², with s from 0 at the centre to 1 at the centre of the outermost pixel,
+ * half a pixel inside the edge, and is 1 for a Link narrower than `LINK_SHADE.minPixelWidth` or
+ * while `shading` is off.
+ */
+export function linkShade(sidePixels: number, corePixels: number, shading = true): number {
+  if (!shading || 2 * corePixels < LINK_SHADE.minPixelWidth) return 1;
+  const s = Math.min(1, Math.abs(sidePixels) / Math.max(corePixels - 0.5, 0.5));
+  return 1 - (1 - LINK_SHADE.edge) * s * s;
+}
+
+/** GLSL: `float linkShade(float sidePixels, float corePixels, float shading)`, as `linkShade`. */
+export const LINK_SHADE_GLSL = /* glsl */ `
+float linkShade(float sidePixels, float corePixels, float shading) {
+  if (shading < 0.5 || 2.0 * corePixels < ${glslFloat(LINK_SHADE.minPixelWidth)}) return 1.0;
+  float s = min(1.0, abs(sidePixels) / max(corePixels - 0.5, 0.5));
+  return 1.0 - ${glslFloat(Number((1 - LINK_SHADE.edge).toFixed(6)))} * s * s;
+}
+`;
+
 /** Whether the value that a Component reports equals the `downField` value. */
 function sameFieldValue(a: FieldValue | undefined, b: FieldValue): boolean {
   if (a === undefined) return false;
@@ -176,6 +329,44 @@ export function linkDashed(
   );
 }
 
+// ---- Brightness per Link ----------------------------------------------------------------------
+
+/** The range of the brightness factor of a Link (hall-polish Requirement 8, criterion 5). */
+export const LINK_BRIGHTNESS_RANGE = { min: 0.85, max: 1.15 } as const;
+
+/** FNV-1a, 32 bits, over the UTF-16 code units of `text`. */
+function fnv1a(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+/**
+ * The brightness factor of the Link with `key`, in `LINK_BRIGHTNESS_RANGE`, from a hash of the key
+ * alone, so a Link keeps its brightness across rebuilds and other Links (hall-polish Requirement 8,
+ * criterion 5; decisions item 4).
+ */
+export function linkBrightness(key: LinkKey): number {
+  const { min, max } = LINK_BRIGHTNESS_RANGE;
+  return min + (max - min) * (fnv1a(key) / 0xffffffff);
+}
+
+/**
+ * The linear RGB of the `#rrggbb` colour with its brightness scaled by `factor`, the hue kept: all
+ * three channels are scaled by one number, so their ratios stay. Where a channel would pass 1, the
+ * scale is lowered to bring that channel to exactly 1 instead of clipping one channel alone, which
+ * would turn the hue.
+ */
+export function scaledLinearColour(hex: string, factor: number): [number, number, number] {
+  const linear = srgbHexToLinear(hex);
+  const peak = Math.max(...linear);
+  const scale = peak > 0 ? Math.min(factor, 1 / peak) : factor;
+  return [linear[0] * scale, linear[1] * scale, linear[2] * scale];
+}
+
 // ---- Instances --------------------------------------------------------------------------------
 
 export type LinkDrawStyle = "ribbon" | "plain-line" | "pixel-line";
@@ -190,10 +381,11 @@ export interface LinkInstanceContext {
 
 /**
  * The floats of one segment: start (3), end (3), linear colour (3), pattern index (1), distance
- * along the route at the start and at the end (2), world width (1), least pixel width (1), and 1
- * when the Link is dashed, else 0 (1).
+ * along the route at the start and at the end (2), world width (1), least pixel width (1), 1
+ * when the Link is dashed, else 0 (1), 1 when the Link carries the tier cue, else 0 (1), and the
+ * shortest dash or gap of its drawing in metres, 0 for none (`linkShortestDash`) (1).
  */
-export const LINK_SEGMENT_STRIDE = 15;
+export const LINK_SEGMENT_STRIDE = 17;
 export const SEGMENT_OFFSETS = {
   start: 0,
   end: 3,
@@ -203,6 +395,8 @@ export const SEGMENT_OFFSETS = {
   width: 12,
   minPixels: 13,
   dashed: 14,
+  tier: 15,
+  shortest: 16,
 } as const;
 
 /** One drawn Link. */
@@ -214,11 +408,20 @@ export interface LinkInstance {
   /** The distance along the route at each point, from 0 at the first. */
   along: number[];
   health: HealthState;
-  /** The Health_State colour, `#rrggbb`. */
+  /** The Health_State colour, `#rrggbb`, before the brightness factor. */
   colour: string;
+  /**
+   * The brightness factor of the Link (`linkBrightness`), applied to `colour` in the segments with
+   * the hue kept, in every draw style.
+   */
+  brightness: number;
   pattern: LinkPattern;
   /** Whether the Link is drawn with the down-dash over its Health_State pattern. */
   dashed: boolean;
+  /** Whether the Link is drawn with the tier cue (`linkHasTierCue`, `LINK_TIER_SLEEVE`). */
+  tier: boolean;
+  /** The shortest dash or gap of the Link's drawing, in metres (`linkShortestDash`). */
+  shortestDash: number;
   appearance: ResolvedAppearance<"link">;
   style: LinkDrawStyle;
   /** The world width, in metres; 0 for a line of constant pixel width. */
@@ -233,6 +436,8 @@ export interface LinkInstance {
     health: HealthEntry;
     /** The records of the two connected Components, absent where the state does not hold one. */
     endpoints: readonly [WireComponent | undefined, WireComponent | undefined];
+    /** The Equipment_Kinds at the two ends, which the tier cue reads, absent where none is placed. */
+    endKinds: readonly [KindName | undefined, KindName | undefined];
   };
 }
 
@@ -268,17 +473,78 @@ export function cumulativeLengths(points: readonly Vec3[]): number[] {
   return out;
 }
 
-/** The style and widths of a Link with the given appearance resolution. */
+/**
+ * The style and widths of a Link with the given appearance resolution; a ribbon is `ribbonWidth`
+ * wide in the world (its appearance's `widthBy`, else `LINK_RIBBON_WIDTH`) and never thinner
+ * than `LINK_MIN_PIXEL_WIDTH`.
+ */
 export function linkStyle(
   source: "appearance" | "plain",
   reducedDetail: boolean,
+  ribbonWidth: number = LINK_RIBBON_WIDTH,
 ): { style: LinkDrawStyle; worldWidth: number; minPixelWidth: number } {
   if (reducedDetail) {
     return { style: "pixel-line", worldWidth: 0, minPixelWidth: REDUCED_DETAIL_LINE_PIXEL_WIDTH };
   }
   return source === "appearance"
-    ? { style: "ribbon", worldWidth: LINK_RIBBON_WIDTH, minPixelWidth: LINK_MIN_PIXEL_WIDTH }
+    ? { style: "ribbon", worldWidth: ribbonWidth, minPixelWidth: LINK_MIN_PIXEL_WIDTH }
     : { style: "plain-line", worldWidth: 0, minPixelWidth: PLAIN_LINE_PIXEL_WIDTH };
+}
+
+/** The Equipment_Kind of each of the two connected Components' entities, where one is placed. */
+function endEquipmentKinds(
+  state: DisplayedState,
+  endpoints: readonly [WireComponent | undefined, WireComponent | undefined],
+): [KindName | undefined, KindName | undefined] {
+  const kindOf = (c: WireComponent | undefined) =>
+    c === undefined ? undefined : state.placements.get(c.entityKey)?.equipmentKind;
+  return [kindOf(endpoints[0]), kindOf(endpoints[1])];
+}
+
+const equipmentAppearanceIndex = new WeakMap<
+  readonly ExtensionDeclarationPublic[],
+  ReadonlyMap<KindName, string>
+>();
+
+/** The appearance identifier of the Equipment_Kind, where an enabled Extension declares one. */
+function equipmentAppearanceIdOf(
+  declarations: readonly ExtensionDeclarationPublic[],
+  kind: KindName | undefined,
+): string | undefined {
+  if (kind === undefined) return undefined;
+  let index = equipmentAppearanceIndex.get(declarations);
+  if (index === undefined) {
+    const built = new Map<KindName, string>();
+    for (const decl of declarations) {
+      for (const k of decl.equipmentKinds) {
+        if (!built.has(k.name)) built.set(k.name, k.appearanceId);
+      }
+    }
+    equipmentAppearanceIndex.set(declarations, built);
+    index = built;
+  }
+  return index.get(kind);
+}
+
+/**
+ * The world width and the tier cue of a Link (hall-polish Requirement 8, criteria 7 to 9), from
+ * its appearance's `widthBy` and `tierCue`; neither while the Reduced_Detail_Mode is active
+ * (criterion 11) or for a Link drawn as a plain line.
+ */
+export function linkWidthAndTier(
+  appearance: ResolvedAppearance<"link">,
+  fields: Link["fields"],
+  endAppearanceIds: readonly [string | undefined, string | undefined],
+  reducedDetail: boolean,
+): { ribbonWidth: number; tier: boolean } {
+  if (appearance.source !== "appearance" || reducedDetail) {
+    return { ribbonWidth: LINK_RIBBON_WIDTH, tier: false };
+  }
+  const { widthBy, tierCue } = appearance.appearance;
+  return {
+    ribbonWidth: widthBy === undefined ? LINK_RIBBON_WIDTH : linkWidthOf(widthBy, fields),
+    tier: linkHasTierCue(tierCue, endAppearanceIds),
+  };
 }
 
 /** The instance of one Link along its route, or undefined when the state does not hold the Link. */
@@ -296,17 +562,33 @@ export function linkInstance(
     { category: "link", kind: { name: link.kind, appearanceId: kindDecl?.appearanceId ?? "" } },
     context.registry,
   );
-  const { style, worldWidth, minPixelWidth } = linkStyle(appearance.source, context.reducedDetail);
+  const endpoints = endpointRecords(state, link);
+  const endKinds = endEquipmentKinds(state, endpoints);
+  const { ribbonWidth, tier } = linkWidthAndTier(
+    appearance,
+    link.fields,
+    [
+      equipmentAppearanceIdOf(context.declarations, endKinds[0]),
+      equipmentAppearanceIdOf(context.declarations, endKinds[1]),
+    ],
+    context.reducedDetail,
+  );
+  const { style, worldWidth, minPixelWidth } = linkStyle(
+    appearance.source,
+    context.reducedDetail,
+    ribbonWidth,
+  );
   const colour = HEALTH_COLOURS[health.state];
   const pattern = LINK_HEALTH_PATTERNS[health.state];
-  const endpoints = endpointRecords(state, link);
   const dashed = linkDashed(
     appearance.source === "appearance" ? appearance.appearance.downField : undefined,
     endpoints,
     context.reducedDetail,
   );
+  const shortestDash = linkShortestDash(pattern, dashed, tier);
   const along = cumulativeLengths(points);
-  const linear = srgbHexToLinear(colour);
+  const brightness = linkBrightness(key);
+  const linear = scaledLinearColour(colour, brightness);
   const segments = new Float32Array((points.length - 1) * LINK_SEGMENT_STRIDE);
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1] as Vec3;
@@ -321,6 +603,8 @@ export function linkInstance(
     segments[o + SEGMENT_OFFSETS.width] = worldWidth;
     segments[o + SEGMENT_OFFSETS.minPixels] = minPixelWidth;
     segments[o + SEGMENT_OFFSETS.dashed] = dashed ? 1 : 0;
+    segments[o + SEGMENT_OFFSETS.tier] = tier ? 1 : 0;
+    segments[o + SEGMENT_OFFSETS.shortest] = Number.isFinite(shortestDash) ? shortestDash : 0;
   }
   return {
     key,
@@ -329,14 +613,17 @@ export function linkInstance(
     along,
     health: health.state,
     colour,
+    brightness,
     pattern,
     dashed,
+    tier,
+    shortestDash,
     appearance,
     style,
     worldWidth,
     minPixelWidth,
     segments,
-    sources: { link, health, endpoints },
+    sources: { link, health, endpoints, endKinds },
   };
 }
 
@@ -346,6 +633,13 @@ function endpointRecords(
   link: Link,
 ): [WireComponent | undefined, WireComponent | undefined] {
   return [state.components.get(link.endpoints[0]), state.components.get(link.endpoints[1])];
+}
+
+function sameEndKinds(
+  a: readonly [KindName | undefined, KindName | undefined],
+  b: readonly [KindName | undefined, KindName | undefined],
+): boolean {
+  return a[0] === b[0] && a[1] === b[1];
 }
 
 /**
@@ -378,7 +672,8 @@ export function buildLinkInstances(
       old.sources.link === link &&
       old.sources.health === linkHealth(state, key) &&
       old.sources.endpoints[0] === state.components.get(link.endpoints[0]) &&
-      old.sources.endpoints[1] === state.components.get(link.endpoints[1])
+      old.sources.endpoints[1] === state.components.get(link.endpoints[1]) &&
+      sameEndKinds(old.sources.endKinds, endEquipmentKinds(state, old.sources.endpoints))
         ? old
         : linkInstance(state, key, points, context);
     if (instance === undefined) continue;
@@ -393,13 +688,48 @@ export function buildLinkInstances(
  * The segments of all instances in one array of `LINK_SEGMENT_STRIDE` floats per segment, written
  * into `target` from its start when it is long enough, else into a new array.
  */
-export function linkSegmentArray(set: LinkInstanceSet, target?: Float32Array): Float32Array {
+export function linkSegmentArray(
+  set: LinkInstanceSet,
+  target?: Float32Array,
+  dim?: DimSource,
+): Float32Array {
   const length = set.segmentCount * LINK_SEGMENT_STRIDE;
   const out = target !== undefined && target.length >= length ? target : new Float32Array(length);
   let offset = 0;
   for (const instance of set.instances) {
     out.set(instance.segments, offset);
+    const tint = linkDimTint(instance, dim);
+    if (tint !== undefined) dimSegments(out, offset, instance.segments.length, tint);
     offset += instance.segments.length;
   }
   return out;
+}
+
+/**
+ * The frame tint against which a Link is dimmed: that of the Rack of its first Component's
+ * Equipment, where both of its Components belong to Dimmed_Items of `dim` (hall-polish Req 14.2);
+ * otherwise undefined, and the Link is drawn unchanged.
+ */
+export function linkDimTint(
+  instance: LinkInstance,
+  dim: DimSource | undefined,
+): string | undefined {
+  if (dim === undefined || !dim.active) return undefined;
+  const [a, b] = instance.sources.endpoints;
+  if (a === undefined || b === undefined) return undefined;
+  if (!isDimmed(dim, a.entityKey) || !isDimmed(dim, b.entityKey)) return undefined;
+  return dim.frameTintOf(a.entityKey);
+}
+
+/** Scales the linear colour of each segment by its clamped dim factor, which keeps its hue. */
+function dimSegments(out: Float32Array, offset: number, length: number, tint: string): void {
+  const frameY = frameFrontLuminance(tint);
+  for (let s = offset; s < offset + length; s += LINK_SEGMENT_STRIDE) {
+    const i = s + SEGMENT_OFFSETS.color;
+    const c = { r: out[i] ?? 0, g: out[i + 1] ?? 0, b: out[i + 2] ?? 0 };
+    const k = dimFactorOfLinear(c, frameY);
+    out[i] = c.r * k;
+    out[i + 1] = c.g * k;
+    out[i + 2] = c.b * k;
+  }
 }

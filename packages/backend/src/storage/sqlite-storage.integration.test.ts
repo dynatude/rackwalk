@@ -221,7 +221,11 @@ describe("SqliteStorage durability across a restart (Req 3.18, 3.19)", () => {
     const loadedTwice = twice.loadLayouts();
     twice.close();
 
-    expect(loadedOnce).toEqual({ dataHalls: first.dataHalls, problems: [] });
+    expect(loadedOnce).toEqual({
+      dataHalls: first.dataHalls,
+      middleOut: new Set(first.dataHalls.map(({ id }) => id)),
+      problems: [],
+    });
     expect(loadedTwice).toEqual(loadedOnce);
   });
 

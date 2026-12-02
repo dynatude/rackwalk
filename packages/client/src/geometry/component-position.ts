@@ -8,9 +8,10 @@
 // Components the Equipment item holds on that face, never on the order in which they arrived.
 //
 // The grid fills the Component area of the face (`componentArea`, from `faceLayout`): the widest
-// part of the face that the plate, Status_LED, icon, VM_Marker, Power_Indicator, and face label
-// leave free, with `COMPONENT_CLEARANCE` around each, inside the edge margins, over
-// `COMPONENT_GRID_HEIGHT_SHARE` of the face height. It fills the area in reading order as a viewer
+// part of the face that the plate, Status_LED, icon, VM_Marker, Power_Indicator, face label, and
+// shape features leave free, with `COMPONENT_CLEARANCE` around each, inside the edge margins, over
+// `COMPONENT_GRID_HEIGHT_SHARE` of the face height. Where nothing is free the area is empty, and
+// the Components of that face get no position and are not drawn (hall-polish task 7.2). It fills the area in reading order as a viewer
 // in front of the face sees it: left to right along the face's `right`, then top to bottom along
 // `-up`. The number of columns follows the area's aspect ratio, so the cells stay close to square:
 // on a 1U Equipment item the Components sit in one line, a tall Equipment item spreads them over
@@ -85,19 +86,21 @@ export function componentGrid(
 
 type GridCell = Pick<ComponentCell, "columns" | "rows" | "column" | "row">;
 
-// Memo of the Component area ranges: per table, then per kind, face, width, and height.
-const areaMemo = new WeakMap<FaceFurnitureTable, Map<string, ComponentAreaRange>>();
+// Memo of the Component area ranges: per table, then per kind, face, width, and height; null for
+// an empty area.
+const areaMemo = new WeakMap<FaceFurnitureTable, Map<string, ComponentAreaRange | null>>();
 
 /**
  * The Component area of the Equipment item's front or rear face: the rectangle that
  * `faceLayout` leaves free of the face furniture, for the geometry's face furniture table
- * (`DEFAULT_FACE_FURNITURE` when none is given). Memoized per table, kind, face, width, and height.
+ * (`DEFAULT_FACE_FURNITURE` when none is given), or undefined where the area is empty, so that
+ * no Component of that face gets a position. Memoized per table, kind, face, width, and height.
  */
 export function componentArea(
   geometry: HallGeometry,
   equipment: EquipmentGeometry,
   face: PanelFace,
-): ComponentArea {
+): ComponentArea | undefined {
   const table = geometry.options.faceFurniture ?? DEFAULT_FACE_FURNITURE;
   const rect = face === "front" ? equipment.frontFace : equipment.rearFace;
   let byKey = areaMemo.get(table);
@@ -108,13 +111,15 @@ export function componentArea(
   const key = `${equipment.equipmentKind}\u0000${face}\u0000${rect.width}\u0000${rect.height}`;
   let range = byKey.get(key);
   if (range === undefined) {
-    range = faceLayout(
-      { width: rect.width, height: rect.height },
-      table.of(equipment.equipmentKind, face),
-      table.measure,
-    ).area;
+    range =
+      faceLayout(
+        { width: rect.width, height: rect.height },
+        table.of(equipment.equipmentKind, face),
+        table.measure,
+      ).area ?? null;
     byKey.set(key, range);
   }
+  if (range === null) return undefined;
   return { face: rect, u0: range.u0, u1: range.u1, v0: range.v0, v1: range.v1 };
 }
 
@@ -189,7 +194,7 @@ export function componentFace(
 
 /**
  * The grid cell of a resolved Component on its Equipment face, or undefined when the Component is
- * unresolved or its entity has no Equipment in the geometry.
+ * unresolved, its entity has no Equipment in the geometry, or the face's Component area is empty.
  */
 export function componentCell(
   geometry: HallGeometry,
@@ -198,12 +203,8 @@ export function componentCell(
 ): ComponentCell | undefined {
   const placed = componentFace(geometry, state, componentKey);
   if (placed === undefined) return undefined;
-  return cellOnFace(
-    state,
-    placed,
-    componentArea(geometry, placed.equipment, placed.panelFace),
-    componentKey,
-  );
+  const area = componentArea(geometry, placed.equipment, placed.panelFace);
+  return area === undefined ? undefined : cellOnFace(state, placed, area, componentKey);
 }
 
 function cellOnFace(
@@ -228,8 +229,9 @@ function cellOnFace(
 
 /**
  * The world position of a Component on its Equipment's front or rear face, as its Panel_Face
- * names, or undefined when the Component is unresolved (`isComponentResolved`) or its entity has
- * no Equipment in the geometry. Deterministic: see the file header.
+ * names, or undefined when the Component is unresolved (`isComponentResolved`), its entity has
+ * no Equipment in the geometry, or the face's Component area is empty. Deterministic: see the
+ * file header.
  */
 export function componentPosition(
   geometry: HallGeometry,
@@ -239,6 +241,7 @@ export function componentPosition(
   const placed = componentFace(geometry, state, componentKey);
   if (placed === undefined) return undefined;
   const area = componentArea(geometry, placed.equipment, placed.panelFace);
+  if (area === undefined) return undefined;
   const cell = cellOnFace(state, placed, area, componentKey);
   return cell === undefined ? undefined : cellPoint(area, cell);
 }

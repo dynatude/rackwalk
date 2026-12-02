@@ -10,7 +10,9 @@
 // backend on the User's first Session without stored settings.
 //
 // Stored values are checked field by field: a field that is missing, malformed, or out of the
-// range of design choice 27 drops to its default, and the other fields keep their stored values.
+// range of design choice 27 (or, for the fields that hall-polish adds, of hall-polish design
+// choice 18) drops to its default, and the other fields keep their stored values. A value of the
+// earlier shape, without the hall-polish fields, reads with each of them at its default.
 // A storage that throws on access (a security or quota error) or holds text that is not JSON
 // yields the defaults; nothing here throws because of what the storage holds or does.
 //
@@ -25,10 +27,14 @@
 // subscription, and the timers: it imports neither `three` nor the DOM globals (design choice 3).
 import {
   ACCESS_ROUTES,
+  COLOR_BY_MODES,
   COMPONENT_DRAW_DISTANCE_RANGE,
+  type ColorByModeId,
   DEFAULT_SETTINGS,
   type ExtensionDeclarationPublic,
+  FIELD_OF_VIEW_RANGE,
   FOCUS_SWITCH_KEY_MAX_LENGTH,
+  LOOK_SENSITIVITY_RANGE,
   type RackwalkSettings,
   type RackwalkSettingsRange,
   WALKING_SPEED_RANGE,
@@ -37,7 +43,9 @@ import {
 export {
   COMPONENT_DRAW_DISTANCE_RANGE,
   DEFAULT_SETTINGS,
+  FIELD_OF_VIEW_RANGE,
   FOCUS_SWITCH_KEY_MAX_LENGTH,
+  LOOK_SENSITIVITY_RANGE,
   type RackwalkSettings,
   WALKING_SPEED_RANGE,
 };
@@ -79,6 +87,10 @@ function isFocusSwitchKey(value: unknown): value is string {
     value.length <= FOCUS_SWITCH_KEY_MAX_LENGTH &&
     value.trim() === value
   );
+}
+
+function isColorByMode(value: unknown): value is ColorByModeId {
+  return typeof value === "string" && (COLOR_BY_MODES as readonly string[]).includes(value);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -124,6 +136,20 @@ export function sanitizeSettings(value: unknown): RackwalkSettings {
       typeof stored.reducedDetailMode === "boolean"
         ? stored.reducedDetailMode
         : DEFAULT_SETTINGS.reducedDetailMode,
+    lookSensitivity: inRange(stored.lookSensitivity, LOOK_SENSITIVITY_RANGE)
+      ? stored.lookSensitivity
+      : DEFAULT_SETTINGS.lookSensitivity,
+    invertedLook:
+      typeof stored.invertedLook === "boolean"
+        ? stored.invertedLook
+        : DEFAULT_SETTINGS.invertedLook,
+    fieldOfView: inRange(stored.fieldOfView, FIELD_OF_VIEW_RANGE)
+      ? stored.fieldOfView
+      : DEFAULT_SETTINGS.fieldOfView,
+    sound: typeof stored.sound === "boolean" ? stored.sound : DEFAULT_SETTINGS.sound,
+    colorByMode: isColorByMode(stored.colorByMode)
+      ? stored.colorByMode
+      : DEFAULT_SETTINGS.colorByMode,
   };
 }
 
@@ -145,6 +171,13 @@ export function applyPatch(
   if (patch.viewLayersOn !== undefined) next.viewLayersOn = viewLayersFrom(patch.viewLayersOn);
   if (typeof patch.reducedDetailMode === "boolean")
     next.reducedDetailMode = patch.reducedDetailMode;
+  if (inRange(patch.lookSensitivity, LOOK_SENSITIVITY_RANGE)) {
+    next.lookSensitivity = patch.lookSensitivity;
+  }
+  if (typeof patch.invertedLook === "boolean") next.invertedLook = patch.invertedLook;
+  if (inRange(patch.fieldOfView, FIELD_OF_VIEW_RANGE)) next.fieldOfView = patch.fieldOfView;
+  if (typeof patch.sound === "boolean") next.sound = patch.sound;
+  if (isColorByMode(patch.colorByMode)) next.colorByMode = patch.colorByMode;
   return next;
 }
 
@@ -272,6 +305,11 @@ export interface BackendSettingsDeps {
   /** The browser's timers unless a test injects its own. */
   timers?: SettingsTimers;
   logger?: SettingsLogger;
+  /**
+   * Called after each `update`, such as for the Hall_Renderer to mark its frame dirty (hall-polish
+   * Requirement 21, criterion 1).
+   */
+  onUpdate?: () => void;
 }
 
 const defaultSettingsTimers: SettingsTimers = {
@@ -302,6 +340,7 @@ export class BackendSettings implements Settings {
   readonly #backend: SettingsSender;
   readonly #timers: SettingsTimers;
   readonly #logger: SettingsLogger | undefined;
+  readonly #onUpdate: (() => void) | undefined;
   readonly #unsubscribe: () => void;
   #current: RackwalkSettings;
   /** Whether the in-memory settings hold a change that the backend has not taken. */
@@ -318,6 +357,7 @@ export class BackendSettings implements Settings {
     this.#backend = deps.backend;
     this.#timers = deps.timers ?? defaultSettingsTimers;
     this.#logger = deps.logger;
+    this.#onUpdate = deps.onUpdate;
     if (deps.initial !== null) {
       this.#current = sanitizeSettings(deps.initial);
     } else {
@@ -339,6 +379,7 @@ export class BackendSettings implements Settings {
   update(patch: Partial<RackwalkSettings>): void {
     this.#current = applyPatch(this.#current, patch);
     if (this.#disposed) return;
+    this.#onUpdate?.();
     this.#pending = true;
     this.#cancelTimer();
     const timer = {

@@ -16,8 +16,13 @@
 // "q" is `KeyA`, which steps left). The Left and Right arrows turn and no longer step sideways.
 //
 // Every other command is matched by the character it produces, through `KeyboardEvent.key`, with
-// single letters compared case-insensitively, so N, C, M, Enter, Space, Escape, Tab, the comma of
-// the face-the-other-panel command, and the Focus_Switch_Key follow the layout's labels.
+// single letters compared case-insensitively, so N, C, M, ? (the Keyboard_Help, hall-polish
+// Requirement 10, criterion 17), Enter, Space, Escape, Tab, Backspace (Back to the Viewpoint_History,
+// hall-polish Requirement 15, criterion 12), Z (the zoom held, Requirement 15, criterion 6; its
+// release is matched by `isZoomKey`), O (the Overhead_View, Requirement 15, criteria 1 and 2), I (the
+// Filter), R (the Position_Readout announcement, Requirement 10, criterion 15), L (the Legend,
+// Requirement 12, criterion 1), H, F, and P (hiding the Overlay_Panels, full screen, and a picture,
+// Requirement 20, criteria 1 to 4), G (the Guided_Walk, Requirement 20, criterion 5), U (the Settings_Panel, Requirement 17), V (the sound, Requirement 22, criterion 2), the comma of the face-the-other-panel command, and the Focus_Switch_Key follow the layout's labels.
 //
 // The look keys (user decision, bugfix `low-equipment-not-visible`, Requirement 2.3) are command
 // keys too, matched by `KeyboardEvent.key`: Page Up ("PageUp") and Page Down ("PageDown") tilt the
@@ -28,7 +33,9 @@
 // Modifiers: no command matches while Ctrl, Alt, or Meta is held, so browser and system shortcuts
 // such as Ctrl+W, Alt+Left, Cmd+N, or Ctrl+Page Up keep their usual meaning. Shift is ignored
 // except where a binding names it (Tab and Shift+Tab), so Shift+Q or Shift+Right arrow still
-// turns. The release of a movement key is matched by `movementOf`, the release of a look key by
+// turns. Shift held with a movement key runs (hall-polish Requirement 15, criterion 9): the input
+// controller reads `shiftKey` of every key event, so Shift starts no command and binds no key, and
+// the Keyboard_Help lists it through `MODIFIER_HELP`. The release of a movement key is matched by `movementOf`, the release of a look key by
 // `lookOf`, and the release of a Turn_Key by `turnOf`. All three ignore every modifier, so a key
 // released while a modifier is held still stops the camera.
 //
@@ -36,6 +43,11 @@
 // "F6") is checked before every other binding: it is the documented way out of the Hall_View and
 // the Overlay_Panels (Requirement 9, criterion 10), so a User who configures a key that another
 // command uses gets the focus switch on it.
+//
+// After the Focus_Switch_Key, the `code` bindings win over the `key` bindings (user decision,
+// hall-polish design choice 16, Property 24): an event whose `code` is a movement or Turn_Key code
+// starts that command only, whatever character its `key` holds, so one key event never starts two
+// commands.
 import type { LookDirection, TurnDirection } from "../navigation/navigation-controller.js";
 
 /** The minimal shape of a `KeyboardEvent` that the key map reads. */
@@ -85,6 +97,32 @@ export type HallCommand =
   | "nextIssue"
   /** Open the Overview_Map (M). */
   | "overviewMap"
+  /** Open the Keyboard_Help and move keyboard focus to it (?; hall-polish Req 10.17, 15.15). */
+  | "keyboardHelp"
+  /** Back to the most recent pose of the Viewpoint_History (Backspace; hall-polish Req 15.12). */
+  | "back"
+  /** Narrow the field of view to one third while held (Z; hall-polish Req 15.6). */
+  | "zoomHold"
+  /** Enter or leave the Overhead_View (O; hall-polish Req 15.1, 15.2). */
+  | "overheadView"
+  /** Open the Filter panel and move keyboard focus to it (I; hall-polish Req 14.1). */
+  | "filterPanel"
+  /** Announce the Position_Readout (R; hall-polish Req 10.15). */
+  | "positionReadout"
+  /** Open the Legend and move keyboard focus to it (L; hall-polish Req 12.1). */
+  | "legend"
+  /** Hide the Overlay_Panels, or show them again (H; hall-polish Req 20.1, 20.2). */
+  | "hidePanels"
+  /** Enter or leave full screen with the Overlay_Panels (F; hall-polish Req 20.3). */
+  | "fullScreen"
+  /** Save the current Hall_View frame as a PNG (P; hall-polish Req 20.4). */
+  | "picture"
+  /** Start the Guided_Walk (G; hall-polish Req 20.5); any key stops it (Req 20.7). */
+  | "guidedWalk"
+  /** Open the Settings_Panel and move keyboard focus to it (U; hall-polish task 32.1). */
+  | "settingsPanel"
+  /** Turn the sound on or off (V; hall-polish task 32.8; Req 22.2). */
+  | "toggleSound"
   /** The Focus_Switch_Key (design choice 10). */
   | "focusSwitch";
 
@@ -152,6 +190,31 @@ export const HALL_KEY_BINDINGS: readonly KeyBinding[] = Object.freeze([
   { command: "faceOtherPanel", match: { by: "key", value: "," }, label: "Comma (,)" },
   { command: "nextIssue", match: { by: "key", value: "n" }, label: "N" },
   { command: "overviewMap", match: { by: "key", value: "m" }, label: "M" },
+  // Matched by the character, so Shift+/ on a US layout and the "?" key of any other layout
+  // both open it; Shift is ignored because the binding names no Shift state.
+  { command: "keyboardHelp", match: { by: "key", value: "?" }, label: "?" },
+  // A named key: the same `key` on every layout.
+  { command: "back", match: { by: "key", value: "Backspace" }, label: "Backspace" },
+  // Matched by the character, case-insensitively, like N, C, and M (hall-polish Req 15.6, 15.15).
+  { command: "zoomHold", match: { by: "key", value: "z" }, label: "Z" },
+  // Matched by the character, case-insensitively (hall-polish Req 15.1, 15.2, 15.15).
+  { command: "overheadView", match: { by: "key", value: "o" }, label: "O" },
+  // Matched by the character, case-insensitively (hall-polish task 20.6).
+  { command: "filterPanel", match: { by: "key", value: "i" }, label: "I" },
+  // Matched by the character, case-insensitively (hall-polish task 21.4; Req 10.15).
+  { command: "positionReadout", match: { by: "key", value: "r" }, label: "R" },
+  // Matched by the character, case-insensitively (hall-polish task 22.1; Req 12.1).
+  { command: "legend", match: { by: "key", value: "l" }, label: "L" },
+  // The presentation aids, matched by the character, case-insensitively (hall-polish task 22.7;
+  // Req 20.1 to 20.4).
+  { command: "hidePanels", match: { by: "key", value: "h" }, label: "H" },
+  { command: "fullScreen", match: { by: "key", value: "f" }, label: "F" },
+  { command: "picture", match: { by: "key", value: "p" }, label: "P" },
+  { command: "guidedWalk", match: { by: "key", value: "g" }, label: "G" },
+  // Matched by the character, case-insensitively (hall-polish task 32.1; Req 17).
+  { command: "settingsPanel", match: { by: "key", value: "u" }, label: "U" },
+  // Matched by the character, case-insensitively (hall-polish task 32.8; Req 22.2).
+  { command: "toggleSound", match: { by: "key", value: "v" }, label: "V" },
 ]);
 
 /**
@@ -198,15 +261,42 @@ function matches(binding: KeyBinding, event: KeyInput): boolean {
 }
 
 /**
- * The Hall_View command of a key press, or undefined when the key has none or Ctrl, Alt, or Meta
- * is held. Escape gives `escape`; the shell clears the selection when no panel is interactive.
+ * The one Hall_View command of a key press, or undefined when the key has none or Ctrl, Alt, or
+ * Meta is held. Escape gives `escape`; the shell clears the selection when no panel is
+ * interactive.
+ *
+ * Precedence (hall-polish design choice 16, Property 24; user decision): the Focus_Switch_Key
+ * first, then the `code` bindings (movement and Turn_Keys), then the `key` bindings. When the
+ * event's `code` is code-bound, that command is the event's only command and its `key` is not
+ * matched, so a layout whose W position produces "," (Dvorak) walks forward and does not also face
+ * the other panel, and a key in the A position that produces "c" steps left without clearing the
+ * selection.
  */
 export function matchKey(event: KeyInput, focusSwitchKey: string): HallCommand | undefined {
   if (hasCommandModifier(event)) return undefined;
-  for (const binding of keyBindings(focusSwitchKey)) {
-    if (matches(binding, event)) return binding.command;
+  const table = keyBindings(focusSwitchKey);
+  const [focusSwitch] = table;
+  if (focusSwitch !== undefined && matches(focusSwitch, event)) return focusSwitch.command;
+  for (const binding of table) {
+    if (binding.match.by === "code" && matches(binding, event)) return binding.command;
+  }
+  for (const binding of table) {
+    if (
+      binding.command !== "focusSwitch" &&
+      binding.match.by === "key" &&
+      matches(binding, event)
+    ) {
+      return binding.command;
+    }
   }
   return undefined;
+}
+
+/** Whether the event's `code` is bound to a command (movement or Turn_Key), whatever its `key`. */
+export function isCodeBound(event: Pick<KeyInput, "code">): boolean {
+  return HALL_KEY_BINDINGS.some(
+    (binding) => binding.match.by === "code" && binding.match.value === event.code,
+  );
 }
 
 /** Whether the event is the Focus_Switch_Key, for the Overlay_Panels' own key handling. */
@@ -255,6 +345,35 @@ export function turnOf(event: Pick<KeyInput, "code">): TurnDirection | undefined
   return undefined;
 }
 
+/**
+ * Whether the event is the release of the zoom key (Z) by its `KeyboardEvent.key`, compared
+ * case-insensitively and whatever the modifiers, so the zoom ends when its key is released.
+ */
+export function isZoomKey(event: Pick<KeyInput, "key">): boolean {
+  return HALL_KEY_BINDINGS.some(
+    (binding) =>
+      binding.command === "zoomHold" &&
+      binding.match.by === "key" &&
+      sameKey(event.key, binding.match.value),
+  );
+}
+
+/**
+ * The Hall_View commands, in table order, that a key press with this `code` and `key` starts now
+ * and will no longer start once its `key` is the Focus_Switch_Key, which `matchKey` checks before
+ * every other binding (hall-polish Requirement 17, criterion 5). Every Shift state counts, because
+ * the Focus_Switch_Key binding names none.
+ */
+export function commandsDisplacedBy(event: Pick<KeyInput, "code" | "key">): HallCommand[] {
+  const displaced: HallCommand[] = [];
+  for (const binding of HALL_KEY_BINDINGS) {
+    const { match } = binding;
+    const hit = match.by === "code" ? match.value === event.code : sameKey(event.key, match.value);
+    if (hit && !displaced.includes(binding.command)) displaced.push(binding.command);
+  }
+  return displaced;
+}
+
 // ---- Keyboard_Help (Requirement 9, criterion 9) -----------------------------------------------
 
 /** One line of the Keyboard_Help: a Hall_View command, an overlay action, or a pointer action. */
@@ -263,13 +382,30 @@ export interface KeyboardHelpEntry {
    * The command, the overlay action for the keys used in the Overlay_Panels, or a pointer action.
    * `keyboardHelp` holds no pointer action; the Pointer_Entries are in `POINTER_HELP`.
    */
-  id: HallCommand | OverlayAction | PointerAction;
+  id: HallCommand | ModifierAction | OverlayAction | PointerAction;
   description: string;
   keys: string[];
 }
 
+/**
+ * A modifier held with the movement keys, which the Keyboard_Help lists after the commands. It is
+ * no binding of the key table: Shift starts no command of its own, so it adds no key event to the
+ * key map and no conflict (Property 24). Run is Shift with a movement key (hall-polish
+ * Requirement 15, criterion 9; decisions item 9).
+ */
+export type ModifierAction = "run";
+
+/** The Keyboard_Help entries of the held modifiers, listed after the commands. */
+export const MODIFIER_HELP: readonly KeyboardHelpEntry[] = Object.freeze([
+  {
+    id: "run",
+    description: "Run at 3 times the walking speed, at most 8 metres per second, while held",
+    keys: ["Shift + a movement key"],
+  },
+]);
+
 /** The overlay actions that the Keyboard_Help also lists (Requirement 9, criteria 1, 9, 11). */
-export type OverlayAction = "overlayMove" | "viewLayerToggle" | "goTo";
+export type OverlayAction = "overlayMove" | "viewLayerToggle" | "goTo" | "walkToPoint";
 
 /**
  * A pointer or touchpad gesture that the Keyboard_Help lists
@@ -326,6 +462,21 @@ export const COMMAND_DESCRIPTIONS: Readonly<Record<HallCommand, string>> = Objec
   faceOtherPanel: "Turn to the other panel (front or rear) of the focused equipment",
   nextIssue: "Go to the next Critical or Degraded equipment",
   overviewMap: "Open the overview map",
+  keyboardHelp: "Open this keyboard help",
+  back: "Go back to where the camera was before the last jump",
+  zoomHold: "Zoom in while held (scroll up or down over the hall to zoom in steps)",
+  overheadView:
+    "Look down on the hall from above, or come back down (in the view from above, the movement keys pan, Page Up and Page Down set the height)",
+  filterPanel: "Open the filter, which dims the equipment that does not match",
+  positionReadout: "Say where you stand: the region, the rows beside you, and the aisle",
+  legend: "Open the legend, which explains every colour, shape, pattern, and marker in the hall",
+  hidePanels: "Hide the overlay panels, or show them again (the focus switch key also shows them)",
+  fullScreen: "Show the page in full screen, or leave full screen",
+  picture: "Save a picture of the hall view, without the overlay panels, as a PNG file",
+  guidedWalk:
+    "Start the guided walk through the hall, with a caption for each aisle (any key, mouse move, or click stops it)",
+  settingsPanel: "Open the settings",
+  toggleSound: "Turn the sound on or off",
 });
 
 /**
@@ -349,6 +500,7 @@ export function keyboardHelp(focusSwitchKey: string): KeyboardHelpEntry[] {
     }
     if (!entry.keys.includes(binding.label)) entry.keys.push(binding.label);
   }
+  for (const entry of MODIFIER_HELP) entries.push({ ...entry, keys: [...entry.keys] });
   const switchLabel = keyLabel(focusSwitchKey);
   entries.push(
     {
@@ -365,6 +517,14 @@ export function keyboardHelp(focusSwitchKey: string): KeyboardHelpEntry[] {
       id: "goTo",
       description: `Go to the focused associated item (${switchLabel}, then Tab to its Go to control)`,
       keys: ["Enter"],
+    },
+    // The keyboard form of a click on the floor (hall-polish Requirement 15, criteria 10 and 15):
+    // the Overview_Map's keyboard cursor, moved with the arrow keys and sent with Enter or Space.
+    {
+      id: "walkToPoint",
+      description:
+        "Walk to a point on the floor (click the floor; from the keyboard, open the overview map, move its cursor with the arrow keys, Shift for larger steps, and press Enter)",
+      keys: ["Arrow keys", "Enter"],
     },
   );
   return entries;

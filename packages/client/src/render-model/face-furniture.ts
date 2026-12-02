@@ -6,7 +6,8 @@
 // marker, the face label, the face style, the plate colour, and the faces with the
 // Power_Indicator. `equipmentInstance` (`equipment-instances.ts`) draws from it, and
 // `faceFurnitureTable` reserves from it, so the Equipment drawing and the Component area cannot
-// drift apart.
+// drift apart. The table also reserves the shape features of each appearance and of its variants,
+// and the gauge area, on the faces they are on (hall-polish design choice 5).
 import {
   COMPUTE_KINDS,
   type EquipmentKindPublic,
@@ -19,21 +20,34 @@ import type {
   FaceFurniture,
   FaceFurnitureLabel,
   FaceFurnitureTable,
+  FaceRect,
   TextMeasure,
 } from "../geometry/face-layout.js";
+import { HALL_COLOURS } from "../overlays/palette.js";
 import {
   type AppearanceRegistry,
   type FaceLabel,
   type FaceMarker,
   type ResolvedAppearance,
   resolveAppearance,
+  type ShapeFeature,
 } from "./appearances.js";
 
 /** The face style of the plain unit, beside the face styles that appearances name. */
 export const PLAIN_FACE_STYLE = "plain-unit";
 
-/** The plate colours: a dark face for an appearance, a lighter flat one for the plain unit. */
-export const PLATE_COLOURS = { appearance: "#2f353d", plain: "#5a626c" } as const;
+/**
+ * The plate colours of the hall palette (`HALL_COLOURS`): the face of an appearance and the
+ * lighter flat face of the plain unit, each with the alternate shade that every second Equipment
+ * item of a Rack takes in the order of the first Rack_Slots (hall-polish Requirement 2, criteria
+ * 4 to 6).
+ */
+export const PLATE_COLOURS = {
+  appearance: HALL_COLOURS.unitFace,
+  appearanceAlternate: HALL_COLOURS.unitFaceAlternate,
+  plain: HALL_COLOURS.unitFacePlain,
+  plainAlternate: HALL_COLOURS.unitFacePlainAlternate,
+} as const;
 
 type EquipmentKindRef = Pick<EquipmentKindPublic, "name" | "appearanceId">;
 
@@ -66,7 +80,10 @@ export interface KindFaceContent {
   /** The appearance's face label, or the plain unit's. */
   faceLabel: FaceLabel | undefined;
   style: string;
+  /** The plate colour of the first, third, ... Equipment item of a Rack by first Rack_Slot. */
   plateColour: string;
+  /** The plate colour of the second, fourth, ... Equipment item of a Rack (Req 2.6). */
+  plateColourAlternate: string;
   /** The faces that show the Power_Indicator: the VM_Server front only. */
   powerFaces: readonly PanelFace[];
 }
@@ -98,6 +115,10 @@ export function faceContentOf(
     faceLabel,
     style: fromAppearance?.faceStyle ?? PLAIN_FACE_STYLE,
     plateColour: fromAppearance === undefined ? PLATE_COLOURS.plain : PLATE_COLOURS.appearance,
+    plateColourAlternate:
+      fromAppearance === undefined
+        ? PLATE_COLOURS.plainAlternate
+        : PLATE_COLOURS.appearanceAlternate,
     powerFaces: vmServer ? FRONT_ONLY : NO_FACES,
   };
 }
@@ -107,12 +128,36 @@ function furnitureLabel(label: FaceLabel): FaceFurnitureLabel {
   return label.field === undefined ? { kind: "text", text: label.text } : { kind: "field" };
 }
 
+/**
+ * The rectangles that the Component_Area of `face` leaves free for the appearance: every shape
+ * feature of the appearance and of each of its variants on the face, because the table is per
+ * Equipment_Kind and a variant depends on the entity, and the gauge area where the appearance has
+ * gauges on the face (hall-polish design choice 5; Requirement 3, criterion 10).
+ */
+function shapeRects(content: KindFaceContent, face: PanelFace): FaceRect[] {
+  if (content.appearance.source !== "appearance") return [];
+  const appearance = content.appearance.appearance;
+  const features: ShapeFeature[] = [...(appearance.features ?? [])];
+  for (const variant of appearance.shapeVariants ?? []) features.push(...variant.features);
+  const rects: FaceRect[] = [];
+  for (const feature of features) {
+    if (feature.faces.includes(face)) rects.push(...feature.rects);
+  }
+  const area = appearance.gaugeArea;
+  if ((appearance.gauges?.length ?? 0) > 0 && area !== undefined && area.faces.includes(face)) {
+    rects.push(area.rect);
+  }
+  return rects;
+}
+
 function furnitureOf(content: KindFaceContent, face: PanelFace): FaceFurniture {
   const { marker, faceLabel } = content;
+  const shapes = shapeRects(content, face);
   return {
     marker: marker?.faces.includes(face) ? marker.text : undefined,
     power: content.powerFaces.includes(face),
     label: faceLabel?.faces.includes(face) ? furnitureLabel(faceLabel) : undefined,
+    ...(shapes.length > 0 ? { shapes } : {}),
   };
 }
 

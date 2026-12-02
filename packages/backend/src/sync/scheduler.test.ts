@@ -12,10 +12,17 @@ import {
 import { describe, expect, it } from "vitest";
 import { FIXTURE_REGISTRY } from "../../test/support/arb/inventory.js";
 import { FakeTime } from "../../test/support/fake-runtime.js";
-import { entityKey } from "../core/keys.js";
+import { dataHallId, entityKey } from "../core/keys.js";
 import type { ConnectionAvailability, TickResult } from "../inventory/inventory-service.js";
 import { resolveLayoutOptions } from "../layout/options.js";
-import { RefreshScheduler, retryDelay } from "./scheduler.js";
+import { diff } from "./diff.js";
+import {
+  ACTIVITY_SEND_INTERVAL_MS,
+  activitySink,
+  MAX_ACTIVITY_ITEMS_PER_UPDATE,
+  RefreshScheduler,
+  retryDelay,
+} from "./scheduler.js";
 import { StateSync, type StateSyncAdapter, type StateSyncEmission } from "./state-sync.js";
 import { createWorldState, type WorldState } from "./world-state.js";
 
@@ -284,6 +291,8 @@ describe("RefreshScheduler retries", () => {
       refreshInterval: INTERVAL,
       readRequestsFailing: false,
       unavailable: false,
+      lastActivityRead: null,
+      activityIntervalSeconds: 0,
     });
     await h.scheduler.stop();
   });
@@ -321,6 +330,8 @@ describe("RefreshScheduler retries", () => {
       readRequestsFailing: false,
       unavailable: true,
       unavailableError: marked.unavailableError,
+      lastActivityRead: null,
+      activityIntervalSeconds: 0,
     });
     expect(h.sync.state(C1)?.problems.connectionErrors).toEqual(marked.connectionErrors);
     // The status goes out once; the repeated, unchanged result sends nothing more.
@@ -334,6 +345,8 @@ describe("RefreshScheduler retries", () => {
       refreshInterval: INTERVAL,
       readRequestsFailing: false,
       unavailable: false,
+      lastActivityRead: null,
+      activityIntervalSeconds: 0,
     });
     expect(h.sync.state(C1)?.problems.connectionErrors).toEqual([]);
     await h.scheduler.stop();
@@ -380,6 +393,8 @@ describe("RefreshScheduler status and health", () => {
       refreshInterval: INTERVAL,
       readRequestsFailing: false,
       unavailable: false,
+      lastActivityRead: null,
+      activityIntervalSeconds: 0,
     });
     await h.scheduler.stop();
   });
@@ -512,6 +527,119 @@ describe("RefreshScheduler runtime add, remove, and replace (administration desi
     expect(h.inventory.times(C1)).toEqual([0, 10_000]);
     expect(h.inventory.times(C2)).toEqual([]);
     expect(h.inventory.times(C3)).toEqual([0]);
+    await h.scheduler.stop();
+  });
+});
+
+describe("RefreshScheduler activity updates (hall-polish Req 26.11; decisions item 50, option A)", () => {
+  const HALL = dataHallId(C1, "region-1");
+
+  /** A refresh of `refreshed` with `count` more VMs in the same Data_Hall. */
+  function withVms(at: number, count: number): TickResult {
+    const result = refreshed(C1, at);
+    if (result.outcome !== "refreshed") {
+      throw new Error("unreachable");
+    }
+    const [, vm] = entities(C1, at);
+    const extra = Array.from({ length: count }, (_, i): Entity => {
+      const id = `vm-${String(i).padStart(4, "0")}`;
+      return { ...(vm as Entity), key: entityKey(C1, id), providerId: id, name: id };
+    });
+    result.refresh.inventory.entities.push(...extra);
+    return result;
+  }
+
+  const activityEmissions = (h: ReturnType<typeof harness>) =>
+    h.emissions.filter(({ step }) => step === "activity");
+
+  it("sends pending items once per second, at most 1,000 of a Data_Hall per update, as entity changes", async () => {
+    const h = harness();
+    h.inventory.scripts.set(C1, (_, at) => withVms(at, 1_500));
+    h.scheduler.start();
+    await h.flush();
+
+    const keys = Array.from({ length: 1_500 }, (_, i) =>
+      entityKey(C1, `vm-${String(i).padStart(4, "0")}`),
+    );
+    h.sync.offerActivity(C1, new Map(keys.map((key) => [key, { cpuUtilization: 50 }])));
+    expect(h.sync.activityPending(C1)).toBe(1_500);
+    const before = h.sync.state(C1) as WorldState;
+
+    await h.run(ACTIVITY_SEND_INTERVAL_MS - 1);
+    expect(activityEmissions(h)).toEqual([]);
+
+    await h.run(1);
+    const [first] = activityEmissions(h);
+    expect(first?.at).toBe(T0 + ACTIVITY_SEND_INTERVAL_MS);
+    // The update is what the diff of the two states gives: entity changes of one Data_Hall.
+    expect(first?.update).toEqual(diff(before, first?.state as WorldState));
+    const part = first?.update.parts[0];
+    expect(first?.update.parts).toHaveLength(1);
+    expect(part?.kind === "hall" && part.dataHall).toBe(HALL);
+    const changes = part?.kind === "hall" ? part.changes : [];
+    expect(changes).toHaveLength(MAX_ACTIVITY_ITEMS_PER_UPDATE);
+    expect(
+      changes.every((c) => c.change === "entity" && c.entity.fields.cpuUtilization === 50),
+    ).toBe(true);
+    expect(h.sync.activityPending(C1)).toBe(500);
+
+    await h.run(ACTIVITY_SEND_INTERVAL_MS);
+    const second = activityEmissions(h)[1];
+    expect(second?.at).toBe(T0 + 2 * ACTIVITY_SEND_INTERVAL_MS);
+    const rest = second?.update.parts[0];
+    expect(rest?.kind === "hall" && rest.changes).toHaveLength(500);
+    expect(h.sync.activityPending(C1)).toBe(0);
+    expect(
+      h.sync.state(C1)?.inventory.entities.filter(({ fields }) => fields.cpuUtilization === 50),
+    ).toHaveLength(1_500);
+
+    await h.run(3 * ACTIVITY_SEND_INTERVAL_MS);
+    expect(activityEmissions(h)).toHaveLength(2);
+    await h.scheduler.stop();
+    expect(h.time.pendingTimers()).toBe(0);
+  });
+
+  it("sends the latest unsent value, and nothing for a value equal to the one sent", async () => {
+    const h = harness();
+    h.scheduler.start();
+    await h.flush();
+    const vm = entityKey(C1, "v1");
+
+    h.sync.offerActivity(C1, new Map([[vm, { cpuUtilization: 10, memoryUtilization: 40 }]]));
+    h.sync.offerActivity(C1, new Map([[vm, { cpuUtilization: 20 }]]));
+    expect(h.sync.activityPending(C1)).toBe(1);
+    await h.run(ACTIVITY_SEND_INTERVAL_MS);
+    const sent = activityEmissions(h).map(({ update }) => update.parts);
+    expect(sent).toHaveLength(1);
+    const change = sent[0]?.[0]?.kind === "hall" ? sent[0][0].changes[0] : undefined;
+    expect(change?.change === "entity" && change.entity.fields).toMatchObject({
+      cpuUtilization: 20,
+      memoryUtilization: 40,
+    });
+
+    h.sync.offerActivity(C1, new Map([[vm, { cpuUtilization: 30 }]]));
+    h.sync.offerActivity(C1, new Map([[vm, { cpuUtilization: 20 }]]));
+    expect(h.sync.activityPending(C1)).toBe(0);
+    await h.run(2 * ACTIVITY_SEND_INTERVAL_MS);
+    expect(activityEmissions(h)).toHaveLength(1);
+    await h.scheduler.stop();
+  });
+});
+
+describe("activitySink (hall-polish Req 26.11, 26.14)", () => {
+  it("offers a read's values to the ActivityQueue and sets lastActivityRead only", async () => {
+    const h = harness();
+    h.scheduler.start();
+    await h.flush();
+    const before = h.status();
+    const sink = activitySink(h.sync);
+
+    sink.read(C1, new Map([[entityKey(C1, "v1"), { cpuUtilization: 30 }]]), T0 + 5);
+    expect(h.sync.activityPending(C1)).toBe(1);
+    expect(h.status()).toEqual({ ...before, lastActivityRead: T0 + 5 });
+
+    // A Cloud_Connection that the State_Sync does not hold is left out.
+    expect(() => sink.read(C3, new Map(), T0 + 6)).not.toThrow();
     await h.scheduler.stop();
   });
 });

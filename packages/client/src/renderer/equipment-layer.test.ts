@@ -4,7 +4,14 @@ import {
   type ExtensionDeclarationPublic,
   type KindName,
 } from "@rackwalk/contract";
-import { Box3, type BufferAttribute, DataTexture, Scene } from "three";
+import {
+  Box3,
+  type BufferAttribute,
+  DataTexture,
+  InstancedMesh,
+  Scene,
+  type ShaderMaterial,
+} from "three";
 import { describe, expect, it } from "vitest";
 import { cameraAt } from "../../test/support/arb/geometry.js";
 import { fixedHall } from "../../test/support/fixed-hall.js";
@@ -12,9 +19,15 @@ import { COMPUTE_CLIENT_PART } from "../extensions/compute/appearances.js";
 import { COMPUTE_THREE_PART } from "../extensions/compute/three-appearances.js";
 import { vec3 } from "../geometry/vec.js";
 import { buildAppearanceRegistry } from "../render-model/appearances.js";
+import { AVAILABILITY_ZONE_TINTS, type ResolvedColorBy } from "../render-model/color-by.js";
 import { CRITICAL_BLINK_PERIOD_MS } from "../render-model/equipment-instances.js";
 import { HEALTH_ICON_SHAPES } from "../render-model/health-icons.js";
-import { createHealthIconGeometry, EquipmentLayer } from "./equipment-layer.js";
+import {
+  createHealthIconGeometry,
+  EquipmentLayer,
+  INSTANCE_DIM_ATTRIBUTE,
+} from "./equipment-layer.js";
+import { FACE_DETAIL_UNIFORMS } from "./face-shapes.js";
 import type { GlyphAtlas } from "./glyph-atlas.js";
 import type { FrameContext } from "./hall-renderer.js";
 
@@ -48,7 +61,7 @@ const DECLARATIONS: ExtensionDeclarationPublic[] = [
   },
 ];
 
-function setup(reducedMotion = false) {
+function setup(reducedMotion = false, settings: { colorBy?: ResolvedColorBy } = {}) {
   const { state, geometry } = fixedHall([
     {
       id: "row-1",
@@ -82,9 +95,19 @@ function setup(reducedMotion = false) {
     registry: buildAppearanceRegistry([COMPUTE_CLIENT_PART]).registry,
     threeParts: [COMPUTE_THREE_PART],
     reducedMotion: () => reducedMotion,
+    cullSettings: () => settings,
   });
   layer.setHall({ state, geometry, declarations: DECLARATIONS });
-  return { layer, scene, state };
+  return { layer, scene, state, settings };
+}
+
+/** Every instanced mesh of the layer. */
+function meshes(layer: EquipmentLayer): InstancedMesh[] {
+  const out: InstancedMesh[] = [];
+  layer.object.traverse((o) => {
+    if (o instanceof InstancedMesh) out.push(o);
+  });
+  return out;
 }
 
 function frame(time: number): FrameContext {
@@ -106,9 +129,12 @@ describe("EquipmentLayer", () => {
     expect(scene.children).toContain(layer.object);
     expect(counts(layer).every((c) => c === 0)).toBe(true);
     layer.update(frame(0));
-    // Two front plates, one steady and one blinking Status_LED, two icons, and one hatch band;
-    // the VM reports no Power_State, so its Power_Indicator is the text "?", not a shape.
-    expect(counts(layer).reduce((a, b) => a + b, 0)).toBe(7);
+    // Two front plates, two Status_LED bezel windows, one steady and one blinking Status_LED, two
+    // icons, one hatch band, and a glow around each of the two Status_LEDs (hall-polish task 13.3);
+    // the VM reports no Power_State, so its Power_Indicator is the text "?", not a shape. The
+    // Quantity_Gauges (task 14.2) add the four outline bars of each gauge without a value to the
+    // flat mesh: two on the Host_Server and four on the VM_Server, so 24 quads.
+    expect(counts(layer).reduce((a, b) => a + b, 0)).toBe(11 + 24);
     layer.dispose();
     expect(scene.children).not.toContain(layer.object);
   });
@@ -130,6 +156,36 @@ describe("EquipmentLayer", () => {
     expect(blinking(setup(true).layer)).toEqual([true, true, true]);
   });
 
+  it("draws each appearance's front features with a plate material of its own (task 14.1)", () => {
+    const { layer } = setup();
+    layer.update(frame(0));
+    // The drawn plate meshes: the instances of each, and the fine-detail flags of its features.
+    const plates: { count: number; fine: number[] }[] = [];
+    layer.object.traverse((o) => {
+      if (!(o instanceof InstancedMesh) || o.count === 0) return;
+      const uniforms = (o.material as Partial<ShaderMaterial>).uniforms;
+      const n = uniforms?.rwFeatureCount?.value;
+      if (typeof n !== "number") return;
+      const cells = uniforms?.rwFeatureCells?.value as number[];
+      plates.push({
+        count: o.count,
+        fine: [...Array(n).keys()].map((i) => cells[i * 4 + 3] ?? -1),
+      });
+    });
+    // The Host_Server front (two bezel rails, two handles, the drive-bay row) and the VM_Server
+    // front (the same with the vent band) share the `server` style and take a material each.
+    expect(plates).toEqual([
+      { count: 1, fine: [0, 0, 0, 0, 1] },
+      { count: 1, fine: [0, 0, 0, 0, 1] },
+    ]);
+    // The Reduced_Detail branch follows the frame.
+    layer.update({ ...frame(16), reducedDetail: true });
+    expect(FACE_DETAIL_UNIFORMS.rwReducedDetail.value).toBe(1);
+    layer.update(frame(32));
+    expect(FACE_DETAIL_UNIFORMS.rwReducedDetail.value).toBe(0);
+    layer.dispose();
+  });
+
   it("rebuilds only the named Equipment items of a change set", () => {
     const { layer, state } = setup();
     layer.update(frame(0));
@@ -139,6 +195,37 @@ describe("EquipmentLayer", () => {
     expect(layer.rebuild([host])).toEqual([host]);
     expect(layer.instances.get(vm)).toBe(vmBefore);
     expect(layer.instances.get(host)).not.toBe(hostBefore);
+  });
+
+  it("colours the plates by the Color_By render setting and keeps the Status_LEDs (task 14.2)", () => {
+    const { layer, settings } = setup();
+    layer.update(frame(0));
+    const before = layer.instances.get(host);
+    expect(before?.front.labelBacking).toBeUndefined();
+    settings.colorBy = { kind: "availability-zone" };
+    layer.update(frame(16));
+    const after = layer.instances.get(host);
+    // The fixed hall's Row holds an Availability_Zone, so its items take the first tint.
+    expect(after?.front.plate.color).toBe(AVAILABILITY_ZONE_TINTS[0]);
+    expect(after?.front.led.color).toBe(before?.front.led.color);
+    settings.colorBy = { kind: "none" };
+    layer.update(frame(32));
+    expect(layer.instances.get(host)?.front.plate.color).toBe(before?.front.plate.color);
+    layer.dispose();
+  });
+
+  it("gives every instanced shape mesh a per-instance dim factor of 1 (task 14.2)", () => {
+    const { layer } = setup();
+    layer.update(frame(0));
+    // The shape meshes; the glyph quads of the text set carry `glyphUv` and no dim factor.
+    const shapes = meshes(layer).filter((m) => m.geometry.getAttribute("glyphUv") === undefined);
+    expect(shapes.length).toBeGreaterThan(0);
+    for (const mesh of shapes) {
+      const dim = mesh.geometry.getAttribute(INSTANCE_DIM_ATTRIBUTE) as BufferAttribute;
+      expect(dim.count).toBeGreaterThanOrEqual(mesh.count);
+      for (let i = 0; i < mesh.count; i++) expect(dim.getX(i)).toBe(1);
+    }
+    layer.dispose();
   });
 });
 

@@ -3,9 +3,12 @@
 // on a 2D canvas and creates three.js objects. The packing, the text layout, and the instance
 // data are the pure functions of `glyph-layout.ts`.
 //
-// The atlas is built once at load, for `ATLAS_CHARSET`, and shared by every label. A label is
-// one line of text on a face, at a given world height; each glyph with ink is one instance of a
-// unit quad, so all labels of one `TextQuads` draw in a single call.
+// Two atlases are built once at load, for `ATLAS_CHARSET`: Medium for the labels and Bold for the
+// Short_Rack_Name and the Row sign titles (hall-polish design choice 10). Each is one texture with
+// mip levels 0 to 3 on the 8-texel cell grid of `glyph-layout.ts`. A label is one line of text on
+// a face, at a given world height; each glyph with ink is one instance of a unit quad, so all
+// labels of one `TextQuads` draw in a single call, and `WeightedTextQuads` draws each weight with
+// its own `TextQuads`.
 import TinySDF from "@mapbox/tiny-sdf";
 import {
   ClampToEdgeWrapping,
@@ -16,6 +19,7 @@ import {
   InstancedBufferAttribute,
   InstancedMesh,
   LinearFilter,
+  LinearMipmapLinearFilter,
   PlaneGeometry,
   RedFormat,
   ShaderMaterial,
@@ -23,11 +27,14 @@ import {
 } from "three";
 import {
   ATLAS_CHARSET,
+  ATLAS_MIP_LEVELS,
   ATLAS_WIDTH,
   assembleAtlas,
+  atlasMipLevels,
   type GlyphAtlasLayout,
   labelInstances,
   type TextLabel,
+  type TextWeight,
 } from "./glyph-layout.js";
 
 export interface GlyphAtlasOptions {
@@ -56,14 +63,51 @@ export const DEFAULT_GLYPH_ATLAS_OPTIONS: GlyphAtlasOptions = {
 
 export interface GlyphAtlas {
   layout: GlyphAtlasLayout;
-  /** The distance bytes as a single-channel texture, row 0 at v = 0. */
+  /**
+   * The distance bytes as a single-channel texture, row 0 at v = 0. A built atlas carries its
+   * `ATLAS_MIP_LEVELS` levels in `texture.mipmaps` and minifies with `LinearMipmapLinearFilter`.
+   */
   texture: DataTexture;
   /** The distance value of the glyph edge, from 0 to 1. */
   edge: number;
+  /**
+   * The change of the distance value per texel of level 0, `1 / radius`; absent: that of
+   * `DEFAULT_GLYPH_ATLAS_OPTIONS`.
+   */
+  distancePerTexel?: number;
   dispose(): void;
 }
 
-/** Draws every glyph of the charset with tiny-sdf and uploads the packed atlas. */
+/** The atlas of each weight of the Hall_View labels (hall-polish design choice 10). */
+export type GlyphAtlases = Readonly<Record<TextWeight, GlyphAtlas>>;
+
+/** The CSS font weight that each atlas is drawn in: Medium 500 and Bold 700. */
+export const GLYPH_ATLAS_FONT_WEIGHTS: Readonly<Record<TextWeight, string>> = {
+  medium: "500",
+  bold: "700",
+};
+
+/**
+ * The single-channel texture of an assembled atlas with its mip levels 0 to 3, each the 2 × 2 box
+ * filter of the level above it. The texture holds exactly those levels, so the GPU never samples
+ * a coarser level in which neighbouring glyphs would merge.
+ */
+export function createAtlasTexture(data: Uint8Array, width: number, height: number): DataTexture {
+  const levels = atlasMipLevels(data, width, height, ATLAS_MIP_LEVELS);
+  const texture = new DataTexture(data, width, height, RedFormat, UnsignedByteType);
+  texture.mipmaps = levels;
+  texture.unpackAlignment = 1;
+  texture.flipY = false;
+  texture.generateMipmaps = false;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.magFilter = LinearFilter;
+  texture.wrapS = ClampToEdgeWrapping;
+  texture.wrapT = ClampToEdgeWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** Draws every glyph of the charset with tiny-sdf and uploads the packed, mipmapped atlas. */
 export function buildGlyphAtlas(options: Partial<GlyphAtlasOptions> = {}): GlyphAtlas {
   const o: GlyphAtlasOptions = { ...DEFAULT_GLYPH_ATLAS_OPTIONS, ...options };
   const sdf = new TinySDF({
@@ -76,24 +120,34 @@ export function buildGlyphAtlas(options: Partial<GlyphAtlasOptions> = {}): Glyph
   });
   const drawn = Array.from(o.charset, (char) => ({ char, glyph: sdf.draw(char) }));
   const { layout, data } = assembleAtlas(drawn, o.fontSize, o.buffer, ATLAS_WIDTH);
-  const texture = new DataTexture(data, layout.width, layout.height, RedFormat, UnsignedByteType);
-  texture.unpackAlignment = 1;
-  texture.flipY = false;
-  texture.generateMipmaps = false;
-  texture.minFilter = LinearFilter;
-  texture.magFilter = LinearFilter;
-  texture.wrapS = ClampToEdgeWrapping;
-  texture.wrapT = ClampToEdgeWrapping;
-  texture.needsUpdate = true;
-  return { layout, texture, edge: 1 - o.cutoff, dispose: () => texture.dispose() };
+  const texture = createAtlasTexture(data, layout.width, layout.height);
+  return {
+    layout,
+    texture,
+    edge: 1 - o.cutoff,
+    distancePerTexel: 1 / o.radius,
+    dispose: () => texture.dispose(),
+  };
+}
+
+/** Builds the Medium and the Bold atlas, each one texture, in the given font family. */
+export function buildGlyphAtlases(
+  options: Partial<Omit<GlyphAtlasOptions, "fontWeight">> = {},
+): GlyphAtlases {
+  return {
+    medium: buildGlyphAtlas({ ...options, fontWeight: GLYPH_ATLAS_FONT_WEIGHTS.medium }),
+    bold: buildGlyphAtlas({ ...options, fontWeight: GLYPH_ATLAS_FONT_WEIGHTS.bold }),
+  };
 }
 
 const TEXT_VERTEX_SHADER = /* glsl */ `
 attribute vec4 glyphUv;
 varying vec2 vUv;
+varying vec2 vQuad;
 varying vec3 vColor;
 void main() {
   vUv = mix(glyphUv.xy, glyphUv.zw, uv);
+  vQuad = uv;
 #ifdef USE_INSTANCING_COLOR
   vColor = instanceColor;
 #else
@@ -106,12 +160,26 @@ void main() {
 const TEXT_FRAGMENT_SHADER = /* glsl */ `
 uniform sampler2D atlas;
 uniform float edge;
+uniform vec2 atlasSize;
+uniform float distancePerTexel;
 varying vec2 vUv;
+varying vec2 vQuad;
 varying vec3 vColor;
 void main() {
   float distance = texture2D(atlas, vUv).r;
-  float width = max(fwidth(distance), 1e-4);
+  // The change of the distance across one pixel, from the pixel's footprint in atlas texels. The
+  // footprint is smooth, while fwidth(distance) falls to 0 where neighbouring pixels sit on both
+  // sides of a thin stroke, which turned the edge into a hard step that crawled as the camera moved
+  // by a fraction of a pixel (hall-polish Requirement 9, criterion 10).
+  vec2 texel = vUv * atlasSize;
+  float texelsPerPixel = max(length(dFdx(texel)), length(dFdy(texel)));
+  float width = max(texelsPerPixel * distancePerTexel, 1e-4);
   float alpha = smoothstep(edge - width, edge + width, distance);
+  // Fade to nothing over the pixel at the edge of the glyph's quad. In a small label the blurred
+  // ink of the coarser mip levels reaches the quad's edge, which the multisampling cuts in steps of
+  // a quarter pixel, so the edge would flicker as the camera moves (Requirement 9, criterion 10).
+  vec2 inside = clamp(min(vQuad, 1.0 - vQuad) / max(fwidth(vQuad), vec2(1e-6)), 0.0, 1.0);
+  alpha *= inside.x * inside.y;
   if (alpha < 0.01) discard;
   gl_FragColor = vec4(vColor, alpha);
 #include <colorspace_fragment>
@@ -142,7 +210,14 @@ export class TextQuads {
   constructor(atlas: GlyphAtlas, initialCapacity = 256, options: { polygonOffset?: number } = {}) {
     this.#atlas = atlas;
     this.#material = new ShaderMaterial({
-      uniforms: { atlas: { value: atlas.texture }, edge: { value: atlas.edge } },
+      uniforms: {
+        atlas: { value: atlas.texture },
+        edge: { value: atlas.edge },
+        atlasSize: { value: [atlas.layout.width, atlas.layout.height] },
+        distancePerTexel: {
+          value: atlas.distancePerTexel ?? 1 / DEFAULT_GLYPH_ATLAS_OPTIONS.radius,
+        },
+      },
       vertexShader: TEXT_VERTEX_SHADER,
       fragmentShader: TEXT_FRAGMENT_SHADER,
       transparent: true,
@@ -207,5 +282,43 @@ export class TextQuads {
   #disposeMesh(mesh: InstancedMesh): void {
     mesh.geometry.dispose();
     mesh.dispose();
+  }
+}
+
+/**
+ * Labels of both weights: one `TextQuads` mesh per atlas, so each weight draws in one call. A
+ * label goes to the atlas of its `weight`, Medium unless stated.
+ */
+export class WeightedTextQuads {
+  /** Holds the `TextQuads` object of each weight. */
+  readonly object = new Group();
+  readonly #quads: Readonly<Record<TextWeight, TextQuads>>;
+
+  constructor(
+    atlases: GlyphAtlases,
+    initialCapacity = 256,
+    options: { polygonOffset?: number } = {},
+  ) {
+    this.#quads = {
+      medium: new TextQuads(atlases.medium, initialCapacity, options),
+      bold: new TextQuads(atlases.bold, initialCapacity, options),
+    };
+    this.object.add(this.#quads.medium.object, this.#quads.bold.object);
+  }
+
+  /** Replaces every label of the set. */
+  setLabels(labels: readonly TextLabel[]): void {
+    const medium: TextLabel[] = [];
+    const bold: TextLabel[] = [];
+    for (const label of labels) (label.weight === "bold" ? bold : medium).push(label);
+    this.#quads.medium.setLabels(medium);
+    this.#quads.bold.setLabels(bold);
+  }
+
+  dispose(): void {
+    for (const quads of [this.#quads.medium, this.#quads.bold]) {
+      this.object.remove(quads.object);
+      quads.dispose();
+    }
   }
 }

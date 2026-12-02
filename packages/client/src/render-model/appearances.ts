@@ -21,15 +21,19 @@
 // immutable and deterministic: `registerClientPart` returns a new registry, the first registration
 // of an identifier wins, and every later registration of it is reported as a conflict, in the
 // order of the parts and of the entries within each part.
-import type {
-  ComponentKindPublic,
-  EquipmentKindPublic,
-  FieldValue,
-  KindName,
-  LinkKindPublic,
-  PanelFace,
-  RackKindPublic,
+import {
+  COLOR_BY_MODES,
+  type ColorByModeId,
+  type ComponentKindPublic,
+  type EquipmentKindPublic,
+  type FieldValue,
+  type KindName,
+  type LinkKindPublic,
+  type PanelFace,
+  type RackKindPublic,
 } from "@rackwalk/contract";
+import type { FaceRect } from "../geometry/face-layout.js";
+import { HALL_COLOURS } from "../overlays/palette.js";
 import { isCueSymbol } from "./state-cues.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -78,6 +82,90 @@ export interface FaceMarker {
   readonly faces: readonly PanelFace[];
 }
 
+/**
+ * How a field value becomes a step of a Quantity_Gauge, a traffic mark, or a Color_By_Mode
+ * (hall-polish design choice 6). `render-model/quantity.ts` applies it.
+ * - `pips-log2`: one pip at 1 and one more per doubling, up to `maxPips` (Requirement 4, criterion 1).
+ * - `log2-range`: `steps` equal steps of the base-2 logarithm from `min` to `max` (Requirement 4, criterion 1).
+ * - `percent`: the percentage rounded down to a step of `stepPoints` points (Requirement 4, criterion 2;
+ *   Requirement 26, criterion 17).
+ * - `decade`: `marks` marks over the powers of ten from `min` to `max` (Requirement 26, criteria 10, 17).
+ */
+export type QuantityScale =
+  | { readonly kind: "pips-log2"; readonly maxPips: number }
+  | {
+      readonly kind: "log2-range";
+      readonly min: number;
+      readonly max: number;
+      readonly steps: number;
+    }
+  | { readonly kind: "percent"; readonly stepPoints: number }
+  | { readonly kind: "decade"; readonly min: number; readonly max: number; readonly marks: number };
+
+/**
+ * A Quantity_Gauge on the faces of each Equipment item: the field of the represented entity that
+ * it reads, its label, its form, and its scale (hall-polish design choice 6).
+ */
+export interface QuantityGauge {
+  readonly field: string;
+  readonly label: string;
+  readonly form: "bar" | "pips";
+  readonly scale: QuantityScale;
+  /** A value of 0 counts as no value; false when absent. */
+  readonly zeroIsNoValue?: boolean;
+  /** The field is an Activity_Value, drawn stale with the activity (Requirement 26, criterion 18). */
+  readonly activity?: boolean;
+}
+
+/** The traffic mark of a Component: its inbound and outbound traffic fields (Requirement 26, criterion 17). */
+export interface TrafficMark {
+  readonly inField: string;
+  readonly outField: string;
+  readonly scale: QuantityScale;
+}
+
+export type { FaceRect };
+
+/**
+ * A shape feature of an Equipment face, such as a bezel rail, a handle, or a row of drive-bay
+ * outlines (hall-polish design choice 5; Requirement 3): face-relative rectangles with the colour
+ * that the face shaders draw them in. `face-furniture.ts` reserves every rectangle from the
+ * Component_Area of the faces it is on (Requirement 3, criterion 10).
+ */
+export interface ShapeFeature {
+  /** The feature's name, such as `bezel` or `drive-bays`; data for the shaders and the tests. */
+  readonly name: string;
+  readonly rects: readonly FaceRect[];
+  /** An opaque `#rrggbb` sRGB base colour, before the face shades of `shading.ts`. */
+  readonly colour: string;
+  /** A filled rectangle, or its outline only. */
+  readonly fill: "solid" | "outline";
+  /** Repeated outlines or slots: each rectangle split into `columns` × `rows` cells. */
+  readonly cells?: { readonly columns: number; readonly rows: number };
+  readonly faces: readonly PanelFace[];
+  /** Fine detail that the Reduced_Detail_Mode leaves out (Requirement 3, criterion 11). */
+  readonly fineDetail?: boolean;
+}
+
+/**
+ * A variant of an appearance's shape features for the Equipment items whose entity has, in
+ * `field`, a text value equal to one of `values` without regard to letter case, such as the
+ * disk-shelf of `generic-unit` (Requirement 3, criterion 5). The variant's features replace the
+ * appearance's.
+ */
+export interface ShapeVariant {
+  readonly name: string;
+  readonly field: string;
+  readonly values: readonly string[];
+  readonly features: readonly ShapeFeature[];
+}
+
+/** Where the Quantity_Gauges of an appearance are laid out (`quantity.ts`, `layoutGauges`). */
+export interface GaugeArea {
+  readonly rect: FaceRect;
+  readonly faces: readonly PanelFace[];
+}
+
 /** The appearance of the Equipment of an Equipment_Kind. */
 export interface EquipmentAppearance {
   readonly id: string;
@@ -95,6 +183,40 @@ export interface EquipmentAppearance {
   readonly label?: FaceLabel;
   /** A face marker, such as the VM_Marker; absent for none. */
   readonly marker?: FaceMarker;
+  /** The Quantity_Gauges on the faces, in drawing order; absent for none. */
+  readonly gauges?: readonly QuantityGauge[];
+  /** The face-relative area in which the gauges are laid out; needed where `gauges` is set. */
+  readonly gaugeArea?: GaugeArea;
+  /** The shape features of the faces (hall-polish design choice 5); absent for none. */
+  readonly features?: readonly ShapeFeature[];
+  /** Variants of `features` chosen by a field value; the first that matches applies. */
+  readonly shapeVariants?: readonly ShapeVariant[];
+}
+
+/** The variant of `appearance` that applies to an entity with `fields`, or undefined for none. */
+export function shapeVariantOf(
+  appearance: Pick<EquipmentAppearance, "shapeVariants">,
+  fields: Readonly<Record<string, FieldValue>> | undefined,
+): ShapeVariant | undefined {
+  if (fields === undefined) return undefined;
+  for (const variant of appearance.shapeVariants ?? []) {
+    const value = Object.hasOwn(fields, variant.field) ? fields[variant.field] : undefined;
+    if (typeof value !== "string") continue;
+    const key = value.toLowerCase();
+    if (variant.values.some((v) => v.toLowerCase() === key)) return variant;
+  }
+  return undefined;
+}
+
+/**
+ * The shape features of the Equipment item of an entity with `fields`: those of the first
+ * variant that matches, else the appearance's (Requirement 3, criterion 5).
+ */
+export function shapeFeaturesOf(
+  appearance: Pick<EquipmentAppearance, "features" | "shapeVariants">,
+  fields: Readonly<Record<string, FieldValue>> | undefined,
+): readonly ShapeFeature[] {
+  return shapeVariantOf(appearance, fields)?.features ?? appearance.features ?? [];
 }
 
 /**
@@ -116,6 +238,8 @@ export interface ComponentAppearance {
   readonly markerStyle: string;
   /** A field of the Component and a cue symbol per value, drawn beside the Health_State icon. */
   readonly stateCue?: StateCue;
+  /** The traffic mark drawn beside the marker; absent for none. */
+  readonly trafficMark?: TrafficMark;
 }
 
 /**
@@ -127,6 +251,67 @@ export interface DownField {
   readonly value: FieldValue;
 }
 
+/** One step of a `LinkWidthBy`: the width of a Link whose value is at most `upTo`. */
+export interface LinkWidthStep {
+  readonly upTo: number;
+  /** The world width, in metres. */
+  readonly width: number;
+}
+
+/**
+ * The world width of a Link by a numeric field of the Link (hall-polish Requirement 8,
+ * criterion 7). Kind-free: the appearance names the field and the steps, and the Link layer keeps
+ * every width at least `LINK_MIN_PIXEL_WIDTH` pixels wide.
+ */
+export interface LinkWidthBy {
+  /** A numeric field of the Link. */
+  readonly field: string;
+  /** In ascending `upTo` order; the first step whose `upTo` the value does not pass applies. */
+  readonly steps: readonly LinkWidthStep[];
+  /** The width, in metres, of a value above the last step. */
+  readonly above: number;
+  /** The width, in metres, of a Link that reports no finite number in the field. */
+  readonly missing: number;
+}
+
+/** The world width, in metres, of a Link with `fields` under `widthBy`. */
+export function linkWidthOf(
+  widthBy: LinkWidthBy,
+  fields: Readonly<Record<string, FieldValue>> | undefined,
+): number {
+  const value =
+    fields !== undefined && Object.hasOwn(fields, widthBy.field)
+      ? fields[widthBy.field]
+      : undefined;
+  if (typeof value !== "number" || !Number.isFinite(value)) return widthBy.missing;
+  for (const step of widthBy.steps) {
+    if (value <= step.upTo) return step.width;
+  }
+  return widthBy.above;
+}
+
+/**
+ * The tier cue of a Link (hall-polish Requirement 8, criteria 8 and 9): the Link carries it where
+ * the Equipment items at both of its ends take one of the `betweenEquipment` appearance
+ * identifiers. Kind-free: it names Equipment appearances, not kinds. The Link layer draws it as
+ * sleeve bands (`LINK_TIER_SLEEVE` in `link-instances.ts`).
+ */
+export interface LinkTierCue {
+  readonly betweenEquipment: readonly string[];
+}
+
+/**
+ * Whether a Link with the Equipment appearance identifiers `ends` at its two ends carries the tier
+ * cue; an end without Equipment, or whose Equipment has no appearance identifier, has `undefined`.
+ */
+export function linkHasTierCue(
+  tierCue: LinkTierCue | undefined,
+  ends: readonly [string | undefined, string | undefined],
+): boolean {
+  if (tierCue === undefined) return false;
+  return ends.every((id) => id !== undefined && tierCue.betweenEquipment.includes(id));
+}
+
 /** The appearance of the Links of a Link_Kind while the Reduced_Detail_Mode is inactive. */
 export interface LinkAppearance {
   readonly id: string;
@@ -134,6 +319,10 @@ export interface LinkAppearance {
   readonly lineStyle: string;
   /** Dash the Link when a connected Component reports this value of this field. */
   readonly downField?: DownField;
+  /** The world width by a numeric field of the Link; absent for `LINK_RIBBON_WIDTH`. */
+  readonly widthBy?: LinkWidthBy;
+  /** The tier cue by the Equipment appearances at the Link's two ends; absent for none. */
+  readonly tierCue?: LinkTierCue;
 }
 
 /** The outline of an Overview_Map cell. */
@@ -156,9 +345,21 @@ export interface OverviewLook {
   readonly pattern: OverviewPattern;
 }
 
+/**
+ * What a client part adds to an Overview_Map appearance for the Racks of its Rack_Kind in the 3D
+ * hall (hall-polish design choice 4): the Rack_Frame tint. The top-cap band takes the outline and
+ * pattern of the Overview_Map cell, so the hall and the map share one vocabulary.
+ */
+export interface RackLookSpec {
+  /** The Rack_Frame tint under Base_Lighting, a `#rrggbb` colour. */
+  readonly frameTint: string;
+}
+
 /** The Overview_Map appearance of the Racks of a Rack_Kind. */
 export interface OverviewAppearance extends OverviewLook {
   readonly id: string;
+  /** The Rack_Look of the Rack_Kind; absent for the plain frame tint. */
+  readonly rackLook?: RackLookSpec;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -227,6 +428,37 @@ export interface ClientExtensionPart {
   /** The Extension's name, as its Extension_Declaration states it. */
   readonly extension: string;
   readonly appearances: ClientAppearances;
+  /** The Color_By_Modes that the part provides, in menu order; absent for none. */
+  readonly colorByModes?: readonly ColorByModeRegistration[];
+}
+
+/** The Color_By_Modes that the core provides itself, so no client part may register them. */
+export const CORE_COLOR_BY_MODES = Object.freeze(["none", "availability-zone"] as const);
+
+/** A Color_By_Mode that a client part can register: any of `COLOR_BY_MODES` but the core ones. */
+export type RegisteredColorByModeId = Exclude<ColorByModeId, (typeof CORE_COLOR_BY_MODES)[number]>;
+
+/**
+ * A Color_By_Mode that one Extension's client part registers (hall-polish design choice 6): the
+ * Equipment appearances it colours, the field it reads, its scale, and the Capability_Set feature
+ * without which it is not offered.
+ */
+export interface ColorByModeRegistration {
+  readonly id: RegisteredColorByModeId;
+  /** The label of the Color_By menu entry, such as "VM size". */
+  readonly label: string;
+  /** The Equipment appearance identifiers whose Equipment the mode colours. */
+  readonly appearances: readonly string[];
+  readonly field: string;
+  readonly scale: QuantityScale;
+  /** A Capability_Set feature the mode needs, such as `vm-activity` (Requirement 4, criterion 5). */
+  readonly requiresFeature?: string;
+}
+
+/** A registered Color_By_Mode with the Extension whose client part registered it. */
+export interface RegisteredColorByMode {
+  readonly mode: ColorByModeRegistration;
+  readonly extension: string;
 }
 
 /** A registry built by registration, which also tells which part registered each identifier. */
@@ -235,6 +467,8 @@ export interface ClientAppearanceRegistry extends AppearanceRegistry {
   readonly extensions: readonly string[];
   /** The Extension whose client part registered the identifier in the category, if any. */
   registeredBy(category: AppearanceCategory, id: string): string | undefined;
+  /** The registered Color_By_Modes, in the order of the parts and of the modes within each part. */
+  colorByModes(): readonly RegisteredColorByMode[];
 }
 
 /** A registration that was left out, with the reason. */
@@ -275,6 +509,22 @@ export type AppearanceConflict =
       readonly field: string;
       readonly value: string;
       readonly symbol: string;
+    }
+  | {
+      /**
+       * A Color_By_Mode whose identifier is not in `COLOR_BY_MODES`, or is one the core provides
+       * (`none`, `availability-zone`); the mode is left out and the part's other registrations stay.
+       */
+      readonly type: "unknown-color-by-mode";
+      readonly id: string;
+      readonly extension: string;
+    }
+  | {
+      /** A Color_By_Mode that is already registered; the first registration stays. */
+      readonly type: "duplicate-color-by-mode";
+      readonly id: string;
+      readonly extension: string;
+      readonly registeredBy: string;
     };
 
 export interface RegistrationResult {
@@ -293,6 +543,7 @@ interface Tables {
   readonly component: ReadonlyMap<string, Entry<ComponentAppearance>>;
   readonly link: ReadonlyMap<string, Entry<LinkAppearance>>;
   readonly overview: ReadonlyMap<string, Entry<OverviewAppearance>>;
+  readonly colorByModes: readonly RegisteredColorByMode[];
 }
 
 /** The tables behind each registry that this module built, reachable for `registerClientPart` only. */
@@ -306,6 +557,7 @@ function registryOf(tables: Tables, extensions: readonly string[]): ClientAppear
     link: (id: string) => tables.link.get(id)?.appearance,
     overview: (id: string) => tables.overview.get(id)?.appearance,
     registeredBy: (category: AppearanceCategory, id: string) => tables[category].get(id)?.extension,
+    colorByModes: () => tables.colorByModes,
   });
   TABLES.set(registry, tables);
   return registry;
@@ -321,9 +573,52 @@ function tablesOf(registry: ClientAppearanceRegistry): Tables {
 
 /** The registry that provides no appearance. */
 export const EMPTY_APPEARANCE_REGISTRY: ClientAppearanceRegistry = registryOf(
-  { equipment: new Map(), component: new Map(), link: new Map(), overview: new Map() },
+  {
+    equipment: new Map(),
+    component: new Map(),
+    link: new Map(),
+    overview: new Map(),
+    colorByModes: Object.freeze([]),
+  },
   [],
 );
+
+const REGISTRABLE_COLOR_BY_MODES: ReadonlySet<string> = new Set(
+  COLOR_BY_MODES.filter((id) => !(CORE_COLOR_BY_MODES as readonly string[]).includes(id)),
+);
+
+/**
+ * Adds a part's Color_By_Modes after the registered ones, leaving out and reporting each mode
+ * whose identifier no client part may register and each that is already registered.
+ */
+function addColorByModes(
+  registered: readonly RegisteredColorByMode[],
+  modes: readonly ColorByModeRegistration[] | undefined,
+  extension: string,
+  conflicts: AppearanceConflict[],
+): readonly RegisteredColorByMode[] {
+  if (modes === undefined || modes.length === 0) {
+    return registered;
+  }
+  const next = [...registered];
+  for (const mode of modes) {
+    const id: string = mode.id;
+    const existing = next.find((entry) => entry.mode.id === id);
+    if (!REGISTRABLE_COLOR_BY_MODES.has(id)) {
+      conflicts.push({ type: "unknown-color-by-mode", id, extension });
+    } else if (existing !== undefined) {
+      conflicts.push({
+        type: "duplicate-color-by-mode",
+        id,
+        extension,
+        registeredBy: existing.extension,
+      });
+    } else {
+      next.push(Object.freeze({ mode, extension }));
+    }
+  }
+  return Object.freeze(next);
+}
 
 const sameLook = (a: OverviewLook, b: OverviewLook): boolean =>
   a.outline === b.outline && a.pattern === b.pattern;
@@ -365,7 +660,10 @@ function addEntries<A extends { readonly id: string }>(
  * that looks like a registered one, or like the plain cell, is left out and reported, so each
  * Rack_Kind with an appearance differs from every other Rack_Kind. A Component appearance whose
  * state cue names a symbol that is not a cue symbol is left out and reported, so its
- * Component_Kind is drawn as the plain marker.
+ * Component_Kind is drawn as the plain marker. A Color_By_Mode whose identifier is not in
+ * `COLOR_BY_MODES`, or is `none` or `availability-zone`, is left out as `unknown-color-by-mode`, and
+ * one already registered is left out as `duplicate-color-by-mode`; the part's other registrations
+ * stay (hall-polish design choice 6).
  */
 export function registerClientPart(
   registry: ClientAppearanceRegistry,
@@ -439,6 +737,7 @@ export function registerClientPart(
         return true;
       },
     ),
+    colorByModes: addColorByModes(tables.colorByModes, part.colorByModes, extension, conflicts),
   };
   return { registry: registryOf(next, [...registry.extensions, extension]), conflicts };
 }
@@ -567,4 +866,52 @@ export function resolveAppearance<C extends AppearanceCategory>(
           plain: plainFallback(category, kind.name),
         };
   return resolved as ResolvedAppearance<C>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Rack_Looks (hall-polish design choice 4; Requirement 1, criterion 2; Requirement 2, criteria 9, 10)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The Rack_Look of a Rack_Kind in the 3D hall: the Rack_Frame tint and the top-cap band, whose
+ * outline and pattern are those of the Rack_Kind's Overview_Map cell. `source` is `plain` where
+ * the frame tint is the plain one because no client part registers a Rack_Look for the kind.
+ */
+export interface RackLook {
+  readonly kindName: KindName;
+  readonly source: "appearance" | "plain";
+  readonly frameTint: string;
+  readonly band: OverviewLook;
+}
+
+/** The plain Rack_Look: the plain frame tint of `HALL_COLOURS` and the dotted outline of the plain cell. */
+export const PLAIN_RACK_LOOK: Omit<RackLook, "kindName" | "source"> = Object.freeze({
+  frameTint: HALL_COLOURS.rackFrame,
+  band: PLAIN_OVERVIEW_LOOK,
+});
+
+/**
+ * The Rack_Look of a Rack_Kind: the frame tint that the registered Overview_Map appearance's
+ * `rackLook` gives and a band with that appearance's outline and pattern, or the plain Rack_Look
+ * where the registry provides no Overview_Map appearance with a `rackLook`. A registered
+ * Overview_Map appearance without a `rackLook` keeps its band, so the band always matches the
+ * Overview_Map cell, and takes the plain frame tint.
+ */
+export function resolveRackLook(
+  registry: AppearanceRegistry,
+  rackKind: Pick<RackKindPublic, "name" | "overviewAppearanceId">,
+): RackLook {
+  const appearance = registry.overview(rackKind.overviewAppearanceId);
+  if (appearance === undefined) {
+    return { kindName: rackKind.name, source: "plain", ...PLAIN_RACK_LOOK };
+  }
+  const band: OverviewLook = { outline: appearance.outline, pattern: appearance.pattern };
+  return appearance.rackLook === undefined
+    ? { kindName: rackKind.name, source: "plain", frameTint: PLAIN_RACK_LOOK.frameTint, band }
+    : {
+        kindName: rackKind.name,
+        source: "appearance",
+        frameTint: appearance.rackLook.frameTint,
+        band,
+      };
 }

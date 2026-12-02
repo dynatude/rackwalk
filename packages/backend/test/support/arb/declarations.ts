@@ -500,6 +500,23 @@ export const arbInvalidDeclarationSet: fc.Arbitrary<DeclarationSetCase> = fc
     applyFault(buildValidCase({ ...bp, fallbackPick: undefined }, false), label, side),
   );
 
+/** The longest summary that `arbSummary` generates, well past the 80-character limit. */
+export const ARB_SUMMARY_MAX_LENGTH = 200;
+
+/**
+ * Health_Rule summaries of 0 to 200 characters (hall-polish Property 32, task 26.3), for the
+ * declaration validator and the Backend_Configuration schema. Half the lengths come from the
+ * boundaries of the 1-to-80 rule (0, 1, 2, 79, 80, 81, and 200), half uniformly from 0 to 200.
+ * The characters are printable ASCII, space included, each one UTF-16 code unit, so a summary's
+ * `length` is its length in characters.
+ */
+export const arbSummary: fc.Arbitrary<string> = fc
+  .oneof(
+    fc.constantFrom(0, 1, 2, 79, 80, 81, ARB_SUMMARY_MAX_LENGTH),
+    fc.integer({ min: 0, max: ARB_SUMMARY_MAX_LENGTH }),
+  )
+  .chain((length) => fc.string({ unit: "grapheme-ascii", minLength: length, maxLength: length }));
+
 /** Valid and invalid declaration sets, for Property 30 (task 3.7). */
 export const arbExtensionDeclarations: fc.Arbitrary<DeclarationSetCase> = fc.oneof(
   arbValidDeclarationSet,

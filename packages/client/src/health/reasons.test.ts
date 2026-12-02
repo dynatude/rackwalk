@@ -1,6 +1,7 @@
 import type {
   ComponentKey,
   EntityKey,
+  ExtensionDeclarationPublic,
   HealthEntry,
   HealthRuleId,
   LinkKey,
@@ -9,7 +10,15 @@ import type {
 import { describe, expect, it } from "vitest";
 import { fixedComponent, fixedHallResponse, fixedLink } from "../../test/support/fixed-hall.js";
 import { fromLayoutAndState } from "../state/displayed-state.js";
-import { equipmentReason, itemName, itemReason } from "./reasons.js";
+import {
+  equipmentReason,
+  healthRuleSummary,
+  itemName,
+  itemReason,
+  NO_SIGNAL_VALUES_REASON,
+  plainReason,
+  recordedRule,
+} from "./reasons.js";
 
 const vm = "c1:vm-1" as EntityKey;
 const host = "c1:host-1" as EntityKey;
@@ -200,3 +209,67 @@ describe("itemName", () => {
     expect(itemName(state, "c1:gone" as EntityKey)).toBe("c1:gone");
   });
 });
+
+describe("plainReason (hall-polish Req 11.10)", () => {
+  const declarations = [
+    { ...declarationWithout(), name: "A" },
+    {
+      ...declarationWithout(),
+      name: "B",
+      healthRuleSummaries: { "vm-status-fault": "Status check reports a fault" },
+    },
+  ];
+
+  it("gives the summary that a declaration publishes for the Health_Rule", () => {
+    expect(healthRuleSummary(declarations, "vm-status-fault" as HealthRuleId)).toBe(
+      "Status check reports a fault",
+    );
+    expect(plainReason(vmFault.reason ?? { inputs: [] }, declarations)).toBe(
+      "Status check reports a fault",
+    );
+  });
+
+  it("writes each input as '<signal> is <value>' for a Health_Rule without a summary", () => {
+    expect(healthRuleSummary(declarations, "port-down" as HealthRuleId)).toBeUndefined();
+    expect(plainReason(portDown.reason ?? { inputs: [] }, declarations)).toBe(
+      "linkState is Down, operState is Down",
+    );
+    expect(
+      plainReason({ inputs: [{ itemKey: vm, signal: "tags", value: ["a", "b"] }] }, declarations),
+    ).toBe("tags is [a, b]");
+    expect(plainReason({ inputs: [] }, declarations)).toBe(NO_SIGNAL_VALUES_REASON);
+  });
+
+  it("takes the Health_Rule that the caller resolves for an aggregated reason", () => {
+    const aggregated = { inputs: vmFault.reason?.inputs ?? [], determinedBy: vm };
+    expect(plainReason(aggregated, declarations)).toBe("status is fault");
+    expect(plainReason(aggregated, declarations, "vm-status-fault" as HealthRuleId)).toBe(
+      "Status check reports a fault",
+    );
+  });
+});
+
+describe("recordedRule", () => {
+  it("reads the rule of the reason, else of the determining item's own reason", () => {
+    const state = hall();
+    expect(recordedRule(null, vmFault.reason ?? { inputs: [] })).toBe("vm-status-fault");
+    expect(recordedRule(state, { inputs: [], determinedBy: port })).toBe("port-down");
+    expect(recordedRule(null, { inputs: [], determinedBy: port })).toBeUndefined();
+    // web-02's own Unknown reason has no rule; esx-01's own state is Healthy.
+    expect(recordedRule(state, { inputs: [], determinedBy: quiet })).toBeUndefined();
+    expect(recordedRule(state, { inputs: [], determinedBy: host })).toBeUndefined();
+  });
+});
+
+function declarationWithout(): ExtensionDeclarationPublic {
+  return {
+    name: "",
+    entityKinds: [],
+    equipmentKinds: [],
+    rackKinds: [],
+    componentKinds: [],
+    linkKinds: [],
+    associationKinds: [],
+    operations: [],
+  };
+}

@@ -224,7 +224,7 @@ describe("SearchService index", () => {
       managementAddress: "10.0.0.5",
     });
     expect(recordOf(service, ek("s1"))?.searchFields).toEqual({ segmentNumber: 1200 });
-    // The Compute_Extension names no search fields.
+    // The Compute_Extension's one search field is `tags`, which v1 does not report.
     expect(recordOf(service, ek("v1"))?.searchFields).toEqual({});
   });
 });
@@ -368,6 +368,45 @@ describe("SearchService.searchPage order and paging (hall-view Req 2.6, 2.10, 2.
     expect(page.total).toBe(SEARCH_PAGE_SIZE);
     expect(page.results).toHaveLength(SEARCH_PAGE_SIZE);
     expect(page).not.toHaveProperty("nextCursor");
+  });
+});
+
+describe("SearchService tags of Hosts and VMs (hall-polish Req 25.7; decisions item 13)", () => {
+  const tagged = (item: Entity, tags: string[]): Entity => ({
+    ...item,
+    fields: { ...item.fields, tags },
+  });
+
+  function tagService(): SearchService {
+    const state = applyRefresh(
+      worldOf(),
+      {
+        inventory: inventoryOf([
+          tagged(host("t-host"), ["env=dev", "team=infra"]),
+          tagged(vm("t-web", "t-host"), ["env=prod", "team=web"]),
+          tagged(vm("t-db", "t-host"), []),
+        ]),
+        order: ORDER_1,
+      },
+      NOW,
+    );
+    return loaded(state);
+  }
+
+  it("finds a VM by one of its tags", () => {
+    const service = tagService();
+    expect(keysOf(allMatches(service, "env=prod"))).toEqual([ek("t-web")]);
+    expect(keysOf(allMatches(service, "ENV=PROD"))).toEqual([ek("t-web")]);
+    expect(recordOf(service, ek("t-web"))?.searchFields).toEqual({
+      tags: ["env=prod", "team=web"],
+    });
+  });
+
+  it("finds Hosts and VMs by a tag name, and none by a tag that nothing carries", () => {
+    const service = tagService();
+    expect(keysOf(allMatches(service, "team="))).toEqual([ek("t-host"), ek("t-web")].sort());
+    expect(keysOf(allMatches(service, "env=dev"))).toEqual([ek("t-host")]);
+    expect(allMatches(service, "env=test")).toEqual([]);
   });
 });
 

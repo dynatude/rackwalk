@@ -13,8 +13,11 @@
 // - Face orientation: a Component on a face, a Status_LED, and a VM_Marker are drawn only while
 //   their face is turned toward the camera, that is while the eye lies in front of the face's
 //   plane (within `ORIENTATION_EPSILON`). Behind that plane the face is hidden by the opaque Rack
-//   body (design choice 11). Every Equipment face of a Rack lies in the plane of the Rack's face,
-//   so this test is the same for the Rack face and for each Equipment face on it.
+//   body (design choice 11). Every Equipment face of a Rack lies in one plane, the Rack's face
+//   moved back by `RACK_FRAME.equipmentSetBack` into the recess (hall-polish design choice 11),
+//   so the per-Rack Component test uses that plane (`equipmentFacePlane`), which holds the
+//   Components that stand off each Equipment face, and is the same test as for each Equipment
+//   face on it.
 // - Occlusion between drawn things is the GPU depth test, not decided here.
 // - The Component_Draw_Distance test and the View_Layer test are exact, per Component: a Component
 //   is drawn only when its distance from the eye is at most the effective Component_Draw_Distance
@@ -62,7 +65,12 @@ import {
   faceComponents,
 } from "../geometry/component-position.js";
 import { routeLink } from "../geometry/link-route.js";
-import type { HallGeometry, Pose, RackPlacement } from "../geometry/place-hall.js";
+import {
+  type HallGeometry,
+  type Pose,
+  RACK_FRAME,
+  type RackPlacement,
+} from "../geometry/place-hall.js";
 import {
   add3,
   type Box3,
@@ -84,6 +92,7 @@ import {
   isEquipmentResolved,
   isLinkResolved,
 } from "../state/displayed-state.js";
+import type { ResolvedColorBy } from "./color-by.js";
 
 // ---- Types (design.md, "Appearance registry, geometry, camera, and draw set") ----------------
 
@@ -125,6 +134,56 @@ export interface RenderSettings {
    * against the view frustum. Face orientation and the Component_Draw_Distance still apply.
    */
   cullDisabled?: boolean;
+  /**
+   * The Color_By_Mode that applies in the open Data_Hall (`resolveColorBy`; hall-polish
+   * Requirement 4); absent: None. Hall-polish task 32.3 sets it from the stored mode.
+   */
+  colorBy?: ResolvedColorBy;
+  /**
+   * For the benchmark only (hall-polish tasks.md, task 34.2): the rows of the Reduced_Detail_Mode
+   * table of Requirement 27 whose treatment applies while the mode is off, so that each row's cost
+   * is measured on its own. Absent: none. While the mode is on, every row applies.
+   */
+  reducedRows?: ReadonlySet<ReducedDetailRow>;
+}
+
+/**
+ * The rows of the Reduced_Detail_Mode table of hall-polish Requirement 27 that change what is
+ * drawn (design choice 27); every other row is kept, and multisampling is the render target's
+ * (`HallRenderer.setReducedDetail`):
+ * - `slotNumbers`: the Rack_Slot numbers on the posts are left out (`static-hall.ts`).
+ * - `faceFineDetail`: the vent slots, drive bays, port outlines, and drive sleds are left out
+ *   (`setFaceReducedDetail`, `face-shapes.ts`).
+ * - `perforation`: the Cold_Aisle perforation is left out (`DecorationLayer.setPerforation`).
+ * - `lightFixtures`: the Light_Fixtures are drawn as unlit strips that cast no pool of light and
+ *   no sheen (`setFixtureLight`, `lighting.ts`, from `decoration-layer.ts`).
+ * - `lighting`: the `LIGHTING` block at 0, which leaves out the pools of light, the floor sheen,
+ *   the contact shadows, the shadows between units, and the glow (`setLightingStrength`).
+ * - `rearFittings`: the power strips and cable managers are left out (`static-hall.ts`).
+ * - `linkStyle`: the Links are drawn as simple lines (`link-layer.ts`, `link-instances.ts`).
+ */
+export const REDUCED_DETAIL_ROWS = [
+  "slotNumbers",
+  "faceFineDetail",
+  "perforation",
+  "lightFixtures",
+  "lighting",
+  "rearFittings",
+  "linkStyle",
+] as const;
+
+export type ReducedDetailRow = (typeof REDUCED_DETAIL_ROWS)[number];
+
+/**
+ * Whether the Reduced_Detail_Mode treatment of `row` applies to the frame: while the mode is on,
+ * or while the bench switch of the row is set. Pure.
+ */
+export function rowReduced(
+  modeOn: boolean,
+  settings: Pick<RenderSettings, "reducedRows"> | undefined,
+  row: ReducedDetailRow,
+): boolean {
+  return modeOn || settings?.reducedRows?.has(row) === true;
 }
 
 /** The part of `RenderSettings` that the Equipment draw set reads. */
@@ -205,7 +264,7 @@ function indexKinds(settings: RenderSettings): KindIndex {
 // ---- The view frustum -------------------------------------------------------------------------
 
 /** A plane with a unit normal; the inside is where `dot(normal, p) + offset >= 0`. */
-interface Plane {
+export interface Plane {
   normal: Vec3;
   offset: number;
 }
@@ -215,8 +274,12 @@ function cameraBasis(camera: Camera): ViewBasis {
   return viewBasis(camera.pose.heading, camera.pose.pitch);
 }
 
-/** The six planes of the camera's view frustum, inside facing inward: near, far, left, right, bottom, top. */
-function frustumPlanes(camera: Camera): Plane[] {
+/**
+ * The six planes of the camera's view frustum, inside facing inward: near, far, left, right,
+ * bottom, top. Exact; culling here pushes them out by `CULL_MARGIN`, and the exact
+ * field-of-view tests of `field-of-view.ts` use them as they are.
+ */
+export function frustumPlanes(camera: Camera): Plane[] {
   const eye = camera.pose.position;
   const { forward, right, up } = cameraBasis(camera);
   const tanY = Math.tan(camera.fovY / 2);
@@ -284,6 +347,17 @@ function polylineInView(planes: readonly Plane[], points: readonly Vec3[]): bool
 /** Whether the face is turned toward the eye: the eye lies in front of the face's plane. */
 function facesEye(face: PlaneRect, eye: Vec3): boolean {
   return dot3(sub3(eye, face.center), face.normal) > -ORIENTATION_EPSILON;
+}
+
+/**
+ * The plane of the Equipment faces on a Rack face: the Rack's face rectangle, which holds every
+ * Equipment face on it, moved back into the recess by `RACK_FRAME.equipmentSetBack`.
+ */
+function equipmentFacePlane(rackFace: PlaneRect): PlaneRect {
+  return {
+    ...rackFace,
+    center: add3(rackFace.center, scale3(rackFace.normal, -RACK_FRAME.equipmentSetBack)),
+  };
 }
 
 /** The bounding box of the face rectangle and of its copy `depth` metres in front of it. */
@@ -391,6 +465,31 @@ export function drawnEquipment(
 }
 
 /**
+ * The per-box test of `drawnEquipment` for the camera: whether the camera's view can show an
+ * Equipment item with the given box, by the same conservative frustum test. An Equipment box lies
+ * inside its Rack's box, so passing it implies passing the per-Rack test too.
+ */
+export function equipmentBoxInView(
+  camera: Camera,
+  settings?: CullSettings,
+): (box: Box3) => boolean {
+  const planes = cullPlanes(camera, settings);
+  return (box) => boxMayBeInView(planes, box);
+}
+
+/**
+ * The polyline test of `visibleLinkRoutes` for the camera: whether a part of the polyline (a
+ * single point included) lies in the view, by the same frustum and margin.
+ */
+export function polylineInViewOf(
+  camera: Camera,
+  settings?: CullSettings,
+): (points: readonly Vec3[]) => boolean {
+  const planes = cullPlanes(camera, settings);
+  return (points) => polylineInView(planes, points);
+}
+
+/**
  * For both faces of each Equipment item of `drawnEquipment`, whether its Status_LED and its
  * VM_Marker are drawn. Both come from `faceShown`, so on a VM_Server the VM_Marker is drawn exactly
  * when the Status_LED of the same face is, at every distance (Requirement 1, criterion 6;
@@ -442,9 +541,10 @@ export function visibleComponents(
   const maxDistance = settings.effectiveDrawDistance;
   const out: ComponentKey[] = [];
   forEachRackInView(state, geometry, planes, (rack, entityKeys) => {
+    // The Components stand off the Equipment faces in the recess, behind the Rack's outer plane.
     const shown = {
-      front: faceShown(planes, eye, rack.frontFace),
-      rear: faceShown(planes, eye, rack.rearFace),
+      front: faceShown(planes, eye, equipmentFacePlane(rack.frontFace)),
+      rear: faceShown(planes, eye, equipmentFacePlane(rack.rearFace)),
     };
     if (!shown.front && !shown.rear) return;
     for (const entityKey of entityKeys) {
@@ -455,6 +555,8 @@ export function visibleComponents(
         if (!shown[face]) continue;
         // The same area, keys, grid, and cell points as `componentPosition`, computed once per face.
         const area = componentArea(geometry, equipment, face);
+        // An empty Component area places no Component of this face (hall-polish task 7.2).
+        if (area === undefined) continue;
         const keys = faceComponents(state, entityKey, face);
         const { columns, rows } = componentGrid(keys.length, area.u1 - area.u0, area.v1 - area.v0);
         keys.forEach((key, index) => {

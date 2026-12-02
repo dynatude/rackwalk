@@ -411,6 +411,8 @@ describe("Req 5.1: THE State_Sync SHALL refresh the Inventory, Power_States, Hea
       refreshInterval: 10 * SECOND,
       readRequestsFailing: false,
       unavailable: false,
+      lastActivityRead: null,
+      activityIntervalSeconds: 0,
     });
   });
 
@@ -589,6 +591,8 @@ describe("Req 6.1: IF a Cloud_Adapter read request fails, THEN THE State_Sync SH
       refreshInterval: 30 * SECOND,
       readRequestsFailing: false,
       unavailable: false,
+      lastActivityRead: null,
+      activityIntervalSeconds: 0,
     });
   });
 

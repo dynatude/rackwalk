@@ -1,8 +1,23 @@
 import { Box3, type BufferAttribute, ShaderMaterial } from "three";
 import { describe, expect, it } from "vitest";
 import { POWER_SYMBOL_SHAPES } from "../../render-model/equipment-instances.js";
-import { SERVER_FACE_STYLE, VM_MARKER } from "./appearances.js";
-import { COMPUTE_THREE_PART, createPowerSymbolGeometry } from "./three-appearances.js";
+import {
+  FACE_DETAIL_UNIFORMS,
+  faceFeatureEntries,
+  faceFeatureUniforms,
+} from "../../renderer/face-shapes.js";
+import {
+  HOST_SERVER_APPEARANCE,
+  SERVER_FACE_STYLE,
+  VM_MARKER,
+  VM_SERVER_APPEARANCE,
+} from "./appearances.js";
+import {
+  COMPUTE_THREE_PART,
+  createHatchBandMaterial,
+  createPowerSymbolGeometry,
+  createServerFaceMaterial,
+} from "./three-appearances.js";
 
 describe("COMPUTE_THREE_PART", () => {
   it("provides the server face style and the VM_Marker's hatch band", () => {
@@ -13,6 +28,40 @@ describe("COMPUTE_THREE_PART", () => {
     expect((hatch as ShaderMaterial).fragmentShader).toContain("discard");
     server?.dispose();
     hatch?.dispose();
+  });
+
+  it("draws the host and VM features, the fine ones behind the Reduced_Detail branch (Req 3.1, 3.2, 3.11)", () => {
+    for (const appearance of [HOST_SERVER_APPEARANCE, VM_SERVER_APPEARANCE]) {
+      const features = appearance.features ?? [];
+      const material = createServerFaceMaterial({ features, variant: "" }) as ShaderMaterial;
+      expect(material.uniforms.rwFeatureCount?.value).toBe(faceFeatureEntries(features).length);
+      expect(material.uniforms.rwFeatureCells?.value).toEqual(
+        faceFeatureUniforms(features).rwFeatureCells?.value,
+      );
+      // Every face material shares the one Reduced_Detail switch.
+      expect(material.uniforms.rwReducedDetail).toBe(FACE_DETAIL_UNIFORMS.rwReducedDetail);
+      expect(material.fragmentShader).toContain("rwDrawFeatures(colour, local, vSize)");
+      material.dispose();
+    }
+    // Without features, the face draws the bevel alone.
+    const bare = createServerFaceMaterial() as ShaderMaterial;
+    expect(bare.uniforms.rwFeatureCount?.value).toBe(0);
+    bare.dispose();
+  });
+
+  it("evaluates the bevel and the hatch from their coverage of each pixel (Req 9.9)", () => {
+    const server = createServerFaceMaterial() as ShaderMaterial;
+    const hatch = createHatchBandMaterial() as ShaderMaterial;
+    for (const material of [server, hatch]) {
+      expect(material.fragmentShader).toContain("fwidth");
+      // No hard comparison of a pattern distance against a width.
+      expect(material.fragmentShader).not.toMatch(/<\s*(bevel|outline|duty)\b/);
+      expect(material.fragmentShader).not.toMatch(/fract\([^)]*\)\s*</);
+    }
+    // The hatch band blends by its coverage into the plate behind it.
+    expect(hatch.transparent).toBe(true);
+    server.dispose();
+    hatch.dispose();
   });
 });
 

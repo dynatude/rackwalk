@@ -200,5 +200,6 @@ export function componentCellRect(
   const placed = componentFace(geometry, state, key);
   const cell = componentCell(geometry, state, key);
   if (placed === undefined || cell === undefined) return undefined;
-  return cellRect(componentArea(geometry, placed.equipment, placed.panelFace), cell);
+  const area = componentArea(geometry, placed.equipment, placed.panelFace);
+  return area === undefined ? undefined : cellRect(area, cell);
 }

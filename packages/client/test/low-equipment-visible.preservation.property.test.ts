@@ -311,13 +311,19 @@ function rackOrigin(rack: RackPlacement): Vec3 {
 const POINT_KEYS = new Set(["center", "beacon", "min", "max"]);
 const RECT_KEYS = new Set(["footprint"]);
 const MATRIX_KEYS = new Set(["matrix", "transform"]);
+/** World x and z of the cable manager channels (hall-polish, `RackPlacement.cableManagerLanes`). */
+const X_KEYS = new Set(["acrossFrom", "acrossTo"]);
+const Z_KEYS = new Set(["deepFrom", "deepTo"]);
 
 /**
  * The value with every position moved by `-origin`: the points under `center`, `beacon`, `min`,
- * and `max`, the rectangles under `footprint`, and the translation of the matrices under `matrix`
- * and `transform`. Directions are left as they are. Maps and Sets become lists in their order.
+ * and `max`, the rectangles under `footprint`, the translation of the matrices under `matrix`
+ * and `transform`, and the x and z of the cable channels. Directions are left as they are. Maps
+ * and Sets become lists in their order.
  */
 function localize(value: unknown, origin: Vec3, key = ""): unknown {
+  if (typeof value === "number" && X_KEYS.has(key)) return value - origin.x;
+  if (typeof value === "number" && Z_KEYS.has(key)) return value - origin.z;
   if (value instanceof Map) return [...value].map(([k, v]) => [k, localize(v, origin)]);
   if (value instanceof Set) return [...value].map((v) => localize(v, origin));
   if (Array.isArray(value)) {
@@ -448,15 +454,21 @@ function environmentVariable(name: string): string | undefined {
 }
 
 /**
- * The recording mode: `RACKWALK_RECORD_BASELINE=1` records every group, and
- * `RACKWALK_RECORD_BASELINE=components` records only the `level-camera-components` group and
- * compares every other group with the file.
+ * The recording mode: `RACKWALK_RECORD_BASELINE=1` records every group,
+ * `RACKWALK_RECORD_BASELINE=components` records only the `level-camera-components` group, and
+ * `RACKWALK_RECORD_BASELINE=<group>` (`explicit-geometry`, `level-camera`, or
+ * `level-camera-components`) records only that group; every group not recorded is compared with
+ * the file.
  */
 const RECORD_MODE = environmentVariable("RACKWALK_RECORD_BASELINE");
 const COMPONENTS_GROUP = "level-camera-components";
 
 function recordsGroup(group: string): boolean {
-  return RECORD_MODE === "1" || (RECORD_MODE === "components" && group === COMPONENTS_GROUP);
+  return (
+    RECORD_MODE === "1" ||
+    RECORD_MODE === group ||
+    (RECORD_MODE === "components" && group === COMPONENTS_GROUP)
+  );
 }
 
 function parseBaseline(text: string): BaselineFile {
@@ -483,7 +495,17 @@ const BASELINE_ABOUT =
   "(visibleComponents and visibleLinks only) before the bugfix " +
   "component-labels-and-marker-overlap, which moves Component positions on purpose; only the " +
   "level-camera-components entries are recorded again, once, with " +
-  "RACKWALK_RECORD_BASELINE=components after that fix.";
+  "RACKWALK_RECORD_BASELINE=components after that fix. The spec hall-polish re-recorded every " +
+  "group once with RACKWALK_RECORD_BASELINE=1 for its Rack_Frame geometry (decisions item 16), " +
+  "which moves Rack_Slots and Equipment faces on purpose, and once more for the Cooling_Units at " +
+  "the outer Row ends and the Decoration of hall-polish task 8.2 (decisions item 28), which move " +
+  "every Rack along x and grow the floor on purpose. Hall-polish task 9.1 re-recorded only the " +
+  "level-camera-components group with RACKWALK_RECORD_BASELINE=components for the cable lanes " +
+  "and risers of design choice 9 (decisions item 51), which move the Link routes on purpose. " +
+  "Hall-polish task 10.4 re-recorded only the explicit-geometry group with " +
+  "RACKWALK_RECORD_BASELINE=explicit-geometry for the wider Row sign plate (ROW_SIGN_WIDTH " +
+  "0.8 to 1.0 m and ROW_SIGN_HEIGHT 0.3 to 0.36 m in geometry/place-hall.ts, hall-polish " +
+  "Requirement 9, criterion 4), which changes the Row sign rectangles on purpose.";
 
 /**
  * In record mode, writes the group's digests into the baseline file, keeping the other groups.

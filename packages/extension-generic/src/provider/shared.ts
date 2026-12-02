@@ -8,10 +8,3 @@ export const GLOBAL_REGION = "global";
 export function regionOrGlobal(region: string | undefined): string {
   return region === undefined || region === "" ? GLOBAL_REGION : region;
 }
-
-/** The tags as `name=value` entries in name order, by UTF-16 code units (design choice 5). */
-export function tagEntries(tags: Record<string, string>): string[] {
-  return Object.keys(tags)
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-    .map((name) => `${name}=${tags[name] ?? ""}`);
-}

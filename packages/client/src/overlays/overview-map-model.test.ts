@@ -17,13 +17,18 @@ import { fromLayoutAndState } from "../state/displayed-state.js";
 import {
   associationChevronPath,
   associationRacks,
+  CHANGE_MARK_DISTANCE,
   CHEVRON_FAR,
   cameraMarkerPoints,
   cellLabelLayout,
+  changeMarkRacks,
   clientToFloor,
+  FILTER_MARK_WIDTH,
+  filterMarkPath,
   LABEL_CHAR_WIDTH,
   LABEL_MARGIN,
   MAP_PADDING,
+  MARK_WIDTH,
   mapMoveTarget,
   mapPixelSize,
   mapView,
@@ -261,6 +266,17 @@ describe("outlines, marks, and labels", () => {
     expect(CHEVRON_FAR).toBeLessThanOrEqual(0.6);
   });
 
+  it("draws the Filter mark clear of the chevrons and the change mark (task 20.6)", () => {
+    const numbers = (path: string) => (path.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+    const zs = numbers(filterMarkPath(fp)).filter((_, i) => i % 2 === 1);
+    const half = FILTER_MARK_WIDTH / 2;
+    for (const z of zs) {
+      const d = z < fp.minZ ? fp.minZ - z : z - fp.maxZ;
+      expect(d - half).toBeGreaterThan(CHEVRON_FAR + MARK_WIDTH / 2 - 1e-9);
+      expect(d + half).toBeLessThan(CHANGE_MARK_DISTANCE - MARK_WIDTH / 2 + 1e-9);
+    }
+  });
+
   it("fits the label inside the footprint along its longer side", () => {
     const text = "Mystery_Rack";
     const label = cellLabelLayout(fp, text);
@@ -273,5 +289,39 @@ describe("outlines, marks, and labels", () => {
     expect(label.fontSize).toBeLessThanOrEqual(Math.min(width, depth) - 2 * LABEL_MARGIN);
     expect(label.x).toBeCloseTo((fp.minX + fp.maxX) / 2);
     expect(label.y).toBeCloseTo((fp.minZ + fp.maxZ) / 2);
+  });
+});
+
+describe("changeMarkRacks (hall-polish task 15.5, Req 16.4)", () => {
+  // Six Racks of 40 Equipment items each: 240 items.
+  const racks = Array.from({ length: 6 }, (_, r) => ({
+    id: `rack-${r + 1}`,
+    position: r + 1,
+    slotCount: 40,
+    placements: Array.from(
+      { length: 40 },
+      (_, s) => [ek(`host-${r}-${s}`), s + 1, 1] as [EntityKey, number, number],
+    ),
+  }));
+  const state = fromLayoutAndState(fixedHallResponse([{ id: "row-1", racks }]));
+  const geometry = placeHall(state.layout);
+  /** The first `n` items, Rack by Rack. */
+  const firstItems = (n: number) =>
+    racks.flatMap((rack) => rack.placements.map(([key]) => key)).slice(0, n);
+
+  it("marks no Rack for at most 200 changes, which all get the Change_Pulse", () => {
+    expect(changeMarkRacks(state, geometry, firstItems(200)).size).toBe(0);
+  });
+
+  it("above 200 changes, marks each Rack that holds a changed item, and only those", () => {
+    // 201 items fill Racks 1 to 5 and take one item of Rack 6.
+    expect(changeMarkRacks(state, geometry, firstItems(201))).toEqual(
+      new Set(["rack-1", "rack-2", "rack-3", "rack-4", "rack-5", "rack-6"] as RackId[]),
+    );
+    // 201 items from Racks 1 to 5 and one unplaced key: Rack 6 stays unmarked.
+    const changed = [...firstItems(200), ek("not-placed")];
+    expect(changeMarkRacks(state, geometry, changed)).toEqual(
+      new Set(["rack-1", "rack-2", "rack-3", "rack-4", "rack-5"] as RackId[]),
+    );
   });
 });

@@ -475,6 +475,8 @@ function expectYOnSchedule(view: ReturnType<typeof viewOfY>): void {
         refreshInterval: INTERVAL,
         readRequestsFailing: false,
         unavailable: false,
+        lastActivityRead: null,
+        activityIntervalSeconds: 0,
       });
     }
   }
@@ -528,6 +530,8 @@ describe("Req 2.8: IF Inventory retrieval fails for one Cloud_Connection, THEN T
       readRequestsFailing: false,
       unavailable: true,
       unavailableError: expect.stringContaining("Authentication_Failure_Period"),
+      lastActivityRead: null,
+      activityIntervalSeconds: 0,
     });
     // X has no Data_Hall yet, so nothing of X reaches a client (file header).
     expect(h.dataHalls(X)).toEqual([]);
@@ -601,6 +605,8 @@ describe("Req 2.8: IF Inventory retrieval fails for one Cloud_Connection, THEN T
       readRequestsFailing: false,
       unavailable: true,
       unavailableError: expect.stringContaining("Authentication_Failure_Period"),
+      lastActivityRead: null,
+      activityIntervalSeconds: 0,
     };
     const sent = statusChanges(marked[0]?.update ?? { connectionId: X, parts: [] });
     expect([...sent.keys()]).toEqual(halls);
@@ -634,6 +640,8 @@ describe("Req 2.8: IF Inventory retrieval fails for one Cloud_Connection, THEN T
         refreshInterval: INTERVAL,
         readRequestsFailing: false,
         unavailable: false,
+        lastActivityRead: null,
+        activityIntervalSeconds: 0,
       });
     }
     expect(h.xWatcher.of(X).some(({ at }) => at === 4 * INTERVAL)).toBe(true);
@@ -670,6 +678,8 @@ describe("Req 2.8: IF Inventory retrieval fails for one Cloud_Connection, THEN T
       refreshInterval: INTERVAL,
       readRequestsFailing: false,
       unavailable: false,
+      lastActivityRead: null,
+      activityIntervalSeconds: 0,
     });
     expect(h.emissionsOf(X)).toEqual([]);
 

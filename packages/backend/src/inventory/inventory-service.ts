@@ -63,24 +63,56 @@
 // message, which could hold anything. The scheduler skips a tick that falls due while the previous
 // tick of the same Cloud_Connection still runs (Req 5.8), so this service runs at most one step of
 // a Cloud_Connection at a time and does not guard against overlapping steps itself.
-import type {
-  AdapterResult,
-  AuthResult,
-  CapabilitySet,
-  CloudAdapter,
-  CloudConnection,
-  CloudConnectionError,
-  CloudConnectionStatus,
-  ConnectionId,
-  IncompleteData,
-  ProviderFailure,
-  ProviderId,
-  RateLimitFailure,
-  RawInventory,
-  RawItem,
-  RecordedProblem,
-  TopologyEntrySuperseded,
-  TopologyItem,
+//
+// Activity reads (hall-polish Req 26.5, 26.13, 26.14; design choice 26). From `startActivity(sink)`,
+// each registered Cloud_Connection whose Activity_Interval (`activityIntervalSecondsOf`) is above 0
+// and whose Cloud_Adapter has `readActivity` gets a timer of its own, apart from the
+// Refresh_Interval of the refresh scheduler. It fires at fixed rate, `start + k × Activity_Interval`,
+// where `start` is the time of `startActivity` or of the registration that came after it, and a
+// timer that fires late is followed by the next boundary that still lies ahead. Each firing makes
+// one read with the Cloud_Connection's credentials (the adapter's own credential source):
+// - It reads nothing while the Cloud_Connection is marked Unavailable or has not authenticated
+//   since its registration or its mark, because this service reads only after a successful
+//   authentication, which `tick` makes; nor while the previous activity read still runs.
+// - A successful read keys each item (`entityKey`, `componentKey`, Req 2.7), folds its values into
+//   the Activity_Values held for the item, field by field, so a field that the read leaves out
+//   keeps its last value, and hands the folded values of the read's items with the read's time to
+//   the sink, which offers them to the State_Sync's `ActivityQueue` and sets `lastActivityRead`
+//   (Req 26.14). The queue keeps only the items whose values differ from those last sent, so an
+//   item that the State_Sync did not hold yet at one read is offered again at the next. The
+//   failure record of the Cloud_Connection, if any, is cleared.
+// - A failed read, or one that rejects, keeps the held values and records an
+//   `activity-read-failed` problem (Req 26.13), which `activityProblems` gives to Administrators:
+//   one per Cloud_Connection, for the most recent failure, with the count of failures in a row. It
+//   leaves the Unavailable mark and the failing-reads state as they are, even for an
+//   authentication error, because activity is not Inventory.
+// `register` of an identifier that is registered already, and `remove`, cancel the old timer, and
+// the result of its read in flight is dropped. `stopActivity` cancels every timer and waits for the
+// reads in flight, whose results it drops.
+import {
+  type ActivityReadFailed,
+  type ActivityValues,
+  type AdapterFailure,
+  type AdapterResult,
+  type AuthResult,
+  activityIntervalSecondsOf,
+  type CapabilitySet,
+  type CloudAdapter,
+  type CloudConnection,
+  type CloudConnectionError,
+  type CloudConnectionStatus,
+  type ConnectionId,
+  type IncompleteData,
+  type ItemKey,
+  type ProviderFailure,
+  type ProviderId,
+  type RateLimitFailure,
+  type RawActivity,
+  type RawInventory,
+  type RawItem,
+  type RecordedProblem,
+  type TopologyEntrySuperseded,
+  type TopologyItem,
 } from "@rackwalk/contract";
 import {
   type AdapterConstructors,
@@ -199,9 +231,35 @@ export type TickResult =
       readonly availability: ConnectionAvailability;
     };
 
+/**
+ * Receives the values of each successful activity read (file header, "Activity reads"); the
+ * backend wires it to the State_Sync (`activitySink` of `sync/scheduler.ts`).
+ */
+export interface ActivitySink {
+  /**
+   * The Activity_Values of the items of one successful read of the Cloud_Connection, by key, each
+   * folded over the values held before, and the time at which the read returned (epoch ms).
+   */
+  read(connectionId: ConnectionId, values: ReadonlyMap<ItemKey, ActivityValues>, at: number): void;
+}
+
 // ---------------------------------------------------------------------------------------------
 // State of one Cloud_Connection
 // ---------------------------------------------------------------------------------------------
+
+/** The activity reads of one Cloud_Connection (file header, "Activity reads"). */
+interface ActivityState {
+  /** The Activity_Interval in milliseconds; 0 where the reads are off. */
+  readonly interval: number;
+  /** The Activity_Values held for each item, folded over every successful read. */
+  readonly values: Map<ItemKey, ActivityValues>;
+  /** The record of the most recent failed read since the last successful one. */
+  failure: ActivityReadFailed | undefined;
+  /** Cancels the timer of the next read; absent while none is set. */
+  cancel: (() => void) | undefined;
+  /** The read that runs; absent while none runs. */
+  inFlight: Promise<void> | undefined;
+}
 
 interface Entry {
   readonly connection: CloudConnection;
@@ -228,6 +286,35 @@ interface Entry {
    * Req 5.13; administration design choice 15).
    */
   superseded: TopologyEntrySuperseded[];
+  readonly activity: ActivityState;
+}
+
+/** The problem text of a failed activity read (Req 26.13); the provider's text, no credential. */
+function activityProblem(failure: AdapterFailure): string {
+  const kept = "The last Activity_Values are kept.";
+  switch (failure.outcome) {
+    case "authentication-error":
+      return `A read of the Activity_Values was answered with an authentication error: ${failure.problem} ${kept}`;
+    case "provider-error":
+      return `A read of the Activity_Values failed with a provider error: ${failure.problem} ${kept}`;
+    case "rate-limited":
+      return `A read of the Activity_Values was answered with a rate-limit response: ${failure.problem} ${kept}`;
+  }
+}
+
+const MS_PER_SECOND = 1_000;
+
+/** Cancels the timer of the entry's next activity read; its read in flight is left to return. */
+function cancelActivity(entry: Entry): void {
+  entry.activity.cancel?.();
+  entry.activity.cancel = undefined;
+}
+
+/** The key of an item of an activity read, as the full read keys it (Req 2.7). */
+function activityKey(connectionId: ConnectionId, item: RawActivity): ItemKey {
+  return item.category === "entity"
+    ? entityKey(connectionId, item.providerId)
+    : componentKey(connectionId, item.providerId);
 }
 
 function availabilityOf(entry: Entry): ConnectionAvailability {
@@ -407,6 +494,11 @@ export class InventoryService {
   readonly #onSinkError: ((error: unknown) => void) | undefined;
   readonly #topology: (connectionId: ConnectionId) => readonly TopologyItem[];
   readonly #entries = new Map<ConnectionId, Entry>();
+  /** The sink of the activity reads; absent before `startActivity` (file header). */
+  #activitySink: ActivitySink | undefined;
+  #activityStopped = false;
+  /** Every activity read that runs, including those whose results are dropped. */
+  readonly #activityRunning = new Set<Promise<void>>();
 
   constructor(options: InventoryServiceOptions) {
     this.#registry = options.registry;
@@ -451,7 +543,7 @@ export class InventoryService {
     }
     await Promise.all(entries.map((entry) => this.#readCredentials(entry)));
     for (const entry of entries) {
-      this.#entries.set(entry.connection.id, entry);
+      this.#put(entry);
     }
     return { ok: true, connections: entries.map(runtimeOf) };
   }
@@ -466,7 +558,7 @@ export class InventoryService {
       return created;
     }
     await this.#readCredentials(created.entry);
-    this.#entries.set(connection.id, created.entry);
+    this.#put(created.entry);
     return { ok: true, connection: runtimeOf(created.entry) };
   }
 
@@ -477,7 +569,46 @@ export class InventoryService {
    * request.
    */
   remove(connectionId: ConnectionId): boolean {
+    const entry = this.#entries.get(connectionId);
+    if (entry !== undefined) {
+      cancelActivity(entry);
+    }
     return this.#entries.delete(connectionId);
+  }
+
+  /**
+   * Starts the activity reads of every registered Cloud_Connection, and of each one registered
+   * later, each on its own timer, and hands each successful read to `sink` (file header,
+   * "Activity reads"). Makes no provider request at once.
+   *
+   * @throws Error when the activity reads were started or stopped before.
+   */
+  startActivity(sink: ActivitySink): void {
+    if (this.#activitySink !== undefined || this.#activityStopped) {
+      throw new Error("The activity reads were started before");
+    }
+    this.#activitySink = sink;
+    for (const entry of this.#entries.values()) {
+      this.#scheduleActivity(entry);
+    }
+  }
+
+  /** Cancels every activity timer and waits for the reads in flight, whose results are dropped. */
+  async stopActivity(): Promise<void> {
+    this.#activityStopped = true;
+    for (const entry of this.#entries.values()) {
+      cancelActivity(entry);
+    }
+    await Promise.all([...this.#activityRunning]);
+  }
+
+  /**
+   * The failed activity read of the Cloud_Connection that stands for Administrators (Req 26.13):
+   * at most one, the most recent since the last successful read. Empty for an unknown identifier.
+   */
+  activityProblems(connectionId: ConnectionId): ActivityReadFailed[] {
+    const failure = this.#entries.get(connectionId)?.activity.failure;
+    return failure === undefined ? [] : [failure];
   }
 
   /**
@@ -590,8 +721,115 @@ export class InventoryService {
         structure: [],
         incompleteData: [],
         superseded: [],
+        activity: {
+          interval: activityIntervalSecondsOf(connection) * MS_PER_SECOND,
+          values: new Map(),
+          failure: undefined,
+          cancel: undefined,
+          inFlight: undefined,
+        },
       },
     };
+  }
+
+  /** Registers the entry in place of the one with its identifier, whose activity timer stops. */
+  #put(entry: Entry): void {
+    const old = this.#entries.get(entry.connection.id);
+    if (old !== undefined) {
+      cancelActivity(old);
+    }
+    this.#entries.set(entry.connection.id, entry);
+    this.#scheduleActivity(entry);
+  }
+
+  /**
+   * Sets the timer of the entry's first activity read one Activity_Interval from now, where the
+   * reads are started, not stopped, and on for the Cloud_Connection (file header).
+   */
+  #scheduleActivity(entry: Entry): void {
+    const { interval } = entry.activity;
+    if (
+      this.#activitySink === undefined ||
+      this.#activityStopped ||
+      interval <= 0 ||
+      entry.adapter.readActivity === undefined
+    ) {
+      return;
+    }
+    const due = this.#runtime.clock.now() + interval;
+    entry.activity.cancel = this.#runtime.timers.setTimeout(
+      () => this.#onActivity(entry, due),
+      interval,
+    );
+  }
+
+  /** One activity timer, standing for the boundary `due`: the next timer, then one read. */
+  #onActivity(entry: Entry, due: number): void {
+    const { activity } = entry;
+    activity.cancel = undefined;
+    if (this.#activityStopped || this.#entries.get(entry.connection.id) !== entry) {
+      return;
+    }
+    const now = this.#runtime.clock.now();
+    let next = due + activity.interval;
+    while (next <= now) {
+      next += activity.interval;
+    }
+    activity.cancel = this.#runtime.timers.setTimeout(
+      () => this.#onActivity(entry, next),
+      next - now,
+    );
+    const readActivity = entry.adapter.readActivity;
+    if (
+      readActivity === undefined ||
+      activity.inFlight !== undefined ||
+      entry.errors.length > 0 ||
+      !entry.authenticated
+    ) {
+      return;
+    }
+    // Assigned before the body passes its first `await`, which is the only place it is read.
+    let run!: Promise<void>;
+    run = (async () => {
+      const read = await settled(() => readActivity(), "activity read");
+      this.#activityRunning.delete(run);
+      activity.inFlight = undefined;
+      const sink = this.#activitySink;
+      if (
+        sink === undefined ||
+        this.#activityStopped ||
+        this.#entries.get(entry.connection.id) !== entry
+      ) {
+        return; // Stopped, removed, or replaced while in flight: the result is dropped.
+      }
+      const at = this.#runtime.clock.now();
+      if (read.outcome !== "ok") {
+        activity.failure = {
+          kind: "activity-read-failed",
+          connectionId: entry.connection.id,
+          outcome: read.outcome,
+          failures: (activity.failure?.failures ?? 0) + 1,
+          at,
+          problem: activityProblem(read),
+        };
+        return;
+      }
+      activity.failure = undefined;
+      const values = new Map<ItemKey, ActivityValues>();
+      for (const item of read.value.items) {
+        const key = activityKey(entry.connection.id, item);
+        const folded: ActivityValues = { ...activity.values.get(key), ...item.values };
+        activity.values.set(key, folded);
+        values.set(key, folded);
+      }
+      try {
+        sink.read(entry.connection.id, values, at);
+      } catch {
+        // The State_Sync records the failures of its own steps; the held values stay folded.
+      }
+    })();
+    this.#activityRunning.add(run);
+    activity.inFlight = run;
   }
 
   /**

@@ -3,7 +3,9 @@
 // character of `ATLAS_CHARSET`, so the text layout runs on realistic metrics without tiny-sdf or
 // a canvas. Advances lie from 0.3 to 1.0 em; ink stands from the baseline up to about 0.7 em, and
 // the descender letters reach 0.2 em below it.
+import { createAtlasTexture, type GlyphAtlas } from "../../src/renderer/glyph-atlas.js";
 import {
+  type AssembledAtlas,
   ATLAS_CHARSET,
   assembleAtlas,
   type GlyphAtlasLayout,
@@ -47,13 +49,22 @@ function glyphOf(char: string, shape: GlyphShape): SdfGlyph {
   };
 }
 
-/** The atlas of `ATLAS_CHARSET` with the shape that `shapeAt(i)` gives the i-th character. */
+/**
+ * The assembled atlas of `ATLAS_CHARSET` with the shape that `shapeAt(i)` gives the i-th
+ * character; every byte of a glyph's bitmap holds `fill`, so its cell shows in the atlas data.
+ */
+export function syntheticAtlas(shapeAt: (index: number) => GlyphShape, fill = 0): AssembledAtlas {
+  const drawn = Array.from(ATLAS_CHARSET, (char, i) => {
+    const glyph = glyphOf(char, shapeAt(i));
+    glyph.data.fill(fill);
+    return { char, glyph };
+  });
+  return assembleAtlas(drawn, TEST_ATLAS_FONT_SIZE, TEST_ATLAS_BUFFER);
+}
+
+/** The atlas layout of `ATLAS_CHARSET` with the shape that `shapeAt(i)` gives the i-th character. */
 export function syntheticAtlasLayout(shapeAt: (index: number) => GlyphShape): GlyphAtlasLayout {
-  const drawn = Array.from(ATLAS_CHARSET, (char, i) => ({
-    char,
-    glyph: glyphOf(char, shapeAt(i)),
-  }));
-  return assembleAtlas(drawn, TEST_ATLAS_FONT_SIZE, TEST_ATLAS_BUFFER).layout;
+  return syntheticAtlas(shapeAt).layout;
 }
 
 let fixed: GlyphAtlasLayout | undefined;
@@ -65,4 +76,10 @@ export function fixedAtlasLayout(): GlyphAtlasLayout {
     topEm: 0.5 + (0.25 * ((i * 13) % 11)) / 10,
   }));
   return fixed;
+}
+
+/** A `GlyphAtlas` of an assembled atlas, with the mipmapped texture that `buildGlyphAtlas` makes. */
+export function glyphAtlasOf({ layout, data }: AssembledAtlas, edge = 0.75): GlyphAtlas {
+  const texture = createAtlasTexture(data, layout.width, layout.height);
+  return { layout, texture, edge, dispose: () => texture.dispose() };
 }

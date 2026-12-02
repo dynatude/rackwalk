@@ -16,7 +16,7 @@ import {
   STORED_LAYOUT_SCHEMA_VERSION,
   STORED_SETTINGS_SCHEMA_VERSION,
 } from "./sqlite-storage.js";
-import { storedLayoutOf } from "./storage.js";
+import { storedLayoutOf, storedMiddleOutOf } from "./storage.js";
 
 const connA = "conn-a" as ConnectionId;
 const connB = "conn-b" as ConnectionId;
@@ -73,8 +73,50 @@ describe("SqliteStorage", () => {
       "connection_id",
       "layout_json",
       "schema_version",
+      "middle_out",
     ]);
-    expect(storage.loadLayouts()).toEqual({ dataHalls: [], problems: [] });
+    expect(storage.loadLayouts()).toEqual({ dataHalls: [], middleOut: new Set(), problems: [] });
+    storage.close();
+  });
+
+  it("adds the middle_out column to a table written before it, and reads the older rows as unmarked", () => {
+    const db = new Database(":memory:");
+    db.exec(
+      "CREATE TABLE stored_layout (data_hall_id TEXT PRIMARY KEY, connection_id TEXT NOT NULL, layout_json TEXT NOT NULL, schema_version INTEGER NOT NULL)",
+    );
+    const older = hall(connA, "eu-west-1");
+    db.prepare(
+      "INSERT INTO stored_layout (data_hall_id, connection_id, layout_json, schema_version) VALUES (?, ?, ?, ?)",
+    ).run(older.id, connA, JSON.stringify(older), STORED_LAYOUT_SCHEMA_VERSION);
+
+    const storage = new SqliteStorage(db);
+    const columns = db.prepare("PRAGMA table_info(stored_layout)").all() as { name: string }[];
+    expect(columns.map((c) => c.name)).toContain("middle_out");
+    // hall-polish Req 24.5: the older row stays usable and reads as placed before the order.
+    expect(storage.loadLayouts()).toEqual({
+      dataHalls: [older],
+      middleOut: new Set(),
+      problems: [],
+    });
+
+    // The next save marks it; a second open of the migrated table changes nothing.
+    storage.saveLayout(older);
+    const reopened = new SqliteStorage(db);
+    expect(reopened.loadLayouts().middleOut).toEqual(new Set([older.id]));
+    reopened.close();
+  });
+
+  it("stores the Middle_Out_Order marker by default and leaves it off where asked", () => {
+    const { storage } = openMemory();
+    const marked = hall(connA, "eu-west-1");
+    const unmarked = hall(connA, "eu-north-1");
+    storage.saveLayout(marked);
+    storage.saveLayout(unmarked, false);
+    const stored = storage.loadLayouts();
+    expect(stored.dataHalls).toEqual([unmarked, marked]);
+    expect(stored.middleOut).toEqual(new Set([marked.id]));
+    expect(storedMiddleOutOf(stored, connA)).toEqual(new Set([marked.id]));
+    expect(storedMiddleOutOf(stored, connB)).toEqual(new Set());
     storage.close();
   });
 
@@ -90,7 +132,11 @@ describe("SqliteStorage", () => {
     const { db, storage } = openMemory();
     const saved = hall(connA, "eu-west-1");
     storage.saveLayout(saved);
-    expect(storage.loadLayouts()).toEqual({ dataHalls: [saved], problems: [] });
+    expect(storage.loadLayouts()).toEqual({
+      dataHalls: [saved],
+      middleOut: new Set([saved.id]),
+      problems: [],
+    });
     const row = db.prepare("SELECT connection_id, schema_version FROM stored_layout").get();
     expect(row).toEqual({ connection_id: connA, schema_version: STORED_LAYOUT_SCHEMA_VERSION });
     storage.close();
@@ -146,6 +192,7 @@ describe("SqliteStorage", () => {
     storage.saveLayout(hall(connA, "eu-west-1"));
     expect(storage.loadLayouts()).toEqual({
       dataHalls: [hall(connA, "eu-north-1"), hall(connA, "eu-west-1")],
+      middleOut: new Set([hall(connA, "eu-north-1").id, hall(connA, "eu-west-1").id]),
       problems: [],
     });
     storage.close();
@@ -195,6 +242,34 @@ describe("SqliteStorage", () => {
 
     storage.saveSettings(user, DEFAULT_SETTINGS, 2_000);
     expect(storage.loadSettings(user)).toEqual({ found: true, settings: DEFAULT_SETTINGS });
+    storage.close();
+  });
+
+  it("reads a settings row of the earlier shape with each added field at its default, and the next save writes the new shape", () => {
+    const { db, storage } = openMemory();
+    const user = JSON.stringify(["https://idp.test", "ana"]) as UserId;
+    const earlier = {
+      walkingSpeed: 2.5,
+      reducedMotion: true,
+      focusSwitchKey: "F8",
+      componentDrawDistance: 20,
+      viewLayersOn: { network: true },
+      reducedDetailMode: true,
+    };
+    db.prepare(
+      "INSERT INTO user_settings (user_id, settings_json, schema_version, updated_at) VALUES (?, ?, ?, ?)",
+    ).run(user, JSON.stringify(earlier), STORED_SETTINGS_SCHEMA_VERSION, 1_000);
+    expect(STORED_SETTINGS_SCHEMA_VERSION).toBe(1);
+    const loaded = storage.loadSettings(user);
+    expect(loaded).toStrictEqual({ found: true, settings: { ...DEFAULT_SETTINGS, ...earlier } });
+
+    if (loaded.found) storage.saveSettings(user, loaded.settings, 2_000);
+    const row = db
+      .prepare("SELECT settings_json FROM user_settings WHERE user_id = ?")
+      .get(user) as {
+      settings_json: string;
+    };
+    expect(JSON.parse(row.settings_json)).toStrictEqual({ ...DEFAULT_SETTINGS, ...earlier });
     storage.close();
   });
 

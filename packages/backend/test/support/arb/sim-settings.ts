@@ -50,6 +50,7 @@
 // Extensions of the registry. `excludedResourceTypes` is always empty, so every generated
 // fallback-kind resource is reported.
 import {
+  ACTIVITY_INTERVAL_RANGES,
   CHANGE_EVENTS_FEATURE,
   type CloudConnectionConfig,
   COMPUTE_FEATURE_IDS,
@@ -354,6 +355,8 @@ function arbSimulatedConfig(
         hostsPerAvailabilityZone: drawn.hostsPerAvailabilityZone,
         vmsPerAvailabilityZone: drawn.vmsPerAvailabilityZone,
         extensionCounts: drawn.extensionCounts,
+        // The default, as a file that does not set it (hall-polish Req 26.1).
+        activityIntervalSeconds: ACTIVITY_INTERVAL_RANGES.simulated.default,
       };
       for (const key of [
         "seed",

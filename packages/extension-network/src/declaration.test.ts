@@ -1,7 +1,16 @@
 // Unit tests of the Network_Extension's Extension_Declaration (network-topology Req 1 to 4, 6.8,
 // 8.1 to 8.8, 9.1 to 9.6, 10.1, 10.8 to 10.11, 11.1, 11.16 to 11.18; design.md, "The
 // Extension_Declaration", "The Operations", and "The simulation definition").
-import { COMPUTE_KINDS, NETWORK_STATE } from "@rackwalk/contract";
+import {
+  ACTIVITY_FEATURES,
+  ACTIVITY_VALUE_FIELDS,
+  type ActivityValueField,
+  COMPUTE_KINDS,
+  type FieldValue,
+  type HealthConditionInput,
+  type ItemKey,
+  NETWORK_STATE,
+} from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import {
   FAULT_SPEED_MBPS,
@@ -17,6 +26,7 @@ import {
   NETWORK_VIEW_LAYER,
   PORT_ERROR_THRESHOLD,
 } from "./declaration.js";
+import { NETWORK_CONDITIONS } from "./health.js";
 
 const decl = NETWORK_DECLARATION;
 
@@ -80,6 +90,8 @@ describe("NETWORK_DECLARATION", () => {
         kinds: [],
         operations: ["Connect_Interface", "Disconnect_Interface"],
       },
+      // The activity feature of hall-polish Req 26.4.
+      { id: "interface-activity", kinds: [], operations: [] },
     ]);
     const withPort = decl.capabilityFeatures.filter((f) =>
       f.kinds.includes(NETWORK_KINDS.networkPort),
@@ -135,12 +147,16 @@ describe("NETWORK_DECLARATION", () => {
       ["speedMbps", "number"],
       ["linkState", "string"],
       ["administrativeState", "string"],
+      ["trafficInBitsPerSecond", "number"],
+      ["trafficOutBitsPerSecond", "number"],
     ]);
     expect(shape(componentKind(NETWORK_KINDS.virtualInterface).fields)).toEqual([
       ["mac", "string"],
       ["ipAddresses", "string-list"],
       ["connectionState", "string"],
       ["disconnectMethod", "string"],
+      ["trafficInBitsPerSecond", "number"],
+      ["trafficOutBitsPerSecond", "number"],
     ]);
     expect(shape(decl.linkKinds[0]?.fields ?? [])).toEqual([["speedMbps", "number"]]);
     expect(Object.values(NETWORK_FIELDS)).toEqual([
@@ -155,6 +171,8 @@ describe("NETWORK_DECLARATION", () => {
       "ipAddresses",
       "connectionState",
       "disconnectMethod",
+      "trafficInBitsPerSecond",
+      "trafficOutBitsPerSecond",
     ]);
   });
 
@@ -462,5 +480,135 @@ describe("NETWORK_DECLARATION", () => {
       },
       { kind: "Virtual_Interface", critical: { faultStatus: "fault" } },
     ]);
+  });
+});
+
+describe("the activity fields of the Network_Extension (hall-polish Req 26.4, 26.16)", () => {
+  const TRAFFIC = [
+    "trafficInBitsPerSecond",
+    "trafficOutBitsPerSecond",
+  ] as const satisfies readonly ActivityValueField[];
+
+  it("declares the two traffic fields last on Network_Port and Virtual_Interface, under interface-activity, with no mark", () => {
+    for (const kind of [NETWORK_KINDS.networkPort, NETWORK_KINDS.virtualInterface]) {
+      const fields = componentKind(kind).fields;
+      const feature = "interface-activity";
+      expect(fields.slice(-2), kind).toEqual([
+        {
+          name: "trafficInBitsPerSecond",
+          label: "Traffic in (bit/s)",
+          valueType: "number",
+          feature,
+        },
+        {
+          name: "trafficOutBitsPerSecond",
+          label: "Traffic out (bit/s)",
+          valueType: "number",
+          feature,
+        },
+      ]);
+    }
+    expect([NETWORK_FIELDS.trafficInBitsPerSecond, NETWORK_FIELDS.trafficOutBitsPerSecond]).toEqual(
+      TRAFFIC,
+    );
+    // Only Cloud_Adapters report them: no Topology_Definition entry gives them.
+    for (const entry of decl.topologyEntries) {
+      for (const name of TRAFFIC) {
+        expect(entry.fields.map((f) => f.name)).not.toContain(name);
+      }
+    }
+  });
+
+  it("declares interface-activity with no kind and no Operation", () => {
+    expect(
+      decl.capabilityFeatures.find((f) => f.id === ACTIVITY_FEATURES.interfaceActivity),
+    ).toEqual({ id: "interface-activity", kinds: [], operations: [] });
+    expect(decl.operations.map((o) => o.feature)).not.toContain(
+      ACTIVITY_FEATURES.interfaceActivity,
+    );
+  });
+
+  it("declares no Health_Signal named as an Activity_Value", () => {
+    const signals = [...decl.entityKinds, ...decl.componentKinds, ...decl.linkKinds].flatMap(
+      (kind) => kind.healthSignals.map((s) => s.name),
+    );
+    for (const name of ACTIVITY_VALUE_FIELDS) {
+      expect(signals).not.toContain(name);
+    }
+  });
+
+  it("declares no default Health_Rule whose result changes with an Activity_Value (Req 26.16)", () => {
+    const portSignals: Record<string, FieldValue>[] = [];
+    for (const linkState of [undefined, "Up", "Down", "Unknown"]) {
+      for (const administrativeState of [undefined, "Up", "Down"]) {
+        for (const errorRate of [undefined, 0, 5]) {
+          portSignals.push({
+            ...(linkState === undefined ? {} : { linkState }),
+            ...(administrativeState === undefined ? {} : { administrativeState }),
+            ...(errorRate === undefined ? {} : { errorRate, speed: 1_000 }),
+          });
+        }
+      }
+    }
+    const otherSignals: Record<string, FieldValue>[] = [
+      {},
+      ...["no-fault", "warning", "fault"].map((faultStatus) => ({ faultStatus })),
+      ...["Connected", "Disconnected", "Pending", "Unknown"].map((connectionState) => ({
+        connectionState,
+      })),
+      { connectionState: "Connected", faultStatus: "fault" },
+    ];
+    const owns = [...portSignals, ...otherSignals];
+    const relatedSets: HealthConditionInput["related"][] = [
+      [],
+      [{ key: "r-up" as ItemKey, kind: NETWORK_KINDS.networkPort, signals: portSignals[4] ?? {} }],
+      ...[NETWORK_KINDS.networkPort, NETWORK_KINDS.virtualInterface].map((kind) =>
+        owns.slice(0, 6).map((signals, index) => ({ key: `r-${index}` as ItemKey, kind, signals })),
+      ),
+    ];
+    const activityVariants: Record<string, FieldValue>[] = [
+      { trafficInBitsPerSecond: 0, trafficOutBitsPerSecond: 0 },
+      { trafficInBitsPerSecond: 1_000 },
+      { trafficInBitsPerSecond: 100_000_000_000, trafficOutBitsPerSecond: 1_000_000 },
+    ];
+    const settings = { [NETWORK_SETTINGS.portErrorThreshold]: PORT_ERROR_THRESHOLD.default };
+    const conditions: Record<string, (input: HealthConditionInput) => boolean> = NETWORK_CONDITIONS;
+
+    for (const rule of decl.healthRules) {
+      const evaluate = conditions[rule.condition];
+      expect(evaluate, rule.condition).toBeDefined();
+      if (evaluate === undefined) continue;
+      for (const own of owns) {
+        for (const related of relatedSets) {
+          const base: HealthConditionInput = { own, fields: {}, related, settings };
+          const without = evaluate(base);
+          for (const activity of activityVariants) {
+            // The Activity_Values as fields, where they arrive, and as signals of the same names,
+            // on the item and on its related items.
+            expect(evaluate({ ...base, fields: activity }), rule.id).toBe(without);
+            expect(evaluate({ ...base, own: { ...own, ...activity } }), rule.id).toBe(without);
+            const relatedWith = related.map((r) => ({
+              ...r,
+              signals: { ...r.signals, ...activity },
+            }));
+            expect(evaluate({ ...base, related: relatedWith }), rule.id).toBe(without);
+          }
+        }
+      }
+      for (const name of rule.settings ?? []) {
+        expect(ACTIVITY_VALUE_FIELDS as readonly string[]).not.toContain(name);
+      }
+    }
+  });
+});
+
+describe("the Network_Extension's Health_Rule summaries (hall-polish Req 11.17)", () => {
+  it("declares a summary of 1 to 80 characters for every default Health_Rule", () => {
+    expect(decl.healthRules.length).toBeGreaterThan(0);
+    for (const { id, summary } of decl.healthRules) {
+      expect(typeof summary, id).toBe("string");
+      expect(summary?.length, id).toBeGreaterThanOrEqual(1);
+      expect(summary?.length, id).toBeLessThanOrEqual(80);
+    }
   });
 });

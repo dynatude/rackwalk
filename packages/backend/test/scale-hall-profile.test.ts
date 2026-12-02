@@ -5,21 +5,40 @@
 //
 // **Validates: Requirements 7.1, 7.2, 7.3** (generic-resources)
 // **Validates: Requirements 12.1, 12.2, 12.3** (network-topology)
-import { CORE_SETTING_RANGES } from "@rackwalk/contract";
-import { GENERIC_COUNTS, GENERIC_EXTENSION_NAME, GENERIC_KINDS } from "@rackwalk/extension-generic";
+//
+// The `all` profile (hall-polish tasks.md, task 34.5; decisions item 47) is checked on its
+// configuration, and its counts and change round on the full world: the configuration passes
+// `validateConfig`, a Simulated_Adapter generates the world from it once, and the test counts the
+// full read and builds one round of `ScaleChanges` from it. No backend starts.
+//
+// **Validates: Requirements 27.1** (hall-polish)
+import {
+  ACTIVITY_INTERVAL_RANGES,
+  COMPUTE_KINDS,
+  CORE_SETTING_RANGES,
+  type RawInventory,
+} from "@rackwalk/contract";
+import {
+  GENERIC_COUNTS,
+  GENERIC_EXTENSION_NAME,
+  GENERIC_KINDS,
+  genericExtension,
+} from "@rackwalk/extension-generic";
 import {
   NETWORK_COUNTS,
   NETWORK_EXTENSION_NAME,
   NETWORK_KINDS,
   networkExtension,
 } from "@rackwalk/extension-network";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   BENCH_PROFILE_VARIABLE,
   benchProfile,
+  CHANGED_ITEMS,
   CONNECTION,
   type HallScale,
   SCALE_HALL_PROFILES,
+  ScaleChanges,
   scaleExpectation,
   scaleHallConfig,
   scaleHallModules,
@@ -27,6 +46,8 @@ import {
 } from "../bench/support/scale-hall.js";
 import { simulatedCapabilitySet } from "../src/adapters/simulated/capabilities.js";
 import { generateWorld } from "../src/adapters/simulated/generate.js";
+import { SimulatedAdapter } from "../src/adapters/simulated/simulated-adapter.js";
+import { validateConfig } from "../src/config/validate-config.js";
 import { COMPUTE_EXTENSION_NAME, computeExtension } from "../src/extensions/compute.js";
 import { buildExtensionRegistry } from "../src/extensions/registry.js";
 import { TEST_ACCESS_CONFIG, TEST_AUDIT_CONFIG } from "./support/access-config.js";
@@ -175,6 +196,136 @@ describe("the network profile", () => {
   });
 });
 
+describe("the all profile", () => {
+  const config = scaleHallConfig({ profile: "all" });
+  /** The world takes seconds to generate; one generous limit covers it and the full read. */
+  const WORLD_TIMEOUT_MS = 120_000;
+  let raw: RawInventory;
+
+  beforeAll(async () => {
+    const loaded = validateConfig(config, scaleHallModules("all"), { plainHttpForTests: true });
+    if (!loaded.ok) {
+      throw new Error(`config faults: ${JSON.stringify(loaded.faults)}`);
+    }
+    const [connection] = loaded.config.cloudConnections;
+    if (connection === undefined) {
+      throw new Error("expected one Cloud_Connection");
+    }
+    const adapter = new SimulatedAdapter({
+      connection,
+      registry: loaded.config.registry,
+      clock: { now: () => Date.UTC(2026, 10, 25, 12, 0, 0) },
+    });
+    const read = await adapter.retrieveInventory();
+    if (read.outcome !== "ok") {
+      throw new Error(`expected a successful full read, got ${read.outcome}`);
+    }
+    raw = read.value;
+  }, WORLD_TIMEOUT_MS);
+
+  it("enables exactly the Compute_Extension, the Network_Extension, and the Generic_Extension", () => {
+    expect(config.extensions).toEqual({
+      [NETWORK_EXTENSION_NAME]: { enabled: true },
+      [GENERIC_EXTENSION_NAME]: { enabled: true },
+    });
+    expect(scaleHallModules("all")).toEqual([computeExtension, networkExtension, genericExtension]);
+    expect(enabledExtensions("all").declarations.map(({ name }) => name)).toEqual([
+      COMPUTE_EXTENSION_NAME,
+      NETWORK_EXTENSION_NAME,
+      GENERIC_EXTENSION_NAME,
+    ]);
+  });
+
+  it("generates one Region of 5 zones with the counts of task 34.1 and the default Activity_Interval", () => {
+    expect(config.cloudConnections).toHaveLength(1);
+    expect(simulatedOf(config)).toEqual({
+      seed: 170_301,
+      regionCount: 1,
+      availabilityZonesPerRegion: 5,
+      hostsPerAvailabilityZone: 400,
+      vmsPerAvailabilityZone: 4_000,
+      migrationRate: 0,
+      faultRate: 0,
+      extensionCounts: {
+        [NETWORK_EXTENSION_NAME]: {
+          [NETWORK_COUNTS.leafSwitchesPerZone]: 97,
+          [NETWORK_COUNTS.spineSwitchesPerDataHall]: 15,
+          [NETWORK_COUNTS.networkPortsPerHost]: 8,
+          [NETWORK_COUNTS.virtualInterfacesPerVm]: 4,
+          [NETWORK_COUNTS.networksPerZone]: 800,
+        },
+        [GENERIC_EXTENSION_NAME]: {
+          [GENERIC_COUNTS.resourcesPerAvailabilityZone]: 3_600,
+          [GENERIC_COUNTS.resourcesPerDataHallWithoutZone]: 2_000,
+          [GENERIC_COUNTS.percentWithoutStatus]: 0,
+        },
+      },
+      activityIntervalSeconds: 60,
+    });
+    expect(ACTIVITY_INTERVAL_RANGES.simulated.default).toBe(60);
+  });
+
+  it("expects the counts of task 34.1 and at least 500 Generic_Racks", () => {
+    expect(scaleExpectation("all")).toEqual({
+      exact: {
+        hosts: 2_000,
+        vms: 20_000,
+        switches: 500,
+        networkPorts: 46_550,
+        virtualInterfaces: 80_000,
+        networkCables: 23_275,
+        networks: 4_000,
+        genericResources: 20_000,
+      },
+      atLeast: { genericRacks: 500 },
+    });
+    const rack = enabledExtensions("all").kind(GENERIC_KINDS.rack);
+    const slots = rack?.category === "rack" ? rack.slotCount : Number.NaN;
+    expect(5 * Math.ceil(3_600 / slots) + Math.ceil(2_000 / slots)).toBe(500);
+  });
+
+  it("generates a world whose full read holds the expected counts", () => {
+    const countOf = (items: readonly { readonly kind: string }[], kind: string) =>
+      items.filter((item) => item.kind === kind).length;
+    expect({
+      hosts: countOf(raw.entities, COMPUTE_KINDS.host),
+      vms: countOf(raw.entities, COMPUTE_KINDS.vm),
+      switches: countOf(raw.entities, NETWORK_KINDS.switch),
+      networkPorts: countOf(raw.components, NETWORK_KINDS.networkPort),
+      virtualInterfaces: countOf(raw.components, NETWORK_KINDS.virtualInterface),
+      networkCables: countOf(raw.links, NETWORK_KINDS.networkCable),
+      networks: countOf(raw.entities, NETWORK_KINDS.network),
+      genericResources: raw.fallbackResources.length,
+    }).toEqual(scaleExpectation("all").exact);
+  });
+
+  it("mixes the three Extensions in each change round: 250 VMs, Network_Ports, Virtual_Interfaces, and Generic_Resources", () => {
+    const changes = new ScaleChanges(raw, "all");
+    for (const round of [0, 1]) {
+      const events = changes.round(round);
+      expect(events).toHaveLength(CHANGED_ITEMS);
+      expect(new Set(events.map(({ key }) => key)).size).toBe(CHANGED_ITEMS);
+      const mix = new Map<string, number>();
+      for (const event of events) {
+        const item = event.change === "values" ? event.item : undefined;
+        const name =
+          item === undefined
+            ? "removal"
+            : item.category === "fallback-resource"
+              ? "generic-resource"
+              : item.kind;
+        mix.set(name, (mix.get(name) ?? 0) + 1);
+      }
+      expect(Object.fromEntries(mix)).toEqual({
+        [COMPUTE_KINDS.vm]: 250,
+        [NETWORK_KINDS.networkPort]: 250,
+        [NETWORK_KINDS.virtualInterface]: 250,
+        "generic-resource": 250,
+      });
+    }
+  });
+});
+
 describe("the fixture profile", () => {
   it("is the default and gives the configuration that the benchmarks used before", () => {
     const options = { publicUrl: "http://127.0.0.1:4000", clientAssetsDir: "/client" };
@@ -235,6 +386,12 @@ describe("benchProfile", () => {
     expect(benchProfile({ [BENCH_PROFILE_VARIABLE]: " Generic " })).toBe("generic");
     expect(benchProfile({ [BENCH_PROFILE_VARIABLE]: "network" })).toBe("network");
     expect(benchProfile({ [BENCH_PROFILE_VARIABLE]: "NETWORK " })).toBe("network");
+    expect(benchProfile({ [BENCH_PROFILE_VARIABLE]: "all" })).toBe("all");
+    expect(benchProfile({ [BENCH_PROFILE_VARIABLE]: " ALL " })).toBe("all");
+  });
+
+  it("knows exactly the four profiles", () => {
+    expect(SCALE_HALL_PROFILES).toEqual(["fixture", "generic", "network", "all"]);
   });
 
   it("throws on an unknown profile", () => {

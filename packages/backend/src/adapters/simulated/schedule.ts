@@ -84,6 +84,10 @@
 // which the state holds. One Cloud_Adapter uses one basis for all its reports (`ProviderOrder`), so
 // the `SimulatedAdapter` reports full reads and reads on request at `currentOrder` too.
 import {
+  ACTIVITY_PERCENT_FIELDS,
+  ACTIVITY_VALUE_FIELDS,
+  type ActivityValueField,
+  type ActivityValues,
   type AdapterFailure,
   type AuthenticationFailurePeriod,
   type AuthResult,
@@ -96,6 +100,7 @@ import {
   type ProviderId,
   type ProviderOrder,
   type RandomSource,
+  type RawActivity,
   type RawComponent,
   type RawEntity,
   type RawFallbackResource,
@@ -107,7 +112,7 @@ import {
   type SimSettings,
 } from "@rackwalk/contract";
 import { componentKey, entityKey, linkKey } from "../../core/keys.js";
-import type { SimulationExtension, SimWorld } from "./generate.js";
+import type { SimActivityItem, SimulationExtension, SimWorld } from "./generate.js";
 import { createRandomSource } from "./random.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -1300,4 +1305,131 @@ export function answerRead(state: ScheduleState, at: number): ReadDecision {
     state: { ...state, reads: { count, lastAt: at, minute, rateLimitedInMinute } },
     answer,
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Measured activity (hall-polish Req 26.8, 26.9)
+// ---------------------------------------------------------------------------------------------
+//
+// The measured Activity_Values of the items that `simulatedActivityItems` names are random walks
+// that depend on the seed and the read time only, so the same seed, Activity_Interval, and read time
+// give the same values however many reads came before (Req 26.9). Each value of one item's field is
+// a piecewise-linear walk through random knots: knot `j` lies at the epoch time `j × S`, where S is
+// `ACTIVITY_KNOT_SPACING_INTERVALS` Activity_Intervals, and holds a uniform draw of [0, 1) from a
+// hash of the activity salt, the item's provider identifier, the field, and `j`. Between two knots
+// the value moves linearly, so it is continuous in time and needs no earlier state.
+//
+// A percentage is 100 times the walk, so it moves by at most 100 / 6, about 16.7, percentage points
+// in any span of one Activity_Interval, within the 20 points of Req 26.8 also for a read that comes a
+// little late. Traffic is 10 to the power of a walk over [2, 10], from 100 bits per second, which
+// steps to 0, to 10,000,000,000. The values are measured, not stepped: the Simulated_Adapter
+// reports them through `stepActivity` (Req 26.10).
+//
+// The salt is three words drawn from the root's fork `activity` of the seed, a stream of its own,
+// so the activity leaves the draws of every other sub-stream, and so every earlier seed-pinned
+// world and schedule, as they were.
+
+/** The spacing of the knots of each activity walk, in Activity_Intervals. */
+export const ACTIVITY_KNOT_SPACING_INTERVALS = 6;
+
+/** The most percentage points that a simulated percentage moves in one Activity_Interval (Req 26.8). */
+export const MAX_ACTIVITY_PERCENT_CHANGE = 20;
+
+/** The range of the base-10 logarithm of simulated traffic in bits per second. */
+export const SIMULATED_TRAFFIC_LOG10 = { min: 2, max: 10 } as const;
+
+/** What the activity walks of one simulated Cloud_Connection depend on: the seed and the interval. */
+export interface ActivityWalk {
+  /** Three words from the root's fork `activity` of the seed. */
+  readonly salt: readonly [number, number, number];
+  /** The Activity_Interval in milliseconds, above 0. */
+  readonly intervalMs: number;
+}
+
+/**
+ * The activity walks of the seed for an Activity_Interval in milliseconds (Req 26.8).
+ *
+ * @throws RangeError where the interval is not whole milliseconds above 0.
+ */
+export function createActivityWalk(seed: number, intervalMs: number): ActivityWalk {
+  if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0) {
+    throw new RangeError(
+      `The Activity_Interval must be whole milliseconds above 0, not ${intervalMs}`,
+    );
+  }
+  const stream = createRandomSource(seed).fork("activity");
+  const word = () => stream.integer(0, 0xffff_ffff) | 0;
+  return { salt: [word(), word(), word()], intervalMs };
+}
+
+/** The finalizer of MurmurHash3: spreads every input bit over the 32-bit result. */
+function mix32(value: number): number {
+  let h = value | 0;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h | 0;
+}
+
+/** A 32-bit hash of the UTF-16 code units of a string, FNV-1a with a final mix. */
+function hashText(text: string, salt: number): number {
+  let h = 0x811c9dc5 ^ salt;
+  for (let index = 0; index < text.length; index += 1) {
+    h = Math.imul(h ^ text.charCodeAt(index), 0x01000193);
+  }
+  return mix32(h);
+}
+
+/** The draw of [0, 1) at knot `knot` of the walk of one item's field. */
+function knotDraw(walk: ActivityWalk, itemHash: number, field: number, knot: number): number {
+  const [, s1, s2] = walk.salt;
+  let h = mix32(itemHash ^ Math.imul(field + 1, 0x9e3779b9));
+  h = mix32(h ^ s1 ^ Math.imul(knot | 0, 0x85ebca6b));
+  h = mix32(h ^ s2 ^ Math.floor(knot / 0x1_0000_0000));
+  return (h >>> 0) / 0x1_0000_0000;
+}
+
+/** The walk of one item's field at `at`, in [0, 1). */
+function walkAt(walk: ActivityWalk, itemHash: number, field: number, at: number): number {
+  const spacing = walk.intervalMs * ACTIVITY_KNOT_SPACING_INTERVALS;
+  const knot = Math.floor(at / spacing);
+  const along = (at - knot * spacing) / spacing;
+  const from = knotDraw(walk, itemHash, field, knot);
+  const to = knotDraw(walk, itemHash, field, knot + 1);
+  return from + (to - from) * along;
+}
+
+/** The measured value of one Activity_Value field from its walk. */
+function measuredValue(field: ActivityValueField, walkValue: number): number {
+  if ((ACTIVITY_PERCENT_FIELDS as readonly ActivityValueField[]).includes(field)) {
+    return 100 * walkValue;
+  }
+  const { min, max } = SIMULATED_TRAFFIC_LOG10;
+  return 10 ** (min + (max - min) * walkValue);
+}
+
+/**
+ * The measured Activity_Values of the items at the read time `at` (Req 26.8, 26.9): one
+ * `RawActivity` per item, in the order of `items`, with a value for each of the item's fields. The
+ * result depends only on the walk (the seed and the Activity_Interval), the items, and `at`.
+ */
+export function measuredActivityAt(
+  walk: ActivityWalk,
+  items: readonly SimActivityItem[],
+  at: number,
+): RawActivity[] {
+  if (!Number.isSafeInteger(at)) {
+    throw new RangeError(`The read time ${at} is not whole epoch milliseconds`);
+  }
+  return items.map((item): RawActivity => {
+    const itemHash = hashText(item.providerId, walk.salt[0]);
+    const values: ActivityValues = {};
+    for (const field of item.fields) {
+      const index = ACTIVITY_VALUE_FIELDS.indexOf(field);
+      values[field] = measuredValue(field, walkAt(walk, itemHash, index, at));
+    }
+    return { category: item.category, kind: item.kind, providerId: item.providerId, values };
+  });
 }

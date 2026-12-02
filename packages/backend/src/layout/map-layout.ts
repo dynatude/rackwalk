@@ -36,11 +36,20 @@
 //    Rack_Slots that an entry takes, as if absent from the Previous_Layout (Req 3.20, 3.21, 3.23;
 //    administration Requirement 3, criterion 27), and the Equipment in a Row outside the entity's
 //    allowed Rows in a Rack of the same Rack_Kind (Req 3.14).
-// 4. New and displaced Equipment, in the order below. Each item takes the first free run of as
-//    many consecutive Rack_Slots as its height (Req 3.24, 3.25) in the existing Racks of its
-//    allowed Rows, in Row and then Rack position order; else a new Rack after the last Rack of the
-//    first allowed Row with room under Racks_Per_Row; else a new Row after the last Row of the
-//    Data_Hall (design choice 6), whose Availability_Zone `newRowAvailabilityZone` gives.
+// 3a. The one-time re-placement (hall-polish Req 24.5, 24.6; design choice 24). Where the
+//    Previous_Layout of the Data_Hall lacks the Middle_Out_Order marker (`previousMiddleOut`),
+//    `rePlaceWithinRack` places the Equipment that step 3 kept again within each kept Rack, in the
+//    order of the previous first Rack_Slots, each in the free run first in the Middle_Out_Order.
+//    No Equipment item changes its Rack, and no Rack its Row or position. The result carries the
+//    marker, so later mappings keep its Rack_Slots (Req 3.12), and `rePlaced` records the
+//    re-placement for Administrators.
+// 4. New and displaced Equipment, in the order below. Each item takes a free run of as many
+//    consecutive Rack_Slots as its height (Req 3.24, 3.25) in the first of the existing Racks of
+//    its allowed Rows, in Row and then Rack position order, that has one; else a new Rack after
+//    the last Rack of the first allowed Row with room under Racks_Per_Row; else a new Row after
+//    the last Row of the Data_Hall (design choice 6), whose Availability_Zone
+//    `newRowAvailabilityZone` gives. Within the Rack, existing or new, the item takes the free run
+//    that comes first in the Middle_Out_Order (middle-out.ts; hall-polish Req 24.1, 24.2).
 // 5. Where the Layout_Definition lists Rows, each Rack that it does not list and that holds no
 //    Equipment goes, and then each Row that it does not list and that holds no Rack (administration
 //    Requirement 3, criterion 28; design choice 5).
@@ -122,6 +131,7 @@ import {
   type Layout,
   type LayoutDefinition,
   type LayoutOptions,
+  type LayoutRePlaced,
   type ProviderId,
   type Rack,
   type RackId,
@@ -154,6 +164,7 @@ import {
   type SkippedEntry,
   unmatchedEntry,
 } from "./layout-definition.js";
+import { middleOutOrder } from "./middle-out.js";
 import { slotCountIn, withLayoutDefinitionOptions } from "./options.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -182,6 +193,14 @@ export interface MapLayoutInput {
   readonly declarations: readonly ResolvedDeclaration[];
   /** Set from a full refresh that reports no Host until a Host is reported again (Req 3.35). */
   readonly hostsAbsent: boolean;
+  /**
+   * The Data_Halls of the Previous_Layout that carry the Middle_Out_Order marker (hall-polish
+   * design choice 24). Each other Data_Hall of the Previous_Layout was placed before the
+   * Middle_Out_Order, and this mapping re-places it within its Racks (`rePlaceWithinRack`; hall-polish
+   * Req 24.5). Absent: every Data_Hall of the Previous_Layout carries the marker, as every Layout of
+   * this mapper does. Every Data_Hall of the result carries the marker.
+   */
+  readonly previousMiddleOut?: ReadonlySet<DataHallId> | undefined;
 }
 
 /** The output of `mapLayout`. */
@@ -192,6 +211,11 @@ export interface MapLayoutResult {
    * entries (Req 3.16, 3.17, 3.31).
    */
   readonly skipped: readonly SkippedEntry[];
+  /**
+   * The Data_Halls that this mapping re-placed because their Previous_Layout lacks the
+   * Middle_Out_Order marker, in Data_Hall order (hall-polish Req 24.5).
+   */
+  readonly rePlaced: readonly LayoutRePlaced[];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -434,16 +458,31 @@ function isFreeRun(rack: RackState, firstSlot: number, height: number): boolean 
   return true;
 }
 
-/** The first Rack_Slot of the lowest free run of `height` Rack_Slots, or undefined. */
-function firstFreeRun(rack: RackState, height: number): number | undefined {
+/** The Middle_Out_Order of each slot count and height, memoized; the order is pure. */
+const middleOutOrders = new Map<string, readonly number[]>();
+
+/** The Middle_Out_Order for a Rack of `slotCount` Rack_Slots and Equipment of `height`. */
+function middleOutOrderOf(slotCount: number, height: number): readonly number[] {
+  const key = `${slotCount}\u0000${height}`;
+  let order = middleOutOrders.get(key);
+  if (order === undefined) {
+    order = middleOutOrder(slotCount, height);
+    middleOutOrders.set(key, order);
+  }
+  return order;
+}
+
+/**
+ * The first Rack_Slot of the free run of `height` Rack_Slots that comes first in the
+ * Middle_Out_Order (hall-polish Req 24.1), or undefined.
+ */
+function middleOutFreeRun(rack: RackState, height: number): number | undefined {
   if (rack.free < height) {
     return undefined;
   }
-  let run = 0;
-  for (let index = 0; index < rack.occupied.length; index += 1) {
-    run = rack.occupied[index] === 0 ? run + 1 : 0;
-    if (run === height) {
-      return index - height + 2;
+  for (const firstSlot of middleOutOrderOf(rack.occupied.length, height)) {
+    if (isFreeRun(rack, firstSlot, height)) {
+      return firstSlot;
     }
   }
   return undefined;
@@ -685,6 +724,59 @@ function keepPlacements(
   return { kept, sameKind };
 }
 
+/**
+ * Step 3a, the one-time re-placement of a Data_Hall whose Previous_Layout lacks the
+ * Middle_Out_Order marker (hall-polish Req 24.5, 24.6; design choice 24). Within one kept Rack, the
+ * Equipment items that step 3 kept, which are those that no Layout_Definition entry places, are
+ * placed again one by one in the order of their previous first Rack_Slots, each in the free run
+ * that comes first in the Middle_Out_Order around the Rack_Slots that step 2's entries take. Every
+ * item stays in the Rack, and the Rack keeps its Row and position. Returns how many items took
+ * other Rack_Slots.
+ *
+ * A Rack whose items do not all fit this way, which only Equipment taller than one Rack_Slot can
+ * cause (a run that the earlier items leave too short for a later, taller item), keeps its previous
+ * placements, so that no item leaves its Rack; the function then returns 0.
+ */
+function rePlaceWithinRack(rack: RackState, placedByEntries: ReadonlySet<EntityKey>): number {
+  const fixed: EquipmentPlacement[] = [];
+  const movable: EquipmentPlacement[] = [];
+  for (const placement of rack.placements) {
+    (placedByEntries.has(placement.entityKey) ? fixed : movable).push(placement);
+  }
+  if (movable.length === 0) {
+    return 0;
+  }
+  movable.sort((a, b) => a.firstSlot - b.firstSlot || compareCodeUnits(a.entityKey, b.entityKey));
+
+  // A scratch Rack with the entries' Rack_Slots only, filled in the order of the previous slots.
+  const scratch = newRack(rack.id, rack.position, rack.kind);
+  for (const placement of fixed) {
+    scratch.occupied.fill(1, placement.firstSlot - 1, placement.firstSlot - 1 + placement.slotSpan);
+    scratch.free -= placement.slotSpan;
+  }
+  const placed: EquipmentPlacement[] = [];
+  for (const placement of movable) {
+    const firstSlot = middleOutFreeRun(scratch, placement.slotSpan);
+    if (firstSlot === undefined) {
+      return 0;
+    }
+    scratch.occupied.fill(1, firstSlot - 1, firstSlot - 1 + placement.slotSpan);
+    scratch.free -= placement.slotSpan;
+    placed.push({ ...placement, firstSlot });
+  }
+
+  rack.occupied.set(scratch.occupied);
+  rack.placements.length = 0;
+  rack.placements.push(...fixed, ...placed);
+  let moved = 0;
+  for (const [index, placement] of placed.entries()) {
+    if (placement.firstSlot !== movable[index]?.firstSlot) {
+      moved += 1;
+    }
+  }
+  return moved;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Step 4: new and displaced Equipment
 // ---------------------------------------------------------------------------------------------
@@ -750,7 +842,7 @@ function placeNew(hall: HallState, pending: PendingItem, context: MappingContext
       if (rack === undefined || !candidates.includes(rack.kind)) {
         continue;
       }
-      const firstSlot = firstFreeRun(rack, item.height);
+      const firstSlot = middleOutFreeRun(rack, item.height);
       if (firstSlot !== undefined) {
         row.cursors.set(classKey, cursor);
         place(rack, item, firstSlot);
@@ -760,12 +852,18 @@ function placeNew(hall: HallState, pending: PendingItem, context: MappingContext
     row.cursors.set(classKey, cursor);
   }
 
-  // A new Rack after the last Rack of an allowed Row.
+  // A new Rack after the last Rack of an allowed Row. Its first Equipment item takes the run that
+  // comes first in the Middle_Out_Order too (hall-polish Req 24.1). Every candidate holds at least
+  // `item.height` Rack_Slots (`holdersOf`), so the order is not empty.
   const [kind] = candidates;
+  const newRackSlot = middleOutOrderOf(kind.slotCount, item.height)[0];
+  if (newRackSlot === undefined) {
+    return false;
+  }
   for (const row of hall.rows) {
     const position = (row.racks.at(-1)?.position ?? 0) + 1;
     if (isRowAllowedBy(item.rule, row) && position <= context.racksPerRow) {
-      place(addRack(hall, row, position, kind), item, 1);
+      place(addRack(hall, row, position, kind), item, newRackSlot);
       return true;
     }
   }
@@ -783,7 +881,7 @@ function placeNew(hall: HallState, pending: PendingItem, context: MappingContext
     cursors: new Map(),
   };
   hall.rows.push(row);
-  place(addRack(hall, row, 1, kind), item, 1);
+  place(addRack(hall, row, 1, kind), item, newRackSlot);
   return true;
 }
 
@@ -827,7 +925,12 @@ function mapDataHall(
   entities: readonly Entity[],
   previous: DataHall | undefined,
   definition: LayoutDefinition | null,
-): { readonly dataHall: DataHall; readonly skipped: readonly SkippedEntry[] } {
+  rePlace: boolean,
+): {
+  readonly dataHall: DataHall;
+  readonly skipped: readonly SkippedEntry[];
+  readonly rePlaced: LayoutRePlaced | undefined;
+} {
   const id = dataHallId(inventory.connectionId, regionName);
   const zones = dataHallAvailabilityZones(inventory, regionName);
   const placeables = new Map<EntityKey, Placeable>();
@@ -859,6 +962,25 @@ function mapDataHall(
         });
   const placed = placeEntries(entries.applied, structure.listedRacks);
   const { kept, sameKind } = keepPlacements(structure.keptRacks, placeables, placed);
+  // Step 3a: the one-time re-placement, before step 4 places new Equipment around it.
+  let rePlaced: LayoutRePlaced | undefined;
+  if (rePlace && previous !== undefined) {
+    let moved = 0;
+    for (const { rack } of structure.keptRacks) {
+      moved += rePlaceWithinRack(rack, placed);
+    }
+    rePlaced = {
+      kind: "layout-re-placed",
+      connectionId: inventory.connectionId,
+      dataHall: id,
+      moved,
+      problem:
+        `The stored Layout of Data_Hall ${id} was placed before the Middle_Out_Order, so the ` +
+        `Layout_Mapper placed its Equipment again from the middle of each Rack, once: ${moved} ` +
+        `Equipment ${moved === 1 ? "item" : "items"} took other Rack_Slots in ${moved === 1 ? "its own Rack" : "their own Racks"}, ` +
+        "and no Equipment item changed its Rack.",
+    };
+  }
   for (const pending of pendingItems(placeables, kept, sameKind)) {
     placeNew(structure.hall, pending, context);
   }
@@ -871,6 +993,7 @@ function mapDataHall(
       rows: rowsOf(structure, listed !== undefined && listed.rows.size > 0),
     },
     skipped: entries.skipped,
+    rePlaced,
   };
 }
 
@@ -924,9 +1047,11 @@ export function mapLayout(input: MapLayoutInput): MapLayoutResult {
   );
   const dataHalls: DataHall[] = [];
   const skipped: SkippedEntry[] = [];
+  const rePlaced: LayoutRePlaced[] = [];
   for (const regionName of regionNames) {
     const id = dataHallId(inventory.connectionId, regionName);
     const definition = definitions.get(id) ?? null;
+    const previous = previousHalls.get(id);
     const result = mapDataHall(
       definition === null
         ? context
@@ -937,12 +1062,16 @@ export function mapLayout(input: MapLayoutInput): MapLayoutResult {
       inventory,
       regionName,
       entitiesByRegion.get(regionName) ?? [],
-      previousHalls.get(id),
+      previous,
       definition,
+      previous !== undefined && input.previousMiddleOut?.has(id) === false,
     );
     dataHalls.push(result.dataHall);
     for (const record of result.skipped) {
       skipped.push(record);
+    }
+    if (result.rePlaced !== undefined) {
+      rePlaced.push(result.rePlaced);
     }
   }
 
@@ -954,5 +1083,5 @@ export function mapLayout(input: MapLayoutInput): MapLayoutResult {
       }
     }
   }
-  return { layout: { dataHalls }, skipped };
+  return { layout: { dataHalls }, skipped, rePlaced };
 }

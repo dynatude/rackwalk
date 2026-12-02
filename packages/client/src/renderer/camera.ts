@@ -2,7 +2,8 @@
 // (hall-view design.md, design choices 2 and 5; rendering-spike.md, "Settings"). Pure: no `three`,
 // no DOM, so it runs in node.
 //
-// The lens is a vertical field of view of 60 degrees, as in the rendering spike. The far plane
+// The lens is a vertical field of view of 60 degrees, as in the rendering spike, narrowed by the
+// zoom of hall-polish Requirement 15, criteria 6 and 7 (`zoomedFovY`). The far plane
 // lies beyond the farthest point of the open Data_Hall from any eye inside its walls, so the
 // frustum never cuts off a Link that the camera's view can show (Requirement 10, criterion 6).
 //
@@ -42,11 +43,63 @@ export function cameraFar(bounds: Rect | null): number {
   return Math.max(diagonal + FAR_MARGIN, CAMERA_NEAR * 2);
 }
 
-/** The draw-set camera of the Hall_Renderer at `pose`, for a view `aspect` wide over high. */
-export function hallCamera(pose: Pose, aspect: number, bounds: Rect | null): Camera {
+// ---- The zoom (hall-polish Requirement 15, criteria 6 to 8, 14; task 19.9) ----------------------
+
+/**
+ * The narrowest zoom: the zoom factor while the zoom key is held, and the lower bound of the
+ * scroll zoom, as a fraction of the base field of view (Req 15.6, 15.7).
+ */
+export const ZOOM_MIN_FACTOR = 1 / 3;
+/** The widest zoom: the base field of view itself. */
+export const ZOOM_MAX_FACTOR = 1;
+/** One scroll step narrows the field of view to 90 percent, or widens it by the inverse (Req 15.7). */
+export const ZOOM_STEP_RATIO = 0.9;
+/** The vertical Scroll_Pixels of one zoom step (Req 15.7). */
+export const ZOOM_STEP_PIXELS = 100;
+
+/** The zoom factor clamped into [ZOOM_MIN_FACTOR, ZOOM_MAX_FACTOR]; 1 for a non-finite factor. */
+export function clampZoomFactor(factor: number): number {
+  if (!Number.isFinite(factor)) return ZOOM_MAX_FACTOR;
+  return Math.min(ZOOM_MAX_FACTOR, Math.max(ZOOM_MIN_FACTOR, factor));
+}
+
+/**
+ * The zoom factor after `steps` scroll steps from `factor`: a positive step widens the field of
+ * view by 1 / ZOOM_STEP_RATIO, a negative one narrows it by ZOOM_STEP_RATIO, so a step down and a
+ * step up cancel out; the result is clamped.
+ */
+export function zoomStep(factor: number, steps: number): number {
+  return clampZoomFactor(factor * ZOOM_STEP_RATIO ** -steps);
+}
+
+/**
+ * The vertical field of view in radians for a base field of view in degrees (the Rackwalk_Settings
+ * `fieldOfView`, 45 to 75; hall-polish Requirement 17, criterion 10) narrowed by the zoom
+ * factor. A base that is not a positive finite number gives HALL_FOV_Y_DEGREES.
+ */
+export function zoomedFovY(baseDegrees: number, factor: number): number {
+  const base =
+    Number.isFinite(baseDegrees) && baseDegrees > 0 && baseDegrees < 180
+      ? baseDegrees
+      : HALL_FOV_Y_DEGREES;
+  return ((base * Math.PI) / 180) * clampZoomFactor(factor);
+}
+
+/**
+ * The draw-set camera of the Hall_Renderer at `pose`, for a view `aspect` wide over high, with the
+ * vertical field of view `fovY` in radians (the zoomed field of view of the Navigation_Controller;
+ * HALL_FOV_Y when absent). The draw set, picking, and the pixel sizes of the size laws all read
+ * `fovY` from this camera (Req 15.8).
+ */
+export function hallCamera(
+  pose: Pose,
+  aspect: number,
+  bounds: Rect | null,
+  fovY: number = HALL_FOV_Y,
+): Camera {
   return {
     pose,
-    fovY: HALL_FOV_Y,
+    fovY: Number.isFinite(fovY) && fovY > 0 && fovY < Math.PI ? fovY : HALL_FOV_Y,
     aspect: Number.isFinite(aspect) && aspect > 0 ? aspect : 1,
     near: CAMERA_NEAR,
     far: cameraFar(bounds),

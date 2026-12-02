@@ -10,7 +10,9 @@
 // 3. each Cloud_Connection without an identifier, and each identifier given to more than one
 //    Cloud_Connection, naming every Cloud_Connection concerned (Req 1.29, 1.30);
 // 4. each schema issue: a core setting out of its range, naming the setting and the range
-//    (Req 1.22), and every other malformed value, unknown key, or unknown adapter type;
+//    (Req 1.22), an Activity_Interval outside 0 and the range of its adapter type, naming the
+//    Cloud_Connection (hall-polish Req 26.2), and every other malformed value, unknown key, or
+//    unknown adapter type;
 // 5. where the schema accepts the file, the sections that access-and-audit requires
 //    (access-and-audit Req 1.9, 5.1, 5.6; design, "Backend_Configuration additions"): the
 //    `access` section with its `identityProvider`, a `roleGroups` that maps at least one group,
@@ -42,8 +44,11 @@
 // and the Authentication_Failure_Period), and each Cloud_Connection in the contract's
 // `CloudConnection` form, with each credential as its Secret_Reference.
 import {
+  activityIntervalMessage,
+  activityIntervalRangeOf,
   type BackendConfig,
   backendConfigSchema,
+  type CloudAdapterType,
   type CloudConnection,
   type CloudConnectionConfig,
   CORE_SETTING_RANGES,
@@ -204,6 +209,8 @@ export function simSettingsOf(config: SimulatedSettingsConfig): SimSettings {
     extensionCounts: Object.fromEntries(
       Object.entries(config.extensionCounts).map(([name, counts]) => [name, { ...counts }]),
     ),
+    // The schema fills in the default of 60 seconds (hall-polish Req 26.1).
+    activityInterval: config.activityIntervalSeconds * MS_PER_SECOND,
   };
   if (config.seed !== undefined) {
     settings.seed = config.seed;
@@ -271,6 +278,9 @@ export function cloudConnectionOf(config: CloudConnectionConfig): CloudConnectio
   }
   if (config.adapterType === "simulated") {
     connection.simSettings = simSettingsOf(config.simulated);
+  } else {
+    // The schema fills in the default of 0, which turns the activity reads off (Req 26.1).
+    connection.activityInterval = config.activityIntervalSeconds * MS_PER_SECOND;
   }
   if (config.cloudSignIn !== undefined) {
     // A plain-text Cloud_Sign_In secret is a `plain-text-credential` fault, so only
@@ -581,6 +591,25 @@ function rangeAt(path: Path): SettingRange | undefined {
   return undefined;
 }
 
+/**
+ * The adapter type whose Activity_Interval the path is (hall-polish Req 26.2): `simulated` under
+ * `simulated`, or the adapter type of an AWS or Azure Cloud_Connection at its top level.
+ */
+function activityIntervalAt(path: Path, entries: readonly unknown[]): CloudAdapterType | undefined {
+  if (path[0] !== "cloudConnections" || typeof path[1] !== "number") {
+    return undefined;
+  }
+  if (path.length === 4 && path[2] === "simulated" && path[3] === "activityIntervalSeconds") {
+    return "simulated";
+  }
+  if (path.length === 3 && path[2] === "activityIntervalSeconds") {
+    const entry = entries[path[1]];
+    const adapterType = isObject(entry) ? own(entry, "adapterType") : undefined;
+    return adapterType === "aws" || adapterType === "azure" ? adapterType : undefined;
+  }
+  return undefined;
+}
+
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 
 /** A path as text, such as `simulated.authenticationFailurePeriod.startSeconds` or `rules[0].id`. */
@@ -677,6 +706,19 @@ function issueFault(issue: z.core.$ZodIssue, entries: readonly unknown[]): Confi
       setting: range.setting,
       range: { min: range.min, max: range.max },
       message: `${subject}: ${settingRangeMessage(range)}`,
+    };
+  }
+
+  // 0 or the range of the adapter type, so the message names both (hall-polish Req 26.2).
+  const activityAdapter = activityIntervalAt(path, entries);
+  if (activityAdapter !== undefined) {
+    const activityRange = activityIntervalRangeOf(activityAdapter);
+    return {
+      type: "config-setting-out-of-range",
+      ...base,
+      setting: activityRange.setting,
+      range: { min: activityRange.min, max: activityRange.max },
+      message: `${subject}: ${activityIntervalMessage(activityAdapter)}`,
     };
   }
 

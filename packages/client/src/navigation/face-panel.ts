@@ -25,7 +25,9 @@ import type {
   EntityKey,
   ExtensionDeclarationPublic,
   HealthState,
+  ItemKey,
   KindName,
+  LinkKey,
   PanelFace,
 } from "@rackwalk/contract";
 import {
@@ -36,7 +38,11 @@ import {
   type Pose,
 } from "../geometry/place-hall.js";
 import { headingOf, vec2, vec3 } from "../geometry/vec.js";
-import { type DisplayedState, isComponentResolved } from "../state/displayed-state.js";
+import {
+  type DisplayedState,
+  isComponentResolved,
+  isEquipmentResolved,
+} from "../state/displayed-state.js";
 
 /** The default Interaction_Distance, in metres at real-world scale (product glossary). */
 export const INTERACTION_DISTANCE = 3;
@@ -72,6 +78,39 @@ export function facePanel(
     heading: headingOf({ x: -panel.normal.x, z: -panel.normal.z }),
     pitch: clampPitch(Math.atan2(panel.center.y - EYE_HEIGHT, horizontal)),
   };
+}
+
+/**
+ * The Equipment item and the face that a camera move to the Hall_Item faces, as the Go_To_Control
+ * of the Association_Panel faces it (Requirement 5, criterion 9): the Front_Panel of an Equipment
+ * item, the panel of a Component's Panel_Face on its Equipment, and for a Link that of its first
+ * resolved Component; undefined where the state cannot place the item. The Off_Screen_Cues and
+ * the Floor_Guide use it (hall-polish task 20.3).
+ */
+export function panelTargetOf(
+  state: DisplayedState,
+  key: ItemKey,
+): { equipment: EntityKey; face: PanelFace } | undefined {
+  if (state.placements.has(key as EntityKey)) {
+    return isEquipmentResolved(state, key as EntityKey)
+      ? { equipment: key as EntityKey, face: "front" }
+      : undefined;
+  }
+  const componentTarget = (
+    c: ComponentKey,
+  ): { equipment: EntityKey; face: PanelFace } | undefined => {
+    const component = state.components.get(c);
+    if (component === undefined || !isComponentResolved(state, c)) return undefined;
+    if (!isEquipmentResolved(state, component.entityKey)) return undefined;
+    return {
+      equipment: component.entityKey,
+      face: component.panelFace === "rear" ? "rear" : "front",
+    };
+  };
+  if (state.components.has(key as ComponentKey)) return componentTarget(key as ComponentKey);
+  const link = state.links.get(key as LinkKey);
+  if (link === undefined) return undefined;
+  return componentTarget(link.endpoints[0]) ?? componentTarget(link.endpoints[1]);
 }
 
 /**

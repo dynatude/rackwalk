@@ -28,6 +28,7 @@ import {
   type DataHallId,
   type DataHallListResponse,
   type DataHallSummary,
+  type ExtensionDeclaration,
   type ExtensionDeclarationPublic,
   HALL_DATA_ROUTES,
   type HealthState,
@@ -322,7 +323,21 @@ const PUBLIC_KEYS: readonly (keyof ExtensionDeclarationPublic)[] = [
   "associationKinds",
   "viewLayer",
   "operations",
+  "healthRuleSummaries",
 ];
+
+/**
+ * The Health_Rule summaries that the public parts of a declaration carry where the configuration
+ * holds no Health_Rules: those of its default rules, by identifier, or none (hall-polish Req 11.15).
+ */
+function defaultRuleSummaries(
+  declaration: ExtensionDeclaration,
+): Record<string, string> | undefined {
+  const entries = declaration.healthRules.flatMap(({ id, summary }) =>
+    summary !== undefined ? [[id, summary] as const] : [],
+  );
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
 
 const HEALTH_STATES: readonly HealthState[] = ["Healthy", "Degraded", "Critical", "Unknown"];
 
@@ -333,6 +348,8 @@ function refreshedAt(offset: number): CloudConnectionStatus {
     refreshInterval: INTERVAL,
     readRequestsFailing: false,
     unavailable: false,
+    lastActivityRead: null,
+    activityIntervalSeconds: 60,
   };
 }
 
@@ -408,6 +425,14 @@ describe("Req 8.23: WHEN a Rackwalk_Client requests the Data_Hall list, THE Rack
       fixtureDeclaration.operations.map(({ name, disruptive }) => ({ name, disruptive })),
     );
 
+    // The Health_Rule summaries: the configuration holds no Health_Rules, so each Extension's part
+    // carries exactly the summaries of its own default rules, and none where they have none.
+    const compute = list.extensions.find(({ name }) => name === computeExtension.declaration.name);
+    expect(compute?.healthRuleSummaries).toEqual(
+      defaultRuleSummaries(computeExtension.declaration),
+    );
+    expect(fixture?.healthRuleSummaries).toEqual(defaultRuleSummaries(fixtureDeclaration));
+
     // No code: the parts hold no function, and the served parts hold none of the module's code,
     // the default Health_Rules that name it, the settings, or the simulation definition.
     expect(holdsFunction(parts)).toBe(false);
@@ -447,11 +472,12 @@ describe("Req 8.7: THE Rackwalk_Backend SHALL include in the Cloud_Connection_St
 
     // At 60 s, the healthy Cloud_Connection refreshes again, the failing one fails again, and the
     // Unavailable one is answered with an authentication error inside its period.
+    // The healthy one also made its first activity read at 60 s, one Activity_Interval after
+    // start (hall-polish Req 26.14); the failing one's reads fail, and the Unavailable one reads
+    // none, so theirs stay null.
     await h.runTo(2 * INTERVAL);
-    expect(await h.statusesOf(HEALTHY)).toEqual([
-      refreshedAt(2 * INTERVAL),
-      refreshedAt(2 * INTERVAL),
-    ]);
+    const activityRead = { ...refreshedAt(2 * INTERVAL), lastActivityRead: START + 2 * INTERVAL };
+    expect(await h.statusesOf(HEALTHY)).toEqual([activityRead, activityRead]);
     expect(await h.statusesOf(FAILING)).toEqual([failing, failing]);
     const unavailable = await h.statusesOf(UNAVAILABLE);
     for (const status of unavailable) {
@@ -461,6 +487,8 @@ describe("Req 8.7: THE Rackwalk_Backend SHALL include in the Cloud_Connection_St
         readRequestsFailing: false,
         unavailable: true,
         unavailableError: expect.stringContaining("Authentication_Failure_Period"),
+        lastActivityRead: null,
+        activityIntervalSeconds: 60,
       });
     }
     // The error is the one that the Inventory_Service recorded with the mark (Req 1.4).

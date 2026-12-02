@@ -1,12 +1,16 @@
 import type { KindName } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
+import { HALL_COLOURS } from "../overlays/palette.js";
 import {
   buildAppearanceRegistry,
   type ClientExtensionPart,
+  type ColorByModeRegistration,
   EMPTY_APPEARANCE_REGISTRY,
   PLAIN_OVERVIEW_LOOK,
+  PLAIN_RACK_LOOK,
   registerClientPart,
   resolveAppearance,
+  resolveRackLook,
 } from "./appearances.js";
 
 const kind = (name: string): KindName => name as KindName;
@@ -297,5 +301,179 @@ describe("registerClientPart", () => {
   it("rejects a registry that this module did not build", () => {
     const foreign = { ...EMPTY_APPEARANCE_REGISTRY };
     expect(() => registerClientPart(foreign, SAMPLE_PART)).toThrow(/registry built by this module/);
+  });
+});
+
+describe("resolveRackLook (hall-polish Req 1.2, 2.9, 2.10)", () => {
+  const { registry, conflicts } = buildAppearanceRegistry([
+    {
+      extension: "Tinted",
+      appearances: {
+        overview: [
+          {
+            id: "tinted-rack",
+            outline: "double",
+            pattern: "none",
+            rackLook: { frameTint: "#3b313f" },
+          },
+          { id: "untinted-rack", outline: "thick", pattern: "cross-hatch" },
+        ],
+      },
+    },
+  ]);
+
+  it("registers Rack_Looks without conflicts", () => {
+    expect(conflicts).toEqual([]);
+  });
+
+  it("gives the registered frame tint and the Overview_Map cell's outline and pattern", () => {
+    expect(
+      resolveRackLook(registry, { name: kind("Tinted_Rack"), overviewAppearanceId: "tinted-rack" }),
+    ).toEqual({
+      kindName: "Tinted_Rack",
+      source: "appearance",
+      frameTint: "#3b313f",
+      band: { outline: "double", pattern: "none" },
+    });
+  });
+
+  it("gives the plain Rack_Look where no appearance is registered", () => {
+    expect(PLAIN_RACK_LOOK).toEqual({
+      frameTint: HALL_COLOURS.rackFrame,
+      band: PLAIN_OVERVIEW_LOOK,
+    });
+    expect(
+      resolveRackLook(EMPTY_APPEARANCE_REGISTRY, {
+        name: kind("Other_Rack"),
+        overviewAppearanceId: "tinted-rack",
+      }),
+    ).toEqual({ kindName: "Other_Rack", source: "plain", ...PLAIN_RACK_LOOK });
+  });
+
+  it("keeps the cell's band with the plain tint where the appearance has no rackLook", () => {
+    expect(
+      resolveRackLook(registry, { name: kind("Bare_Rack"), overviewAppearanceId: "untinted-rack" }),
+    ).toEqual({
+      kindName: "Bare_Rack",
+      source: "plain",
+      frameTint: HALL_COLOURS.rackFrame,
+      band: { outline: "thick", pattern: "cross-hatch" },
+    });
+  });
+});
+
+describe("Quantity_Gauges, traffic marks, and Color_By_Modes (hall-polish Req 4.1, 4.2, 26.17)", () => {
+  const percent = { kind: "percent", stepPoints: 10 } as const;
+  const vmSize: ColorByModeRegistration = {
+    id: "vm-size",
+    label: "VM size",
+    appearances: ["sample-vm"],
+    field: "vcpuCount",
+    scale: { kind: "pips-log2", maxPips: 8 },
+  };
+  const hostCpu: ColorByModeRegistration = {
+    id: "host-cpu",
+    label: "Host CPU load",
+    appearances: ["sample-host"],
+    field: "cpuUtilization",
+    scale: percent,
+  };
+  const GAUGED: ClientExtensionPart = {
+    extension: "Gauged",
+    appearances: {
+      equipment: [
+        {
+          id: "sample-vm",
+          faceStyle: "server",
+          statusLed: true,
+          gauges: [
+            {
+              field: "vcpuCount",
+              label: "vCPU",
+              form: "pips",
+              scale: vmSize.scale,
+              zeroIsNoValue: true,
+            },
+            { field: "cpuUtilization", label: "CPU", form: "bar", scale: percent, activity: true },
+          ],
+        },
+      ],
+      component: [
+        {
+          id: "sample-nic",
+          markerStyle: "rj45",
+          trafficMark: {
+            inField: "trafficInBitsPerSecond",
+            outField: "trafficOutBitsPerSecond",
+            scale: { kind: "decade", min: 1e3, max: 1e9, marks: 3 },
+          },
+        },
+      ],
+    },
+    colorByModes: [vmSize, hostCpu],
+  };
+  // An identifier the type forbids, as a client part built outside the type checker could give it.
+  const withId = (id: string): ColorByModeRegistration =>
+    ({ ...hostCpu, id }) as unknown as ColorByModeRegistration;
+
+  it("keeps the gauges and traffic mark on the registered appearances", () => {
+    const { registry, conflicts } = buildAppearanceRegistry([GAUGED]);
+    expect(conflicts).toEqual([]);
+    expect(registry.equipment("sample-vm")?.gauges?.map((g) => g.field)).toEqual([
+      "vcpuCount",
+      "cpuUtilization",
+    ]);
+    expect(registry.component("sample-nic")?.trafficMark?.inField).toBe("trafficInBitsPerSecond");
+  });
+
+  it("lists the registered modes in part and entry order with their Extension", () => {
+    const later: ClientExtensionPart = {
+      extension: "Later",
+      appearances: {},
+      colorByModes: [{ ...hostCpu, id: "vm-cpu-activity", requiresFeature: "vm-activity" }],
+    };
+    const { registry } = buildAppearanceRegistry([GAUGED, later]);
+    expect(registry.colorByModes().map(({ mode, extension }) => [mode.id, extension])).toEqual([
+      ["vm-size", "Gauged"],
+      ["host-cpu", "Gauged"],
+      ["vm-cpu-activity", "Later"],
+    ]);
+    expect(EMPTY_APPEARANCE_REGISTRY.colorByModes()).toEqual([]);
+  });
+
+  it("leaves out a mode outside COLOR_BY_MODES or provided by the core, keeping the rest", () => {
+    const part: ClientExtensionPart = {
+      ...GAUGED,
+      colorByModes: [withId("rainbow"), withId("none"), vmSize, withId("availability-zone")],
+    };
+    const { registry, conflicts } = buildAppearanceRegistry([part]);
+    expect(conflicts).toEqual([
+      { type: "unknown-color-by-mode", id: "rainbow", extension: "Gauged" },
+      { type: "unknown-color-by-mode", id: "none", extension: "Gauged" },
+      { type: "unknown-color-by-mode", id: "availability-zone", extension: "Gauged" },
+    ]);
+    expect(registry.colorByModes().map(({ mode }) => mode.id)).toEqual(["vm-size"]);
+    expect(registry.equipment("sample-vm")).toBeDefined();
+    expect(registry.component("sample-nic")).toBeDefined();
+  });
+
+  it("keeps the first registration of a mode and reports each later one", () => {
+    const rival: ClientExtensionPart = {
+      extension: "Rival",
+      appearances: { equipment: [{ id: "rival-unit", faceStyle: "server", statusLed: true }] },
+      colorByModes: [{ ...vmSize, label: "Rival size" }],
+    };
+    const { registry, conflicts } = buildAppearanceRegistry([GAUGED, rival]);
+    expect(conflicts).toEqual([
+      {
+        type: "duplicate-color-by-mode",
+        id: "vm-size",
+        extension: "Rival",
+        registeredBy: "Gauged",
+      },
+    ]);
+    const sizes = registry.colorByModes().filter(({ mode }) => mode.id === "vm-size");
+    expect(sizes).toEqual([{ mode: vmSize, extension: "Gauged" }]);
+    expect(registry.equipment("rival-unit")).toBeDefined();
   });
 });

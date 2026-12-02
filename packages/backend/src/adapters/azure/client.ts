@@ -37,12 +37,21 @@
 //   dependency, so `createAzureSdkApis` builds these calls over the ARM REST API with the compute
 //   client's credential, endpoint, and token scope (`createAzureNetworkRestApis`). A refused list
 //   rejects, and `classifyAzureError` classifies it as for every other read.
+// - `readActivity` reads the measured activity of the VMs and network interfaces of the last full
+//   read (hall-polish Req 26.5, 26.7, 26.20; decisions item 37) through `metrics:getBatch` on the
+//   regional endpoint `<region>.metrics.monitor.azure.com`, with `@azure/monitor-query-metrics`'
+//   `MetricsClient` and the service principal's credential: up to 50 resources of one
+//   subscription, Region, and resource type in each request, over the last complete period of 5
+//   minutes; `Percentage CPU`, 100 minus `Available Memory Percentage`, `Network In Total`, and
+//   `Network Out Total` of each virtual machine, and `BytesReceivedRate` and `BytesSentRate` of
+//   each network interface, the byte counts turned into bits per second.
 //
 // Authentication acquires an ARM token with the service principal (Req 1.4, 2.2).
 //
 // Errors. `classifyReadError` maps an ARM `AuthorizationFailed` answer to a refused read (Req 2.25),
 // an identity error, a 401 answer, and missing credentials to an authentication error, a 429 answer
-// to a rate-limit response with the provider's retry period, and every other ARM answer to a
+// and the metrics endpoint's 529 answer to a rate-limit response with the provider's retry period,
+// and every other ARM answer to a
 // provider error. A problem text names the HTTP status and the ARM error code only, never the
 // error's message, which can echo request details.
 //
@@ -54,7 +63,10 @@ import { ResourceGraphClient } from "@azure/arm-resourcegraph";
 import { MicrosoftResourceHealth } from "@azure/arm-resourcehealth";
 import { ResourceManagementClient } from "@azure/arm-resources";
 import { ClientSecretCredential } from "@azure/identity";
+import { MetricsClient } from "@azure/monitor-query-metrics";
 import {
+  ACTIVITY_FEATURES,
+  type ActivityValues,
   type AdapterResult,
   type AuthResult,
   type AzureNetworkReadClient,
@@ -68,15 +80,18 @@ import {
   type ProviderNetworkInterface,
   ProviderOperationError,
   type ProviderResource,
+  type RawActivity,
   type RawVm,
   type ReadResult,
   STATUS_SIGNAL,
+  tagEntries,
   type VmFields,
   zoneOrRegion,
 } from "@rackwalk/contract";
 import type { SecretValue } from "../../config/secrets.js";
 import type { CredentialSource } from "../factory.js";
 import type {
+  ActivityTargets,
   ClassifiedOperationError,
   ClassifiedReadError,
   ProviderClient,
@@ -121,6 +136,8 @@ export interface AzureVirtualMachine {
     | { readonly statuses?: readonly AzureInstanceViewStatus[] | undefined }
     | undefined;
   readonly timeCreated?: Date | undefined;
+  /** The tags of the virtual machine resource (hall-polish Req 25.4). */
+  readonly tags?: Readonly<Record<string, string>> | undefined;
 }
 
 /** The fields of a Resource Health availability status that the client reads. */
@@ -288,6 +305,56 @@ export interface AzureApis {
   };
   /** The network lists of network-topology Requirement 5 (design choice 11). */
   readonly network: AzureNetworkApis;
+  /**
+   * The `metrics:getBatch` client of one regional Azure Monitor endpoint, such as
+   * `https://eastus.metrics.monitor.azure.com` (hall-polish Req 26.7). Only reads.
+   */
+  readonly metrics: (endpoint: string) => AzureMetricsBatchApi;
+}
+
+/** The query options of one `metrics:getBatch` request, as `@azure/monitor-query-metrics` takes them. */
+export interface AzureMetricsQueryOptions {
+  readonly startTime: Date;
+  readonly endTime: Date;
+  /** The time grain, in ISO 8601: `PT5M`. */
+  readonly interval: string;
+  /** The aggregations, comma-separated: `average,total`. */
+  readonly aggregation: string;
+}
+
+/** One data point of a metric, as the SDK gives it. */
+export interface AzureMetricValue {
+  readonly average?: number | undefined;
+  readonly total?: number | undefined;
+}
+
+/** One metric of one resource, as the SDK gives it. */
+export interface AzureMetric {
+  /** The metric's name, such as `Percentage CPU`. */
+  readonly name: string;
+  /** `Success`, or the error of this metric alone. */
+  readonly errorCode?: string | undefined;
+  readonly timeseries: readonly { readonly data?: readonly AzureMetricValue[] | undefined }[];
+}
+
+/** The metrics of one resource of a `metrics:getBatch` answer, as the SDK gives them. */
+export interface AzureMetricsResult {
+  readonly resourceId?: string | undefined;
+  readonly metrics: readonly AzureMetric[];
+}
+
+/**
+ * `metrics:getBatch` of one regional endpoint, in the shape of `@azure/monitor-query-metrics`'
+ * `MetricsClient.queryResources`: up to 50 resources of one subscription, Region, and resource
+ * type. A failed request rejects with the SDK's `RestError` (its `statusCode` and `code`).
+ */
+export interface AzureMetricsBatchApi {
+  queryResources(
+    resourceIds: string[],
+    metricNames: string[],
+    metricNamespace: string,
+    options: AzureMetricsQueryOptions,
+  ): Promise<readonly AzureMetricsResult[]>;
 }
 
 /** What the SDK clients are built from. Holds credential values: never log it. */
@@ -325,6 +392,9 @@ export function createAzureSdkApis(input: AzureApiInput): AzureApis {
       endpoint: input.endpoint,
       scope: input.scope,
     }),
+    // The batch endpoint accepts a token of the ARM audience, the SDK's default scope.
+    metrics: (endpoint) =>
+      new MetricsClient(endpoint, credential, { credentials: { scopes: [input.scope] } }),
   };
 }
 
@@ -660,6 +730,276 @@ function zoneRow(row: unknown): { id: string; zones: string[] } | undefined {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Measured activity (hall-polish Req 26.7, 26.20; decisions item 37)
+// ---------------------------------------------------------------------------------------------
+
+/** The length of the period that each activity read covers: 5 minutes. */
+export const AZURE_ACTIVITY_PERIOD_SECONDS = 300;
+
+/** The most resources that one `metrics:getBatch` request may name. */
+export const AZURE_RESOURCES_PER_BATCH = 50;
+
+/** How many `metrics:getBatch` requests an activity read has open at once. */
+export const AZURE_BATCHES_IN_FLIGHT = 8;
+
+/** The metric namespace, which is the resource type, of virtual machines. */
+export const AZURE_VM_METRIC_NAMESPACE = "Microsoft.Compute/virtualMachines";
+
+/** The metric namespace, which is the resource type, of network interfaces. */
+export const AZURE_NIC_METRIC_NAMESPACE = "Microsoft.Network/networkInterfaces";
+
+/** One Azure Monitor metric that the activity read requests for each resource of a type. */
+export interface AzureActivityMetric {
+  readonly metricName: string;
+  readonly aggregation: "average" | "total";
+  readonly field: keyof ActivityValues;
+  /** The field's value from the aggregated value of the period. */
+  readonly convert: (value: number) => number;
+}
+
+/** Bytes counted over the period as bits per second. */
+const bytesOverPeriodAsBitsPerSecond = (bytes: number): number =>
+  (bytes * 8) / AZURE_ACTIVITY_PERIOD_SECONDS;
+
+/**
+ * The metrics of each virtual machine. `Percentage CPU` and `Available Memory Percentage` are
+ * percentages, read as their average; memory in use is 100 minus the available percentage.
+ * `Network In Total` and `Network Out Total` count bytes, so their total over the period × 8 / 300
+ * gives bits per second.
+ */
+export const AZURE_VM_ACTIVITY_METRICS: readonly AzureActivityMetric[] = Object.freeze([
+  {
+    metricName: "Percentage CPU",
+    aggregation: "average",
+    field: "cpuUtilization",
+    convert: (percent) => percent,
+  },
+  {
+    metricName: "Available Memory Percentage",
+    aggregation: "average",
+    field: "memoryUtilization",
+    convert: (available) => 100 - available,
+  },
+  {
+    metricName: "Network In Total",
+    aggregation: "total",
+    field: "networkInBitsPerSecond",
+    convert: bytesOverPeriodAsBitsPerSecond,
+  },
+  {
+    metricName: "Network Out Total",
+    aggregation: "total",
+    field: "networkOutBitsPerSecond",
+    convert: bytesOverPeriodAsBitsPerSecond,
+  },
+]);
+
+/**
+ * The metrics of each network interface. Despite their names, `BytesReceivedRate` and
+ * `BytesSentRate` count bytes (unit Bytes, aggregation Total), so their total × 8 / 300 gives bits
+ * per second.
+ */
+export const AZURE_INTERFACE_ACTIVITY_METRICS: readonly AzureActivityMetric[] = Object.freeze([
+  {
+    metricName: "BytesReceivedRate",
+    aggregation: "total",
+    field: "trafficInBitsPerSecond",
+    convert: bytesOverPeriodAsBitsPerSecond,
+  },
+  {
+    metricName: "BytesSentRate",
+    aggregation: "total",
+    field: "trafficOutBitsPerSecond",
+    convert: bytesOverPeriodAsBitsPerSecond,
+  },
+]);
+
+/**
+ * The last complete period of 5 minutes at `now` (epoch milliseconds): it ends at the latest
+ * multiple of 5 minutes at or before `now` and starts 5 minutes earlier.
+ */
+export function azureActivityPeriod(now: number): { readonly start: Date; readonly end: Date } {
+  const length = AZURE_ACTIVITY_PERIOD_SECONDS * 1_000;
+  const end = Math.floor(now / length) * length;
+  return { start: new Date(end - length), end: new Date(end) };
+}
+
+/** A Region name that may stand in a host name: letters and digits only, such as `eastus2`. */
+const REGION_NAME = /^[a-z0-9]{1,64}$/i;
+
+/**
+ * The regional Azure Monitor metrics endpoint of a Region, `https://<region>.metrics.monitor.azure.com`,
+ * or undefined where the name could not stand in a host name, so that no token goes elsewhere.
+ */
+export function azureMetricsEndpoint(region: string): string | undefined {
+  return REGION_NAME.test(region)
+    ? `https://${region.toLowerCase()}.metrics.monitor.azure.com`
+    : undefined;
+}
+
+/** A VM or network interface resource identifier: its subscription and resource type. */
+const ACTIVITY_RESOURCE_ID =
+  /^\/subscriptions\/([^/]+)\/resourcegroups\/[^/]+\/providers\/(microsoft\.compute\/virtualmachines|microsoft\.network\/networkinterfaces)\/[^/]+$/i;
+
+/** One item whose activity is read, as it is reported back. */
+export interface AzureActivityMember {
+  readonly category: RawActivity["category"];
+  readonly kind: RawActivity["kind"];
+  readonly providerId: ProviderId;
+}
+
+/** One `metrics:getBatch` request: up to 50 resources of one subscription, Region, and type. */
+export interface AzureActivityBatch {
+  readonly subscriptionId: string;
+  readonly region: string;
+  readonly endpoint: string;
+  readonly namespace: string;
+  readonly metrics: readonly AzureActivityMetric[];
+  readonly members: readonly AzureActivityMember[];
+}
+
+/**
+ * The `metrics:getBatch` requests of an activity read (pure): the VMs of `targets.compute` where
+ * `features` holds `vm-activity`, and the network interfaces among `targets.components` where it
+ * holds `interface-activity`, grouped by subscription, Region, and resource type, and cut into
+ * batches of at most 50 resources. A VM's Region is its own; a network interface's is that of the
+ * VM it belongs to, because Azure attaches an interface only to a VM of its own Region. An item
+ * whose id is no VM or network interface resource id, an interface whose VM is not among the read
+ * VMs, and an item whose Region could not stand in a host name are left out. Each resource is
+ * requested once. The batches are in the order of their group keys, the members of a group in the
+ * order of `targets`.
+ */
+export function azureActivityBatches(targets: ActivityTargets): AzureActivityBatch[] {
+  const wantsVms = targets.features.includes(ACTIVITY_FEATURES.vmActivity);
+  const wantsInterfaces = targets.features.includes(ACTIVITY_FEATURES.interfaceActivity);
+  const groups = new Map<
+    string,
+    Omit<AzureActivityBatch, "members"> & { members: AzureActivityMember[] }
+  >();
+  const seen = new Set<string>();
+  const add = (member: AzureActivityMember, region: string, expectedType: string): void => {
+    const match = ACTIVITY_RESOURCE_ID.exec(member.providerId);
+    const subscriptionId = match?.[1];
+    const type = match?.[2]?.toLowerCase();
+    const endpoint = azureMetricsEndpoint(region);
+    const id = member.providerId.toLowerCase();
+    if (
+      subscriptionId === undefined ||
+      type !== expectedType ||
+      endpoint === undefined ||
+      seen.has(id)
+    ) {
+      return;
+    }
+    seen.add(id);
+    const isVm = type === AZURE_VM_METRIC_NAMESPACE.toLowerCase();
+    const key = `${subscriptionId.toLowerCase()}\u0000${region.toLowerCase()}\u0000${type}`;
+    let group = groups.get(key);
+    if (group === undefined) {
+      group = {
+        subscriptionId,
+        region: region.toLowerCase(),
+        endpoint,
+        namespace: isVm ? AZURE_VM_METRIC_NAMESPACE : AZURE_NIC_METRIC_NAMESPACE,
+        metrics: isVm ? AZURE_VM_ACTIVITY_METRICS : AZURE_INTERFACE_ACTIVITY_METRICS,
+        members: [],
+      };
+      groups.set(key, group);
+    }
+    group.members.push(member);
+  };
+
+  const vmRegions = new Map<string, string>();
+  for (const entity of targets.compute.entities) {
+    if (entity.kind !== COMPUTE_KINDS.vm) continue;
+    vmRegions.set(entity.providerId.toLowerCase(), entity.region);
+    if (wantsVms) {
+      add(
+        { category: "entity", kind: entity.kind, providerId: entity.providerId },
+        entity.region,
+        AZURE_VM_METRIC_NAMESPACE.toLowerCase(),
+      );
+    }
+  }
+  if (wantsInterfaces) {
+    for (const component of targets.components ?? []) {
+      const region = vmRegions.get(component.entityProviderId.toLowerCase());
+      if (region === undefined) continue;
+      add(
+        { category: "component", kind: component.kind, providerId: component.providerId },
+        region,
+        AZURE_NIC_METRIC_NAMESPACE.toLowerCase(),
+      );
+    }
+  }
+
+  const batches: AzureActivityBatch[] = [];
+  for (const key of [...groups.keys()].sort()) {
+    const { members, ...group } = groups.get(key) as AzureActivityBatch;
+    for (let start = 0; start < members.length; start += AZURE_RESOURCES_PER_BATCH) {
+      batches.push({ ...group, members: members.slice(start, start + AZURE_RESOURCES_PER_BATCH) });
+    }
+  }
+  return batches;
+}
+
+/**
+ * The aggregated value of one metric over the period, or undefined where Azure measured none: the
+ * mean of the data points' averages, or the sum of their totals. With the period as the time
+ * grain there is one data point. A metric with an error code other than `Success` gives none.
+ */
+export function azureMetricValue(
+  metric: AzureMetric | undefined,
+  aggregation: AzureActivityMetric["aggregation"],
+): number | undefined {
+  if (metric === undefined || (metric.errorCode !== undefined && metric.errorCode !== "Success")) {
+    return undefined;
+  }
+  const values: number[] = [];
+  for (const series of metric.timeseries) {
+    for (const point of series.data ?? []) {
+      const value = aggregation === "average" ? point.average : point.total;
+      if (value !== undefined && Number.isFinite(value)) values.push(value);
+    }
+  }
+  if (values.length === 0) return undefined;
+  const sum = values.reduce((a, b) => a + b, 0);
+  return aggregation === "average" ? sum / values.length : sum;
+}
+
+/**
+ * The measured Activity_Values of the members of one batch from its answer (pure): each answered
+ * resource, matched to a member by its id without case, with the value of each metric that Azure
+ * measured, converted to the field's unit. A member without any measured value gives no item.
+ */
+export function azureBatchActivity(
+  batch: AzureActivityBatch,
+  results: readonly AzureMetricsResult[],
+): RawActivity[] {
+  const byId = new Map<string, AzureMetricsResult>();
+  for (const result of results) {
+    if (result.resourceId !== undefined) byId.set(result.resourceId.toLowerCase(), result);
+  }
+  const items: RawActivity[] = [];
+  for (const member of batch.members) {
+    const result = byId.get(member.providerId.toLowerCase());
+    if (result === undefined) continue;
+    const values: ActivityValues = {};
+    for (const wanted of batch.metrics) {
+      const metric = result.metrics.find(
+        (candidate) => candidate.name.toLowerCase() === wanted.metricName.toLowerCase(),
+      );
+      const value = azureMetricValue(metric, wanted.aggregation);
+      if (value !== undefined) values[wanted.field] = wanted.convert(value);
+    }
+    if (Object.keys(values).length > 0) {
+      items.push({ ...member, values });
+    }
+  }
+  return items;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Endpoints
 // ---------------------------------------------------------------------------------------------
 
@@ -723,6 +1063,8 @@ export interface AzureVmRecord {
   readonly statusTime: number | undefined;
   /** Epoch ms at which the machine was created, where ARM reports it. */
   readonly timeCreated: number | undefined;
+  /** The tags of the virtual machine resource; absent where it has none (hall-polish Req 25.4). */
+  readonly tags?: Readonly<Record<string, string>>;
 }
 
 /** The vCPU count and memory of one virtual machine size. */
@@ -763,6 +1105,7 @@ export function azureVmRecord(vm: AzureVirtualMachine): AzureVmRecord | undefine
     statusCodes: statuses.flatMap((status) => (nonEmpty(status.code) ? [status.code] : [])),
     statusTime: timeOf("PowerState/") ?? timeOf("ProvisioningState/"),
     timeCreated: created === undefined || Number.isNaN(created) ? undefined : created,
+    ...(vm.tags !== undefined ? { tags: { ...vm.tags } } : {}),
   };
 }
 
@@ -811,6 +1154,8 @@ export function azureRawVm(input: {
     ipAddresses: [],
     lastPowerChange: vm.statusTime ?? vm.timeCreated ?? 0,
     canSuspend: vm.hibernationEnabled,
+    // From the virtual machine resource already read: no new request (hall-polish Req 25.2, 25.4).
+    tags: tagEntries(vm.tags ?? {}),
   };
   return {
     providerId: vm.id,
@@ -966,6 +1311,15 @@ export function classifyAzureError(error: unknown): ClassifiedReadError | undefi
       ...(retryPeriod !== undefined ? { retryPeriod } : {}),
     };
   }
+  if (statusCode === 529) {
+    // The Azure Monitor metrics endpoint answers 529 when it throttles (decisions item 37).
+    const retryPeriod = retryPeriodOf(retryAfter);
+    return {
+      outcome: "rate-limited",
+      problem: "Azure Monitor limited the rate of metric requests (HTTP 529)",
+      ...(retryPeriod !== undefined ? { retryPeriod } : {}),
+    };
+  }
   return {
     outcome: "provider-error",
     problem: `Azure Resource Manager answered with ${describeAnswer(statusCode, code)}`,
@@ -1081,9 +1435,17 @@ export class AzureClient
   readonly #clock: Clock;
   readonly #createApis: (input: AzureApiInput) => AzureApis;
   readonly #pending: AzurePendingTransitions;
-  /** The APIs of the credential values they were built from, and the subscription they read. */
+  /**
+   * The APIs of the credential values they were built from, the subscription they read, and the
+   * `metrics:getBatch` client of each regional endpoint built so far.
+   */
   #built:
-    | { values: Readonly<Record<string, SecretValue>>; apis: AzureApis; subscriptionId: string }
+    | {
+        values: Readonly<Record<string, SecretValue>>;
+        apis: AzureApis;
+        subscriptionId: string;
+        metrics: Map<string, AzureMetricsBatchApi>;
+      }
     | undefined;
   /** The sizes of each location that answered. */
   readonly #sizes = new Map<string, ReadonlyMap<string, AzureVmSize>>();
@@ -1341,6 +1703,48 @@ export class AzureClient
     return networks;
   }
 
+  /**
+   * The measured activity of the VMs and network interfaces among `targets`, read through
+   * `metrics:getBatch` on `<region>.metrics.monitor.azure.com` over the last complete period of 5
+   * minutes, with the Cloud_Connection's service principal (hall-polish Req 26.5, 26.7, 26.20):
+   * the batches of `azureActivityBatches`, at most `AZURE_BATCHES_IN_FLIGHT` at once. One item per
+   * resource with at least one value; the values are measured, not stepped. Reads nothing where
+   * `targets.features` holds neither activity feature. A failed request rejects with the SDK's
+   * error, which `classifyReadError` classifies (HTTP 529 as a rate-limit response).
+   */
+  async readActivity(targets: ActivityTargets): Promise<RawActivity[]> {
+    const batches = azureActivityBatches(targets);
+    if (batches.length === 0) {
+      return [];
+    }
+    const period = azureActivityPeriod(this.#clock.now());
+    const options: AzureMetricsQueryOptions = {
+      startTime: period.start,
+      endTime: period.end,
+      interval: "PT5M",
+      aggregation: "average,total",
+    };
+    const results: RawActivity[][] = new Array(batches.length);
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (next < batches.length) {
+        const index = next++;
+        const batch = batches[index] as AzureActivityBatch;
+        const answer = await this.#metricsClient(batch.endpoint).queryResources(
+          batch.members.map((member) => member.providerId),
+          batch.metrics.map((metric) => metric.metricName),
+          batch.namespace,
+          options,
+        );
+        results[index] = azureBatchActivity(batch, answer);
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(AZURE_BATCHES_IN_FLIGHT, batches.length) }, worker),
+    );
+    return results.flat();
+  }
+
   classifyReadError(error: unknown): ClassifiedReadError | undefined {
     return classifyAzureError(error);
   }
@@ -1372,9 +1776,24 @@ export class AzureClient
       subscriptionId,
       ...this.#endpoint,
     });
-    this.#built = { values, apis, subscriptionId };
+    this.#built = { values, apis, subscriptionId, metrics: new Map() };
     this.#sizes.clear();
     return apis;
+  }
+
+  /** The `metrics:getBatch` client of a regional endpoint, for the current APIs. */
+  #metricsClient(endpoint: string): AzureMetricsBatchApi {
+    const apis = this.#apis();
+    const built = this.#built;
+    if (built === undefined) {
+      throw new AzureCredentialsMissingError("subscriptionId");
+    }
+    let client = built.metrics.get(endpoint);
+    if (client === undefined) {
+      client = apis.metrics(endpoint);
+      built.metrics.set(endpoint, client);
+    }
+    return client;
   }
 
   /** The subscription of the current APIs. Call after `#apis()`. */

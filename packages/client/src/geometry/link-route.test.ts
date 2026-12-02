@@ -17,23 +17,27 @@ import type {
 import { describe, expect, it } from "vitest";
 import { type DisplayedState, fromLayoutAndState } from "../state/displayed-state.js";
 import { componentFace, componentPosition } from "./component-position.js";
-import { routeLink } from "./link-route.js";
 import {
+  CABLE_MANAGER_LANES_ACROSS,
+  CABLE_MANAGER_LAYERS,
+  LINK_SURFACE_STANDOFF,
+  laneOf,
+  routeLink,
+  TRAY_LANES_ACROSS,
+  TRAY_LAYERS,
+  trayLane,
+} from "./link-route.js";
+import {
+  cableManagerLane,
   type HallGeometry,
   placeHall,
+  RACK_HEIGHT,
+  type RackPlacement,
   type RowPlacement,
   TRAY_BOTTOM_HEIGHT,
   type TraySegment,
 } from "./place-hall.js";
-import {
-  type Box3,
-  distance3,
-  rectContains,
-  segmentCrossesBox,
-  toFloor,
-  type Vec3,
-  vec3,
-} from "./vec.js";
+import { type Box3, distance3, segmentCrossesBox, type Vec3, vec3 } from "./vec.js";
 
 const hostA = "c1:host-a" as EntityKey;
 const hostB = "c1:host-b" as EntityKey;
@@ -186,9 +190,10 @@ describe("routeLink", () => {
     if (!route || !a || !b || !tray) return;
     expect(route[0]).toEqual(a);
     expect(route[route.length - 1]).toEqual(b);
-    const inner = route.slice(1, -1);
-    expect(inner.every((p) => p.y > TRAY_BOTTOM_HEIGHT)).toBe(true);
-    expect(inner.some((p) => p.z === tray.from.z)).toBe(true);
+    const lane = trayLane(tray, laneOf("c1:same-row", TRAY_LANES_ACROSS, TRAY_LAYERS)).from;
+    const inTray = route.filter((p) => p.y > TRAY_BOTTOM_HEIGHT);
+    expect(inTray.length).toBeGreaterThanOrEqual(2);
+    expect(inTray.every((p) => p.y === lane.y && p.z === lane.z)).toBe(true);
   });
 
   it("routes a Link between two Rows through the cross tray between them", () => {
@@ -198,8 +203,12 @@ describe("routeLink", () => {
     const tray2 = geometry.rows.get(row2)?.tray;
     expect(route && cross && tray1 && tray2).toBeTruthy();
     if (!route || !cross || !tray1 || !tray2) return;
-    expect(route.some((p) => p.x === cross.from.x && p.z === tray1.from.z)).toBe(true);
-    expect(route.some((p) => p.x === cross.from.x && p.z === tray2.from.z)).toBe(true);
+    const lane = laneOf("c1:cross-row", TRAY_LANES_ACROSS, TRAY_LAYERS);
+    const x = trayLane(cross, lane).from.x;
+    const z1 = trayLane(tray1, lane).from.z;
+    const z2 = trayLane(tray2, lane).from.z;
+    expect(route.some((p) => p.x === x && p.z === z1)).toBe(true);
+    expect(route.some((p) => p.x === x && p.z === z2)).toBe(true);
     expect(route[route.length - 1]).toEqual(
       componentPosition(geometry, state, "c1:sw-p0" as ComponentKey),
     );
@@ -273,6 +282,29 @@ function defined<T>(value: T | undefined, what: string): T {
   return value;
 }
 
+/** The points of one riser: Component, out of the recess, across the post, into the channel,
+ * top of the cable manager, across the top cap, in the tray lane. */
+const RISER_POINTS = 7;
+
+/**
+ * The solid parts of a Rack that no segment of a route may pass through: the side panels, the
+ * posts, the plinth, and the power strips. The cable managers hold the lanes, and the front
+ * channels are open, so neither is solid; the top cap is solid except for the cable entry above
+ * each cable-manager lane, which `checkRiser` allows for the lane segment only.
+ */
+function solidsOf(rack: RackPlacement): Box3[] {
+  const { posts } = rack.frame;
+  return [
+    ...rack.frame.sidePanels,
+    posts.frontLeft,
+    posts.frontRight,
+    posts.rearLeft,
+    posts.rearRight,
+    rack.frame.plinth,
+    ...rack.rearFittings.powerStrips,
+  ];
+}
+
 function within(p: Vec3, box: Box3): boolean {
   return (
     p.x >= box.min.x - EPS &&
@@ -295,13 +327,98 @@ function rowOf(g: HallGeometry, s: DisplayedState, key: ComponentKey): RowPlacem
 
 interface CheckedRoute {
   route: Vec3[];
-  /** The points on the trays' centre lines: the route without the rise and the descent. */
+  /** The points in the tray lanes: the route without the two risers, from A's riser top on. */
   run: Vec3[];
-  /** For each segment of the run, the labels of the trays whose boxes hold the whole segment. */
+  /** For each segment of the run, the labels of the trays whose boxes hold its midpoint. */
   holders: string[][];
   rowA: RowPlacement;
   rowB: RowPlacement;
   cross: TraySegment;
+  /** The Panel_Face of the channel that each riser climbs in. */
+  channelFaces: [string, string];
+}
+
+/**
+ * Checks one riser, from the Component at `riser[0]` to the tray lane at `riser[6]`, against the
+ * route of design choice 9 and decisions item 51, and returns the face of its channel.
+ */
+function checkRiser(
+  g: HallGeometry,
+  s: DisplayedState,
+  riser: readonly Vec3[],
+  key: ComponentKey,
+  linkKey: string,
+): string {
+  const placed = defined(componentFace(g, s, key), `face of ${key}`);
+  const rack = defined(g.racks.get(placed.equipment.rack), `Rack of ${key}`);
+  const row = defined(g.rows.get(rack.row), `Row of ${key}`);
+  const p = defined(componentPosition(g, s, key), `position of ${key}`);
+  const [r0, r1, r2, r3, r4, r5, r6] = riser.map((q) => defined(q, "riser point"));
+  if (!r0 || !r1 || !r2 || !r3 || !r4 || !r5 || !r6) throw new Error("short riser");
+  const face = placed.panelFace;
+  const outward = face === "front" ? rack.facing : -rack.facing;
+  const outerZ = (face === "front" ? rack.frontFace : rack.rearFace).center.z;
+  const cx = rack.frontFace.center.x;
+
+  expect(r0).toEqual(p);
+  // a. Straight out of the recess to just in front of the face's outer plane.
+  expect([r1.x, r1.y]).toEqual([p.x, p.y]);
+  expect((r1.z - outerZ) * outward).toBeCloseTo(LINK_SURFACE_STANDOFF, 9);
+  // b. Along the face at the Component's own height, across the post, to the nearer side.
+  expect([r2.y, r2.z]).toEqual([p.y, r1.z]);
+  const channel = defined(
+    rack.cableManagerLanes.channels.find(
+      (c) =>
+        c.face === face &&
+        r2.x >= Math.min(c.acrossFrom, c.acrossTo) &&
+        r2.x <= Math.max(c.acrossFrom, c.acrossTo),
+    ),
+    `channel of ${key}`,
+  );
+  if (p.x !== cx) expect(Math.sign(r2.x - cx)).toBe(Math.sign(p.x - cx));
+  // The face run stays within the Component's own Equipment item's height.
+  expect(p.y).toBeGreaterThan(placed.equipment.box.min.y);
+  expect(p.y).toBeLessThan(placed.equipment.box.max.y);
+  // c. Into the channel to the lane that the key gives; d. up the lane to above the Rack top.
+  const managerLane = laneOf(linkKey, CABLE_MANAGER_LANES_ACROSS, CABLE_MANAGER_LAYERS);
+  const lane = cableManagerLane(
+    rack.cableManagerLanes,
+    channel,
+    managerLane.across,
+    managerLane.layer,
+  ).from;
+  expect(r3).toEqual(vec3(lane.x, p.y, lane.z));
+  expect(r4).toEqual(vec3(lane.x, RACK_HEIGHT + LINK_SURFACE_STANDOFF, lane.z));
+  // e. Across the top cap, over the Rack's own footprint; f. straight up into the tray lane.
+  const trayPoint = trayLane(row.tray, laneOf(linkKey, TRAY_LANES_ACROSS, TRAY_LAYERS)).from;
+  expect(r5).toEqual(vec3(lane.x, r4.y, trayPoint.z));
+  expect(r6).toEqual(vec3(lane.x, trayPoint.y, trayPoint.z));
+  for (const q of [r4, r5]) {
+    expect(q.x).toBeGreaterThan(rack.footprint.minX);
+    expect(q.x).toBeLessThan(rack.footprint.maxX);
+    expect(q.z).toBeGreaterThanOrEqual(rack.footprint.minZ);
+    expect(q.z).toBeLessThanOrEqual(rack.footprint.maxZ);
+  }
+  expect(r5.z).toBeGreaterThan(row.tray.box.min.z);
+  expect(r5.z).toBeLessThan(row.tray.box.max.z);
+  expect(within(r6, row.tray.box)).toBe(true);
+
+  // No segment of the riser passes through an Equipment box, a solid part of its Rack, another
+  // Rack, or the top cap other than through the cable entry above its lane (segment c→d).
+  for (let i = 0; i + 1 < RISER_POINTS; i += 1) {
+    const a = defined(riser[i], "riser point");
+    const b = defined(riser[i + 1], "riser point");
+    for (const e of g.equipment.values()) expect(segmentCrossesBox(a, b, e.box)).toBe(false);
+    for (const other of g.racks.values()) {
+      if (other.id !== rack.id) {
+        expect(segmentCrossesBox(a, b, other.box)).toBe(false);
+        continue;
+      }
+      for (const solid of solidsOf(rack)) expect(segmentCrossesBox(a, b, solid)).toBe(false);
+      if (i !== 3) expect(segmentCrossesBox(a, b, rack.frame.topCap)).toBe(false);
+    }
+  }
+  return channel.face;
 }
 
 /**
@@ -323,44 +440,47 @@ function checkRoute(g: HallGeometry, s: DisplayedState, linkKey: string): Checke
     "cross tray",
   );
   const n = route.length;
-  expect(n).toBeGreaterThanOrEqual(5);
+  // Two risers of seven points; they share the top point when both rise at one x in one tray.
+  expect(n).toBeGreaterThanOrEqual(2 * RISER_POINTS - 1);
 
   // Starts and ends at the Component positions (criterion 7).
   expect(route[0]).toEqual(a);
   expect(route[n - 1]).toEqual(b);
 
-  // Straight up from A to the tray height, then over to A's Row tray centre line.
-  expect(route[1]).toEqual(vec3(a.x, rowA.tray.from.y, a.z));
-  expect(route[2]).toEqual(vec3(a.x, rowA.tray.from.y, rowA.tray.from.z));
-  // Out of B's Row tray centre line, then straight down to B.
-  expect(route[n - 3]).toEqual(vec3(b.x, rowB.tray.from.y, rowB.tray.from.z));
-  expect(route[n - 2]).toEqual(vec3(b.x, rowB.tray.from.y, b.z));
-  expect(defined(route[1], "rise").y).toBeGreaterThan(a.y);
-  expect(defined(route[n - 2], "descent").y).toBeGreaterThan(b.y);
+  // Each end rises along its face, up a cable-manager lane, across the top cap, and up into the
+  // tray lane (hall-polish Requirement 8, criterion 2; decisions item 51).
+  const faceA = checkRiser(g, s, route.slice(0, RISER_POINTS), l.endpoints[0], linkKey);
+  const faceB = checkRiser(g, s, route.slice(-RISER_POINTS).reverse(), l.endpoints[1], linkKey);
 
-  // Between the rise and the descent the route never runs below the tray bottom (2.8 m).
-  for (const p of route.slice(1, -1)) expect(p.y).toBeGreaterThanOrEqual(TRAY_BOTTOM_HEIGHT);
-
-  // Along the trays, every point and every segment lies inside a tray box.
-  const run = route.slice(2, -2);
+  // Between the risers the route never runs below the tray bottom (2.8 m) and keeps its tray
+  // lane: its height and its position across each tray are the lane's (criterion 1).
+  const run = route.slice(RISER_POINTS - 1, n - (RISER_POINTS - 1));
+  const lane = laneOf(linkKey, TRAY_LANES_ACROSS, TRAY_LAYERS);
+  const laneY = trayLane(rowA.tray, lane).from.y;
+  for (const p of run) {
+    expect(p.y).toBeGreaterThanOrEqual(TRAY_BOTTOM_HEIGHT);
+    expect(p.y).toBe(laneY);
+  }
   expect(within(defined(run[0], "run start"), rowA.tray.box)).toBe(true);
   expect(within(defined(run[run.length - 1], "run end"), rowB.tray.box)).toBe(true);
-  for (const p of run) expect(g.cableTrays.some((t) => within(p, t.box))).toBe(true);
+
+  // Along the trays, every point of every segment lies inside a tray box, and no segment passes
+  // through a Rack or an Equipment item.
   const holders: string[][] = [];
   for (let i = 0; i + 1 < run.length; i += 1) {
     const p = defined(run[i], "run point");
     const q = defined(run[i + 1], "run point");
-    holders.push(g.cableTrays.filter((t) => within(p, t.box) && within(q, t.box)).map(trayLabel));
-  }
-
-  // No segment passes through a Rack.
-  for (let i = 0; i + 1 < n; i += 1) {
-    const p = defined(route[i], "route point");
-    const q = defined(route[i + 1], "route point");
+    for (let k = 0; k <= 10; k += 1) {
+      const t = k / 10;
+      const m = vec3(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, p.z + (q.z - p.z) * t);
+      expect(g.cableTrays.some((tray) => within(m, tray.box))).toBe(true);
+    }
+    const mid = vec3((p.x + q.x) / 2, (p.y + q.y) / 2, (p.z + q.z) / 2);
+    holders.push(g.cableTrays.filter((t) => within(mid, t.box)).map(trayLabel));
     for (const placed of g.racks.values()) expect(segmentCrossesBox(p, q, placed.box)).toBe(false);
   }
 
-  return { route, run, holders, rowA, rowB, cross };
+  return { route, run, holders, rowA, rowB, cross, channelFaces: [faceA, faceB] };
 }
 
 describe("routeLink through the Cable_Trays (Requirement 10, criteria 7 and 8)", () => {
@@ -377,55 +497,47 @@ describe("routeLink through the Cable_Trays (Requirement 10, criteria 7 and 8)",
     const { run, holders, rowA, rowB, cross, route } = checkRoute(g, s, "c1:row-rear");
     expect(rowA.id).toBe(r1);
     expect(rowB.id).toBe(r1);
-    // Along r1's tray only, on its centre line, and never into the cross tray.
+    // Along r1's tray only, in its lane, and never into the cross tray.
     expect(holders).toEqual([[r1]]);
+    const lane = trayLane(rowA.tray, laneOf("c1:row-rear", TRAY_LANES_ACROSS, TRAY_LAYERS)).from;
     for (const p of run) {
       expect(within(p, rowA.tray.box)).toBe(true);
-      expect(p.z).toBe(rowA.tray.from.z);
+      expect(p.z).toBe(lane.z);
     }
     expect(route.some((p) => within(p, cross.box))).toBe(false);
-    expect(route).toHaveLength(6);
+    expect(route).toHaveLength(2 * RISER_POINTS);
   });
 
-  it("rises and descends in the rear aisle for Components on the rear face", () => {
-    const { route, rowA } = checkRoute(g, s, "c1:row-rear");
-    const rise = defined(route[1], "rise");
-    const descent = defined(route[route.length - 2], "descent");
-    expect(rectContains(rowA.rearAisle.rect, toFloor(rise))).toBe(true);
-    expect(rectContains(rowA.rearAisle.rect, toFloor(descent))).toBe(true);
+  it("climbs the rear cable managers for Components on the rear face", () => {
+    expect(checkRoute(g, s, "c1:row-rear").channelFaces).toEqual(["rear", "rear"]);
   });
 
   it("routes a Link from a front-face Component to a rear-face Component in one Row", () => {
-    const { route, holders, rowA } = checkRoute(g, s, "c1:row-front-rear");
+    const { holders, channelFaces } = checkRoute(g, s, "c1:row-front-rear");
     expect(holders).toEqual([[r1]]);
-    const rise = defined(route[1], "rise");
-    const descent = defined(route[route.length - 2], "descent");
-    expect(rectContains(rowA.frontAisle.rect, toFloor(rise))).toBe(true);
-    expect(rectContains(rowA.rearAisle.rect, toFloor(descent))).toBe(true);
+    expect(channelFaces).toEqual(["front", "rear"]);
   });
 
   it("routes a Link between the front and the rear face of one Equipment item over its Rack", () => {
-    const { route, run, rowA } = checkRoute(g, s, "c1:same-equipment");
-    // Up the front, over the Rack top through the tray, down the rear. The front and the rear
-    // Component areas sit at different x, so the route runs along the tray centre line from the
-    // front Component's x to the rear Component's x: two points in the tray.
-    expect(route).toHaveLength(6);
-    expect(run).toHaveLength(2);
+    const { run, rowA, channelFaces } = checkRoute(g, s, "c1:same-equipment");
+    // Up a front channel, over the top cap into the tray, along the tray lane to above a rear
+    // channel, and down it: one or two points in the tray, both in r1's tray lane.
+    expect(channelFaces).toEqual(["front", "rear"]);
+    expect(run.length).toBeGreaterThanOrEqual(1);
+    expect(run.length).toBeLessThanOrEqual(2);
     for (const p of run) expect(within(p, rowA.tray.box)).toBe(true);
-    const [p, q] = [defined(run[0], "tray point"), defined(run[1], "tray point")];
-    expect([q.y, q.z]).toEqual([p.y, p.z]);
-    expect(rectContains(rowA.frontAisle.rect, toFloor(defined(route[1], "rise")))).toBe(true);
-    expect(rectContains(rowA.rearAisle.rect, toFloor(defined(route[4], "descent")))).toBe(true);
   });
 
   it("routes a Link between two Rows of one column through the cross tray between them", () => {
     const { run, holders, rowA, rowB, cross } = checkRoute(g, s, "c1:same-column");
     expect([rowA.id, rowB.id]).toEqual([r1, r2]);
-    // Along r1's tray to the spine, along the cross tray, then along r2's tray.
+    // Along r1's tray to the cross tray's lane, along it, then along r2's tray.
     expect(holders).toEqual([[r1], ["cross"], [r2]]);
-    const y = cross.from.y;
-    expect(run).toContainEqual(vec3(cross.from.x, y, rowA.tray.from.z));
-    expect(run).toContainEqual(vec3(cross.from.x, y, rowB.tray.from.z));
+    const lane = laneOf("c1:same-column", TRAY_LANES_ACROSS, TRAY_LAYERS);
+    const x = trayLane(cross, lane).from.x;
+    const y = trayLane(cross, lane).from.y;
+    expect(run).toContainEqual(vec3(x, y, trayLane(rowA.tray, lane).from.z));
+    expect(run).toContainEqual(vec3(x, y, trayLane(rowB.tray, lane).from.z));
   });
 
   it("routes a Link between Rows of different columns through both Row trays and the cross tray", () => {
@@ -440,7 +552,9 @@ describe("routeLink through the Cable_Trays (Requirement 10, criteria 7 and 8)",
     expect([rowA.id, rowB.id]).toEqual([r1, r3]);
     // r1's tray meets r3's tray at the cross tray; the route turns there without running along it.
     expect(holders).toEqual([[r1], [r3]]);
-    expect(run).toContainEqual(vec3(cross.from.x, cross.from.y, rowA.tray.from.z));
+    const lane = laneOf("c1:cross-same-band", TRAY_LANES_ACROSS, TRAY_LAYERS);
+    const turn = trayLane(cross, lane).from;
+    expect(run).toContainEqual(vec3(turn.x, turn.y, trayLane(rowA.tray, lane).from.z));
     expect(run.some((p) => within(p, cross.box))).toBe(true);
   });
 
@@ -494,5 +608,30 @@ describe("routeLink through the Cable_Trays (Requirement 10, criteria 7 and 8)",
     const moreState = fromLayoutAndState(more);
     const l = defined(moreState.links.get("c1:row-rear" as LinkKey), "link");
     expect(routeLink(placeHall(more.dataHall), moreState, l, overhead)).toEqual(before);
+  });
+});
+
+describe("laneOf (hall-polish design choice 9)", () => {
+  it("gives a lane within the counts from the key alone", () => {
+    for (const key of ["c1:row-rear", "c1:same-column", "", "c1:é"]) {
+      const lane = laneOf(key, TRAY_LANES_ACROSS, TRAY_LAYERS);
+      expect(Number.isInteger(lane.across) && Number.isInteger(lane.layer)).toBe(true);
+      expect(lane.across).toBeGreaterThanOrEqual(0);
+      expect(lane.across).toBeLessThan(TRAY_LANES_ACROSS);
+      expect(lane.layer).toBeGreaterThanOrEqual(0);
+      expect(lane.layer).toBeLessThan(TRAY_LAYERS);
+      expect(laneOf(key, TRAY_LANES_ACROSS, TRAY_LAYERS)).toEqual(lane);
+    }
+    expect(laneOf("c1:x", 0, -3)).toEqual({ across: 0, layer: 0 });
+  });
+
+  it("spreads Links over the tray lanes", () => {
+    const lanes = new Set(
+      Array.from({ length: 200 }, (_, i) => {
+        const lane = laneOf(`c1:cable-${i}`, TRAY_LANES_ACROSS, TRAY_LAYERS);
+        return `${lane.across}/${lane.layer}`;
+      }),
+    );
+    expect(lanes.size).toBeGreaterThan(60);
   });
 });

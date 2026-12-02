@@ -22,7 +22,7 @@ import {
   FIXTURE_KINDS,
 } from "../../../test/support/fixture-extension.js";
 import type { ExtensionRegistry } from "../../extensions/registry.js";
-import { generateWorld, type SimWorld } from "./generate.js";
+import { generateWorld, MAX_SIMULATED_TAGS, SIMULATED_TAGS, type SimWorld } from "./generate.js";
 
 const START = Date.UTC(2026, 10, 25, 12, 0, 0);
 const SEED = 20_261_125;
@@ -68,6 +68,20 @@ function generate(simSettings: SimSettings, options: Options = {}): SimWorld {
 
 function hostOf(vm: RawVm): ProviderId[] | undefined {
   return vm.pairAssociations?.[COMPUTE_KINDS.hostingAssociation];
+}
+
+/** Zero to three `name=value` entries of distinct fixed names, in name order (hall-polish Req 25.2, 25.5). */
+function expectSimulatedTags(tags: readonly string[] | undefined): void {
+  expect(tags).toBeDefined();
+  const entries = tags ?? [];
+  expect(entries.length).toBeLessThanOrEqual(MAX_SIMULATED_TAGS);
+  const names = entries.map((entry) => entry.slice(0, entry.indexOf("=")));
+  for (const [index, entry] of entries.entries()) {
+    const name = names[index] ?? "";
+    expect(SIMULATED_TAGS[name]).toContain(entry.slice(name.length + 1));
+  }
+  expect(new Set(names).size).toBe(names.length);
+  expect(names).toEqual([...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
 afterEach(() => {
@@ -122,6 +136,7 @@ describe("generateWorld", () => {
       expect(vm.fields.lastPowerChange).toBeLessThanOrEqual(START);
       expect(vm.fields.canSuspend).toBe(true);
       expect(hostOf(vm)).toHaveLength(1);
+      expectSimulatedTags(vm.fields.tags);
     }
     for (const host of world.hosts) {
       expect(host.kind).toBe(COMPUTE_KINDS.host);
@@ -130,7 +145,34 @@ describe("generateWorld", () => {
       expect(host.fields.maintenanceMode).toBe(false);
       expect(host.fields.cpuUtilization).toBeGreaterThanOrEqual(0);
       expect(host.fields.memoryUtilization).toBeLessThanOrEqual(100);
+      expectSimulatedTags(host.fields.tags);
     }
+  });
+
+  it("gives Hosts and VMs zero to three tags from the fixed list (hall-polish Req 25.5)", () => {
+    const world = generate(settings({ vmsPerAvailabilityZone: 40 }), {
+      registry: COMPUTE_REGISTRY,
+    });
+    const counts = new Set(
+      [...world.hosts, ...world.vms].map((entity) => entity.fields.tags?.length),
+    );
+    expect([...counts].sort()).toEqual([0, 1, 2, 3]);
+    expect(new Set(world.vms.map((vm) => vm.fields.tags?.join(","))).size).toBeGreaterThan(1);
+  });
+
+  it("draws the tags from a stream of their own, so the other values stay as without them", () => {
+    const world = generate(settings(), { registry: COMPUTE_REGISTRY });
+    // The Hosts' tags are drawn from their own sub-stream: with the Hosts hidden, the VMs keep
+    // their tags, and changing the count of Hosts leaves every VM value unchanged.
+    const hidden = generate(settings({ hideHosts: true }), { registry: COMPUTE_REGISTRY });
+    expect(hidden.vms.map((vm) => vm.fields)).toEqual(world.vms.map((vm) => vm.fields));
+    const moreHosts = generate(settings({ hostsPerAvailabilityZone: 7 }), {
+      registry: COMPUTE_REGISTRY,
+    });
+    expect(moreHosts.vms.map((vm) => vm.fields)).toEqual(world.vms.map((vm) => vm.fields));
+    expect(moreHosts.hosts.slice(0, 3).map((host) => host.fields)).toEqual(
+      world.hosts.slice(0, 3).map((host) => host.fields),
+    );
   });
 
   it("leaves out canSuspend and Maintenance_Mode where their features are not in the Capability_Set", () => {

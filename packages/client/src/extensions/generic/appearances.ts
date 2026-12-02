@@ -12,16 +12,22 @@
 // Generic_Extension's declaration, which the client does not import:
 // - `generic-unit`: a flat plate with a thin inner border (face style `generic`), the marker of a
 //   regular dot-grid band and the letters "RES" on the front and the rear, and on the front the
-//   resource's provider type, cut at the start where it is long (Requirement 5, criteria 1, 2).
+//   resource's provider type, cut at the start where it is long (Requirement 5, criteria 1, 2),
+//   on a badge with the Resource_Category_Icon, and a disk-shelf variant (hall-polish
+//   Requirement 3, criteria 4, 5).
 // - `generic-rack`: an Overview_Map cell with a dashed outline and a dot pattern, a look that no
 //   other Rack_Kind takes (Requirement 5, criterion 3).
+import type { PanelFace } from "@rackwalk/contract";
 import {
   BOTH_FACES,
   type ClientExtensionPart,
   type EquipmentAppearance,
   type FaceLabel,
   type FaceMarker,
+  type FaceRect,
   type OverviewAppearance,
+  type ShapeFeature,
+  type ShapeVariant,
 } from "../../render-model/appearances.js";
 
 /** The name of the Generic_Extension (`GENERIC_EXTENSION_NAME` in `@rackwalk/extension-generic`). */
@@ -55,18 +61,78 @@ export const GENERIC_LABEL: FaceLabel = {
   faces: ["front"],
 };
 
+// The shape features (hall-polish design choice 5; Requirement 3, criteria 4, 5): a flat tray
+// without a bezel, handles, vents, or drive bays, with a badge right of the Generic marker. The
+// rectangles are face-relative (`FaceRect`); the metres in the comments are on the 0.480 m face.
+// The front only, where the label is; the rear keeps the marker alone.
+const FRONT: readonly PanelFace[] = ["front"];
+
+/**
+ * The badge, from -0.010 to 0.202 m, centred on the face label's centre (`LABEL_CENTRE_SHARE`);
+ * it holds the Resource_Category_Icon (`GENERIC_BADGE_ICON`) and the provider type label. 1.9:1
+ * against `unitFace`.
+ */
+export const GENERIC_BADGE: ShapeFeature = {
+  name: "badge",
+  rects: [{ u0: -0.02, u1: 0.42, v0: -0.38, v1: 0.38 }],
+  colour: "#2a2e34",
+  fill: "solid",
+  faces: FRONT,
+};
+
+/** The disk-shelf badge, from -0.010 to 0.134 m, narrowed to leave room for the drive sleds. */
+export const DISK_SHELF_BADGE: ShapeFeature = {
+  ...GENERIC_BADGE,
+  rects: [{ u0: -0.02, u1: 0.28, v0: -0.38, v1: 0.38 }],
+};
+
+/** Where the Resource_Category_Icon sits within either badge, at its left end: 24 mm wide. */
+export const GENERIC_BADGE_ICON: FaceRect = { u0: -0.01, u1: 0.04, v0: -0.3, v1: 0.3 };
+
+/** The disk-shelf's six vertical drive-sled outlines, from 0.144 to 0.226 m. 2.9:1 against `unitFace`. */
+export const DISK_SHELF_SLEDS: ShapeFeature = {
+  name: "drive-sleds",
+  rects: [{ u0: 0.3, u1: 0.47, v0: -0.38, v1: 0.38 }],
+  colour: "#9aa3ad",
+  fill: "outline",
+  cells: { columns: 6, rows: 1 },
+  faces: FRONT,
+  fineDetail: true,
+};
+
+/** The provider types drawn as a disk shelf, compared without regard to letter case (Req 3.5). */
+export const DISK_SHELF_TYPES: readonly string[] = [
+  "s3:bucket",
+  "ec2:volume",
+  "elasticfilesystem:file-system",
+  "Microsoft.Storage/storageAccounts",
+  "Microsoft.Compute/disks",
+];
+
+/** The disk-shelf variant of `generic-unit` (Requirement 3, criterion 5). */
+export const DISK_SHELF_VARIANT: ShapeVariant = {
+  name: "disk-shelf",
+  field: PROVIDER_TYPE_FIELD,
+  values: DISK_SHELF_TYPES,
+  features: [DISK_SHELF_BADGE, DISK_SHELF_SLEDS],
+};
+
 export const GENERIC_UNIT_APPEARANCE: EquipmentAppearance = {
   id: GENERIC_APPEARANCE_IDS.equipment,
   faceStyle: GENERIC_FACE_STYLE,
   statusLed: true,
   label: GENERIC_LABEL,
   marker: GENERIC_MARKER,
+  features: [GENERIC_BADGE],
+  shapeVariants: [DISK_SHELF_VARIANT],
 };
 
 export const GENERIC_RACK_OVERVIEW: OverviewAppearance = {
   id: GENERIC_APPEARANCE_IDS.rack,
   outline: "dashed",
   pattern: "dots",
+  // The Generic_Rack frame tint of the hall palette (hall-polish design choice 4; Req 2.9, 2.11).
+  rackLook: { frameTint: "#3e3226" },
 };
 
 /** The Generic client part, registered through `registerClientPart`. */

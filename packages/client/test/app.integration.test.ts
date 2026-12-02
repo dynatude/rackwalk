@@ -21,6 +21,7 @@ import {
   layoutAndStatePath,
   OPEN_DATA_HALLS_ACK_TYPE,
   type RackId,
+  type RowId,
   type StateSyncUpdate,
 } from "@rackwalk/contract";
 import fc from "fast-check";
@@ -33,7 +34,14 @@ import {
   createNullRenderer,
   type RackwalkClient,
 } from "../src/app/bootstrap.js";
-import { kindLabel, summaryCountLabel } from "../src/overlays/overlay-text.js";
+import {
+  CHARACTER_MEASURE,
+  cutToOneLine,
+  kindLabel,
+  NAME_LINE_BUDGET,
+  summaryCountLabel,
+} from "../src/overlays/overlay-text.js";
+import { shortRackName, shortRowName } from "../src/render-model/short-names.js";
 import { NO_SELECTION } from "../src/selection/selection.js";
 import { fromLayoutAndState } from "../src/state/displayed-state.js";
 import { arbPublicDeclarations, type PublicDeclarationSet } from "./support/arb/declarations.js";
@@ -117,12 +125,18 @@ const arbScenario: fc.Arbitrary<Scenario> = arbPublicDeclarations({ maxExtension
 function placementOf(
   state: LayoutAndState,
   entity: EntityKey,
-): { rack: RackId; equipmentKind: KindName } {
+): { row: RowId; rack: RackId; equipmentKind: KindName; firstSlot: number; slotSpan: number } {
   for (const row of state.dataHall.rows) {
     for (const rack of row.racks) {
       const placement = rack.placements.find((p) => p.entityKey === entity);
       if (placement !== undefined) {
-        return { rack: rack.id, equipmentKind: placement.equipmentKind };
+        return {
+          row: row.id,
+          rack: rack.id,
+          equipmentKind: placement.equipmentKind,
+          firstSlot: placement.firstSlot,
+          slotSpan: placement.slotSpan,
+        };
       }
     }
   }
@@ -256,7 +270,16 @@ async function runScenario(s: Scenario): Promise<void> {
     expect(comparable(loaded)).toEqual(comparable(fromLayoutAndState(s.before)));
     expect(store.displayed.value?.health.equipment[s.critical]?.state).not.toBe("Critical");
     expect(client.navigation.geometry?.dataHallId).toBe(hallId);
-    expect(client.navigation.pose).toEqual(client.navigation.geometry?.entrance);
+    // The Hall_Selector opens it with the Arrival_Transition (hall-polish Req 10.6), whose frames
+    // this clock never runs; Pointer_Look_Mode ends it at the Hall_Entrance (Req 10.7).
+    const { navigation } = client;
+    expect(navigation.arriving).toBe(true);
+    act(() => {
+      navigation.beginLook();
+      navigation.endLook();
+    });
+    expect(navigation.arriving).toBe(false);
+    expect(navigation.pose).toEqual(navigation.geometry?.entrance);
 
     // Select the Equipment item that the update removes.
     act(() => store.selectItem(s.selected));
@@ -310,22 +333,41 @@ async function runScenario(s: Scenario): Promise<void> {
     ]);
     const center = section(overlays, "rw-notification-center-heading");
     expect(center?.querySelectorAll("li")).toHaveLength(1);
+    // The body (hall-polish Req 11.8): the kind and the name, cut to one line, and the
+    // Short_Row_Name, Short_Rack_Name, and Rack_Slot of the open Data_Hall's Equipment item.
+    const kind = kindLabel(part.equipmentKind);
+    const name = cutToOneLine(
+      part.entityName,
+      NAME_LINE_BUDGET - CHARACTER_MEASURE(`${kind} `),
+      CHARACTER_MEASURE,
+    );
+    const where = placementOf(s.after, s.critical);
+    const last = where.firstSlot + where.slotSpan - 1;
+    const slots =
+      where.slotSpan <= 1 ? `slot ${where.firstSlot}` : `slots ${where.firstSlot}–${last}`;
+    expect(center?.textContent).toContain(`Critical${kind} ${name}`);
     expect(center?.textContent).toContain(
-      `${kindLabel(part.equipmentKind)} ${part.entityName} turned Critical in ` +
-        `${REGION_NAME} (${CONNECTION_NAME}), Rack ${part.rack}.`,
+      `Row ${shortRowName(where.row, hallId)}, Rack ${shortRackName(part.rack, hallId)}, ` +
+        `${slots}, ${REGION_NAME} (${CONNECTION_NAME})`,
     );
 
     // The Health_Summary counts the Critical Equipment items of the kind after the update (Req 6.1).
-    const criticalOfKind = s.after.dataHall.rows
-      .flatMap((row) => row.racks.flatMap((rack) => rack.placements))
-      .filter(
-        (p) =>
-          p.equipmentKind === part.equipmentKind &&
-          s.after.health.equipment[p.entityKey]?.state === "Critical",
-      ).length;
+    const criticalOf = (ls: LayoutAndState): number =>
+      ls.dataHall.rows
+        .flatMap((row) => row.racks.flatMap((rack) => rack.placements))
+        .filter(
+          (p) =>
+            p.equipmentKind === part.equipmentKind &&
+            ls.health.equipment[p.entityKey]?.state === "Critical",
+        ).length;
+    const criticalOfKind = criticalOf(s.after);
     const summary = section(overlays, "rw-health-summary-heading");
     const label = summaryCountLabel(part.equipmentKind, "Critical", criticalOfKind);
-    expect(summary?.querySelector(`button[aria-label="${label}"]`)).not.toBeNull();
+    // Right after the update, a count that the update changed is marked for 3 seconds and its
+    // accessible name ends in ", changed" (hall-polish Req 16.6); an unchanged count is not marked.
+    const changed = criticalOfKind !== criticalOf(s.before);
+    const countLabel = changed ? `${label}, changed` : label;
+    expect(summary?.querySelector(`button[aria-label="${countLabel}"]`)).not.toBeNull();
   } finally {
     act(() => client?.dispose());
     document.body.replaceChildren();

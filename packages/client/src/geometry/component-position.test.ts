@@ -1,11 +1,17 @@
+import type { ComponentKey, EntityKey } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
+import { fixedComponent, fixedHall } from "../../test/support/fixed-hall.js";
 import {
   type ComponentArea,
   cellAt,
   cellPoint,
   cellRect,
+  componentArea,
+  componentCell,
   componentGrid,
+  componentPosition,
 } from "./component-position.js";
+import { BOUND_TEXT_MEASURE, type FaceFurnitureTable } from "./face-layout.js";
 import { planeRectLocal, vec3 } from "./vec.js";
 
 // A face at an arbitrary centre, facing +z, with an off-centre Component area.
@@ -69,5 +75,42 @@ describe("componentGrid", () => {
     expect(componentGrid(4, 0.1, 0.1)).toEqual({ columns: 2, rows: 2 });
     // A narrow, tall area puts them in one column.
     expect(componentGrid(4, 0.01, 0.4)).toEqual({ columns: 1, rows: 4 });
+  });
+});
+
+describe("a face with an empty Component area", () => {
+  it("gives its Components no cell and no position, and leaves the other face's Components placed", () => {
+    // The front is filled by a shape feature, so nothing is free on it (hall-polish task 7.2).
+    const table: FaceFurnitureTable = {
+      measure: BOUND_TEXT_MEASURE,
+      of: (_kind, face) => ({
+        marker: undefined,
+        power: false,
+        label: undefined,
+        ...(face === "front" ? { shapes: [{ u0: -0.5, u1: 0.5, v0: -0.5, v1: 0.5 }] } : {}),
+      }),
+    };
+    const server = "c1:server-1" as EntityKey;
+    const front = "c1:server-1:front-0" as ComponentKey;
+    const rear = "c1:server-1:rear-0" as ComponentKey;
+    const { state, geometry } = fixedHall(
+      [
+        {
+          id: "row-1",
+          racks: [{ id: "rack-1", position: 1, slotCount: 4, placements: [[server, 1, 1]] }],
+        },
+      ],
+      {
+        components: [fixedComponent(front, server, "front"), fixedComponent(rear, server, "rear")],
+        options: { faceFurniture: table },
+      },
+    );
+    const equipment = geometry.equipment.get(server);
+    if (equipment === undefined) throw new Error("no Equipment");
+    expect(componentArea(geometry, equipment, "front")).toBeUndefined();
+    expect(componentCell(geometry, state, front)).toBeUndefined();
+    expect(componentPosition(geometry, state, front)).toBeUndefined();
+    expect(componentArea(geometry, equipment, "rear")).toBeDefined();
+    expect(componentPosition(geometry, state, rear)).toBeDefined();
   });
 });

@@ -19,7 +19,12 @@
 // the value, every message of this file is fixed text, and Zod's own messages name expected types
 // and key names only. Zod issues carry no input values unless a parse asks for them.
 import { z } from "zod";
-import type { CloudAdapterType, SecretReference } from "../connection.js";
+import {
+  ACTIVITY_INTERVAL_DEFAULT_SECONDS,
+  type CloudAdapterType,
+  type SecretReference,
+} from "../connection.js";
+import { HEALTH_RULE_SUMMARY_MAX_LENGTH, HEALTH_RULE_SUMMARY_MIN_LENGTH } from "../extension.js";
 import { type HealthState, SEVERITY_ORDER } from "../health.js";
 import { COMPUTE_KINDS, type FieldScalar } from "../inventory.js";
 import type { ExpectTrue, IsJson } from "../json.js";
@@ -156,6 +161,54 @@ export const SIMULATION_SEED_RANGE = {
   whole: true,
 } as const satisfies SettingRange;
 
+/**
+ * The Activity_Interval ranges of each adapter type (hall-polish glossary; Req 26.1, 26.2;
+ * decisions item 15), in whole seconds. Besides the range, 0 is allowed and turns the activity
+ * reads off.
+ */
+export const ACTIVITY_INTERVAL_RANGES = {
+  simulated: {
+    setting: "Activity_Interval",
+    min: 10,
+    max: 3_600,
+    whole: true,
+    unit: "seconds",
+    default: ACTIVITY_INTERVAL_DEFAULT_SECONDS.simulated,
+  },
+  production: {
+    setting: "Activity_Interval",
+    min: 300,
+    max: 3_600,
+    whole: true,
+    unit: "seconds",
+    default: ACTIVITY_INTERVAL_DEFAULT_SECONDS.production,
+  },
+} as const satisfies Record<"simulated" | "production", SettingRange>;
+
+/** The Activity_Interval range of an adapter type. */
+export function activityIntervalRangeOf(adapterType: CloudAdapterType): SettingRange {
+  return adapterType === "simulated"
+    ? ACTIVITY_INTERVAL_RANGES.simulated
+    : ACTIVITY_INTERVAL_RANGES.production;
+}
+
+/**
+ * Whether `seconds` is an allowed Activity_Interval of the adapter type: 0, or a whole number
+ * within the range of the adapter type (hall-polish Req 26.2).
+ */
+export function activityIntervalAllowed(adapterType: CloudAdapterType, seconds: number): boolean {
+  const range = activityIntervalRangeOf(adapterType);
+  return (
+    seconds === 0 || (Number.isInteger(seconds) && seconds >= range.min && seconds <= range.max)
+  );
+}
+
+/** The issue message of an Activity_Interval outside its values, naming the setting and range. */
+export function activityIntervalMessage(adapterType: CloudAdapterType): string {
+  const range = activityIntervalRangeOf(adapterType);
+  return `${range.setting} must be 0 or a whole number ${settingRangeText(range)}`;
+}
+
 const numberFormat = new Intl.NumberFormat("en-US");
 
 /** The allowed range of a setting as message text, such as `from 5 to 300 seconds`. */
@@ -173,6 +226,14 @@ function rangedNumber(range: SettingRange): z.ZodNumber {
   const message = settingRangeMessage(range);
   const base = range.whole ? z.int({ error: message }) : z.number({ error: message });
   return base.min(range.min, { error: message }).max(range.max, { error: message });
+}
+
+/** An Activity_Interval in whole seconds: 0, or within the range of the adapter type. */
+function activityIntervalSeconds(adapterType: CloudAdapterType) {
+  const message = activityIntervalMessage(adapterType);
+  return z
+    .number({ error: message })
+    .refine((seconds) => activityIntervalAllowed(adapterType, seconds), { error: message });
 }
 
 /** A whole number from 0 with no upper bound, for the counts that the glossary gives no range. */
@@ -308,6 +369,13 @@ export const simulatedSettingsConfigSchema = z.strictObject(
         ),
       )
       .default({}),
+    /**
+     * The Activity_Interval in whole seconds: 0, which turns the activity reads off, or 10 to
+     * 3,600; default 60 (hall-polish Req 26.1, 26.2; decisions item 15).
+     */
+    activityIntervalSeconds: activityIntervalSeconds("simulated").default(
+      ACTIVITY_INTERVAL_RANGES.simulated.default,
+    ),
   },
   {
     error: (issue) =>
@@ -404,6 +472,13 @@ export const cloudConnectionConfigSchema = z.discriminatedUnion(
     z.strictObject({
       ...connectionShape,
       adapterType: z.enum(["aws", "azure"]),
+      /**
+       * The Activity_Interval in whole seconds: 0, which turns the activity reads off, or 300 to
+       * 3,600; default 0 (hall-polish Req 26.1, 26.2; decisions items 15 and 34).
+       */
+      activityIntervalSeconds: activityIntervalSeconds("aws").default(
+        ACTIVITY_INTERVAL_RANGES.production.default,
+      ),
     }),
   ],
   { error: (issue) => (issue.code === "invalid_union" ? ADAPTER_TYPE_MESSAGE : undefined) },
@@ -559,6 +634,8 @@ export const adminConnectionRequestSchema = z.discriminatedUnion(
       adapterType: z.literal("aws"),
       credentials: adminAwsCredentialsSchema.optional(),
       cloudSignIn: adminAwsCloudSignInSchema.optional(),
+      /** The Activity_Interval in whole seconds; absent keeps the stored value (Req 26.1, 26.2). */
+      activityIntervalSeconds: activityIntervalSeconds("aws").optional(),
     }),
     z.strictObject({
       ...adminRequestShape,
@@ -566,6 +643,8 @@ export const adminConnectionRequestSchema = z.discriminatedUnion(
       endpoint: webUrl("The Azure endpoint").optional(),
       credentials: adminAzureCredentialsSchema.optional(),
       cloudSignIn: adminAzureCloudSignInSchema.optional(),
+      /** The Activity_Interval in whole seconds; absent keeps the stored value (Req 26.1, 26.2). */
+      activityIntervalSeconds: activityIntervalSeconds("azure").optional(),
     }),
   ],
   { error: (issue) => (issue.code === "invalid_union" ? ADAPTER_TYPE_MESSAGE : undefined) },
@@ -631,11 +710,15 @@ export const configuredHealthConditionSchema = z.discriminatedUnion(
   },
 );
 
+/** The issue message of a Health_Rule summary outside its length (hall-polish Req 11.14). */
+const healthRuleSummaryMessage = `The summary of a Health_Rule must be a string of ${HEALTH_RULE_SUMMARY_MIN_LENGTH} to ${HEALTH_RULE_SUMMARY_MAX_LENGTH} characters`;
+
 /**
  * One configured Health_Rule (Req 4.12; design choice 9): its identifier, which a HealthReason
  * records; the entity kinds, Component_Kinds, or Link_Kinds that it applies to; conditions, all of
- * which hold where the rule matches; and the resulting Health_State. The Health_Aggregator
- * evaluates the configured rules that list an item's kind in file order, before the default rules.
+ * which hold where the rule matches; the resulting Health_State; and an optional plain summary.
+ * The Health_Aggregator evaluates the configured rules that list an item's kind in file order,
+ * before the default rules.
  */
 export const configuredHealthRuleSchema = z.strictObject({
   id: text("A Health_Rule identifier").transform((value) => value as HealthRuleId),
@@ -655,6 +738,12 @@ export const configuredHealthRuleSchema = z.strictObject({
   result: z.enum(SEVERITY_ORDER, {
     error: `The result of a Health_Rule must be one of ${SEVERITY_ORDER.join(", ")}`,
   }),
+  /** A plain summary of the rule, which a notification shows as its reason (hall-polish Req 11.14). */
+  summary: z
+    .string({ error: healthRuleSummaryMessage })
+    .min(HEALTH_RULE_SUMMARY_MIN_LENGTH, { error: healthRuleSummaryMessage })
+    .max(HEALTH_RULE_SUMMARY_MAX_LENGTH, { error: healthRuleSummaryMessage })
+    .optional(),
 });
 
 const healthRulesSchema = z

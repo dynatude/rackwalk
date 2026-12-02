@@ -25,6 +25,27 @@
 // anything is measured, and the report names the profile and the profile's own counts
 // (`scaleCountsLine`). The bounds are the same for every profile.
 //
+// The `all` profile (hall-polish tasks.md, task 34.2; Requirement 27, criteria 1 to 5, 7, and 8):
+// `RACKWALK_BENCH_PROFILE=all` runs the walks against the Compute_Extension, the Network_Extension,
+// and the Generic_Extension together at the full scale target of Assumption 7 (task 34.1), with the
+// View_Layers of all three Extensions turned on by name, every effect on, and every other setting
+// at its default. Its walks are `main`, as below; `reduced` (`?bench=reduced,update`), the
+// Reduced_Detail_Mode active as the Settings_Panel turns it on; one `row-<row>` walk
+// (`?bench=update&rows=<row>`) for each row of the Requirement 27 table that changes what is drawn
+// (`REDUCED_DETAIL_ROWS` of the client's `render-model/draw-set.ts`), with that row's
+// Reduced_Detail treatment applied alone and the mode inactive; and `nocull`. Each of these walks but
+// `nocull` gets its own 1,000-change update halfway, so that every walk is compared with `main`
+// like for like. The report gives each 60-second window and the slowest of every walk; the time to
+// a navigable Hall_View, with the Arrival_Transition counted as navigable from its first frame; the
+// update from receipt to the frame that shows it with its Change_Pulses; and the draw calls per
+// frame from the renderer's counters (`renderer.info`). It fails on a bound of Requirement 27,
+// criteria 2 to 5 and 8, unless `RACKWALK_BENCH_REPORT_ONLY` is set: the slowest window of `main` at
+// least 30 frames per second (2), navigable within 15 seconds at 50 Mbps (3), the update shown
+// within 1 second with its Change_Pulses (4), at most 200 draw calls in every frame of `main`,
+// `reduced`, and the row walks (5), and the slowest window of `reduced` at least that of `main` (8).
+// A walk whose page does not have every declared View_Layer on, or does not apply the requested
+// rows, stops the run, because its numbers would not measure Requirement 27.
+//
 // The browser. One browser for the whole run, chosen by `RACKWALK_BENCH_BROWSER`: `chromium` (the
 // default; Playwright's Chromium in its full build, the `chromium` channel), `msedge` (the installed
 // Edge), `firefox`, or `webkit` (Playwright's WebKit, the engine of Safari). It runs headless unless
@@ -68,10 +89,12 @@ import {
   type RackwalkSettings,
   type SessionInfo,
 } from "@rackwalk/contract";
+import { GENERIC_EXTENSION_NAME } from "@rackwalk/extension-generic";
 import { NETWORK_EXTENSION_NAME } from "@rackwalk/extension-network";
 import { type Browser, chromium, firefox, type Page, webkit } from "playwright";
 import { describe, expect, it } from "vitest";
 import { SESSION_COOKIE_NAME } from "../../src/auth/gate.js";
+import { COMPUTE_EXTENSION_NAME } from "../../src/extensions/compute-name.js";
 import {
   benchProfile,
   CHANGED_ITEMS,
@@ -91,6 +114,34 @@ const BOUND_8_1_FPS = 30;
 const BOUND_8_2_MS = 15_000;
 /** Req 8.3: an update of up to 1,000 changes shown within 1 second of receipt. */
 const BOUND_8_3_MS = 1_000;
+/** hall-polish Req 27.5: at most 200 draw calls per frame at the full scale target. */
+const BOUND_27_5_DRAW_CALLS = 200;
+
+/**
+ * The rows of the Requirement 27 table that change what is drawn, as the client's
+ * `REDUCED_DETAIL_ROWS` (`packages/client/src/render-model/draw-set.ts`) names them; the backend
+ * does not depend on the client package, and a walk whose page does not apply its row stops the run.
+ */
+const REDUCED_DETAIL_ROWS = [
+  "slotNumbers",
+  "faceFineDetail",
+  "perforation",
+  "lightFixtures",
+  "lighting",
+  "rearFittings",
+  "linkStyle",
+] as const;
+
+/** What each row of `REDUCED_DETAIL_ROWS` leaves out, for the report. */
+const REDUCED_DETAIL_ROW_LABELS: Readonly<Record<(typeof REDUCED_DETAIL_ROWS)[number], string>> = {
+  slotNumbers: "Rack_Slot numbers left out",
+  faceFineDetail: "vent slots, drive bays, port outlines, drive sleds left out",
+  perforation: "Cold_Aisle perforation left out",
+  lightFixtures: "Light_Fixtures as unlit strips",
+  lighting: "pools of light, sheen, contact shadows, shadows between units, glow left out",
+  rearFittings: "power strips and cable managers left out",
+  linkStyle: "Links as simple lines",
+};
 
 /** Req 8.2: 50 Mbps, in bytes per second as the DevTools Protocol takes it. */
 const THROTTLE_BYTES_PER_SECOND = 50_000_000 / 8;
@@ -186,14 +237,31 @@ interface UpdateTiming {
   readonly shownAt: number | null;
   readonly latency: number | null;
   readonly changes: number;
+  /** Whether a Change_Pulse ran in the frame that showed the update; null before that frame. */
+  readonly pulsing: boolean | null;
+}
+
+interface DrawCallStats {
+  readonly frames: number;
+  readonly min: number;
+  readonly max: number;
+  readonly mean: number;
 }
 
 interface BenchSnapshot {
   readonly status: "loading" | "warming-up" | "walking" | "done" | "failed";
   readonly variants: readonly string[];
+  readonly reducedRows: readonly string[];
   readonly error: string | null;
   readonly dataHall: string | null;
   readonly navigable: number | null;
+  /** Whether the Arrival_Transition played in the first frame that drew the Data_Hall. */
+  readonly arrival: boolean | null;
+  readonly viewLayers: {
+    readonly declared: readonly string[];
+    readonly on: readonly string[];
+  } | null;
+  readonly drawCalls: DrawCallStats | null;
   readonly walk: {
     readonly lapDuration: number;
     readonly laps: number;
@@ -264,6 +332,8 @@ const PROFILE_VIEW_LAYERS: Readonly<Record<ScaleHallProfile, readonly string[]>>
   fixture: [],
   generic: [],
   network: [NETWORK_EXTENSION_NAME],
+  // Every View_Layer on (hall-polish Requirement 27, criterion 2): those of all three Extensions.
+  all: [COMPUTE_EXTENSION_NAME, NETWORK_EXTENSION_NAME, GENERIC_EXTENSION_NAME],
 };
 
 /**
@@ -311,9 +381,13 @@ async function turnViewLayersOn(
 
 interface WalkSpec {
   readonly name: string;
-  readonly variants: readonly ("lines" | "nocull" | "update")[];
+  readonly variants: readonly ("lines" | "nocull" | "update" | "reduced")[];
+  /** The Reduced_Detail rows applied with the mode inactive (the page's `rows` option). */
+  readonly rows?: readonly (typeof REDUCED_DETAIL_ROWS)[number][];
   readonly throttle: boolean;
   readonly deliverUpdate: boolean;
+  /** Whether the page must have every declared View_Layer on (hall-polish Req 27.2). */
+  readonly allLayersOn?: boolean;
 }
 
 /** The update delivered during a walk, as both clocks saw it. */
@@ -338,11 +412,35 @@ function chromiumBased(choice: BrowserChoice): boolean {
   return choice === "chromium" || choice === "msedge";
 }
 
+/** Throws where the page does not walk as `spec` asks: its rows, and every View_Layer on. */
+function checkWalkSetup(spec: WalkSpec, snapshot: BenchSnapshot): void {
+  const rows = spec.rows ?? [];
+  if (
+    snapshot.reducedRows.length !== rows.length ||
+    rows.some((row) => !snapshot.reducedRows.includes(row))
+  ) {
+    throw new Error(
+      `${spec.name}: the page applies the Reduced_Detail rows [${snapshot.reducedRows.join(", ")}], ` +
+        `not [${rows.join(", ")}]; check REDUCED_DETAIL_ROWS against the client's draw-set.ts`,
+    );
+  }
+  if (spec.allLayersOn !== true) return;
+  const layers = snapshot.viewLayers;
+  const off =
+    layers === null ? ["(not read)"] : layers.declared.filter((name) => !layers.on.includes(name));
+  if (off.length > 0) {
+    throw new Error(
+      `${spec.name}: the View_Layer of ${off.join(", ")} is off; every View_Layer must be on`,
+    );
+  }
+}
+
 async function runWalk(
   browser: Browser,
   choice: BrowserChoice,
   hall: StartedScaleHall,
   spec: WalkSpec,
+  round: number,
   progress: (step: string) => void,
 ): Promise<WalkRun> {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
@@ -382,7 +480,11 @@ async function runWalk(
       });
       throttled = true;
     }
-    const query = spec.variants.length > 0 ? `bench=${spec.variants.join(",")}` : "bench";
+    const variants = spec.variants.length > 0 ? `bench=${spec.variants.join(",")}` : "bench";
+    const query =
+      spec.rows === undefined || spec.rows.length === 0
+        ? variants
+        : `${variants}&rows=${spec.rows.join(",")}`;
     const url = `${hall.address.url}/?${query}&hall=${encodeURIComponent(hall.hallId)}`;
     progress(`${spec.name}: opening ${url}${throttled ? " at 50 Mbps" : ""}`);
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: LOAD_LIMIT_MS });
@@ -400,6 +502,7 @@ async function runWalk(
     if (walk === null || walkStartedAt === null) {
       throw new Error(`${spec.name}: the walk started without its path`);
     }
+    checkWalkSetup(spec, snapshot);
     progress(
       `${spec.name}: navigable at ${snapshot.navigable ?? Number.NaN} ms; walking ${Math.round(walk.duration / 1000)} s`,
     );
@@ -413,7 +516,7 @@ async function runWalk(
         await sleep(POLL_MS);
       }
       const pageOrigin = await page.evaluate<number>("performance.timeOrigin");
-      const { events, deliveredAt } = hall.deliverChangedItems(0);
+      const { events, deliveredAt } = hall.deliverChangedItems(round);
       delivered = {
         events: events.length,
         deliveredAtEpoch: performance.timeOrigin + deliveredAt,
@@ -460,7 +563,7 @@ interface Bound {
 interface Row {
   readonly measurement: string;
   readonly value: number;
-  readonly unit: "ms" | "fps" | "%";
+  readonly unit: "ms" | "fps" | "%" | "calls";
   readonly bound?: Bound;
 }
 
@@ -472,7 +575,7 @@ function passes(row: Row): boolean {
 
 function formatValue(value: number, unit: Row["unit"]): string {
   if (!Number.isFinite(value)) return "n/a";
-  const digits = unit === "ms" ? 0 : 1;
+  const digits = unit === "ms" || unit === "calls" ? 0 : 1;
   return `${value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${unit}`;
 }
 
@@ -555,17 +658,292 @@ function progress(step: string): void {
 // The benchmark
 // ---------------------------------------------------------------------------------------------
 
-const WALKS: readonly WalkSpec[] = [
+/** The walks of the `fixture`, `generic`, and `network` profiles (hall-view Requirement 8). */
+const REQUIREMENT_8_WALKS: readonly WalkSpec[] = [
   { name: "main", variants: ["update"], throttle: true, deliverUpdate: true },
   { name: "lines", variants: ["lines"], throttle: false, deliverUpdate: false },
   { name: "nocull", variants: ["nocull"], throttle: false, deliverUpdate: false },
 ];
 
-describe("hall-view Requirement 8: client rendering performance at the scale target", () => {
-  it("walks the Benchmark_Walk at 30 fps or more (8.1), is navigable within 15 s at 50 Mbps (8.2), and shows a 1,000-change update within 1 s (8.3)", async () => {
+/** The walks of the `all` profile (hall-polish Requirement 27; file header). */
+const REQUIREMENT_27_WALKS: readonly WalkSpec[] = [
+  { name: "main", variants: ["update"], throttle: true, deliverUpdate: true, allLayersOn: true },
+  {
+    name: "reduced",
+    variants: ["update", "reduced"],
+    throttle: false,
+    deliverUpdate: true,
+    allLayersOn: true,
+  },
+  ...REDUCED_DETAIL_ROWS.map(
+    (row): WalkSpec => ({
+      name: `row-${row}`,
+      variants: ["update"],
+      rows: [row],
+      throttle: false,
+      deliverUpdate: true,
+      allLayersOn: true,
+    }),
+  ),
+  {
+    name: "nocull",
+    variants: ["nocull"],
+    throttle: false,
+    deliverUpdate: false,
+    allLayersOn: true,
+  },
+];
+
+function walksOf(profile: ScaleHallProfile): readonly WalkSpec[] {
+  return profile === "all" ? REQUIREMENT_27_WALKS : REQUIREMENT_8_WALKS;
+}
+
+function runNamed(runs: readonly WalkRun[], name: string): WalkRun {
+  const run = runs.find(({ spec }) => spec.name === name);
+  if (run === undefined) throw new Error(`expected the ${name} walk`);
+  return run;
+}
+
+/** The load row: from navigation start to the first navigable frame, bounded where throttled. */
+function loadRow(label: string, run: WalkRun): Row {
+  return {
+    measurement: run.throttled
+      ? `${label} navigation start to the first navigable frame, 50 Mbps`
+      : `${label} navigation start to the first navigable frame, unthrottled (no bound)`,
+    value: run.snapshot.navigable ?? Number.NaN,
+    unit: "ms",
+    ...(run.throttled ? { bound: { kind: "max", value: BOUND_8_2_MS } as const } : {}),
+  };
+}
+
+/**
+ * The rows of the walk's update: receipt to the first frame showing it, held to 1 second where
+ * `bounded`; with `pulses`, a frame without a running Change_Pulse does not show the update.
+ */
+function updateRows(
+  label: string,
+  run: WalkRun,
+  bounded: boolean,
+  pulses: boolean,
+  notes: string[],
+): Row[] {
+  const timing = run.snapshot.updates[0];
+  const pulsed = timing?.pulsing === true;
+  const rows: Row[] = [
+    {
+      measurement: `${label} update of ${CHANGED_ITEMS} Hall_Items: receipt to the first frame showing it${pulses ? " with its Change_Pulses" : ""}`,
+      value: pulses && !pulsed ? Number.NaN : (timing?.latency ?? Number.NaN),
+      unit: "ms",
+      ...(bounded ? { bound: { kind: "max", value: BOUND_8_3_MS } as const } : {}),
+    },
+  ];
+  if (timing !== undefined && run.delivered !== null) {
+    rows.push({
+      measurement: "    part: delivery of the first Change_Event to the receipt (no bound)",
+      value: run.delivered.pageOrigin + timing.receivedAt - run.delivered.deliveredAtEpoch,
+      unit: "ms",
+    });
+    notes.push(
+      `${run.spec.name}: ${run.delivered.events} Change_Events delivered; the client timed ${run.snapshot.updates.length} update(s), ` +
+        `the first with ${timing.changes} changes (Hall_Items and Health_State changes)` +
+        (pulses
+          ? `; a Change_Pulse ${pulsed ? "ran" : "did NOT run"} in the frame that showed it`
+          : ""),
+    );
+  }
+  return rows;
+}
+
+/** The most draw calls in one frame of the walk, from the renderer's counters. */
+function mostDrawCalls(run: WalkRun): number {
+  return run.snapshot.drawCalls?.max ?? Number.NaN;
+}
+
+/** The rows of hall-view Requirement 8, criteria 1 to 3, and the owed spike items. */
+function requirement8Rows(
+  runs: readonly WalkRun[],
+  choice: BrowserChoice,
+  rows: Row[],
+  notes: string[],
+): void {
+  const main = runNamed(runs, "main");
+  const lines = runNamed(runs, "lines");
+  const nocull = runNamed(runs, "nocull");
+
+  // 8.2: the load over 50 Mbps.
+  rows.push(loadRow("8.2", main));
+  if (!main.throttled) {
+    notes.push(`${choice} has no DevTools Protocol throttling; 8.2 was measured unthrottled`);
+  }
+
+  // 8.1: the walk with every View_Layer on, the update arriving halfway.
+  rows.push(...walkRows("8.1 Benchmark_Walk, every View_Layer on", main.snapshot.stats, true));
+
+  // 8.3: the 1,000-change update.
+  rows.push(...updateRows("8.3", main, true, false, notes));
+
+  // The draw calls per frame, without a bound outside the `all` profile.
+  for (const run of runs) {
+    rows.push({
+      measurement: `${run.spec.name}: draw calls per frame, most (no bound)`,
+      value: mostDrawCalls(run),
+      unit: "calls",
+    });
+  }
+
+  // The owed spike measurements: Links as lines without multisampling, and no culling.
+  const mainSlowest = main.snapshot.stats?.slowestWindow?.fps;
+  const mainAverage = main.snapshot.stats?.averageFps;
+  rows.push(
+    ...walkRows("lines: Links as simple lines, no multisampling", lines.snapshot.stats, false),
+  );
+  rows.push(
+    {
+      measurement: "    gain over main, slowest window",
+      value: percentChange(lines.snapshot.stats?.slowestWindow?.fps, mainSlowest),
+      unit: "%",
+    },
+    {
+      measurement: "    gain over main, average",
+      value: percentChange(lines.snapshot.stats?.averageFps, mainAverage),
+      unit: "%",
+    },
+  );
+  rows.push(...nocullRows(nocull, mainSlowest, mainAverage));
+  notes.push(
+    "main includes the 1,000-change update halfway; lines and nocull are unthrottled and hold no bound",
+  );
+}
+
+function nocullRows(
+  nocull: WalkRun,
+  mainSlowest: number | undefined,
+  mainAverage: number | undefined,
+): Row[] {
+  return [
+    ...walkRows("nocull: nothing culled against the view", nocull.snapshot.stats, false),
+    {
+      measurement: "    cull gain (main over nocull), slowest window",
+      value: percentChange(mainSlowest, nocull.snapshot.stats?.slowestWindow?.fps),
+      unit: "%",
+    },
+    {
+      measurement: "    cull gain (main over nocull), average",
+      value: percentChange(mainAverage, nocull.snapshot.stats?.averageFps),
+      unit: "%",
+    },
+  ];
+}
+
+/** The rows of hall-polish Requirement 27, criteria 2 to 5, 7, and 8 (file header). */
+function requirement27Rows(
+  runs: readonly WalkRun[],
+  choice: BrowserChoice,
+  rows: Row[],
+  notes: string[],
+): void {
+  const main = runNamed(runs, "main");
+  const reduced = runNamed(runs, "reduced");
+  const nocull = runNamed(runs, "nocull");
+  const mainSlowest = main.snapshot.stats?.slowestWindow?.fps;
+  const mainAverage = main.snapshot.stats?.averageFps;
+
+  // 27.3: the load over 50 Mbps, the Arrival_Transition navigable from its first frame.
+  rows.push(loadRow("27.3 (Arrival_Transition navigable from its first frame)", main));
+  notes.push(
+    `27.3: the Arrival_Transition ${main.snapshot.arrival === true ? "played" : "did not play"} in the first frame that drew the Data_Hall`,
+  );
+  if (!main.throttled) {
+    notes.push(`${choice} has no DevTools Protocol throttling; 27.3 was measured unthrottled`);
+  }
+
+  // 27.2: the walk with the Reduced_Detail_Mode inactive, the update arriving halfway.
+  rows.push(
+    ...walkRows(
+      "27.2 Benchmark_Walk, Reduced_Detail_Mode inactive, every View_Layer on",
+      main.snapshot.stats,
+      true,
+    ),
+  );
+
+  // 27.4: the 1,000-change update with its Change_Pulses.
+  rows.push(...updateRows("27.4", main, true, true, notes));
+
+  // 27.5: the draw calls of every frame of every walk the Hall_Renderer draws as shipped.
+  const shipped = runs.filter(({ spec }) => spec.name !== "nocull");
+  rows.push({
+    measurement: "27.5 draw calls per frame, most in main, reduced, and the row walks",
+    value: Math.max(...shipped.map(mostDrawCalls)),
+    unit: "calls",
+    bound: { kind: "max", value: BOUND_27_5_DRAW_CALLS },
+  });
+  rows.push({
+    measurement: "    main: draw calls per frame, mean",
+    value: main.snapshot.drawCalls?.mean ?? Number.NaN,
+    unit: "calls",
+  });
+  for (const run of runs) {
+    rows.push({
+      measurement: `    ${run.spec.name}: draw calls per frame, most`,
+      value: mostDrawCalls(run),
+      unit: "calls",
+    });
+  }
+
+  // 27.7 and 27.8: the Reduced_Detail_Mode active.
+  rows.push(
+    ...walkRows("27.7 Benchmark_Walk, Reduced_Detail_Mode active", reduced.snapshot.stats, false),
+  );
+  rows.push({
+    measurement: "27.8 Reduced_Detail_Mode active: slowest window, at least that of main",
+    value: reduced.snapshot.stats?.slowestWindow?.fps ?? Number.NaN,
+    unit: "fps",
+    bound: { kind: "min", value: mainSlowest ?? Number.NaN },
+  });
+  rows.push(...updateRows("    reduced:", reduced, false, true, notes));
+
+  // 27.7: each row of the table turned off on its own, the mode inactive.
+  for (const row of REDUCED_DETAIL_ROWS) {
+    const run = runNamed(runs, `row-${row}`);
+    rows.push(
+      ...walkRows(
+        `27.7 row ${row} turned off (${REDUCED_DETAIL_ROW_LABELS[row]})`,
+        run.snapshot.stats,
+        false,
+      ),
+      {
+        measurement: "    gain over main, slowest window",
+        value: percentChange(run.snapshot.stats?.slowestWindow?.fps, mainSlowest),
+        unit: "%",
+      },
+      {
+        measurement: "    gain over main, average",
+        value: percentChange(run.snapshot.stats?.averageFps, mainAverage),
+        unit: "%",
+      },
+    );
+  }
+
+  rows.push(...nocullRows(nocull, mainSlowest, mainAverage));
+  notes.push(
+    "Every walk but nocull gets its own 1,000-change update halfway; only main is throttled; " +
+      "the walks other than main hold no bound of their own except reduced (27.8) and the draw calls (27.5)",
+  );
+}
+
+describe("hall-view Requirement 8 and hall-polish Requirement 27: client rendering performance at the scale target", () => {
+  it("walks the Benchmark_Walk at 30 fps or more, is navigable within 15 s at 50 Mbps, shows a 1,000-change update within 1 s, and, with the all profile, draws at most 200 draw calls per frame and is no slower with the Reduced_Detail_Mode", async () => {
     const choice = browserChoice();
     const headless = !isSet(process.env.RACKWALK_BENCH_HEADED);
     const reportOnly = isSet(process.env.RACKWALK_BENCH_REPORT_ONLY);
+    const profile = benchProfile();
+    const requirement27 = profile === "all";
+    const title = requirement27
+      ? "hall-polish Requirement 27 client benchmark (the all profile)"
+      : "hall-view Requirement 8 client benchmark";
+    const boundsName = requirement27
+      ? "the bounds of hall-polish Requirement 27, criteria 2 to 5 and 8"
+      : "the bounds of Requirement 8, criteria 1 to 3";
     const rows: Row[] = [];
     const notes: string[] = [];
     const runs: WalkRun[] = [];
@@ -578,7 +956,7 @@ describe("hall-view Requirement 8: client rendering performance at the scale tar
       console.log(
         [
           "",
-          "hall-view Requirement 8 client benchmark",
+          title,
           `Browser: ${browserLine}, ${headless ? "headless" : "headed"}, ${VIEWPORT.width}x${VIEWPORT.height}`,
           `GPU: ${gpu}`,
           `Machine: ${machine()}`,
@@ -600,7 +978,7 @@ describe("hall-view Requirement 8: client rendering performance at the scale tar
     try {
       // `startScaleHall` checks the profile's counts in the served state before anything is
       // measured, and throws where the Data_Hall does not hold them.
-      hall = await startScaleHall({ onProgress: progress, profile: benchProfile() });
+      hall = await startScaleHall({ onProgress: progress, profile });
       const { scale } = hall;
       notes.push(
         `Profile: ${hall.profile}; ${scale.hosts} Hosts, ${scale.vms} VMs, ` +
@@ -619,8 +997,9 @@ describe("hall-view Requirement 8: client rendering performance at the scale tar
       browser = await launch(choice, headless);
       browserLine = `${choice} ${browser.version()}`;
 
-      for (const spec of WALKS) {
-        const run = await runWalk(browser, choice, hall, spec, progress);
+      // Each walk's update is its own round of changed Hall_Items.
+      for (const [round, spec] of walksOf(hall.profile).entries()) {
+        const run = await runWalk(browser, choice, hall, spec, round, progress);
         runs.push(run);
         if (gpu === "not measured") gpu = run.gpu;
         if (run.errors.length > 0) {
@@ -635,11 +1014,7 @@ describe("hall-view Requirement 8: client rendering performance at the scale tar
         }
       }
 
-      const [main, lines, nocull] = runs;
-      if (main === undefined || lines === undefined || nocull === undefined) {
-        throw new Error("expected the three walks");
-      }
-      const walk = main.snapshot.walk;
+      const walk = runNamed(runs, "main").snapshot.walk;
       if (walk !== null) {
         notes.push(
           `Benchmark_Walk: ${walk.laps} lap(s) of ${(walk.lapDuration / 1000).toFixed(1)} s, ` +
@@ -648,78 +1023,8 @@ describe("hall-view Requirement 8: client rendering performance at the scale tar
         );
       }
 
-      // 8.2: the load over 50 Mbps.
-      rows.push({
-        measurement: main.throttled
-          ? "8.2 navigation start to the first navigable frame, 50 Mbps"
-          : "8.2 navigation start to the first navigable frame, unthrottled (no bound)",
-        value: main.snapshot.navigable ?? Number.NaN,
-        unit: "ms",
-        ...(main.throttled ? { bound: { kind: "max", value: BOUND_8_2_MS } as const } : {}),
-      });
-      if (!main.throttled) {
-        notes.push(`${choice} has no DevTools Protocol throttling; 8.2 was measured unthrottled`);
-      }
-
-      // 8.1: the walk with every View_Layer on, the update arriving halfway.
-      rows.push(...walkRows("8.1 Benchmark_Walk, every View_Layer on", main.snapshot.stats, true));
-
-      // 8.3: the 1,000-change update.
-      const timing = main.snapshot.updates[0];
-      rows.push({
-        measurement: `8.3 update of ${CHANGED_ITEMS} Hall_Items: receipt to the first frame showing it`,
-        value: timing?.latency ?? Number.NaN,
-        unit: "ms",
-        bound: { kind: "max", value: BOUND_8_3_MS },
-      });
-      if (timing !== undefined && main.delivered !== null) {
-        rows.push({
-          measurement: "    part: delivery of the first Change_Event to the receipt (no bound)",
-          value: main.delivered.pageOrigin + timing.receivedAt - main.delivered.deliveredAtEpoch,
-          unit: "ms",
-        });
-        notes.push(
-          `8.3: ${main.delivered.events} Change_Events delivered; the client timed ${main.snapshot.updates.length} update(s), ` +
-            `the first with ${timing.changes} changes (Hall_Items and Health_State changes)`,
-        );
-      }
-
-      // The owed spike measurements: Links as lines without multisampling, and no culling.
-      const mainSlowest = main.snapshot.stats?.slowestWindow?.fps;
-      const mainAverage = main.snapshot.stats?.averageFps;
-      rows.push(
-        ...walkRows("lines: Links as simple lines, no multisampling", lines.snapshot.stats, false),
-      );
-      rows.push(
-        {
-          measurement: "    gain over main, slowest window",
-          value: percentChange(lines.snapshot.stats?.slowestWindow?.fps, mainSlowest),
-          unit: "%",
-        },
-        {
-          measurement: "    gain over main, average",
-          value: percentChange(lines.snapshot.stats?.averageFps, mainAverage),
-          unit: "%",
-        },
-      );
-      rows.push(
-        ...walkRows("nocull: nothing culled against the view", nocull.snapshot.stats, false),
-      );
-      rows.push(
-        {
-          measurement: "    cull gain (main over nocull), slowest window",
-          value: percentChange(mainSlowest, nocull.snapshot.stats?.slowestWindow?.fps),
-          unit: "%",
-        },
-        {
-          measurement: "    cull gain (main over nocull), average",
-          value: percentChange(mainAverage, nocull.snapshot.stats?.averageFps),
-          unit: "%",
-        },
-      );
-      notes.push(
-        "main includes the 1,000-change update halfway; lines and nocull are unthrottled and hold no bound",
-      );
+      if (requirement27) requirement27Rows(runs, choice, rows, notes);
+      else requirement8Rows(runs, choice, rows, notes);
       if (hall.problems.length > 0) {
         notes.push(`The backend reported ${hall.problems.length} problem(s) during the run`);
       }
@@ -734,7 +1039,7 @@ describe("hall-view Requirement 8: client rendering performance at the scale tar
 
     const exceeded = rows.filter((row) => !passes(row)).map(({ measurement }) => measurement);
     if (!reportOnly) {
-      expect(exceeded, "the bounds of Requirement 8, criteria 1 to 3").toEqual([]);
+      expect(exceeded, boundsName).toEqual([]);
     }
   });
 });
