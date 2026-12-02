@@ -37,6 +37,7 @@ import {
   GENERIC_EXTENSION_NAME,
   GENERIC_FACE_STYLE,
   GENERIC_MARKER,
+  GENERIC_STORAGE_MARKER,
   PROVIDER_TYPE_FIELD,
 } from "./appearances.js";
 import {
@@ -61,6 +62,13 @@ export const DOT_GRID_PERIOD = 0.006;
 export const DOT_RADIUS = 0.0016;
 /** The width of the outline around the dot band, in metres. */
 export const DOT_GRID_OUTLINE_WIDTH = 0.001;
+
+/** The distance between neighbouring bars of the storage band, in metres. */
+export const STACKED_BAR_PERIOD = 0.008;
+/** The height of each bar of the storage band, in metres. */
+export const STACKED_BAR_HEIGHT = 0.004;
+/** The width of the outline around the storage band, in metres. */
+export const STACKED_BAR_OUTLINE_WIDTH = 0.0015;
 
 /** The colour of the Resource_Category_Icon on the badge, sRGB. */
 export const BADGE_ICON_COLOUR = "#c9d1d9";
@@ -141,6 +149,33 @@ void main() {
   float average = 3.14159265 * radius * radius / (period * period);
   float inDot = mix(sharp, average, smoothstep(0.25 * period, period, px));
   float alpha = edge + (1.0 - edge) * inDot;
+  if (alpha < 0.004) discard;
+  gl_FragColor = vec4(vColor, alpha);
+#include <colorspace_fragment>
+}
+`;
+
+// The storage band: horizontal bars stacked on top of each other, like drives in a shelf, inside
+// a thin outline. Each bar is drawn from its coverage of the pixel's vertical footprint; where the
+// footprint nears the bar period, the bars fade to their average cover of the period, as the dots
+// of the dot grid do.
+const STACKED_BAR_FRAGMENT_SHADER = /* glsl */ `
+uniform float period;
+uniform float barHeight;
+uniform float outline;
+varying vec2 vUv;
+varying vec2 vSize;
+varying vec3 vColor;
+${FACE_COVERAGE_GLSL}
+void main() {
+  vec2 local = (vUv - 0.5) * vSize;
+  vec2 w = rwFootprint(local);
+  float edge = 1.0 - rwCoverInset(local, w, 0.5 * vSize, outline);
+  float y = abs((fract(local.y / period) - 0.5) * period);
+  float sharp = clamp(0.5 - (y - 0.5 * barHeight) / max(w.y, 1e-6), 0.0, 1.0);
+  float average = barHeight / period;
+  float inBar = mix(sharp, average, smoothstep(0.25 * period, period, w.y));
+  float alpha = edge + (1.0 - edge) * inBar;
   if (alpha < 0.004) discard;
   gl_FragColor = vec4(vColor, alpha);
 #include <colorspace_fragment>
@@ -243,6 +278,21 @@ export function createDotGridBandMaterial(): Material {
   });
 }
 
+/** The material of the storage marker's `stacked-bar-band`. */
+export function createStackedBarBandMaterial(): Material {
+  return new ShaderMaterial({
+    uniforms: {
+      period: { value: STACKED_BAR_PERIOD },
+      barHeight: { value: STACKED_BAR_HEIGHT },
+      outline: { value: STACKED_BAR_OUTLINE_WIDTH },
+    },
+    vertexShader: INSTANCED_VERTEX_SHADER,
+    fragmentShader: STACKED_BAR_FRAGMENT_SHADER,
+    side: FrontSide,
+    transparent: true,
+  });
+}
+
 /** The face variant of a Generic_Resource: the Resource_Category of its provider type. */
 export function genericFaceVariant(
   _style: string,
@@ -260,5 +310,8 @@ export const GENERIC_THREE_PART: ThreeAppearancePart = {
   extension: GENERIC_EXTENSION_NAME,
   faceStyles: { [GENERIC_FACE_STYLE]: createGenericFaceMaterial },
   faceVariant: genericFaceVariant,
-  markerPatterns: { [GENERIC_MARKER.pattern]: createDotGridBandMaterial },
+  markerPatterns: {
+    [GENERIC_MARKER.pattern]: createDotGridBandMaterial,
+    [GENERIC_STORAGE_MARKER.pattern]: createStackedBarBandMaterial,
+  },
 };

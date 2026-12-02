@@ -1,8 +1,9 @@
 // The Extension_Declaration of the Generic_Extension (design.md, "The Extension_Declaration").
 //
 // The declaration is data with no functions, so the Extension_Registry validates it and tests can
-// generate variations of it. It declares one entity kind, Generic_Resource, which is also the
-// fallback kind, the Equipment_Kind Generic_Equipment, and the Rack_Kind Generic_Rack. It declares
+// generate variations of it. It declares the entity kind Generic_Resource, which is also the
+// fallback kind, with the Equipment_Kind Generic_Equipment and the Rack_Kind Generic_Rack, and the
+// entity kind Storage_Resource with Storage_Equipment and Storage_Rack (design choice 21). It declares
 // no Component_Kind, Link_Kind, Association_Kind, Operation, setting, or Topology_Definition entry,
 // and no View_Layer (Req 1.5). The conditions that `healthRules` names are in `health.ts`.
 import {
@@ -26,6 +27,9 @@ const GENERIC_KIND_LITERALS = {
   resource: "Generic_Resource",
   equipment: "Generic_Equipment",
   rack: "Generic_Rack",
+  storageResource: "Storage_Resource",
+  storageEquipment: "Storage_Equipment",
+  storageRack: "Storage_Rack",
 } as const;
 
 /** Each kind of the Generic_Extension as a KindName that keeps its literal value. */
@@ -81,6 +85,11 @@ export const GENERIC_DECLARATION: ExtensionDeclaration = {
       fields: FIELDS,
       healthSignals: [{ name: STATUS_SIGNAL, valueType: "string" }],
     },
+    {
+      name: GENERIC_KINDS.storageResource,
+      fields: FIELDS,
+      healthSignals: [{ name: STATUS_SIGNAL, valueType: "string" }],
+    },
   ],
   equipmentKinds: [
     {
@@ -89,6 +98,14 @@ export const GENERIC_DECLARATION: ExtensionDeclaration = {
       height: 1,
       rackKinds: [GENERIC_KINDS.rack],
       appearanceId: "generic-unit",
+      noDataOptOut: true,
+    },
+    {
+      name: GENERIC_KINDS.storageEquipment,
+      entityKind: GENERIC_KINDS.storageResource,
+      height: 1,
+      rackKinds: [GENERIC_KINDS.storageRack],
+      appearanceId: "generic-storage-unit",
       noDataOptOut: true,
     },
   ],
@@ -100,6 +117,13 @@ export const GENERIC_DECLARATION: ExtensionDeclaration = {
       position: "last",
       overviewAppearanceId: "generic-rack",
     },
+    {
+      name: GENERIC_KINDS.storageRack,
+      declaredSlotCount: 40,
+      equipmentKinds: [GENERIC_KINDS.storageEquipment],
+      position: "last",
+      overviewAppearanceId: "generic-storage-rack",
+    },
   ],
   componentKinds: [],
   linkKinds: [],
@@ -107,21 +131,21 @@ export const GENERIC_DECLARATION: ExtensionDeclaration = {
   healthRules: [
     {
       id: ruleId("generic-status-fault"),
-      kinds: [GENERIC_KINDS.resource],
+      kinds: [GENERIC_KINDS.resource, GENERIC_KINDS.storageResource],
       condition: "statusFault",
       result: "Critical",
       summary: "Provider reports a fault",
     },
     {
       id: ruleId("generic-status-warning"),
-      kinds: [GENERIC_KINDS.resource],
+      kinds: [GENERIC_KINDS.resource, GENERIC_KINDS.storageResource],
       condition: "statusWarning",
       result: "Degraded",
       summary: "Provider reports a warning",
     },
     {
       id: ruleId("generic-status-ok"),
-      kinds: [GENERIC_KINDS.resource],
+      kinds: [GENERIC_KINDS.resource, GENERIC_KINDS.storageResource],
       condition: "statusOk",
       result: "Healthy",
       summary: "Provider reports no problem",
@@ -129,7 +153,13 @@ export const GENERIC_DECLARATION: ExtensionDeclaration = {
   ],
   settings: [],
   operations: [],
-  capabilityFeatures: [{ id: GENERIC_FEATURE, kinds: [GENERIC_KINDS.resource], operations: [] }],
+  capabilityFeatures: [
+    {
+      id: GENERIC_FEATURE,
+      kinds: [GENERIC_KINDS.resource, GENERIC_KINDS.storageResource],
+      operations: [],
+    },
+  ],
   topologyEntries: [],
   fallbackKind: GENERIC_KINDS.resource,
   simulation: {
@@ -137,6 +167,11 @@ export const GENERIC_DECLARATION: ExtensionDeclaration = {
     faults: [
       {
         kind: GENERIC_KINDS.resource,
+        degraded: { [STATUS_SIGNAL]: WARNING },
+        critical: { [STATUS_SIGNAL]: FAULT },
+      },
+      {
+        kind: GENERIC_KINDS.storageResource,
         degraded: { [STATUS_SIGNAL]: WARNING },
         critical: { [STATUS_SIGNAL]: FAULT },
       },

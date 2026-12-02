@@ -9,6 +9,7 @@ import {
   buildAppearanceRegistry,
   markerOf,
   PLAIN_OVERVIEW_LOOK,
+  PLAIN_RACK_LOOK,
   resolveRackLook,
   shapeFeaturesOf,
 } from "../../render-model/appearances.js";
@@ -99,6 +100,12 @@ describe("the Network client part", () => {
       source: "appearance",
       frameTint: "#3e3226",
       band: { outline: "dashed", pattern: "dots" },
+    });
+    // The Storage_Rack takes the plain frame tint and its own band (generic-resources Req 12.3).
+    expect(tintOf("Storage_Rack", GENERIC_APPEARANCE_IDS.storageRack)).toMatchObject({
+      source: "plain",
+      frameTint: PLAIN_RACK_LOOK.frameTint,
+      band: { outline: "solid", pattern: "horizontal-lines" },
     });
   });
   const switchEquipment = () =>

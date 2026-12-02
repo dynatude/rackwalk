@@ -21,6 +21,7 @@ const PATTERNS: readonly MarkerPattern[] = [
   "dot-grid-band",
   "port-row-band",
   "dashed-port-row-band",
+  "stacked-bar-band",
 ];
 const FIELD_NAMES = ["represents", "kind", "tier"] as const;
 const WORDS = ["subnet", "virtual network", "vlan", "Port Group", "VSW"] as const;

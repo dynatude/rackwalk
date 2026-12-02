@@ -12,7 +12,8 @@
 //    Hosting_Association (design choice 15). Every count may be 0.
 // 3. The items of each enabled Extension with a simulation definition, from its generator, with
 //    the counts that the settings configure for it or the declared defaults (Req 1.26). Each
-//    generator receives the reported Hosts and VMs as `compute` items, and its own random source.
+//    generator receives the reported Hosts and VMs as `compute` items, its own random source, and
+//    the Cloud_Connection's Left_Out_Check (generic-resources Req 10.10).
 // 4. The fallback-kind resources through the fallback-kind classifier, with the Cloud_Connection's
 //    excluded resource types (Req 9.29, 9.31).
 // 5. The `computeRelationships` that the generators report for Hosts and VMs, folded into those
@@ -89,6 +90,7 @@ import {
 import { COMPUTE_EXTENSION_NAME } from "../../extensions/compute.js";
 import type { ResolvedDeclaration } from "../../extensions/registry.js";
 import { classifyFallbackResources } from "../fallback-classifier.js";
+import { buildLeftOutCheck } from "../left-out-check.js";
 import { createRandomSource } from "./random.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -564,6 +566,8 @@ export function generateWorld(
     fallbackResources: [],
     computeRelationships: [],
   };
+  // One Left_Out_Check for every generator; step 4 classifies with the same list (design choice 20).
+  const isLeftOut = buildLeftOutCheck(context.excludedResourceTypes);
   for (const extension of extensions) {
     const definition = extension.declaration.simulation;
     const generator = extension.module.simulation;
@@ -580,6 +584,7 @@ export function generateWorld(
       counts,
       random: root.fork(`extension:${extension.name}`),
       hideHosts: settings.hideHosts === true,
+      isLeftOut,
     });
     append(collected.entities, items.entities);
     append(collected.components, items.components);

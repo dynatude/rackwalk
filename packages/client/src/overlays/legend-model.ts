@@ -229,6 +229,7 @@ const MARKER_WORDS: Readonly<Record<FaceMarker["pattern"], string>> = {
   "dot-grid-band": "dot grid band",
   "port-row-band": "band of port outlines",
   "dashed-port-row-band": "band of port outlines with dashed edges",
+  "stacked-bar-band": "band of stacked bars",
 };
 
 function ordinal(n: number): string {

@@ -2,7 +2,11 @@
 // read clients list (generic-resources design.md, Property 3). Each generated record comes with
 // the values that the Requirement 4 table derives from it, built from the generated parts and not
 // by the readers' own string rules, so that a test can compare a reader's output with them.
-import type { IncompleteResourceRegion, ProviderResource } from "@rackwalk/contract";
+import {
+  type IncompleteResourceRegion,
+  type ProviderResource,
+  STORAGE_TYPES,
+} from "@rackwalk/contract";
 import fc from "fast-check";
 
 /** A generated record and what the Requirement 4 table derives from it. */
@@ -78,13 +82,27 @@ function withRegion(record: ProviderResource, region: string | undefined): Provi
   return region === undefined ? record : { ...record, region };
 }
 
-/** An AWS resource type. */
+/** A Storage_Type (Requirement 10, criterion 1) in any letter case. */
+export const arbStorageType: fc.Arbitrary<string> = fc
+  .constantFrom(...STORAGE_TYPES)
+  .chain((type) =>
+    fc
+      .array(fc.boolean(), { minLength: type.length, maxLength: type.length })
+      .map((upper) =>
+        [...type]
+          .map((char, index) => (upper[index] === true ? char.toUpperCase() : char.toLowerCase()))
+          .join(""),
+      ),
+  );
+
+/** An AWS resource type, Storage_Types in any letter case included. */
 const arbAwsType = fc.oneof(
   fc.constantFrom("ec2:volume", "s3:bucket", "rds:db", "elasticloadbalancing:loadbalancer"),
+  arbStorageType,
   chars([...LOWER, ":", "-"], 1, 16),
 );
 
-/** An Azure resource type. */
+/** An Azure resource type, Storage_Types in any letter case included. */
 const arbAzureType = fc.oneof(
   fc.constantFrom(
     "Microsoft.Compute/disks",
@@ -92,6 +110,7 @@ const arbAzureType = fc.oneof(
     "Microsoft.Network/loadBalancers",
     "Microsoft.Storage/storageAccounts",
   ),
+  arbStorageType,
   chars([...LOWER, ...UPPER, ".", "/"], 1, 24),
 );
 

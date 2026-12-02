@@ -44,8 +44,10 @@
 // Generic_Extension instead, since the fixture Extension declares a fallback kind too and at most
 // one may be enabled (hall-model Req 9.30): one Region of 4 Availability_Zones with 500 Hosts and
 // 5,000 VMs each, and the Generic counts 4,500 per zone, 2,000 without a zone, and 0 percent
-// without a status, so 20,000 Generic_Resources in at least 502 Generic_Racks. Its rounds turn 500
-// VMs to fault and 500 Generic_Resources to warning, with strides of 40. The `network` profile
+// without a status, so 20,000 resources, split by type (design choice 30) into 12,000
+// Generic_Resources in at least 302 Generic_Racks and 8,000 Storage_Resources in at least 200
+// Storage_Racks. Its rounds turn 500 VMs to fault and 250 Generic_Resources and 250
+// Storage_Resources to warning, with strides of 40, 48, and 32. The `network` profile
 // (network-topology design choice 14) enables the Compute_Extension and the Network_Extension: the
 // same Region of 4 Availability_Zones with 500 Hosts and 5,000 VMs each, and the network counts
 // of network-topology Requirement 11, criterion 21 (100 leaf Switches per zone, 16 spine
@@ -60,8 +62,9 @@
 // Switches, 8 Network_Ports per Host, 4 Virtual_Interfaces per VM, 800 Networks per zone, and the
 // Generic counts 3,600 per zone and 2,000 without a zone, with the Simulated Activity_Interval at
 // its default of 60 seconds. So 500 Switches, 46,550 Network_Ports, 80,000 Virtual_Interfaces,
-// 23,275 Network_Cables, 4,000 Networks, and 20,000 Generic_Resources in at least 500
-// Generic_Racks, below the network scale of Assumption 7 where `ALL_SCALE` says why. Its rounds
+// 23,275 Network_Cables, 4,000 Networks, and 20,000 resources, split by type into 12,000
+// Generic_Resources in at least 300 Generic_Racks and 8,000 Storage_Resources in at least 200
+// Storage_Racks, below the network scale of Assumption 7 where `ALL_SCALE` says why. Its rounds
 // turn 250 VMs to fault, 250 Network_Ports to `linkState` Down, 250 Virtual_Interfaces to
 // `connectionState` Disconnected, and 250 Generic_Resources to warning. The `virtual-switch`
 // profile (network-topology design choice 24; Requirement 11, criterion 29) enables the
@@ -214,6 +217,8 @@ export interface HallScale {
   readonly memberships: number;
   readonly genericResources: number;
   readonly genericRacks: number;
+  readonly storageResources: number;
+  readonly storageRacks: number;
   readonly switches: number;
   /** The Switches that report `represents`: the Virtual_Switches (network-topology Req 14). */
   readonly virtualSwitches: number;
@@ -240,10 +245,17 @@ const GENERIC_SCALE_COUNTS = {
   [GENERIC_COUNTS.percentWithoutStatus]: 0,
 } as const;
 
-/** 4,500 × 4 zones + 2,000 without a zone. */
-const GENERIC_SCALE_RESOURCES = 20_000;
-/** 113 per zone for 4,500 at 40 Rack_Slots, and 50 for the 2,000 without a zone. */
-const GENERIC_SCALE_MIN_RACKS = 502;
+/**
+ * 4,500 × 4 zones + 2,000 without a zone, split by type (design choice 30): 3 of the 5 provider
+ * types in turn are no Storage_Type, so 2,700 per zone and 1,200 without a zone.
+ */
+const GENERIC_SCALE_RESOURCES = 12_000;
+/** `disk` and `storage bucket`: 1,800 per zone and 800 without a zone. */
+const GENERIC_SCALE_STORAGE_RESOURCES = 8_000;
+/** 68 per zone for 2,700 at 40 Rack_Slots, and 30 for the 1,200 without a zone. */
+const GENERIC_SCALE_MIN_RACKS = 302;
+/** 45 per zone for 1,800 at 40 Rack_Slots, and 20 for the 800 without a zone. */
+const GENERIC_SCALE_MIN_STORAGE_RACKS = 200;
 
 /**
  * The network counts of the `network` profile (network-topology design choice 14; Requirement 11,
@@ -325,12 +337,20 @@ const ALL_SCALE = {
   networkCables: 23_275,
   /** 800 × 5 zones. */
   networks: 4_000,
-  /** 3,600 × 5 zones + 2,000 without a zone. */
-  genericResources: 20_000,
+  /**
+   * 3,600 × 5 zones + 2,000 without a zone, split by type (generic-resources design choice 30):
+   * 3 of the 5 provider types in turn are no Storage_Type, so 2,160 per zone and 1,200 without a
+   * zone.
+   */
+  genericResources: 12_000,
+  /** `disk` and `storage bucket`: 1,440 per zone and 800 without a zone. */
+  storageResources: 8_000,
 } as const;
 
-/** 90 per zone for 3,600 at 40 Rack_Slots, and 50 for the 2,000 without a zone. */
-const ALL_MIN_GENERIC_RACKS = 500;
+/** 54 per zone for 2,160 at 40 Rack_Slots, and 30 for the 1,200 without a zone. */
+const ALL_MIN_GENERIC_RACKS = 300;
+/** 36 per zone for 1,440 at 40 Rack_Slots, and 20 for the 800 without a zone. */
+const ALL_MIN_STORAGE_RACKS = 200;
 
 /**
  * The network counts of the `virtual-switch` profile (network-topology design choice 24;
@@ -495,12 +515,18 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
         hosts: SCALE_TARGET.hosts,
         vms: SCALE_TARGET.vms,
         genericResources: GENERIC_SCALE_RESOURCES,
+        storageResources: GENERIC_SCALE_STORAGE_RESOURCES,
       },
-      atLeast: { genericRacks: GENERIC_SCALE_MIN_RACKS },
+      atLeast: {
+        genericRacks: GENERIC_SCALE_MIN_RACKS,
+        storageRacks: GENERIC_SCALE_MIN_STORAGE_RACKS,
+      },
     },
     countsLine: (scale) =>
       `${formatCount(scale.genericResources)} Generic_Resources in ` +
-      `${formatCount(scale.genericRacks)} Generic_Racks`,
+      `${formatCount(scale.genericRacks)} Generic_Racks, ` +
+      `${formatCount(scale.storageResources)} Storage_Resources in ` +
+      `${formatCount(scale.storageRacks)} Storage_Racks`,
     groups: (raw) => {
       const resourceTypes = new Set<string>(PROVIDER_TYPES);
       return [
@@ -510,9 +536,16 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
           changes: [{ signal: STATUS_SIGNAL, value: "fault" }],
         },
         {
-          count: 500,
+          count: 250,
           candidates: asResources(
             raw.fallbackResources.filter(({ providerType }) => resourceTypes.has(providerType)),
+          ),
+          changes: [{ signal: STATUS_SIGNAL, value: "warning" }],
+        },
+        {
+          count: 250,
+          candidates: asEntities(
+            raw.entities.filter(({ kind }) => kind === GENERIC_KINDS.storageResource),
           ),
           changes: [{ signal: STATUS_SIGNAL, value: "warning" }],
         },
@@ -561,7 +594,7 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
     extensionCounts: ALL_EXTENSION_COUNTS,
     expected: {
       exact: { ...ALL_SCALE },
-      atLeast: { genericRacks: ALL_MIN_GENERIC_RACKS },
+      atLeast: { genericRacks: ALL_MIN_GENERIC_RACKS, storageRacks: ALL_MIN_STORAGE_RACKS },
     },
     countsLine: (scale) =>
       `${formatCount(scale.switches)} Switches in ${formatCount(scale.networkRacks)} Network_Racks, ` +
@@ -570,7 +603,9 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
       `${formatCount(scale.networkCables)} Network_Cables, ${formatCount(scale.networks)} Networks, ` +
       `${formatCount(scale.memberships)} Network memberships, ` +
       `${formatCount(scale.genericResources)} Generic_Resources in ` +
-      `${formatCount(scale.genericRacks)} Generic_Racks`,
+      `${formatCount(scale.genericRacks)} Generic_Racks, ` +
+      `${formatCount(scale.storageResources)} Storage_Resources in ` +
+      `${formatCount(scale.storageRacks)} Storage_Racks`,
     groups: (raw) => {
       const components = (kind: string) => raw.components.filter((item) => item.kind === kind);
       const resourceTypes = new Set<string>(PROVIDER_TYPES);
@@ -666,6 +701,7 @@ export function scaleOf(state: WorldState, id: DataHallId): HallScale {
   let hosts = 0;
   let vms = 0;
   let genericResources = 0;
+  let storageResources = 0;
   let switches = 0;
   let virtualSwitches = 0;
   let networks = 0;
@@ -677,6 +713,8 @@ export function scaleOf(state: WorldState, id: DataHallId): HallScale {
       vms += 1;
     } else if (entity.kind === GENERIC_KINDS.resource) {
       genericResources += 1;
+    } else if (entity.kind === GENERIC_KINDS.storageResource) {
+      storageResources += 1;
     } else if (entity.kind === NETWORK_KINDS.switch) {
       switches += 1;
       if (entity.fields[NETWORK_FIELDS.represents] !== undefined) {
@@ -708,10 +746,13 @@ export function scaleOf(state: WorldState, id: DataHallId): HallScale {
     memberships += link.groupEntities?.length ?? 0;
   }
   let genericRacks = 0;
+  let storageRacks = 0;
   let networkRacks = 0;
   for (const rack of contents.racks.values()) {
     if (rack.rackKind === GENERIC_KINDS.rack) {
       genericRacks += 1;
+    } else if (rack.rackKind === GENERIC_KINDS.storageRack) {
+      storageRacks += 1;
     } else if (rack.rackKind === NETWORK_KINDS.networkRack) {
       networkRacks += 1;
     }
@@ -726,6 +767,8 @@ export function scaleOf(state: WorldState, id: DataHallId): HallScale {
     memberships,
     genericResources,
     genericRacks,
+    storageResources,
+    storageRacks,
     switches,
     virtualSwitches,
     networkRacks,

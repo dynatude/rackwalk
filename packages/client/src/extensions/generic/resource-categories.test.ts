@@ -1,3 +1,4 @@
+import { STORAGE_TYPES } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import {
   NAMED_PROVIDER_TYPES,
@@ -24,6 +25,24 @@ describe("resourceCategoryOf", () => {
     ]) {
       expect(resourceCategoryOf(type)).toBe("storage");
     }
+  });
+
+  it("holds every Storage_Type and the six snapshot and backup types in storage, 15 in all (Req 10.6)", () => {
+    const storage = NAMED_PROVIDER_TYPES.filter(([, category]) => category === "storage").map(
+      ([type]) => type,
+    );
+    expect(storage).toHaveLength(15);
+    expect(storage).toEqual(
+      expect.arrayContaining([
+        ...STORAGE_TYPES,
+        "ec2:snapshot",
+        "backup:backup-vault",
+        "glacier:vaults",
+        "Microsoft.Compute/snapshots",
+        "Microsoft.RecoveryServices/vaults",
+        "Microsoft.DataProtection/backupVaults",
+      ]),
+    );
   });
 
   it("maps every type that the Simulated_Adapter reports", () => {

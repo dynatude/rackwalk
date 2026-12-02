@@ -329,6 +329,7 @@ describe("smoke test of the example Backend_Configuration", () => {
               COMPUTE_KINDS.hostRack,
               COMPUTE_KINDS.vmRack,
               GENERIC_KINDS.rack,
+              GENERIC_KINDS.storageRack,
               NETWORK_KINDS.networkRack,
             ]),
           );
@@ -341,7 +342,12 @@ describe("smoke test of the example Backend_Configuration", () => {
           // item 31), but the default subnets and virtual network still give Virtual_Switches in
           // Network_Racks (network-topology Req 11.25 to 11.28).
           expect(rackKinds).toEqual(
-            new Set([COMPUTE_KINDS.vmRack, GENERIC_KINDS.rack, NETWORK_KINDS.networkRack]),
+            new Set([
+              COMPUTE_KINDS.vmRack,
+              GENERIC_KINDS.rack,
+              GENERIC_KINDS.storageRack,
+              NETWORK_KINDS.networkRack,
+            ]),
           );
           expect(kinds.has(COMPUTE_KINDS.host)).toBe(false);
           const switches = body.entities.filter(({ kind }) => kind === NETWORK_KINDS.switch);

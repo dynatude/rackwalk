@@ -12,6 +12,13 @@
 // - the AWS Production_Adapter: the Resource Explorer `ResourceType` (`service:resource-type`);
 // - the Azure Production_Adapter: the Resource Manager `type` (`Microsoft.Namespace/type`).
 // The AWS and Azure lists are a starting set of common types and grow here (decisions item 35).
+//
+// The `storage` category is the exception: it takes the Storage_Types from `STORAGE_TYPES` of
+// `@rackwalk/contract`, so that the client and the backend share one list, and restates only its
+// other types, such as snapshots and backup vaults, which are no Storage_Types (generic-resources
+// design choice 26).
+
+import { STORAGE_TYPES } from "@rackwalk/contract";
 
 /** The ten Resource_Categories, in the order the Legend lists them. */
 export const RESOURCE_CATEGORIES = [
@@ -65,19 +72,11 @@ const NAMED_TYPES: Readonly<Record<Exclude<ResourceCategory, "other">, readonly 
     "Microsoft.Batch/batchAccounts",
   ],
   storage: [
-    "disk",
-    "storage bucket",
-    "s3:bucket",
-    "ec2:volume",
+    ...STORAGE_TYPES,
     "ec2:snapshot",
-    "elasticfilesystem:file-system",
-    "fsx:file-system",
     "backup:backup-vault",
     "glacier:vaults",
-    "Microsoft.Storage/storageAccounts",
-    "Microsoft.Compute/disks",
     "Microsoft.Compute/snapshots",
-    "Microsoft.NetApp/netAppAccounts",
     "Microsoft.RecoveryServices/vaults",
     "Microsoft.DataProtection/backupVaults",
   ],

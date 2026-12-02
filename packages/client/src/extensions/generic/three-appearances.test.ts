@@ -7,12 +7,14 @@ import {
   GENERIC_EXTENSION_NAME,
   GENERIC_FACE_STYLE,
   GENERIC_MARKER,
+  GENERIC_STORAGE_MARKER,
   PROVIDER_TYPE_FIELD,
 } from "./appearances.js";
 import { CATEGORY_ICONS } from "./category-icons.js";
 import {
   createDotGridBandMaterial,
   createGenericFaceMaterial,
+  createStackedBarBandMaterial,
   GENERIC_THREE_PART,
   genericFaceVariant,
   rasterizeCategoryIcon,
@@ -30,6 +32,18 @@ describe("GENERIC_THREE_PART", () => {
     expect((face as ShaderMaterial).fragmentShader).not.toContain("discard");
     face?.dispose();
     dots?.dispose();
+  });
+
+  it("provides the storage marker's stacked-bar-band as a material (Req 12.2)", () => {
+    const factory = GENERIC_THREE_PART.markerPatterns?.[GENERIC_STORAGE_MARKER.pattern];
+    expect(GENERIC_STORAGE_MARKER.pattern).toBe("stacked-bar-band");
+    expect(factory).toBe(createStackedBarBandMaterial);
+    const bars = factory?.() as ShaderMaterial;
+    expect(bars).toBeInstanceOf(ShaderMaterial);
+    expect(bars.transparent).toBe(true);
+    expect(bars.fragmentShader).toContain("rwFootprint");
+    expect(bars.fragmentShader).toContain("discard");
+    bars.dispose();
   });
 
   it("picks the badge icon's Resource_Category from the provider type (Req 3.4, 3.6)", () => {

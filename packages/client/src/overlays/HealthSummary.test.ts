@@ -8,13 +8,20 @@ import {
   cleanUpOverlays,
   HOST_A,
   HOST_B,
+  LAB_HALL,
   labHallUpdate,
   mount,
   overlayHallResponse,
+  overlayListResponse,
   overlayStore,
+  storeHarness,
   update,
 } from "../../test/support/overlay-dom.js";
-import { receiveHall, receiveUpdate } from "../../test/support/store-feed.js";
+import {
+  GENERIC_PUBLIC_DECLARATION,
+  storageHallResponse,
+} from "../../test/support/storage-hall.js";
+import { receiveHall, receiveList, receiveUpdate } from "../../test/support/store-feed.js";
 import type { AppStore } from "../app/store.js";
 import { CHANGE_MARK_MS } from "../render-model/change-pulse.js";
 import type { ChangeMarkClock } from "./change-marks.js";
@@ -129,5 +136,37 @@ describe("HealthSummary change marks (hall-polish Req 16.5, 16.6)", () => {
     });
     expect(root.textContent).toContain("Health summary");
     expect(marked(root)).toEqual([]);
+  });
+});
+
+describe("HealthSummary with Storage_Resources (generic-resources Req 12.5)", () => {
+  it("counts Storage Equipment in a row of its own, apart from Generic Equipment", () => {
+    const { store } = storeHarness();
+    receiveList(store, { ...overlayListResponse(), extensions: [GENERIC_PUBLIC_DECLARATION] });
+    update(() => {
+      store.openDataHall(LAB_HALL);
+      receiveHall(store, storageHallResponse());
+    });
+    const root = mount(h(HealthSummary, { store, clock: fakeClock().clock }));
+    const rows = [...root.querySelectorAll("tbody tr")].map((row) => [
+      row.querySelector("th")?.textContent,
+      ...[...row.querySelectorAll("button")].map((b) => b.getAttribute("aria-label")),
+    ]);
+    expect(rows).toEqual([
+      [
+        "Generic Equipment",
+        "Generic Equipment: 0 Critical",
+        "Generic Equipment: 0 Degraded",
+        "Generic Equipment: 0 Unknown",
+        "Generic Equipment: 1 Healthy",
+      ],
+      [
+        "Storage Equipment",
+        "Storage Equipment: 1 Critical",
+        "Storage Equipment: 0 Degraded",
+        "Storage Equipment: 1 Unknown",
+        "Storage Equipment: 0 Healthy",
+      ],
+    ]);
   });
 });

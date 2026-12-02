@@ -10,8 +10,10 @@ import {
   type SimSettings,
   STATUS_SIGNAL,
 } from "@rackwalk/contract";
+import { GENERIC_COUNTS, GENERIC_EXTENSION_NAME, GENERIC_KINDS } from "@rackwalk/extension-generic";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMPUTE_REGISTRY, FIXTURE_REGISTRY } from "../../../test/support/arb/inventory.js";
+import { STORAGE_REGISTRY } from "../../../test/support/arb/storage.js";
 import {
   FIXTURE_EXTENSION_NAME,
   FIXTURE_KINDS,
@@ -322,6 +324,53 @@ describe("advance: the fault pool (generic-resources Req 6.4, 6.5; design choice
       expect(item.healthSignals).toEqual(fault.before);
     }
     expect(degraded.some((fault) => recoveries.has(fault.fault.slot))).toBe(true);
+  });
+});
+
+describe("advance: Storage_Resources in the fault pool (generic-resources Req 9.7)", () => {
+  it("faults a Storage_Resource with a status to warning or fault, and never one without", () => {
+    const state = scheduleOf(
+      {
+        faultRate: 1_000,
+        regionCount: 1,
+        availabilityZonesPerRegion: 1,
+        extensionCounts: {
+          [GENERIC_EXTENSION_NAME]: {
+            [GENERIC_COUNTS.resourcesPerAvailabilityZone]: 60,
+            [GENERIC_COUNTS.percentWithoutStatus]: 50,
+          },
+        },
+      },
+      STORAGE_REGISTRY,
+    );
+    const storage = state.world.entities.filter(
+      (item) => item.kind === GENERIC_KINDS.storageResource,
+    );
+    const reporting = storage.filter((item) => item.healthSignals.length > 0);
+    const silent = storage.filter((item) => item.healthSignals.length === 0);
+    expect(reporting.length).toBeGreaterThan(0);
+    expect(silent.length).toBeGreaterThan(0);
+
+    // 2,000 slots without recoveries fault every item of the pool and then pass.
+    const { state: after, changes } = advance(state, START + 2 * MINUTE);
+    const faults = new Map(
+      ofType(changes, "fault").map((change) => [change.fault.providerId, change] as const),
+    );
+    for (const item of reporting) {
+      const fault = faults.get(item.providerId);
+      expect(fault?.fault.kind).toBe(GENERIC_KINDS.storageResource);
+      const status = fault?.after.find((signal) => signal.name === STATUS_SIGNAL)?.value;
+      expect(status).toBe(fault?.fault.severity === "Critical" ? "fault" : "warning");
+    }
+    for (const item of silent) {
+      expect(faults.has(item.providerId)).toBe(false);
+    }
+    const silentIds = new Set(silent.map((item) => item.providerId));
+    expect(
+      after.world.entities
+        .filter((item) => silentIds.has(item.providerId))
+        .every((item) => item.healthSignals.length === 0),
+    ).toBe(true);
   });
 });
 

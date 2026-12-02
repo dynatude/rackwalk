@@ -4,6 +4,7 @@ import {
   COMPUTE_FEATURES,
   COMPUTE_KINDS,
   type FeatureId,
+  type LeftOutCheck,
   type ProviderId,
   type RawVm,
   type SimSettings,
@@ -266,6 +267,46 @@ describe("generateWorld", () => {
       true,
     );
     expect(defaults.links.length).toBeGreaterThan(0);
+  });
+
+  it("gives every generator a Left_Out_Check of exactly the listed types (Req 10.10)", () => {
+    const checks: (LeftOutCheck | undefined)[] = [];
+    const declarations = FIXTURE_REGISTRY.declarations.map((resolved) => {
+      const generator = resolved.module.simulation;
+      if (generator === undefined) {
+        return resolved;
+      }
+      return {
+        ...resolved,
+        module: {
+          ...resolved.module,
+          simulation: {
+            ...generator,
+            generate: (input: Parameters<typeof generator.generate>[0]) => {
+              checks.push(input.isLeftOut);
+              return generator.generate(input);
+            },
+          },
+        },
+      };
+    });
+    const generators = declarations.filter((resolved) => resolved.module.simulation !== undefined);
+    generateWorld(settings(), declarations, SEED, {
+      capabilitySet: capabilitySetOf(FIXTURE_REGISTRY),
+      excludedResourceTypes: ["fixture::disk", "AWS::EC2::Volume"],
+      startTime: START,
+    });
+    expect(generators.length).toBeGreaterThan(0);
+    expect(checks).toHaveLength(generators.length);
+    for (const isLeftOut of checks) {
+      if (isLeftOut === undefined) {
+        throw new Error("a generator received no Left_Out_Check");
+      }
+      expect(isLeftOut("fixture::disk")).toBe(true);
+      expect(isLeftOut("AWS::EC2::Volume")).toBe(true);
+      expect(isLeftOut("FIXTURE::DISK")).toBe(false);
+      expect(isLeftOut(FIXTURE_APPLIANCE_RESOURCE_TYPE)).toBe(false);
+    }
   });
 
   it("passes the fallback-kind resources through the classifier with the excluded types", () => {

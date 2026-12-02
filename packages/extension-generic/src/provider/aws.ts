@@ -1,9 +1,11 @@
 // The AWS Provider_Support of the Generic_Extension (design.md, "The Provider_Supports").
 //
-// One reader reports Generic_Resource, the only kind of the `generic-resources` feature. It lists
-// the resources of the account through the backend's AWS client and maps each record by the
-// Requirement 4 table. The fallback-kind classifier of the backend later drops the resources that
-// another kind reports and those of excluded types. No credential reaches this module.
+// One reader reports Generic_Resource and Storage_Resource, the kinds of the `generic-resources`
+// feature. It lists the resources of the account through the backend's AWS client once, maps each
+// record by the Requirement 4 table, and splits the records of a Storage_Type into
+// Storage_Resources (`splitStorage`, design choice 18). The fallback-kind classifier of the
+// backend later drops the fallback resources that another kind reports and those of excluded
+// types. No credential reaches this module.
 import {
   type AwsResourceReadClient,
   type IncompleteRead,
@@ -13,6 +15,7 @@ import {
   tagEntries,
 } from "@rackwalk/contract";
 import { GENERIC_FIELDS, GENERIC_KINDS } from "../declaration.js";
+import { splitStorage } from "../storage.js";
 import { regionOrGlobal } from "./shared.js";
 
 /** The tag whose non-empty value names an AWS resource. */
@@ -54,16 +57,22 @@ function toFallbackResource(record: ProviderResource): RawFallbackResource {
 export const AWS_GENERIC_SUPPORT: ProviderSupport<AwsResourceReadClient> = {
   readers: [
     {
-      kinds: [GENERIC_KINDS.resource],
-      async read({ client }) {
+      kinds: [GENERIC_KINDS.resource, GENERIC_KINDS.storageResource],
+      async read({ client, isLeftOut }) {
         const { resources, incompleteRegions } = await client.listResources();
+        const { entities, fallbackResources } = splitStorage(resources.map(toFallbackResource), {
+          ...(isLeftOut !== undefined ? { isLeftOut } : {}),
+        });
+        // One record per Region keeps the kind Generic_Resource and names both kinds in its text
+        // (design choice 23).
         const incompleteReads: IncompleteRead[] = incompleteRegions.map(({ region, problem }) => ({
           kind: GENERIC_KINDS.resource,
           region,
-          problem,
+          problem: `${problem}; the Generic_Resources and the Storage_Resources of ${region} may be incomplete`,
         }));
         return {
-          fallbackResources: resources.map(toFallbackResource),
+          entities,
+          fallbackResources,
           ...(incompleteReads.length > 0 ? { incompleteReads } : {}),
         };
       },

@@ -8,6 +8,8 @@ The order follows the design. The contract additions come first, then the new pa
 
 Out of these tasks (design, "Scope and non-goals"): the Fallback_View presentation of Generic_Equipment and Requirement 7, criterion 4, which wait until fallback-view is built. No task writes code for them. The network-topology spec has no code yet, so `packages/extension-network` does not exist, and no task depends on it. The tasks add the `generic` bench profile and its checks; running the benchmarks is a manual step on Reference_Hardware.
 
+Tasks 11 to 19 implement the storage amendment of 2026-12-02 (Requirements 9 to 12 and the changed Requirements 1, 4, 6, 7, 8, and 10; design.md, "Storage amendment", design choices 17 to 30, and Properties 3 to 19). They run in this order: the contract (`STORAGE_TYPES`, `isStorageType`, `LeftOutCheck`, and the optional `isLeftOut`); the backend's `buildLeftOutCheck` and its use in the classifier, the Production_Adapter, and `generateWorld`; the Generic_Extension's storage kinds, `splitStorage`, readers, Console_Link, and simulation; the client's category mapping and storage appearances; the storage health, partition, and placement tests, the existing-Data_Hall test, and the check that the Compute_Extension and the Network_Extension read no Storage_Type; the updates of the existing Generic tests; and the bench profile. A sub-task that changes behaviour also updates the existing tests that the change breaks, so that the suite passes after each top-level task. Task 17 then extends the existing Generic property and integration tests with the storage cases. The Layout_Mapper, State_Sync, and normalization need no code change (design choice 24), and the wording change of hall-model Requirement 3, criteria 12 and 30 belongs to hall-model (Dependencies, item 11), so no task makes it. The Fallback_View entry of a Storage_Resource (Requirement 12, criterion 7) waits for fallback-view like the rest of the Fallback_View work.
+
 Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run build` (`tsc -b`), `npm run typecheck`, `npm test` (`vitest run`), and `npm run lint` (`biome check`). `npm run build` runs before `npm run typecheck` and `npm test`, because both use the build output of `@rackwalk/contract` and `@rackwalk/extension-generic`. No task starts Vitest in watch mode, `tsc --watch`, `node --watch`, or the Vite dev server.
 
 ## Tasks
@@ -199,6 +201,207 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
 - [x] 10. Final checkpoint - Ensure all tests pass
   - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order. Ensure all tests pass, ask the user if questions arise.
 
+- [x] 11. Add the storage types and the Left_Out_Check type to the contract
+  - [x] 11.1 Add the list of Storage_Types
+    - New `packages/contract/src/storage-types.ts`: `STORAGE_TYPES` as a `readonly` tuple (`as const`) of the nine types of Requirement 10, criterion 1, in the order of design choice 17, and `isStorageType(providerType, storageTypes = STORAGE_TYPES)`, which compares the `toLowerCase()` forms of the type and of each entry, the same comparison as `typeKey` in the client's `resource-categories.ts`, and builds the lower-cased `Set` of the default list once
+    - The list is no field of `ExtensionDeclaration`; the doc comments name Requirement 10, criteria 1 and 3, and say that production code uses the default list and the parameter exists for properties
+    - Export both from `packages/contract/src/index.ts`
+    - _Requirements: 10.1, 10.3, 10.6_
+  - [x] 11.2 Add `LeftOutCheck` and the optional `isLeftOut`
+    - `packages/contract/src/extension.ts`: `type LeftOutCheck = (providerType: string) => boolean`, documented as the exact, case-sensitive check of generic-resources Requirement 10, criterion 11; `ProviderReadContext<Client>` and `SimulationInput` each gain `isLeftOut?: LeftOutCheck`, where absent means that nothing is left out (design choice 19)
+    - The field is optional, so the existing call sites that build a context or an input by hand compile unchanged; export `LeftOutCheck` through `index.ts`
+    - _Requirements: 10.10, 10.11_
+  - [x] 11.3 Write unit tests for the Storage_Types
+    - New `packages/contract/src/storage-types.test.ts`: `STORAGE_TYPES` equals the nine types of Requirement 10, criterion 1; `isStorageType` is true for each entry in its own, upper, and lower case and for `EC2:Volume`, false for `ec2:snapshot`, `Microsoft.Compute/snapshots`, `database`, and the empty string; with a given list it uses that list, and with the empty list it is false for every type
+    - _Requirements: 10.1, 10.3_
+
+- [x] 12. Build the Left_Out_Check in the backend and give it to every reader and generator
+  - [x] 12.1 Add `buildLeftOutCheck` and use it in the classifier
+    - New `packages/backend/src/adapters/left-out-check.ts`: `buildLeftOutCheck(excludedResourceTypes)` returns a `LeftOutCheck` over a `Set` of the list, exact with regard to letter case, with no trimming and no patterns (design choice 19)
+    - `packages/backend/src/adapters/fallback-classifier.ts`: replace its own `new Set(input.excludedResourceTypes)` with `buildLeftOutCheck(input.excludedResourceTypes)`; the input keeps the field `excludedResourceTypes`, so no caller changes; the header comment names the shared builder
+    - Keep `fallback-classifier.test.ts` and `fallback-classifier.property.test.ts` passing unchanged
+    - _Requirements: 10.11, 10.12_
+  - [x] 12.2 Pass the Left_Out_Check to the readers of the Production_Adapter
+    - `packages/backend/src/adapters/production-adapter.ts`: `retrieveInventory` and `readOne` each build `buildLeftOutCheck(this.#connection.excludedResourceTypes)` once per read and pass it to `#runReader`, which sets `isLeftOut` in the `ProviderReadContext` of every reader that it runs, in both stages of the full read and in the read on request (design choice 20)
+    - Every reader receives the check; no code names the Generic_Extension
+    - _Requirements: 8.3, 10.4, 10.10_
+  - [x] 12.3 Pass the Left_Out_Check to the simulation generators
+    - `packages/backend/src/adapters/simulated/generate.ts`: `generateWorld` builds `buildLeftOutCheck(context.excludedResourceTypes)` once and passes it as `isLeftOut` to every generator in step 3; step 4 keeps calling the classifier with the same list (design choice 20)
+    - _Requirements: 10.10_
+  - [x] 12.4 Write property test for the Left_Out_Check
+    - New `packages/backend/src/adapters/left-out-check.property.test.ts`: `buildLeftOutCheck` against `classifyFallbackResources` over generated lists and provider types, with entries changed in letter case and padded with white space, no reported identifier, and one resource of the type
+    - **Property 11: The Left_Out_Check agrees with the fallback-kind classifier**
+    - **Validates: Requirements 10.11, 10.12**
+  - [x] 12.5 Write unit tests for the Left_Out_Check wiring
+    - `packages/backend/src/adapters/production-adapter.test.ts` additions: a recording reader receives an `isLeftOut` that marks exactly the Cloud_Connection's listed types, in the full read (both stages) and in `readOne`
+    - `packages/backend/src/adapters/simulated/generate.test.ts` additions: a recording generator receives the same check in `generateWorld`
+    - New `packages/backend/src/adapters/left-out-check.test.ts`: `EC2:Volume` is left out only by the entry `EC2:Volume`, an entry with surrounding white space matches nothing else, and the empty list leaves out nothing
+    - _Requirements: 10.4, 10.10, 10.11_
+
+- [x] 13. Add the storage kinds to the Generic_Extension
+  - [x] 13.1 Declare the storage kinds
+    - `packages/extension-generic/src/declaration.ts`: `GENERIC_KINDS` gains `storageResource: "Storage_Resource"`, `storageEquipment: "Storage_Equipment"`, and `storageRack: "Storage_Rack"`; the declaration gains the entity kind `Storage_Resource` with the same `FIELDS` and the `status` Health_Signal, the Equipment_Kind `Storage_Equipment` (`entityKind: Storage_Resource`, `height: 1`, `rackKinds: [Storage_Rack]`, `appearanceId: "generic-storage-unit"`, no `rowPlacement`, `noDataOptOut: true`), and the Rack_Kind `Storage_Rack` (`declaredSlotCount: 40`, `equipmentKinds: [Storage_Equipment]`, `position: "last"`, `overviewAppearanceId: "generic-storage-rack"`) (design choice 21)
+    - Add `Storage_Resource` to the `kinds` of the three existing default Health_Rules, whose ids, conditions, and results stay, and to the `kinds` of the feature `generic-resources`; add a second `simulation.faults` entry for `Storage_Resource` with `degraded: { status: "warning" }` and `critical: { status: "fault" }`; `fallbackKind` stays `Generic_Resource` and `settings` stays empty
+    - Set the `kinds` of the generic reader in `src/provider/aws.ts` and `src/provider/azure.ts` to `[Generic_Resource, Storage_Resource]` in the same step, because `coversFeature` requires a reader to report every kind of the feature, and the AWS and Azure Capability_Sets would otherwise lose `generic-resources` (design choice 22)
+    - Update the assertions of `src/declaration.test.ts` that list the feature's kinds, the rules' kinds, the faults, or the kind counts, so that they pass; task 13.6 adds the storage assertions
+    - _Requirements: 1.5, 1.6, 4.5, 9.1, 9.2, 9.3, 9.4, 9.5, 9.6, 9.7, 11.1, 11.2, 11.3, 11.5, 12.1_
+  - [x] 13.2 Implement `splitStorage`
+    - New `packages/extension-generic/src/storage.ts`: `StorageSplitOptions` (`storageTypes?`, default `STORAGE_TYPES`; `isLeftOut?`, default nothing left out) and `splitStorage(resources, options)` by the rules of design choice 18: a listing of no Storage_Type goes unchanged into `fallbackResources`; a listing of a Storage_Type that `isLeftOut` marks gives nothing, and its identifier gives no Storage_Resource from any other listing; any other listing of a Storage_Type gives one `RawEntity` of kind `Storage_Resource` with the listing's `providerId`, `name`, `region`, `availabilityZone`, `healthSignals`, and `fields`; the first listing of an identifier is kept, identifiers compare exactly, and the entities are ordered by provider identifier in UTF-16 code unit order
+    - Export `splitStorage` and `StorageSplitOptions` from `src/index.ts`
+    - _Requirements: 4.8, 6.8, 10.2, 10.3, 10.4, 10.7_
+  - [x] 13.3 Split the provider listings in the AWS and Azure readers
+    - `packages/extension-generic/src/provider/aws.ts` and `azure.ts`: each reader maps its records as today and returns `splitStorage(mapped, { isLeftOut })` with the `isLeftOut` of its context, beside its `incompleteReads`, as the sketch under "The storage kinds" shows; the reader still calls `listResources()` once and makes no other request (design choices 18 and 22)
+    - The AWS reader appends to each Region's problem text the clause that the Generic_Resources and the Storage_Resources of the Region may be incomplete; the record keeps the kind `Generic_Resource` (design choice 23)
+    - `AZURE_ZONES_UNAVAILABLE_PROBLEM` takes the text of "The Provider_Supports", which names both kinds; the record keeps its kind and its absent Region (design choice 23)
+    - Run the whole suite once and update the existing tests that the split breaks, such as the backend tests whose mock lists hold a type that is now a Storage_Type; Property 3 is updated in task 13.7
+    - _Requirements: 4.2, 4.5, 4.8, 4.9, 4.10, 4.11, 4.12, 10.2, 10.4_
+  - [x] 13.4 Build the Console_Link for Storage_Resources
+    - `packages/extension-generic/src/provider/azure.ts`: `azureGenericConsoleLink` accepts `target.kind` `Generic_Resource` or `Storage_Resource` and builds the same portal address for both, and undefined for every other kind; the file comment names Requirement 4, criterion 13 (design choice 22)
+    - Update the case of `src/provider/azure.test.ts` that expects no link for other kinds where it uses `Storage_Resource`
+    - _Requirements: 4.13_
+  - [x] 13.5 Split the simulated resources
+    - `packages/extension-generic/src/simulation.ts`: export `generateGenericItems(input, storageTypes = STORAGE_TYPES)`, which builds the resources of design choice 13 unchanged and returns `splitStorage(resources, { storageTypes, isLeftOut: input.isLeftOut })`; `GENERIC_SIMULATION.generate` calls it with the default list, so `disk` and `storage bucket` resources become Storage_Resources with their identifiers, names, fields, and statuses unchanged, and the count names stay (design choice 25)
+    - Export `generateGenericItems` from `src/index.ts`
+    - Update `src/simulation.test.ts` to read both outputs; the example of Requirement 6, criterion 6 gives 12,000 Generic_Resources and 8,000 Storage_Resources in one Data_Hall
+    - Run the whole suite once and update the backend tests that assert Generic_Resource, Generic_Equipment, Generic_Rack, Rack, or Row counts under the default modules with a simulated Cloud_Connection (`src/example.smoke.test.ts` among the candidates) for 8 Storage_Resources and 12 Generic_Resources per Availability_Zone and 4 and 6 without a zone; re-check the seed-pinned tests that load the Generic_Extension and fault a Generic_Resource, since the Storage_Resource fault entry moves fault slots, and re-pin them where needed
+    - _Requirements: 6.2, 6.3, 6.4, 6.6, 6.8, 9.7, 10.4_
+  - [x] 13.6 Write unit tests for the storage kinds, the split, and the readers
+    - `packages/extension-generic/src/declaration.test.ts` additions: the entity kind with its fields, display and search marks, and Health_Signal; Storage_Equipment with height 1, the only Rack_Kind Storage_Rack, `generic-storage-unit`, no row placement, and the opt-out; Storage_Rack with 40 Rack_Slots, `last`, and `generic-storage-rack`; both kinds in the three Health_Rules and in `generic-resources`, and no other feature; the second fault; `fallbackKind` still Generic_Resource and `settings` still empty
+    - New `packages/extension-generic/src/storage.test.ts`: a repeated storage listing gives one entity, the first; a left-out storage listing gives none, also where its identifier is listed again under a type that is not left out; a non-storage listing passes unchanged; `EC2:Volume` is a Storage_Type; the entities are ordered by identifier
+    - New `packages/extension-generic/src/provider/aws.test.ts` and `src/provider/azure.test.ts` additions: both kinds in the readers' `kinds`; the AWS record text names both kinds; the Azure zones text names both kinds; a reader with an `isLeftOut` reports no Storage_Resource of a left-out type
+    - _Requirements: 1.5, 1.6, 4.11, 4.12, 9.1, 9.2, 9.3, 9.4, 9.5, 9.6, 9.7, 10.2, 10.3, 10.4, 11.1, 11.2, 11.3, 11.5, 12.1_
+  - [x] 13.7 Update the property test for the provider mapping
+    - `packages/extension-generic/test/provider-mapping.property.test.ts` and `test/support/provider-resources.ts`: the record arbitraries include Storage_Types in any letter case; a record of a Storage_Type is expected as a `RawEntity` of kind Storage_Resource and every other record as a `RawFallbackResource`, with the same mapped values either way; the fake client counts one `listResources()` call per read and no other call
+    - **Property 3: The provider mapping follows the Requirement 4 table**
+    - **Validates: Requirements 4.3, 4.4, 4.7, 4.8, 4.9, 4.10, 4.12**
+  - [x] 13.8 Update the property test for the simulation generator
+    - `packages/extension-generic/src/simulation.generate.property.test.ts`: count the fallback resources and the Storage_Resource entities together as the generated resources, in the order of design choice 13, and keep the provider-type, status, and no-draw checks
+    - **Property 4: The simulation generates the configured resources**
+    - **Validates: Requirements 6.2, 6.3, 6.4, 6.6**
+  - [x] 13.9 Write property test for the Storage_Resource Console_Link
+    - New `packages/extension-generic/src/provider/azure.console-link.property.test.ts`: `azureGenericConsoleLink` over generated ARM-shaped identifiers and Regions, for both kinds and for other kind names
+    - **Property 19: A Storage_Resource gets the Console_Link of the same resource as a Generic_Resource**
+    - **Validates: Requirements 4.13**
+
+- [x] 14. Checkpoint - Ensure all tests pass
+  - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order. Ensure all tests pass, ask the user if questions arise.
+
+- [x] 15. Add the storage visuals to the client
+  - [x] 15.1 Take the Storage_Types of the category mapping from the contract
+    - `packages/client/src/extensions/generic/resource-categories.ts`: `NAMED_TYPES.storage` becomes `[...STORAGE_TYPES, "ec2:snapshot", "backup:backup-vault", "glacier:vaults", "Microsoft.Compute/snapshots", "Microsoft.RecoveryServices/vaults", "Microsoft.DataProtection/backupVaults"]`, with `STORAGE_TYPES` from `@rackwalk/contract`, so the category still holds 15 types; the header comment says that the Storage_Types come from the contract and the other types are restated (design choice 26)
+    - `@rackwalk/client` takes no new workspace dependency
+    - _Requirements: 10.5, 10.6_
+  - [x] 15.2 Add the `stacked-bar-band` marker pattern
+    - `packages/client/src/render-model/appearances.ts`: `MarkerPattern` gains `"stacked-bar-band"`; `packages/client/src/overlays/legend-model.ts`: `MARKER_WORDS` gains `"band of stacked bars"`; cover the new member wherever a switch over `MarkerPattern` must be exhaustive, so that `npm run build` and the existing client tests pass (design choice 27)
+    - _Requirements: 12.2_
+  - [x] 15.3 Add the storage appearances to the Generic client part
+    - `packages/client/src/extensions/generic/appearances.ts`: `GENERIC_APPEARANCE_IDS.storageEquipment = "generic-storage-unit"` and `.storageRack = "generic-storage-rack"`; `GENERIC_STORAGE_MARKER` (`stacked-bar-band`, `bold`, `"STO"`, both faces); `GENERIC_STORAGE_UNIT_APPEARANCE` (face style `generic`, Status_LED, the label `{ text: "Storage", field: "providerType", keep: "end", faces: ["front"] }`, the marker, no shape features and no shape variants); `GENERIC_STORAGE_RACK_OVERVIEW` (outline `solid`, pattern `horizontal-lines`, no `rackLook`); `GENERIC_CLIENT_PART` lists both Equipment appearances and both Overview_Map appearances; `DISK_SHELF_TYPES` and the disk-shelf variant stay (design choice 27)
+    - `packages/client/src/extensions/generic/three-appearances.ts`: `createStackedBarBandMaterial`, drawn from the coverage of each pixel as the dot grid is, and `GENERIC_THREE_PART.markerPatterns` maps `stacked-bar-band` to it
+    - Update `src/extensions/generic/appearances.test.ts` and `src/extensions/network/appearances.test.ts` where they list the registered appearances and Rack_Looks (the storage Rack with the plain tint), so that they pass
+    - _Requirements: 12.1, 12.2, 12.3_
+  - [x] 15.4 Write property test for the client's storage category
+    - `packages/client/src/extensions/generic/resource-categories.property.test.ts` (existing file, one more property): `resourceCategoryOf` over every entry of `STORAGE_TYPES` with generated letter-case variants
+    - **Property 17: Every Storage_Type is in the client's storage category**
+    - **Validates: Requirements 10.5, 10.6, 10.9**
+  - [x] 15.5 Write unit tests for the storage appearances
+    - `src/extensions/generic/appearances.test.ts` additions: `GENERIC_CLIENT_PART` registers `generic-storage-unit` and `generic-storage-rack` with the Compute and Network parts without a conflict; the storage marker's pattern and text differ from those of every other registered Equipment appearance, on front and rear; the storage cell's look differs from every other registered Overview_Map look and from `PLAIN_OVERVIEW_LOOK`; the storage Rack resolves to the plain frame tint; the label resolves to the provider type
+    - `src/extensions/generic/three-appearances.test.ts` additions: `stacked-bar-band` resolves to a material
+    - `src/extensions/generic/resource-categories.test.ts` additions: the storage category holds every entry of `STORAGE_TYPES` and the six snapshot and backup types, 15 in all
+    - `src/overlays/legend-model.test.ts` additions: the Legend lists `stacked-bar-band` with its words
+    - _Requirements: 10.6, 12.1, 12.2, 12.3_
+  - [x] 15.6 Write unit tests for the kind-free storage labels
+    - With a displayed state that holds Storage_Resources: `src/overlays/HealthSummary.test.ts`, a Storage Equipment row apart from Generic Equipment; `src/selection/filter.test.ts`, Storage Equipment offered as an Equipment_Kind value and matched by its provider type and tags; `src/render-model/static-hall.labels.test.ts`, the Rack label's second line reads `Storage_Rack` on front and rear and the Overview_Map cell's accessible name reads Storage Rack; `src/panels/tooltip-content.test.ts` and `src/overlays/EntityDetailsPanel.test.ts`, the provider type and tags of a Storage_Resource
+    - No code change is expected (design choice 27); where a test fails, fix the kind-free code without naming a kind
+    - _Requirements: 12.4, 12.5, 12.6, 12.7_
+
+- [x] 16. Test storage health, the partition, and placement in the backend
+  - [x] 16.1 Add the storage test helpers
+    - New `packages/backend/test/support/arb/storage.ts`: arbitraries for Inventories that mix Generic_Resources and Storage_Resources with and without a status, for listings with repeated identifiers and Storage_Types in any letter case, for Storage_Type lists and left-out lists drawn partly from the listed types, and for Previous_Layouts built by mapping an Inventory in which a generated subset of the Storage_Resources stand as Generic_Resources; they reuse the arbitraries of `test/support/arb/inventory.ts` and `layout.ts`
+    - New `packages/backend/test/support/generic-without-storage.ts`: a variant of the Generic module whose declaration has no Storage_Resource, no Storage_Equipment, and no Storage_Rack, for Property 15
+    - _Requirements: 9.8, 10.7, 11.10, 11.11_
+  - [x] 16.2 Write property test for Storage_Resource health
+    - New `packages/backend/test/generic-extension.storage-health.property.test.ts`: the Health_Aggregator with the Compute and Generic modules, over pairs of a Storage_Resource and a Generic_Resource with the same generated `status` or none
+    - **Property 7: Storage_Resource health mirrors Generic_Resource health**
+    - **Validates: Requirements 9.4, 9.5, 9.8**
+  - [x] 16.3 Write property test for Storage_Racks with Storage_Resources without a status
+    - New `packages/backend/test/generic-extension.storage-rack-health.property.test.ts`: `mapLayout` and `computeHealth` over Inventories that mix Storage_Resources with and without a status
+    - **Property 8: A Storage_Resource without a status does not count toward its Storage_Rack**
+    - **Validates: Requirements 9.6**
+  - [x] 16.4 Write property test for the storage partition
+    - New `packages/backend/test/storage-partition.property.test.ts`: `splitStorage` from `@rackwalk/extension-generic`, `buildLeftOutCheck`, and `classifyFallbackResources` with the reported identifiers and the split's Storage_Resource identifiers, over the listing arbitraries of task 16.1, with reported identifiers drawn from the non-storage listings
+    - **Property 9: Each listed resource is at most one entity, of the kind that its type gives**
+    - **Validates: Requirements 4.2, 4.8, 10.2, 10.3, 10.7**
+  - [x] 16.5 Write property test for the key of a Storage_Resource
+    - New `packages/backend/test/generic-extension.storage-key.property.test.ts`: normalization of the same generated resource once as a fallback resource and once as a Storage_Resource entity, under generated Cloud_Connection identifiers
+    - **Property 10: A resource keeps its key when it becomes a Storage_Resource**
+    - **Validates: Requirements 10.8**
+  - [x] 16.6 Write property test for left-out Storage_Resources across the Cloud_Adapters
+    - New `packages/backend/test/generic-extension.left-out.property.test.ts`: the Simulated_Adapter, and the AWS and Azure Production_Adapters through their registrations with the mock SDKs of `test/support/mock-aws-client.ts` and `mock-azure-client.ts`, whose lists hold generated resources of Storage_Types and other types, each over generated left-out lists; the full read and `readOne` of each listed resource, where a left-out storage resource gives `not-found`
+    - **Property 12: No Cloud_Adapter reports a Storage_Resource of a left-out type**
+    - **Validates: Requirements 10.4, 10.10, 10.13**
+  - [x] 16.7 Write property test for the simulated split
+    - New `packages/backend/test/generic-extension.simulated-split.property.test.ts`: `generateWorld` with the Compute module and a Generic module whose generator is `generateGenericItems` under a generated Storage_Type list, over generated settings, seeds, and left-out lists, compared with the same world under both lists empty
+    - **Property 13: The simulation splits by the list and keeps every other value**
+    - **Validates: Requirements 6.8, 6.9**
+  - [x] 16.8 Write property test for the Storage_Rack contents
+    - New `packages/backend/test/generic-extension.storage-racks.property.test.ts`: `mapLayout` over generated Inventories, Layout_Definitions, and Previous_Layouts, including the Previous_Layouts of task 16.1 that hold former Generic_Equipment
+    - **Property 14: Storage Equipment stands only in Storage_Racks**
+    - **Validates: Requirements 11.1, 11.2, 11.9**
+  - [x] 16.9 Write property test for the Layout without Storage_Resources
+    - New `packages/backend/test/generic-extension.no-storage-layout.property.test.ts`: `mapLayout` with the Generic declaration and with the variant of `test/support/generic-without-storage.ts`, over Inventories, Layout_Definitions, and Previous_Layouts without storage items
+    - **Property 15: Without Storage_Resources the Layout is the Layout of today**
+    - **Validates: Requirements 11.10**
+  - [x] 16.10 Write property test for the re-placement of former Generic_Equipment
+    - New `packages/backend/test/generic-extension.re-placement.property.test.ts`: a Previous_Layout made by mapping an Inventory in which a generated subset of resources are Generic_Resources, then a mapping of the same Inventory with that subset as Storage_Resources
+    - **Property 16: Re-placing former Generic_Equipment moves nothing else**
+    - **Validates: Requirements 11.6, 11.7, 11.11**
+  - [x] 16.11 Write unit tests for storage placement
+    - New `packages/backend/test/generic-extension.storage-placement.test.ts`, with the Compute, Network, and Generic modules: the new Racks of one Row stand in the order Generic_Rack, Network_Rack, Storage_Rack; a Layout_Definition entry that names Generic_Equipment for a Storage_Resource is recorded as unmatched and the entity is placed in a Storage_Rack; `rackKindSlots.Storage_Rack` from the Backend_Configuration and from a Layout_Definition sets the Storage_Rack slot count, 40 applies without either, a value outside 1 to 48 stops startup, and the administration export writes the value; a Storage_Resource without a zone lands in a Row without an Availability_Zone
+    - _Requirements: 11.2, 11.4, 11.5, 11.8_
+  - [x] 16.12 Write the integration test for storage in an existing Data_Hall
+    - New `packages/backend/test/generic-resources-storage-existing-hall.integration.test.ts`: the Inventory_Service with a stored Previous_Layout from before the amendment, in which disks and storage buckets stand as Generic_Equipment; after the first full refresh each of them stands in a Storage_Rack after the last Rack of its Row, every other Equipment item and every Rack keeps its place, a Generic_Rack left without Equipment stays, the emptied Rack_Slots are free, and a search, a selection, and a View_Link by the old key still find each resource
+    - _Requirements: 10.8, 11.6, 11.7, 11.11_
+
+- [x] 17. Check the other Extensions' reads and update the existing Generic tests
+  - [x] 17.1 Write property test for the Compute and Network reads
+    - New `packages/backend/test/support/provider-type-of-id.ts`: `providerTypeOfId`, which gives `<service>:<type>` for an ARN `arn:<partition>:<service>:<region>:<account>:<type>/<id>`, `<namespace>/<type>` of the last `/providers/` part of an Azure resource id with nested types joined by `/`, and none for any other text (design choice 29)
+    - New `packages/backend/test/storage-types-not-read.property.test.ts`: `readAwsVms`, `readAzureVms`, and the Network readers of `@rackwalk/extension-network` against recording fake clients whose generated data holds instances, virtual machines, interfaces, and networks and whose resource lists hold resources of every Storage_Type; and the Compute part of `generateWorld` and `NETWORK_SIMULATION.generate` over generated inputs
+    - **Property 18: The Compute_Extension and the Network_Extension read nothing of a Storage_Type**
+    - **Validates: Requirements 10.14**
+  - [x] 17.2 Update the property test for the simulated health
+    - `packages/backend/test/generic-extension.simulated-health.property.test.ts`: assert Healthy for every Storage_Resource beside every Generic_Resource, with no configured Health_Rule for either kind
+    - **Property 5: Generated resources are Healthy without faults or missing statuses**
+    - **Validates: Requirements 6.7**
+  - [x] 17.3 Update the property test for disabling the Generic_Extension
+    - `packages/backend/test/generic-extension.disable.property.test.ts`: the Inventories hold Storage_Resources and the Previous_Layouts hold Storage_Racks; the disabled Layout lacks the Storage_Equipment and the Storage_Racks beside the Generic ones, with each Row that held only such Racks; no normalized Inventory holds a Storage_Resource
+    - **Property 6: Disabling the Generic_Extension removes exactly its resources**
+    - **Validates: Requirements 8.1, 8.2**
+  - [x] 17.4 Extend the unit tests of the registry, the Production_Adapter, and the fault pool
+    - `packages/backend/test/generic-extension.registry.test.ts` additions: the AWS and Azure Capability_Sets still include `generic-resources` with the two-kind reader and lose it with the Generic_Extension disabled; the Storage_Slots_Per_Rack is 40 by default and follows `rackKindSlots.Storage_Rack`
+    - `packages/backend/src/adapters/production-adapter.test.ts` additions: a refused generic list gives one `incomplete-data` record for each kind, Generic_Resource and Storage_Resource; a `readOne` of a Storage_Resource re-runs its reader and finds the entity
+    - `packages/backend/src/adapters/simulated/schedule.test.ts` additions: a Storage_Resource with a status is faulted to `warning` or `fault`, and one without a status never is
+    - _Requirements: 1.6, 4.5, 9.7, 10.4_
+  - [x] 17.5 Extend the integration tests of the AWS and Azure reads
+    - `packages/backend/test/generic-resources-read.integration.test.ts` additions: lists with Storage_Types give Storage_Resources with the mapped fields and the Region `global` where none is given; a Cloud_Connection that lists `ec2:volume` (AWS mock) or `Microsoft.Compute/disks` (Azure fake) reports neither kind of that type, while `EC2:Volume` stays a Storage_Resource where only `ec2:volume` is listed; an AWS Region without an index gives one record per Region whose text names both kinds
+    - `packages/backend/test/generic-resources-azure-zones.integration.test.ts` additions: with Resource Graph refusing, zonal disks stand in the Region-named Availability_Zone and the record names both kinds; with Resource Graph answering, they move to their zones
+    - _Requirements: 4.8, 4.9, 4.11, 4.12, 10.3, 10.4, 10.11_
+  - [x] 17.6 Extend the integration tests of the simulated faults and the end-to-end flow
+    - `packages/backend/test/generic-resources-simulated-faults.integration.test.ts` additions: faulted Storage_Resources report `status: warning` or `fault` and are Degraded or Critical, Storage_Resources without a status stay Unknown and uncounted, and a fault recovers to the prior Health_Signals
+    - `packages/backend/test/generic-resources.end-to-end.integration.test.ts` additions: Storage_Equipment lands in Storage_Racks after the Generic_Racks of its Row, a search for `storage bucket` finds Storage_Resources, the Front_Panel details carry `providerType` as a display field, and the Storage_Resources carry Health_States
+    - _Requirements: 6.5, 9.3, 9.6, 9.7, 11.4, 11.5_
+
+- [x] 18. Count both kinds in the generic bench profile
+  - [x] 18.1 Update the `generic` profile and the benchmarks
+    - `packages/backend/bench/support/scale-hall.ts`: the `generic` profile expects 2,000 Hosts, 20,000 VMs, 12,000 Generic_Resources, 8,000 Storage_Resources, at least 302 Generic_Racks, and at least 200 Storage_Racks, checked as lower bounds; a round of 1,000 changes sets 500 VMs to `status: fault`, 250 Generic_Resources and 250 Storage_Resources to `status: warning`, other items each round with strides of 40 (design choices 16 and 30)
+    - `packages/backend/bench/hall-data.perf.ts` and `bench/client/benchmark-walk.walk.ts` check and report the Generic_Rack and Storage_Rack counts apart; the bounds stay those of hall-model Requirement 7, criteria 1 to 3 and hall-view Requirement 8, criteria 1 to 3
+    - _Requirements: 7.1, 7.2, 7.3_
+  - [x] 18.2 Update the unit tests of the bench profiles
+    - `packages/backend/test/scale-hall-profile.test.ts`: the `generic` profile's expected counts hold both kinds and their Racks, its round mix holds 500 VMs, 250 Generic_Resources, and 250 Storage_Resources, and the `fixture` profile is unchanged
+    - _Requirements: 7.1, 7.2, 7.3_
+
+- [x] 19. Final checkpoint - Ensure all tests pass
+  - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order. Ensure all tests pass, ask the user if questions arise.
+
 ## Notes
 
 - Every task is required, including every property, unit, and integration test, as in the other Rackwalk task lists. No sub-task carries the optional marker.
@@ -207,6 +410,9 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
 - `@rackwalk/extension-generic` depends only on `@rackwalk/contract` at run time and imports no provider SDK. The backend declares the package and the three SDKs of task 2.1, so its `src/` and `bench/` files may import them.
 - Task 3.3 changes which item a fault slot draws for a given seed, so it re-pins the affected regression case. It also records the amendment to hall-model design choice 12, as the design requires.
 - The Fallback_View presentation of Generic_Equipment and Requirement 7, criterion 4 wait for fallback-view and have no task here. Task 9 builds the `generic` profile; the benchmark runs (`npm run bench` and `npm run bench:client` with `RACKWALK_BENCH_PROFILE=generic`) are manual runs on Reference_Hardware that produce the measurement that decisions item 9 says is still owed.
+- Storage amendment (tasks 11 to 19): Properties 3, 4, and 19 run in `@rackwalk/extension-generic`, Property 17 in `@rackwalk/client`, Property 11 next to `left-out-check.ts` in `@rackwalk/backend/src/adapters/`, and Properties 5 to 10, 12 to 16, and 18 in `@rackwalk/backend/test/`, because they cross modules or packages. Each runs at least 100 fast-check iterations and carries the tag above. The new helpers sit in `packages/backend/test/support/` (`arb/storage.ts`, `generic-without-storage.ts`, `provider-type-of-id.ts`).
+- Task 18 updates the `generic` profile; the benchmark runs with `RACKWALK_BENCH_PROFILE=generic` stay manual runs on Reference_Hardware, and decisions items 9 and 32 record that the measurement is still owed.
+- The Fallback_View entry of a Storage_Resource (Requirement 12, criterion 7) and Requirement 7, criterion 4 wait for fallback-view and have no task here.
 
 ## Task Dependency Graph
 
@@ -222,7 +428,23 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
     { "id": 6, "tasks": ["7.1", "8.1", "9.1"] },
     { "id": 7, "tasks": ["7.2", "7.3", "7.4", "7.5", "7.6", "7.7", "7.8", "7.9", "8.2", "8.3", "9.2"] },
     { "id": 8, "tasks": ["8.4"] },
-    { "id": 9, "tasks": ["10"] }
+    { "id": 9, "tasks": ["10"] },
+    { "id": 10, "tasks": ["11.1", "11.2"] },
+    { "id": 11, "tasks": ["11.3", "12.1"] },
+    { "id": 12, "tasks": ["12.2", "12.3", "12.4"] },
+    { "id": 13, "tasks": ["12.5"] },
+    { "id": 14, "tasks": ["13.1"] },
+    { "id": 15, "tasks": ["13.2"] },
+    { "id": 16, "tasks": ["13.3"] },
+    { "id": 17, "tasks": ["13.4", "13.5"] },
+    { "id": 18, "tasks": ["13.6", "13.7", "13.8", "13.9"] },
+    { "id": 19, "tasks": ["14"] },
+    { "id": 20, "tasks": ["15.1", "15.2", "16.1"] },
+    { "id": 21, "tasks": ["15.3", "15.4", "16.2", "16.3", "16.4", "16.5", "16.6", "16.7", "16.8", "16.9", "16.10", "16.11", "16.12"] },
+    { "id": 22, "tasks": ["15.5", "15.6", "17.1", "17.2", "17.3", "17.4", "17.5", "17.6"] },
+    { "id": 23, "tasks": ["18.1"] },
+    { "id": 24, "tasks": ["18.2"] },
+    { "id": 25, "tasks": ["19"] }
   ]
 }
 ```

@@ -4,6 +4,9 @@
 // Generic_Slots_Per_Rack defaults to 40 and follows `rackKindSlots.Generic_Rack` (Req 2.3), an
 // out-of-range simulation count aborts startup (Req 6.1), and the AWS and Azure Capability_Sets
 // include `generic-resources` exactly while the Generic_Extension is enabled (Req 1.3, 4.1, 4.5).
+// Task 17.4 adds: the Generic Provider_Supports read both kinds, Generic_Resource and
+// Storage_Resource, through one reader (Req 1.6, 4.5), and the Storage_Slots_Per_Rack defaults to
+// 40 and follows `rackKindSlots.Storage_Rack` (Req 11.2).
 import { COMPUTE_FEATURES, COMPUTE_KINDS, type FeatureId } from "@rackwalk/contract";
 import {
   GENERIC_COUNTS,
@@ -20,7 +23,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { AWS_ADAPTER_REGISTRATION } from "../src/adapters/aws/registration.js";
 import { AZURE_ADAPTER_REGISTRATION } from "../src/adapters/azure/registration.js";
-import { providerCapabilitySet } from "../src/adapters/provider-support.js";
+import { providerCapabilitySet, providerSupportsFor } from "../src/adapters/provider-support.js";
 import { COMPUTE_EXTENSION_NAME, computeExtension } from "../src/extensions/compute.js";
 import { EXTENSION_MODULES } from "../src/extensions/modules.js";
 import {
@@ -84,7 +87,10 @@ describe("Generic_Extension in the default modules", () => {
         equipmentKind: GENERIC_KINDS.equipment,
         features: [GENERIC_FEATURE],
       });
-      expect(registry.feature(GENERIC_FEATURE)?.kinds).toEqual([GENERIC_KINDS.resource]);
+      expect(registry.feature(GENERIC_FEATURE)?.kinds).toEqual([
+        GENERIC_KINDS.resource,
+        GENERIC_KINDS.storageResource,
+      ]);
       expect(registry.fallbackKind()).toBe(GENERIC_KINDS.resource);
     }
   });
@@ -143,6 +149,29 @@ describe("Generic_Slots_Per_Rack (Req 2.3)", () => {
         }),
       ]);
     }
+  });
+});
+
+describe("Storage_Slots_Per_Rack (Req 11.2)", () => {
+  it("is 40 where the Backend_Configuration sets no value", () => {
+    const registry = registryOf(buildExtensionRegistry({}));
+
+    expect(registry.rackKindSlots(GENERIC_KINDS.storageRack)).toBe(40);
+    expect(registry.kind(GENERIC_KINDS.storageRack)).toMatchObject({
+      category: "rack",
+      slotCount: 40,
+    });
+  });
+
+  it.each([1, 12, 48])("follows rackKindSlots.Storage_Rack = %i", (slots) => {
+    const registry = registryOf(
+      buildExtensionRegistry({ rackKindSlots: { [GENERIC_KINDS.storageRack]: slots } }),
+    );
+
+    expect(registry.rackKindSlots(GENERIC_KINDS.storageRack)).toBe(slots);
+    expect(registry.kind(GENERIC_KINDS.storageRack)).toMatchObject({ slotCount: slots });
+    // The Generic_Rack keeps its default.
+    expect(registry.rackKindSlots(GENERIC_KINDS.rack)).toBe(40);
   });
 });
 
@@ -243,6 +272,32 @@ describe("AWS and Azure Capability_Sets (Req 1.3, 4.1, 4.5)", () => {
         ...COMPUTE_COVERED,
         ...NETWORK_COVERED,
       ]);
+    },
+  );
+
+  it.each(registrations)(
+    "$adapterType reads both kinds of generic-resources through one reader (Req 1.6, 4.5)",
+    (registration) => {
+      const registry = registryOf(buildExtensionRegistry({}));
+      const generic = providerSupportsFor(registry, registration.adapterType).find(
+        (entry) => entry.extension === GENERIC_EXTENSION_NAME,
+      );
+
+      expect(generic?.support.readers.map((reader) => reader.kinds)).toEqual([
+        [GENERIC_KINDS.resource, GENERIC_KINDS.storageResource],
+      ]);
+      expect(capabilitySetOf(registry, registration)).toContain(GENERIC_FEATURE);
+    },
+  );
+
+  it.each(registrations)(
+    "$adapterType has no Generic Provider_Support with the Generic_Extension disabled",
+    (registration) => {
+      const registry = registryOf(buildExtensionRegistry(DISABLE_GENERIC));
+
+      expect(
+        providerSupportsFor(registry, registration.adapterType).map(({ extension }) => extension),
+      ).not.toContain(GENERIC_EXTENSION_NAME);
     },
   );
 });

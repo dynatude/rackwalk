@@ -22,8 +22,10 @@ import {
   ACTIVITY_INTERVAL_RANGES,
   COMPUTE_KINDS,
   CORE_SETTING_RANGES,
+  type KindName,
   NETWORK_STATE,
   type RawInventory,
+  STATUS_SIGNAL,
 } from "@rackwalk/contract";
 import {
   GENERIC_COUNTS,
@@ -121,17 +123,71 @@ describe("the generic profile", () => {
     });
   });
 
-  it("expects 2,000 Hosts, 20,000 VMs, 20,000 Generic_Resources, and at least 502 Generic_Racks", () => {
+  it("expects 2,000 Hosts, 20,000 VMs, 12,000 Generic_Resources, 8,000 Storage_Resources, and their Racks", () => {
     expect(scaleExpectation("generic")).toEqual({
-      exact: { hosts: 2_000, vms: 20_000, genericResources: 20_000 },
-      atLeast: { genericRacks: 502 },
+      exact: { hosts: 2_000, vms: 20_000, genericResources: 12_000, storageResources: 8_000 },
+      atLeast: { genericRacks: 302, storageRacks: 200 },
     });
-    // The lower bound follows from the Generic_Rack's Rack_Slots: one zone's resources never
-    // share a Generic_Rack with another zone's or with the resources without a zone.
-    const rack = enabledExtensions("generic").kind(GENERIC_KINDS.rack);
-    expect(rack?.category).toBe("rack");
-    const slots = rack?.category === "rack" ? rack.slotCount : Number.NaN;
-    expect(4 * Math.ceil(4_500 / slots) + Math.ceil(2_000 / slots)).toBe(502);
+    // The lower bounds follow from each Rack_Kind's Rack_Slots: one zone's resources never share
+    // a Rack with another zone's or with the resources without a zone. 3 of the 5 provider types
+    // in turn are no Storage_Type (design choice 30).
+    const registry = enabledExtensions("generic");
+    const slotsOf = (kind: KindName) => {
+      const rack = registry.kind(kind);
+      expect(rack?.category).toBe("rack");
+      return rack?.category === "rack" ? rack.slotCount : Number.NaN;
+    };
+    const genericSlots = slotsOf(GENERIC_KINDS.rack);
+    const storageSlots = slotsOf(GENERIC_KINDS.storageRack);
+    expect(4 * Math.ceil(2_700 / genericSlots) + Math.ceil(1_200 / genericSlots)).toBe(302);
+    expect(4 * Math.ceil(1_800 / storageSlots) + Math.ceil(800 / storageSlots)).toBe(200);
+  });
+
+  describe("on its full read", () => {
+    const WORLD_TIMEOUT_MS = 120_000;
+    let raw: RawInventory;
+
+    beforeAll(async () => {
+      raw = await fullRead("generic");
+    }, WORLD_TIMEOUT_MS);
+
+    it("holds the expected counts of both kinds", () => {
+      const countOf = (items: readonly { readonly kind: string }[], kind: string) =>
+        items.filter((item) => item.kind === kind).length;
+      expect({
+        hosts: countOf(raw.entities, COMPUTE_KINDS.host),
+        vms: countOf(raw.entities, COMPUTE_KINDS.vm),
+        genericResources: raw.fallbackResources.length,
+        storageResources: countOf(raw.entities, GENERIC_KINDS.storageResource),
+      }).toEqual(scaleExpectation("generic").exact);
+    });
+
+    it("changes 500 VMs, 250 Generic_Resources, and 250 Storage_Resources in each round", () => {
+      const changes = new ScaleChanges(raw, "generic");
+      const seen = new Set<string>();
+      for (const round of [0, 1]) {
+        const events = changes.round(round);
+        expect(events).toHaveLength(CHANGED_ITEMS);
+        expect(new Set(events.map(({ key }) => key)).size).toBe(CHANGED_ITEMS);
+        const mix = new Map<string, number>();
+        for (const event of events) {
+          if (event.change !== "values") throw new Error("expected values");
+          const { item } = event;
+          const name = item.category === "fallback-resource" ? "generic-resource" : item.kind;
+          mix.set(name, (mix.get(name) ?? 0) + 1);
+          const status = item.healthSignals.find((signal) => signal.name === STATUS_SIGNAL)?.value;
+          expect(status).toBe(name === COMPUTE_KINDS.vm ? "fault" : "warning");
+          seen.add(event.key);
+        }
+        expect(Object.fromEntries(mix)).toEqual({
+          [COMPUTE_KINDS.vm]: 500,
+          "generic-resource": 250,
+          [GENERIC_KINDS.storageResource]: 250,
+        });
+      }
+      // Each round takes other items.
+      expect(seen.size).toBe(2 * CHANGED_ITEMS);
+    });
   });
 });
 
@@ -439,7 +495,7 @@ describe("the all profile", () => {
     expect(ACTIVITY_INTERVAL_RANGES.simulated.default).toBe(60);
   });
 
-  it("expects the counts of task 34.1 and at least 500 Generic_Racks", () => {
+  it("expects the counts of task 34.1, split into Generic_Resources and Storage_Resources, and their Racks", () => {
     expect(scaleExpectation("all")).toEqual({
       exact: {
         hosts: 2_000,
@@ -449,13 +505,20 @@ describe("the all profile", () => {
         virtualInterfaces: 80_000,
         networkCables: 23_275,
         networks: 4_000,
-        genericResources: 20_000,
+        genericResources: 12_000,
+        storageResources: 8_000,
       },
-      atLeast: { genericRacks: 500 },
+      atLeast: { genericRacks: 300, storageRacks: 200 },
     });
-    const rack = enabledExtensions("all").kind(GENERIC_KINDS.rack);
-    const slots = rack?.category === "rack" ? rack.slotCount : Number.NaN;
-    expect(5 * Math.ceil(3_600 / slots) + Math.ceil(2_000 / slots)).toBe(500);
+    const registry = enabledExtensions("all");
+    const slotsOf = (kind: KindName) => {
+      const rack = registry.kind(kind);
+      return rack?.category === "rack" ? rack.slotCount : Number.NaN;
+    };
+    const genericSlots = slotsOf(GENERIC_KINDS.rack);
+    const storageSlots = slotsOf(GENERIC_KINDS.storageRack);
+    expect(5 * Math.ceil(2_160 / genericSlots) + Math.ceil(1_200 / genericSlots)).toBe(300);
+    expect(5 * Math.ceil(1_440 / storageSlots) + Math.ceil(800 / storageSlots)).toBe(200);
   });
 
   it("generates a world whose full read holds the expected counts", () => {
@@ -470,6 +533,7 @@ describe("the all profile", () => {
       networkCables: countOf(raw.links, NETWORK_KINDS.networkCable),
       networks: countOf(raw.entities, NETWORK_KINDS.network),
       genericResources: raw.fallbackResources.length,
+      storageResources: countOf(raw.entities, GENERIC_KINDS.storageResource),
     }).toEqual(scaleExpectation("all").exact);
     expect(countOf(raw.links, NETWORK_KINDS.virtualLink)).toBe(0);
     expect(
@@ -590,8 +654,10 @@ describe("scaleMismatches", () => {
     components: 0,
     links: 0,
     memberships: 0,
-    genericResources: 20_000,
-    genericRacks: 502,
+    genericResources: 12_000,
+    genericRacks: 302,
+    storageResources: 8_000,
+    storageRacks: 200,
     switches: 0,
     virtualSwitches: 0,
     networkRacks: 0,
@@ -610,10 +676,15 @@ describe("scaleMismatches", () => {
 
   it("names each exact count and lower bound that the scale misses", () => {
     expect(
-      scaleMismatches({ ...scale, vms: 19_999, genericRacks: 501 }, scaleExpectation("generic")),
+      scaleMismatches(
+        { ...scale, vms: 19_999, storageResources: 7_999, genericRacks: 301, storageRacks: 199 },
+        scaleExpectation("generic"),
+      ),
     ).toEqual([
       "vms: expected 20000, found 19999",
-      "genericRacks: expected at least 502, found 501",
+      "storageResources: expected 8000, found 7999",
+      "genericRacks: expected at least 302, found 301",
+      "storageRacks: expected at least 200, found 199",
     ]);
   });
 });

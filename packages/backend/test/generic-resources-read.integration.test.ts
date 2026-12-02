@@ -11,6 +11,10 @@
 // resource without a Region stands in the Region `global`. On AWS, an enabled Region without a
 // Resource Explorer index gives one `incomplete-data` record with the Cloud_Connection and the
 // Region; on Azure, with Resource Graph answering, there is no such record.
+//
+// Task 17.5 adds the Storage_Resources (Req 4.8, 4.9, 4.11, 10.3, 10.4, 10.11): resources of a
+// Storage_Type are Storage_Resources with the same fields, a listed type is left out of both kinds
+// by the exact string, and the AWS record of an unindexed Region names both kinds.
 import { COMPUTE_KINDS, type Entity, type RecordedProblem } from "@rackwalk/contract";
 import { GENERIC_FIELDS, GENERIC_KINDS } from "@rackwalk/extension-generic";
 import { describe, expect, it } from "vitest";
@@ -72,9 +76,10 @@ async function fullRead(
   return result;
 }
 
+/** The Generic_Resources and the Storage_Resources (task 13.3), which map by the same table. */
 function genericResources(entities: readonly Entity[]): ExpectedResource[] {
   return entities
-    .filter(({ kind }) => kind === GENERIC_KINDS.resource)
+    .filter(({ kind }) => kind === GENERIC_KINDS.resource || kind === GENERIC_KINDS.storageResource)
     .map((entity) => ({
       providerId: entity.providerId,
       name: entity.name,
@@ -88,6 +93,17 @@ function genericResources(entities: readonly Entity[]): ExpectedResource[] {
 
 function incompleteData(problems: readonly RecordedProblem[]) {
   return problems.filter((problem) => problem.kind === "incomplete-data");
+}
+
+/** The entity kind of each Generic_Resource and Storage_Resource, by provider identifier (task 17.5). */
+function kindsById(entities: readonly Entity[]): Record<string, string> {
+  return Object.fromEntries(
+    entities
+      .filter(
+        ({ kind }) => kind === GENERIC_KINDS.resource || kind === GENERIC_KINDS.storageResource,
+      )
+      .map((entity) => [entity.providerId, entity.kind]),
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -204,7 +220,98 @@ describe("the AWS Production_Adapter's Generic_Resource read (task 7.7)", () => 
       connectionId: PRODUCTION_CONNECTION,
       itemKind: GENERIC_KINDS.resource,
       region: "ap-south-1",
-      problem: expect.any(String),
+      problem: expect.stringMatching(
+        /; the Generic_Resources and the Storage_Resources of ap-south-1 may be incomplete$/,
+      ),
+    });
+  }, 30_000);
+
+  it("splits the Storage_Types into Storage_Resources and leaves out the listed type exactly (task 17.5)", async () => {
+    const leftOutVolumeArn = `arn:aws:ec2:eu-west-1:${AWS_MOCK_ACCOUNT}:volume/vol-left-out`;
+    const recasedVolumeArn = `arn:aws:ec2:eu-west-1:${AWS_MOCK_ACCOUNT}:volume/vol-recased`;
+    const mock = mockAwsSdk({
+      instances: toAwsMockInstances([MACHINE]),
+      regions: ["ap-south-1", "eu-west-1", "us-east-1"],
+      indexes: [
+        { region: "eu-west-1", type: "AGGREGATOR" },
+        { region: "us-east-1", type: "LOCAL" },
+      ],
+      resources: [
+        // Of the listed type: neither a Generic_Resource nor a Storage_Resource (Req 10.11).
+        {
+          region: "eu-west-1",
+          resource: { Arn: leftOutVolumeArn, Region: "eu-west-1", ResourceType: "ec2:volume" },
+        },
+        // The same type in another casing: not left out, still a Storage_Type (Req 10.3).
+        {
+          region: "eu-west-1",
+          resource: {
+            Arn: recasedVolumeArn,
+            Region: "eu-west-1",
+            ResourceType: "EC2:Volume",
+            Properties: [{ Name: "tags", Data: [{ Key: "Name", Value: "recased-disk" }] }],
+          },
+        },
+        // A Storage_Type without a Region: a Storage_Resource in `global` (Req 4.9).
+        {
+          region: "us-east-1",
+          resource: {
+            Arn: bucketArn,
+            ResourceType: "s3:bucket",
+            Properties: [{ Name: "tags", Data: [{ Key: "env", Value: "prod" }] }],
+          },
+        },
+        // No Storage_Type: a Generic_Resource.
+        {
+          region: "us-east-1",
+          resource: { Arn: databaseArn, Region: "us-east-1", ResourceType: "rds:db" },
+        },
+      ],
+    });
+    const service = await productionInventory({ adapterType: "aws", mock }, ["ec2:volume"]);
+
+    const { refresh, availability } = await fullRead(service);
+    expect(availability.unavailable).toBe(false);
+    const entities = refresh.inventory.entities;
+
+    // Req 4.8, 10.3, 10.11: kinds by type, with the listed type gone from both kinds.
+    expect(kindsById(entities)).toEqual({
+      [recasedVolumeArn]: GENERIC_KINDS.storageResource,
+      [bucketArn]: GENERIC_KINDS.storageResource,
+      [databaseArn]: GENERIC_KINDS.resource,
+    });
+
+    // Req 4.9: the Storage_Resources carry the fields of the table.
+    const storage = genericResources(
+      entities.filter(({ kind }) => kind === GENERIC_KINDS.storageResource),
+    );
+    expect(storage).toEqual(
+      [
+        {
+          providerId: recasedVolumeArn,
+          name: "recased-disk",
+          providerType: "EC2:Volume",
+          tags: ["Name=recased-disk"],
+          region: "eu-west-1",
+          availabilityZone: "none",
+        },
+        {
+          providerId: bucketArn,
+          name: "rackwalk-logs",
+          providerType: "s3:bucket",
+          tags: ["env=prod"],
+          region: "global",
+          availabilityZone: "none",
+        },
+      ].sort((a, b) => (a.providerId < b.providerId ? -1 : a.providerId > b.providerId ? 1 : 0)),
+    );
+
+    // Req 4.11: the one record for the unindexed Region names both kinds.
+    const records = incompleteData(service.recordedProblems(PRODUCTION_CONNECTION));
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      region: "ap-south-1",
+      problem: expect.stringMatching(/Generic_Resources.*Storage_Resources/),
     });
   }, 30_000);
 });
@@ -330,6 +437,88 @@ describe("the Azure Production_Adapter's Generic_Resource read (task 7.7)", () =
     expect(refresh.inventory.regions.map(({ name }) => name)).toContain("global");
 
     // Resource Graph answered, so no record (Req 4.7).
+    expect(incompleteData(service.recordedProblems(PRODUCTION_CONNECTION))).toEqual([]);
+  }, 30_000);
+
+  it("splits the Storage_Types into Storage_Resources and leaves out the listed type (task 17.5)", async () => {
+    const netAppId = `${rg}/Microsoft.NetApp/netAppAccounts/files`;
+    const mock = mockAzureApis({
+      ...toAzureMockWorld([MACHINE]),
+      resources: [
+        // Of the listed type: neither a Generic_Resource nor a Storage_Resource (Req 10.11).
+        {
+          id: diskId,
+          name: "data-disk",
+          type: "Microsoft.Compute/disks",
+          location: "westeurope",
+          tags: {},
+        },
+        {
+          id: storageId,
+          name: "rackwalklogs",
+          type: "Microsoft.Storage/storageAccounts",
+          location: "westeurope",
+          tags: { env: "prod" },
+        },
+        // A Storage_Type with the location `global` (Req 4.9).
+        {
+          id: netAppId,
+          name: "files",
+          type: "Microsoft.NetApp/netAppAccounts",
+          location: "global",
+          tags: {},
+        },
+        // No Storage_Type: a Generic_Resource.
+        {
+          id: ipId,
+          name: "edge-ip",
+          type: "Microsoft.Network/publicIPAddresses",
+          location: "westeurope",
+        },
+      ],
+      zoneRows: [
+        { id: diskId, zones: ["2"] },
+        { id: storageId, zones: ["1"] },
+      ],
+    });
+    const service = await productionInventory({ adapterType: "azure", mock }, [
+      "Microsoft.Compute/disks",
+    ]);
+
+    const { refresh, availability } = await fullRead(service);
+    expect(availability.unavailable).toBe(false);
+    const entities = refresh.inventory.entities;
+
+    // Req 4.8, 10.11: kinds by type, with the listed type gone from both kinds.
+    expect(kindsById(entities)).toEqual({
+      [storageId]: GENERIC_KINDS.storageResource,
+      [netAppId]: GENERIC_KINDS.storageResource,
+      [ipId]: GENERIC_KINDS.resource,
+    });
+
+    // Req 4.9: the Storage_Resources carry the fields of the table, with the zone from Resource Graph.
+    expect(
+      genericResources(entities.filter(({ kind }) => kind === GENERIC_KINDS.storageResource)),
+    ).toEqual(
+      [
+        {
+          providerId: netAppId,
+          name: "files",
+          providerType: "Microsoft.NetApp/netAppAccounts",
+          tags: [],
+          region: "global",
+          availabilityZone: "global",
+        },
+        {
+          providerId: storageId,
+          name: "rackwalklogs",
+          providerType: "Microsoft.Storage/storageAccounts",
+          tags: ["env=prod"],
+          region: "westeurope",
+          availabilityZone: "1",
+        },
+      ].sort((a, b) => (a.providerId < b.providerId ? -1 : a.providerId > b.providerId ? 1 : 0)),
+    );
     expect(incompleteData(service.recordedProblems(PRODUCTION_CONNECTION))).toEqual([]);
   }, 30_000);
 });

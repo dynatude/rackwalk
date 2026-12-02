@@ -800,6 +800,13 @@ export interface RandomSource {
   fork(label: string): RandomSource;
 }
 
+/**
+ * The Left_Out_Check of one Cloud_Connection (generic-resources Req 10.11): `true` when the
+ * provider type is in the Cloud_Connection's list of types to leave out. The comparison is exact
+ * and case-sensitive, with no trimming and no patterns.
+ */
+export type LeftOutCheck = (providerType: string) => boolean;
+
 /** What the simulation generator of an Extension receives. */
 export interface SimulationInput {
   compute: ComputeItems;
@@ -812,6 +819,11 @@ export interface SimulationInput {
    * Cloud_Connection hides its Hosts. Absent means off.
    */
   hideHosts?: boolean;
+  /**
+   * The Cloud_Connection's Left_Out_Check (generic-resources Req 10.10). Absent means that
+   * nothing is left out.
+   */
+  isLeftOut?: LeftOutCheck;
 }
 
 /** The target of a simulated Operation, as the Simulated_Adapter holds it. */
@@ -891,6 +903,11 @@ export interface ProviderReadContext<Client> {
    */
   client: Client;
   compute: ComputeItems;
+  /**
+   * The Cloud_Connection's Left_Out_Check (generic-resources Req 10.10). Absent means that
+   * nothing is left out.
+   */
+  isLeftOut?: LeftOutCheck;
 }
 
 /** What a Provider_Support Operation and its permission check receive. */

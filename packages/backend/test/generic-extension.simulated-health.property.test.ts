@@ -2,8 +2,8 @@
 // statuses.
 // For all Simulated_Adapter settings within their ranges with a Fault_Rate of 0 and
 // `percentWithoutStatus` of 0, and all random seeds, with no configured Health_Rule for the
-// Generic_Resource kind, the Health_Aggregator assigns Healthy to every Generic_Resource of the
-// generated world.
+// Generic_Resource and Storage_Resource kinds, the Health_Aggregator assigns Healthy to every
+// Generic_Resource and every Storage_Resource of the generated world.
 //
 // **Validates: Requirements 6.7**
 //
@@ -12,8 +12,8 @@
 // it (left out, its declared default of 0 applies). The world comes from the real `generateWorld`,
 // is reported as the SimulatedAdapter's full read reports it, and goes through the real
 // `normalize`, `mapLayout`, and `computeHealth` with no configured Health_Rule. Each
-// Generic_Resource of the normalized Inventory, and the Generic_Equipment of each placed one, must
-// be Healthy.
+// Generic_Resource and each Storage_Resource of the normalized Inventory, and the Generic_Equipment
+// or Storage_Equipment of each placed one, must be Healthy.
 import type {
   Inventory,
   RawEntity,
@@ -118,18 +118,22 @@ function inventoryOf(c: SimSettingsCase): Inventory {
 
 describe("Feature: generic-resources, Property 5: Generated resources are Healthy without faults or missing statuses", () => {
   it(
-    "rates every generated Generic_Resource and its Generic_Equipment Healthy",
+    "rates every generated Generic_Resource and Storage_Resource and their Equipment Healthy",
     () => {
       let withResources = 0;
+      let withStorage = 0;
       fc.assert(
         fc.property(arbCase, ({ sim: c, options }) => {
           expect(c.settings.faultRate ?? 0).toBe(0);
           const inventory = inventoryOf(c);
           const resources = inventory.entities.filter(
-            ({ kind }) => kind === GENERIC_KINDS.resource,
+            ({ kind }) => kind === GENERIC_KINDS.resource || kind === GENERIC_KINDS.storageResource,
           );
-          if (resources.length > 0) {
+          if (resources.some(({ kind }) => kind === GENERIC_KINDS.resource)) {
             withResources += 1;
+          }
+          if (resources.some(({ kind }) => kind === GENERIC_KINDS.storageResource)) {
+            withStorage += 1;
           }
           const { layout } = mapLayout({
             inventory,
@@ -151,14 +155,15 @@ describe("Feature: generic-resources, Property 5: Generated resources are Health
             expect(health.items.get(resource.key)?.state, resource.key).toBe("Healthy");
             const equipment = health.equipment.get(resource.key);
             if (equipment !== undefined) {
-              expect(equipment.state, `Generic_Equipment of ${resource.key}`).toBe("Healthy");
+              expect(equipment.state, `Equipment of ${resource.key}`).toBe("Healthy");
             }
           }
         }),
         { numRuns: NUM_RUNS },
       );
-      // The property is not vacuous: most cases generate Generic_Resources.
+      // The property is not vacuous: most cases generate both kinds.
       expect(withResources).toBeGreaterThan(NUM_RUNS / 4);
+      expect(withStorage).toBeGreaterThan(NUM_RUNS / 4);
     },
     TEST_TIMEOUT_MS,
   );

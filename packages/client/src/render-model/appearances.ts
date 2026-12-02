@@ -68,13 +68,16 @@ export interface FaceLabel {
  * grid of round dots inside a thin outline (generic-resources design choice 12), or the
  * Switch_Equipment cue, a band holding a row of small square port outlines (network-topology
  * Requirement 10, criterion 2), or the Virtual_Switch cue, the same row of port outlines with
- * dashed edges (network-topology design choice 21; Requirement 10, criterion 12).
+ * dashed edges (network-topology design choice 21; Requirement 10, criterion 12), or the
+ * Storage_Equipment cue, a band of three horizontal bars inside a thin outline, like a stack of
+ * drive shelves (generic-resources design choice 27; Requirement 12, criterion 2).
  */
 export type MarkerPattern =
   | "diagonal-hatch-band"
   | "dot-grid-band"
   | "port-row-band"
-  | "dashed-port-row-band";
+  | "dashed-port-row-band"
+  | "stacked-bar-band";
 
 /**
  * A shape-and-text cue drawn across the named faces of each Equipment item, readable without

@@ -5,6 +5,12 @@ import { describe, expect, it } from "vitest";
 import { COMPUTE_PUBLIC_DECLARATION } from "../../test/support/arb/declarations.js";
 import { COMPUTE_CLIENT_PART, VCPU_GAUGE, VM_MARKER } from "../extensions/compute/appearances.js";
 import {
+  GENERIC_APPEARANCE_IDS,
+  GENERIC_CLIENT_PART,
+  GENERIC_EXTENSION_NAME,
+  GENERIC_STORAGE_MARKER,
+} from "../extensions/generic/appearances.js";
+import {
   CONNECTION_STATE_SYMBOLS,
   LINK_STATE_SYMBOLS,
   NETWORK_APPEARANCE_IDS,
@@ -292,6 +298,48 @@ describe("legendModel marker variants (network-topology task 18.5; Req 10.12)", 
     expect(byId(entries, "marker:Switch_Equipment").sample).toMatchObject({
       marker: SWITCH_MARKER,
     });
+  });
+});
+
+describe("legendModel storage marker (generic-resources Req 12.2)", () => {
+  /** The Generic_Extension's public part, with the Equipment_Kinds and Rack_Kinds of its client part. */
+  const GENERIC: ExtensionDeclarationPublic = {
+    name: GENERIC_EXTENSION_NAME,
+    entityKinds: [
+      { name: k("Generic_Resource"), fields: [], features: [] },
+      { name: k("Storage_Resource"), fields: [], features: [] },
+    ],
+    equipmentKinds: [
+      { name: k("Generic_Equipment"), height: 1, appearanceId: GENERIC_APPEARANCE_IDS.equipment },
+      {
+        name: k("Storage_Equipment"),
+        height: 1,
+        appearanceId: GENERIC_APPEARANCE_IDS.storageEquipment,
+      },
+    ],
+    rackKinds: [
+      { name: k("Generic_Rack"), overviewAppearanceId: GENERIC_APPEARANCE_IDS.rack },
+      { name: k("Storage_Rack"), overviewAppearanceId: GENERIC_APPEARANCE_IDS.storageRack },
+    ],
+    componentKinds: [],
+    linkKinds: [],
+    associationKinds: [],
+    viewLayer: "Generic",
+    operations: [],
+  };
+
+  it("lists the stacked-bar-band with its words beside the dot grid band", () => {
+    const registry = buildAppearanceRegistry([COMPUTE_CLIENT_PART, GENERIC_CLIENT_PART]).registry;
+    const entries = legendModel([...COMPUTE, GENERIC], registry, NONE);
+    expect(ids(entries, "equipment")).toEqual([
+      "marker:VM_Server",
+      "marker:Generic_Equipment",
+      "marker:Storage_Equipment",
+    ]);
+    const storage = byId(entries, "marker:Storage_Equipment");
+    expect(storage.sample).toMatchObject({ kind: "face-marker", marker: GENERIC_STORAGE_MARKER });
+    expect(storage.name).toContain('"STO" with a band of stacked bars');
+    expect(byId(entries, "marker:Generic_Equipment").name).toContain('"RES" with a dot grid band');
   });
 });
 

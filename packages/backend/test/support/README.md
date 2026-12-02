@@ -31,5 +31,11 @@ permission, fail authentication, and record every request (`mock-aws-client.ts`,
 `mock-azure-client.ts`), with the arbitraries of provider instances, read outcomes, and
 permission answers for the Production_Adapter properties (`arb/provider.ts`).
 
+For the storage properties of generic-resources: Inventories that mix Generic_Resources and
+Storage_Resources with and without a status, resource listings with Storage_Type and left-out
+lists, and mapping inputs whose Previous_Layout holds Storage_Resources as former Generic_Equipment
+(`arb/storage.ts`), and the Generic module without Storage_Resource, Storage_Equipment, and
+Storage_Rack (`generic-without-storage.ts`).
+
 Nothing here is imported from `src/`, listed in `src/extensions/modules.ts`, or compiled into
 `dist/`. The package `tsconfig.json` builds `src/` only.

@@ -1,6 +1,15 @@
 import { COMPUTE_KINDS, type EntityKey, type KindName } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { fixedHallResponse } from "../../test/support/fixed-hall.js";
+import {
+  BUCKET,
+  GENERIC_PUBLIC_DECLARATION,
+  SNAPSHOT,
+  STORAGE_HALL_KINDS,
+  storageHallResponse,
+  VOLUME,
+} from "../../test/support/storage-hall.js";
+import { filterGroups } from "../overlays/FilterPanel.js";
 import { NO_DIMMING } from "../render-model/dim.js";
 import { type DisplayedState, fromLayoutAndState } from "../state/displayed-state.js";
 import {
@@ -140,5 +149,33 @@ describe("the Filter", () => {
       sameDimming(dimming, filterDimming(state, filter({ health: new Set(["Critical"]) }))),
     ).toBe(true);
     expect(sameDimming(dimming, NO_DIMMING)).toBe(false);
+  });
+});
+
+describe("the Filter with Storage_Resources (generic-resources Req 12.6)", () => {
+  const state = fromLayoutAndState(storageHallResponse());
+  const decls = [GENERIC_PUBLIC_DECLARATION];
+  const keys = [SNAPSHOT, VOLUME, BUCKET];
+  const match = (f: Filter) => keys.filter((k) => filterMatches(state, k, f));
+
+  it("offers Storage Equipment as an Equipment_Kind value apart from Generic Equipment", () => {
+    const group = filterGroups(state, decls).find((g) => g.key === "equipmentKinds");
+    expect(group?.choices).toEqual([
+      { value: STORAGE_HALL_KINDS.equipment, label: "Generic Equipment" },
+      { value: STORAGE_HALL_KINDS.storageEquipment, label: "Storage Equipment" },
+    ]);
+    const storage = filter({ equipmentKinds: new Set([STORAGE_HALL_KINDS.storageEquipment]) });
+    expect(match(storage)).toEqual([VOLUME, BUCKET]);
+  });
+
+  it("offers and matches the provider types and tags of Storage_Resources as of Generic_Resources", () => {
+    const groups = filterGroups(state, decls);
+    const values = (key: string) => groups.find((g) => g.key === key)?.choices.map((c) => c.value);
+    expect(values("providerTypes")).toEqual(["ec2:snapshot", "ec2:volume", "s3:bucket"]);
+    expect(values("tags")).toEqual(["backup", "db", "prod"]);
+    expect(match(filter({ providerTypes: new Set(["ec2:volume"]) }))).toEqual([VOLUME]);
+    expect(match(filter({ providerTypes: new Set(["ec2:snapshot"]) }))).toEqual([SNAPSHOT]);
+    expect(match(filter({ tags: new Set(["backup"]) }))).toEqual([SNAPSHOT, BUCKET]);
+    expect(match(filter({ tags: new Set(["db"]) }))).toEqual([VOLUME]);
   });
 });

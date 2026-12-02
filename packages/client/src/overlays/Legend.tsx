@@ -224,6 +224,7 @@ const MARKER_SWATCH_LOOKS: Readonly<Record<MarkerPattern, OverviewLook>> = {
   "dot-grid-band": { outline: "solid", pattern: "dots" },
   "port-row-band": { outline: "solid", pattern: "horizontal-lines" },
   "dashed-port-row-band": { outline: "dashed", pattern: "horizontal-lines" },
+  "stacked-bar-band": { outline: "double", pattern: "horizontal-lines" },
 };
 
 /** A Rack_Kind look over a footprint: fill, pattern, and outline strokes. */

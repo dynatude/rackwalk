@@ -11,6 +11,7 @@ import {
 } from "./declaration.js";
 
 const decl = GENERIC_DECLARATION;
+const BOTH_KINDS = ["Generic_Resource", "Storage_Resource"];
 
 describe("GENERIC_DECLARATION", () => {
   it("is the Generic_Extension, enabled by default, with one feature and the fallback kind (Req 1.1, 1.2, 1.4)", () => {
@@ -19,10 +20,14 @@ describe("GENERIC_DECLARATION", () => {
     expect(decl.enabledByDefault).toBe(true);
     expect(GENERIC_FEATURE).toBe("generic-resources");
     expect(decl.capabilityFeatures).toEqual([
-      { id: "generic-resources", kinds: ["Generic_Resource"], operations: [] },
+      {
+        id: "generic-resources",
+        kinds: ["Generic_Resource", "Storage_Resource"],
+        operations: [],
+      },
     ]);
     expect(decl.fallbackKind).toBe("Generic_Resource");
-    expect(decl.entityKinds.map((k) => k.name)).toEqual(["Generic_Resource"]);
+    expect(decl.entityKinds.map((k) => k.name)).toEqual(["Generic_Resource", "Storage_Resource"]);
   });
 
   it("declares no Component, Link, Association, Operation, setting, or topology entry, and no View_Layer (Req 1.5)", () => {
@@ -36,7 +41,7 @@ describe("GENERIC_DECLARATION", () => {
   });
 
   it("declares Generic_Equipment one slot high in Generic_Racks, with the no-data opt-out and default row placement (Req 1.3, 2.1, 3.5)", () => {
-    expect(decl.equipmentKinds).toHaveLength(1);
+    expect(decl.equipmentKinds).toHaveLength(2);
     const equipment = decl.equipmentKinds[0];
     expect(equipment?.name).toBe(GENERIC_KINDS.equipment);
     expect(equipment?.entityKind).toBe("Generic_Resource");
@@ -48,7 +53,7 @@ describe("GENERIC_DECLARATION", () => {
   });
 
   it("declares the Generic_Rack with 40 slots, placed last in its Row (Req 2.2, 2.3)", () => {
-    expect(decl.rackKinds).toHaveLength(1);
+    expect(decl.rackKinds).toHaveLength(2);
     const rack = decl.rackKinds[0];
     expect(rack?.name).toBe("Generic_Rack");
     expect(rack?.declaredSlotCount).toBe(40);
@@ -76,9 +81,9 @@ describe("GENERIC_DECLARATION", () => {
     expect(
       decl.healthRules.map((r) => ({ kinds: r.kinds, condition: r.condition, result: r.result })),
     ).toEqual([
-      { kinds: ["Generic_Resource"], condition: "statusFault", result: "Critical" },
-      { kinds: ["Generic_Resource"], condition: "statusWarning", result: "Degraded" },
-      { kinds: ["Generic_Resource"], condition: "statusOk", result: "Healthy" },
+      { kinds: BOTH_KINDS, condition: "statusFault", result: "Critical" },
+      { kinds: BOTH_KINDS, condition: "statusWarning", result: "Degraded" },
+      { kinds: BOTH_KINDS, condition: "statusOk", result: "Healthy" },
     ]);
   });
 
@@ -94,7 +99,76 @@ describe("GENERIC_DECLARATION", () => {
         degraded: { [STATUS_SIGNAL]: "warning" },
         critical: { [STATUS_SIGNAL]: "fault" },
       },
+      {
+        kind: "Storage_Resource",
+        degraded: { [STATUS_SIGNAL]: "warning" },
+        critical: { [STATUS_SIGNAL]: "fault" },
+      },
     ]);
+  });
+});
+
+// The storage kinds (design choice 21; Req 1.5, 1.6, 9.1 to 9.7, 11.1 to 11.3, 11.5, 12.1).
+describe("GENERIC_DECLARATION storage kinds", () => {
+  it("declares Storage_Resource with the same fields, marks, and status Health_Signal (Req 9.1, 11.1, 11.2)", () => {
+    expect(GENERIC_KINDS.storageResource).toBe("Storage_Resource");
+    const storage = decl.entityKinds.find((k) => k.name === "Storage_Resource");
+    expect(storage?.healthSignals).toEqual([{ name: STATUS_SIGNAL, valueType: "string" }]);
+    expect(storage?.fields).toEqual([
+      {
+        name: "providerType",
+        label: "Provider type",
+        valueType: "string",
+        forDisplay: true,
+        searchField: true,
+      },
+      { name: "tags", label: "Tags", valueType: "string-list", searchField: true },
+    ]);
+  });
+
+  it("declares Storage_Equipment one slot high, only in Storage_Racks, with the opt-out and no row placement (Req 9.2, 9.3, 12.1)", () => {
+    const equipment = decl.equipmentKinds.find((k) => k.name === "Storage_Equipment");
+    expect(GENERIC_KINDS.storageEquipment).toBe("Storage_Equipment");
+    expect(equipment?.entityKind).toBe("Storage_Resource");
+    expect(equipment?.height).toBe(1);
+    expect(equipment?.rackKinds).toEqual(["Storage_Rack"]);
+    expect(equipment?.appearanceId).toBe("generic-storage-unit");
+    expect(equipment?.rowPlacement).toBeUndefined();
+    expect(equipment?.noDataOptOut).toBe(true);
+  });
+
+  it("declares the Storage_Rack with 40 slots, placed last, with its own overview appearance (Req 9.4, 9.5, 9.6)", () => {
+    const rack = decl.rackKinds.find((k) => k.name === "Storage_Rack");
+    expect(GENERIC_KINDS.storageRack).toBe("Storage_Rack");
+    expect(rack?.declaredSlotCount).toBe(40);
+    expect(rack?.equipmentKinds).toEqual(["Storage_Equipment"]);
+    expect(rack?.position).toBe("last");
+    expect(rack?.overviewAppearanceId).toBe("generic-storage-rack");
+  });
+
+  it("puts both kinds in the three Health_Rules and in generic-resources only (Req 11.3, 11.5, 1.6)", () => {
+    expect(decl.healthRules.map((r) => r.id)).toEqual([
+      "generic-status-fault",
+      "generic-status-warning",
+      "generic-status-ok",
+    ]);
+    for (const rule of decl.healthRules) {
+      expect(rule.kinds).toEqual(BOTH_KINDS);
+    }
+    const withStorage = decl.capabilityFeatures.filter((f) =>
+      f.kinds.includes(GENERIC_KINDS.storageResource),
+    );
+    expect(withStorage.map((f) => f.id)).toEqual([GENERIC_FEATURE]);
+  });
+
+  it("adds the Storage_Resource fault and keeps the fallback kind and the empty settings (Req 9.7, 1.5)", () => {
+    expect(decl.simulation?.faults?.[1]).toEqual({
+      kind: "Storage_Resource",
+      degraded: { [STATUS_SIGNAL]: "warning" },
+      critical: { [STATUS_SIGNAL]: "fault" },
+    });
+    expect(decl.fallbackKind).toBe("Generic_Resource");
+    expect(decl.settings).toEqual([]);
   });
 });
 

@@ -1,8 +1,16 @@
 // The em heights and positions of the Rack labels, the Row signs, and the Rack_Slot numbers, and
 // the zone name on the top caps in the Availability_Zone mode (hall-polish tasks.md, task 10.8;
 // Requirement 2, criterion 12; Requirement 4, criterion 10; Requirement 9, criteria 2 and 4).
+import type { KindName, RackId } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { fixedHallResponse } from "../../test/support/fixed-hall.js";
+import {
+  GENERIC_PUBLIC_DECLARATION,
+  GENERIC_RACK_ID,
+  STORAGE_RACK_ID,
+  storageHallResponse,
+} from "../../test/support/storage-hall.js";
+import { GENERIC_CLIENT_PART } from "../extensions/generic/appearances.js";
 import {
   BETWEEN_POSTS_WIDTH,
   type HallGeometry,
@@ -10,8 +18,11 @@ import {
   RACK_FRAME,
 } from "../geometry/place-hall.js";
 import type { PlaneRect, Vec3 } from "../geometry/vec.js";
+import { kindLabel } from "../overlays/overlay-text.js";
+import { overviewCells } from "../overlays/overview-map-model.js";
 import type { TextLabel } from "../renderer/glyph-layout.js";
 import { fromLayoutAndState } from "../state/displayed-state.js";
+import { buildAppearanceRegistry } from "./appearances.js";
 import { shortRowName } from "./short-names.js";
 import {
   buildStaticHall,
@@ -143,6 +154,43 @@ describe("Rack label (hall-polish Requirement 9, criterion 2)", () => {
     expect(texts).toContain(NO_AVAILABILITY_ZONE_TEXT);
     // Outside the zone mode no top cap names a zone.
     expect(plain.labels.slice(0, 4 * racks.length).map((l) => l.text)).not.toContain("az-1");
+  });
+});
+
+describe("Storage_Rack labels (generic-resources Requirement 12, criterion 4)", () => {
+  const state = fromLayoutAndState(storageHallResponse());
+  const geometry = placeHall(state.layout);
+  const racks = [...geometry.racks.values()];
+  const storageIndex = racks.findIndex((rack) => rack.id === STORAGE_RACK_ID);
+
+  it("reads Storage_Rack on the second line of the label on the front and the rear", () => {
+    const model = buildStaticHall(geometry, state, measure);
+    expect(storageIndex).toBeGreaterThanOrEqual(0);
+    const labels = rackLabelsOf(model, storageIndex);
+    expect([labels[1]?.text, labels[3]?.text]).toEqual(["Storage_Rack", "Storage_Rack"]);
+    const generic = rackLabelsOf(
+      model,
+      racks.findIndex((rack) => rack.id === GENERIC_RACK_ID),
+    );
+    expect([generic[1]?.text, generic[3]?.text]).toEqual(["Generic_Rack", "Generic_Rack"]);
+  });
+
+  it("names the Overview_Map cell Storage Rack", () => {
+    const registry = buildAppearanceRegistry([GENERIC_CLIENT_PART]).registry;
+    const none = new Set<RackId>();
+    const cells = overviewCells(
+      state,
+      geometry,
+      [GENERIC_PUBLIC_DECLARATION],
+      registry,
+      none,
+      none,
+    );
+    const cell = cells.find((c) => c.rack === STORAGE_RACK_ID);
+    expect(cell?.rackKind).toBe("Storage_Rack");
+    expect(kindLabel(cell?.rackKind ?? ("" as KindName))).toBe("Storage Rack");
+    // The registered appearance draws the cell, so it carries no plain-cell label.
+    expect(cell?.label).toBeUndefined();
   });
 });
 

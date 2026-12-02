@@ -15,7 +15,9 @@
 // Rules:
 // - Excluded types match the provider type exactly: the same string, case-sensitive, with no
 //   trimming and no patterns. Req 9.31 names the type "as the provider names it", and says nothing
-//   about case or patterns, so `AWS::EC2::Volume` excludes `AWS::EC2::Volume` only.
+//   about case or patterns, so `AWS::EC2::Volume` excludes `AWS::EC2::Volume` only. The check comes
+//   from `buildLeftOutCheck` in `left-out-check.ts`, which the readers and the simulation
+//   generators share, so they all leave out the same types (generic-resources Req 10.11, 10.12).
 // - A provider identifier that the input lists more than once gives at most one entity. Where any
 //   listing of the identifier is reported as something else or has an excluded type, the
 //   identifier gives none, so a conflicting second type never shows a resource whose other listing
@@ -29,6 +31,7 @@
 //   on the locale or on the order of the provider's list.
 // The inputs are not changed; the result holds the kept input objects.
 import type { ProviderId, RawFallbackResource } from "@rackwalk/contract";
+import { buildLeftOutCheck } from "./left-out-check.js";
 
 /** What the fallback-kind classifier receives. */
 export interface FallbackClassifierInput {
@@ -67,7 +70,7 @@ export function classifyFallbackResources(input: FallbackClassifierInput): RawFa
   for (const id of input.reportedProviderIds) {
     reported.add(compareKey(id));
   }
-  const excludedTypes = new Set(input.excludedResourceTypes);
+  const isLeftOut = buildLeftOutCheck(input.excludedResourceTypes);
   const kept = new Map<string, RawFallbackResource>();
   const dropped = new Set<string>();
   for (const resource of input.resources) {
@@ -75,7 +78,7 @@ export function classifyFallbackResources(input: FallbackClassifierInput): RawFa
     if (dropped.has(id)) {
       continue;
     }
-    if (reported.has(id) || excludedTypes.has(resource.providerType)) {
+    if (reported.has(id) || isLeftOut(resource.providerType)) {
       dropped.add(id);
       kept.delete(id);
     } else if (!kept.has(id)) {

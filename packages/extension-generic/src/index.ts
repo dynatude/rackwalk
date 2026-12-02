@@ -18,7 +18,8 @@ export {
 export { GENERIC_CONDITIONS } from "./health.js";
 export { AWS_GENERIC_SUPPORT } from "./provider/aws.js";
 export { AZURE_GENERIC_SUPPORT, AZURE_ZONES_UNAVAILABLE_PROBLEM } from "./provider/azure.js";
-export { GENERIC_SIMULATION, PROVIDER_TYPES } from "./simulation.js";
+export { GENERIC_SIMULATION, generateGenericItems, PROVIDER_TYPES } from "./simulation.js";
+export { type StorageSplitOptions, splitStorage } from "./storage.js";
 
 /**
  * The Generic_Extension module, compiled into the Rackwalk build. Each Provider_Support covers the

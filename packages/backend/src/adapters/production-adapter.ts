@@ -32,6 +32,11 @@
 // last full read and selecting the item, because a Provider_Support reader has no single-item read
 // (hall-model Req 8.16, 8.17). A key that the last full read did not report is read as a VM.
 //
+// Left_Out_Check. Each full read and each read on request builds one `buildLeftOutCheck` over the
+// Cloud_Connection's `excludedResourceTypes` and gives it as `ProviderReadContext.isLeftOut` to
+// every reader that it runs, so that a reader can skip a left-out type as the classifier does
+// (generic-resources design choice 20; Req 8.3, 10.4, 10.10).
+//
 // Console_Links (hall-polish Req 19.5). `consoleLink` calls the builder of the Provider_Support of
 // the Extension that declares the target's kind, without a provider request; the Console_Link
 // route checks what it returns against `allowedConsoleLink` (Req 19.6).
@@ -82,6 +87,7 @@ import {
   type IncompleteRead,
   type ItemKey,
   type KindName,
+  type LeftOutCheck,
   type OpaqueCredentials,
   type OperationName,
   type OperationPermission,
@@ -109,6 +115,7 @@ import { entityKey } from "../core/keys.js";
 import { COMPUTE_EXTENSION_NAME } from "../extensions/compute-name.js";
 import { stepActivity } from "./activity-steps.js";
 import { classifyFallbackResources } from "./fallback-classifier.js";
+import { buildLeftOutCheck } from "./left-out-check.js";
 import type { ProductionAdapterContext } from "./provider-support.js";
 import { capabilitySetOperations } from "./simulated/capabilities.js";
 
@@ -605,11 +612,14 @@ export class ProductionAdapter implements CloudAdapter {
     const supports = this.#context.providerSupports;
     const computeIndex = supports.findIndex((entry) => entry.extension === COMPUTE_EXTENSION_NAME);
     const incompleteReads: IncompleteRead[] = [];
+    // One Left_Out_Check per read, given to every reader of both stages (design choice 20).
+    const isLeftOut = buildLeftOutCheck(this.#connection.excludedResourceTypes);
 
     // 1: the Compute_Extension's readers, with an empty ComputeItems.
     const computeStage = await this.#runStage(
       this.#stageReaders((index) => index === computeIndex),
       EMPTY_COMPUTE,
+      isLeftOut,
       incompleteReads,
     );
     if (!Array.isArray(computeStage)) {
@@ -637,6 +647,7 @@ export class ProductionAdapter implements CloudAdapter {
     const otherStage = await this.#runStage(
       this.#stageReaders((index) => index !== computeIndex),
       compute,
+      isLeftOut,
       incompleteReads,
     );
     if (!Array.isArray(otherStage)) {
@@ -665,7 +676,8 @@ export class ProductionAdapter implements CloudAdapter {
     if (reader === undefined) {
       return { outcome: "ok", value: { result: "not-found", key, order } };
     }
-    const outcome = await this.#runReader(reader, this.#compute);
+    const isLeftOut = buildLeftOutCheck(this.#connection.excludedResourceTypes);
+    const outcome = await this.#runReader(reader, this.#compute, isLeftOut);
     if (outcome.outcome === "refused") {
       const problem = outcome.records[0]?.problem ?? "The provider refused the read";
       return { outcome: "provider-error", problem };
@@ -706,10 +718,11 @@ export class ProductionAdapter implements CloudAdapter {
   async #runStage(
     readers: readonly StageReader[],
     compute: ComputeItems,
+    isLeftOut: LeftOutCheck,
     incompleteReads: IncompleteRead[],
   ): Promise<StageItems[] | AdapterFailure> {
     const outcomes = await Promise.all(
-      readers.map((reader) => this.#runReader(reader.read, compute)),
+      readers.map((reader) => this.#runReader(reader.read, compute, isLeftOut)),
     );
     const items: StageItems[] = [];
     for (const [index, outcome] of outcomes.entries()) {
@@ -745,9 +758,10 @@ export class ProductionAdapter implements CloudAdapter {
   async #runReader(
     reader: ProviderKindReader<unknown>,
     compute: ComputeItems,
+    isLeftOut: LeftOutCheck,
   ): Promise<ReaderOutcome> {
     try {
-      const items = await reader.read({ client: this.#client, compute });
+      const items = await reader.read({ client: this.#client, compute, isLeftOut });
       return { outcome: "ok", items };
     } catch (error) {
       return this.#classify(error, reader.kinds);

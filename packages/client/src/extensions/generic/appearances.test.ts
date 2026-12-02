@@ -1,8 +1,11 @@
+import type { KindName } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { LABEL_CENTRE_SHARE } from "../../geometry/face-layout.js";
 import {
   buildAppearanceRegistry,
   PLAIN_OVERVIEW_LOOK,
+  PLAIN_RACK_LOOK,
+  resolveRackLook,
   shapeFeaturesOf,
   shapeVariantOf,
 } from "../../render-model/appearances.js";
@@ -13,6 +16,7 @@ import {
   COMPUTE_EXTENSION_NAME,
   VM_MARKER,
 } from "../compute/appearances.js";
+import { NETWORK_CLIENT_PART, NETWORK_EXTENSION_NAME } from "../network/appearances.js";
 import {
   GENERIC_APPEARANCE_IDS,
   GENERIC_BADGE_ICON,
@@ -84,6 +88,155 @@ describe("the Generic client part", () => {
     const cut = faceLabelText(label, { [PROVIDER_TYPE_FIELD]: long });
     expect(cut).toBe(`...${long.slice(long.length - 21)}`);
     expect(Array.from(cut)).toHaveLength(24);
+  });
+});
+
+describe("the storage appearances (Req 12.1 to 12.3)", () => {
+  const { registry, conflicts } = buildAppearanceRegistry([
+    COMPUTE_CLIENT_PART,
+    GENERIC_CLIENT_PART,
+  ]);
+  const storageUnit = () => {
+    const appearance = registry.equipment(GENERIC_APPEARANCE_IDS.storageEquipment);
+    if (appearance === undefined) throw new Error("generic-storage-unit is not registered");
+    return appearance;
+  };
+
+  it("registers generic-storage-unit with the generic plate, the Status_LED, and no shape features", () => {
+    expect(conflicts).toEqual([]);
+    expect(GENERIC_APPEARANCE_IDS.storageEquipment).toBe("generic-storage-unit");
+    expect(storageUnit().faceStyle).toBe("generic");
+    expect(storageUnit().statusLed).toBe(true);
+    expect(storageUnit().features).toBeUndefined();
+    expect(storageUnit().shapeVariants).toBeUndefined();
+  });
+
+  it("draws a bold stacked-bar band with STO, unlike the Generic marker and the VM_Marker (Req 12.2)", () => {
+    const marker = storageUnit().marker;
+    expect(marker).toEqual({
+      pattern: "stacked-bar-band",
+      weight: "bold",
+      text: "STO",
+      faces: ["front", "rear"],
+    });
+    const generic = registry.equipment(GENERIC_APPEARANCE_IDS.equipment)?.marker;
+    for (const other of [generic, VM_MARKER]) {
+      expect(marker?.pattern).not.toBe(other?.pattern);
+      expect(marker?.text).not.toBe(other?.text);
+    }
+  });
+
+  it("labels the front with the provider type, falling back to Storage (Req 12.1)", () => {
+    const label = storageUnit().label;
+    if (label === undefined) throw new Error("generic-storage-unit has no label");
+    expect(label.faces).toEqual(["front"]);
+    expect(faceLabelText(label, { [PROVIDER_TYPE_FIELD]: "ec2:volume" })).toBe("ec2:volume");
+    expect(faceLabelText(label, {})).toBe("Storage");
+  });
+
+  it("gives Storage_Racks an Overview_Map look unlike every other Rack_Kind and plain cells (Req 12.3)", () => {
+    const lookOf = (id: string) => {
+      const appearance = registry.overview(id);
+      if (appearance === undefined) throw new Error(`${id} is not registered`);
+      return { outline: appearance.outline, pattern: appearance.pattern };
+    };
+    const storage = lookOf(GENERIC_APPEARANCE_IDS.storageRack);
+    expect(GENERIC_APPEARANCE_IDS.storageRack).toBe("generic-storage-rack");
+    expect(storage).toEqual({ outline: "solid", pattern: "horizontal-lines" });
+    expect(registry.overview(GENERIC_APPEARANCE_IDS.storageRack)?.rackLook).toBeUndefined();
+    for (const other of [
+      lookOf(GENERIC_APPEARANCE_IDS.rack),
+      lookOf(COMPUTE_APPEARANCE_IDS.hostRack),
+      lookOf(COMPUTE_APPEARANCE_IDS.vmRack),
+      { outline: PLAIN_OVERVIEW_LOOK.outline, pattern: PLAIN_OVERVIEW_LOOK.pattern },
+    ]) {
+      expect(storage).not.toEqual(other);
+    }
+  });
+});
+
+describe("the storage appearances beside the Compute and Network parts (Req 12.1 to 12.3)", () => {
+  const PARTS = [COMPUTE_CLIENT_PART, GENERIC_CLIENT_PART, NETWORK_CLIENT_PART];
+  const { registry, conflicts } = buildAppearanceRegistry(PARTS);
+  const storageUnit = () => {
+    const appearance = registry.equipment(GENERIC_APPEARANCE_IDS.storageEquipment);
+    if (appearance === undefined) throw new Error("generic-storage-unit is not registered");
+    return appearance;
+  };
+
+  it("registers generic-storage-unit and generic-storage-rack without a conflict", () => {
+    expect(conflicts).toEqual([]);
+    expect(registry.extensions).toEqual([
+      COMPUTE_EXTENSION_NAME,
+      GENERIC_EXTENSION_NAME,
+      NETWORK_EXTENSION_NAME,
+    ]);
+    expect(registry.equipment("generic-storage-unit")).toBe(storageUnit());
+    expect(registry.overview("generic-storage-rack")).toBeDefined();
+  });
+
+  it("gives the storage marker a pattern and text that no other Equipment appearance uses, on front and rear (Req 12.2)", () => {
+    const storage = storageUnit().marker;
+    if (storage === undefined) throw new Error("generic-storage-unit has no marker");
+    expect(storage.faces).toEqual(["front", "rear"]);
+    const others = PARTS.flatMap((p) => p.appearances.equipment ?? [])
+      .filter((a) => a.id !== GENERIC_APPEARANCE_IDS.storageEquipment)
+      .flatMap((a) => [
+        ...(a.marker === undefined ? [] : [a.marker]),
+        ...(a.markerVariants ?? []).map((v) => v.marker),
+      ]);
+    // The VM_Marker, the Generic marker, the Switch marker, and the Virtual_Switch variant.
+    expect(others.length).toBeGreaterThanOrEqual(4);
+    for (const face of ["front", "rear"] as const) {
+      expect(storage.faces).toContain(face);
+      for (const other of others.filter((m) => m.faces.includes(face))) {
+        expect(storage.pattern).not.toBe(other.pattern);
+        expect(storage.text).not.toBe(other.text);
+      }
+    }
+  });
+
+  it("gives the storage cell a look unlike every other registered Overview_Map look and the plain cell (Req 12.3)", () => {
+    const lookOf = (a: { outline: string; pattern: string }) => ({
+      outline: a.outline,
+      pattern: a.pattern,
+    });
+    const storageCell = registry.overview(GENERIC_APPEARANCE_IDS.storageRack);
+    if (storageCell === undefined) throw new Error("generic-storage-rack is not registered");
+    const others = PARTS.flatMap((p) => p.appearances.overview ?? []).filter(
+      (a) => a.id !== GENERIC_APPEARANCE_IDS.storageRack,
+    );
+    // Host_Rack, VM_Rack, Generic_Rack, and Network_Rack.
+    expect(others).toHaveLength(4);
+    for (const other of [...others.map(lookOf), lookOf(PLAIN_OVERVIEW_LOOK)]) {
+      expect(lookOf(storageCell)).not.toEqual(other);
+    }
+  });
+
+  it("resolves the Storage_Rack to the plain frame tint with its own band (Req 12.3)", () => {
+    const look = resolveRackLook(registry, {
+      name: "Storage_Rack" as KindName,
+      overviewAppearanceId: GENERIC_APPEARANCE_IDS.storageRack,
+    });
+    expect(look).toMatchObject({
+      source: "plain",
+      frameTint: PLAIN_RACK_LOOK.frameTint,
+      band: { outline: "solid", pattern: "horizontal-lines" },
+    });
+  });
+
+  it("resolves the front label to the provider type, keeping the end of a long type (Req 12.1)", () => {
+    const label = storageUnit().label;
+    if (label === undefined) throw new Error("generic-storage-unit has no label");
+    expect(label.field).toBe(PROVIDER_TYPE_FIELD);
+    expect(faceLabelText(label, { [PROVIDER_TYPE_FIELD]: "Microsoft.Compute/disks" })).toBe(
+      "Microsoft.Compute/disks",
+    );
+    const long = "Microsoft.NetApp/netAppAccounts";
+    const cut = faceLabelText(label, { [PROVIDER_TYPE_FIELD]: long });
+    expect(cut.startsWith("...")).toBe(true);
+    expect(long.endsWith(cut.slice(3))).toBe(true);
+    expect(faceLabelText(label, { [PROVIDER_TYPE_FIELD]: "" })).toBe("Storage");
   });
 });
 

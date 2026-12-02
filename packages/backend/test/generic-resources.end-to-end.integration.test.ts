@@ -4,10 +4,13 @@
 // The whole backend runs in-process through `createBackend` with the compiled Extension modules
 // (`EXTENSION_MODULES`: the Compute_Extension, the Generic_Extension, and the Network_Extension,
 // which are enabled by default) and two seeded simulated Cloud_Connections:
-// - Lab: one Region of two Availability_Zones with Hosts and VMs, 45 Generic_Resources per
-//   Availability_Zone (more than one Generic_Rack of 40 Rack_Slots per Row), and 3 without a zone;
+// - Lab: one Region of two Availability_Zones with Hosts and VMs, 70 simulated resources per
+//   Availability_Zone, and 3 without a zone. The resources of a Storage_Type (`disk` and
+//   `storage bucket`, 2 of the 5 provider types) are Storage_Resources (design choice 25), so each
+//   zone holds 42 Generic_Resources (more than one Generic_Rack of 40 Rack_Slots per Row) and 28
+//   Storage_Resources;
 // - Resources: one Region of one Availability_Zone with no Host and no VM, so its Region holds
-//   only Generic_Resources and the simulated Switches of the Network_Extension.
+//   only Generic_Resources, Storage_Resources, and the simulated Switches of the Network_Extension.
 // After the first refresh, an Administrator signed in through the sign-in routes fetches over real
 // HTTP the Data_Hall list, the Layout and state of every Data_Hall, and a search for the tag
 // `simulated=true`.
@@ -18,10 +21,12 @@ import {
   type ConnectionId,
   type DataHallListResponse,
   HALL_DATA_ROUTES,
+  isStorageType,
   type LayoutAndState,
   layoutAndStatePath,
   SEARCH_QUERY_PARAMETER,
   type SearchResponse,
+  STATUS_SIGNAL,
 } from "@rackwalk/contract";
 import {
   GENERIC_COUNTS,
@@ -44,11 +49,30 @@ const START = Date.UTC(2026, 10, 25, 9, 0, 0);
 const LAB = "lab" as ConnectionId;
 const RESOURCES = "resources" as ConnectionId;
 
-const LAB_PER_ZONE = 45;
+const LAB_PER_ZONE = 70;
 const LAB_WITHOUT_ZONE = 3;
 const LAB_ZONES = 2;
 const ONLY_PER_ZONE = 4;
 const ONLY_WITHOUT_ZONE = 2;
+
+/** The counts of Generic_Resources and Storage_Resources among the simulated indexes `0..n-1`. */
+function splitCounts(n: number): { generic: number; storage: number } {
+  let storage = 0;
+  for (let i = 0; i < n; i += 1) {
+    if (isStorageType(PROVIDER_TYPES[i % PROVIDER_TYPES.length] ?? "")) storage += 1;
+  }
+  return { generic: n - storage, storage };
+}
+
+const LAB_SPLIT = splitCounts(LAB_ZONES * LAB_PER_ZONE + LAB_WITHOUT_ZONE);
+const ONLY_SPLIT = splitCounts(ONLY_PER_ZONE + ONLY_WITHOUT_ZONE);
+
+/** The Rack_Kinds that stand last, in the alphabetical order of their names (hall-model Req 3.34). */
+const LAST_KINDS: readonly string[] = [
+  GENERIC_KINDS.rack,
+  NETWORK_KINDS.networkRack,
+  GENERIC_KINDS.storageRack,
+];
 
 const CONFIG = {
   access: TEST_ACCESS_CONFIG,
@@ -94,8 +118,8 @@ const CONFIG = {
   ],
 };
 
-const EXPECTED_GENERIC =
-  LAB_ZONES * LAB_PER_ZONE + LAB_WITHOUT_ZONE + ONLY_PER_ZONE + ONLY_WITHOUT_ZONE;
+const EXPECTED_GENERIC = LAB_SPLIT.generic + ONLY_SPLIT.generic;
+const EXPECTED_STORAGE = LAB_SPLIT.storage + ONLY_SPLIT.storage;
 
 const directories: string[] = [];
 
@@ -154,6 +178,15 @@ describe("the Generic_Extension end to end on the Simulated_Adapter", () => {
         (field) => field.name === GENERIC_FIELDS.providerType,
       );
       expect(providerTypeField?.forDisplay).toBe(true);
+      // Req 9.3: the same holds for the Storage_Resource kind, whose provider type and tags are
+      // also search fields.
+      const storageKind = generic?.entityKinds.find(
+        (kind) => kind.name === GENERIC_KINDS.storageResource,
+      );
+      const storageFields = new Map(storageKind?.fields.map((field) => [field.name, field]));
+      expect(storageFields.get(GENERIC_FIELDS.providerType)?.forDisplay).toBe(true);
+      expect(storageFields.get(GENERIC_FIELDS.providerType)?.searchField).toBe(true);
+      expect(storageFields.get(GENERIC_FIELDS.tags)?.searchField).toBe(true);
 
       // Req 4.4 with hall-model Req 2.10: the Region that holds only Generic_Resources has a Data_Hall.
       const labHalls = list.dataHalls.filter((hall) => hall.connectionId === LAB);
@@ -170,18 +203,30 @@ describe("the Generic_Extension end to end on the Simulated_Adapter", () => {
       }
 
       let genericCount = 0;
+      let storageCount = 0;
+      let bucketCount = 0;
+      let rowsWithBoth = 0;
+      const storageStates = { Healthy: 0, Unknown: 0 };
       for (const [connectionId, hall] of halls) {
         const entities = new Map(hall.entities.map((entity) => [entity.key, entity]));
         const genericEntities = hall.entities.filter((e) => e.kind === GENERIC_KINDS.resource);
+        const storageEntities = hall.entities.filter(
+          (e) => e.kind === GENERIC_KINDS.storageResource,
+        );
         genericCount += genericEntities.length;
+        storageCount += storageEntities.length;
+        bucketCount += storageEntities.filter(
+          (e) => e.fields[GENERIC_FIELDS.providerType] === "storage bucket",
+        ).length;
 
-        // Req 6.2, 6.3, 5.4: each Generic_Resource carries its provider type, in turn by index.
-        for (const entity of genericEntities) {
+        // Req 6.2, 6.3, 5.4: each simulated resource carries its provider type, in turn by index,
+        // and is a Storage_Resource exactly where that type is a Storage_Type.
+        for (const entity of [...genericEntities, ...storageEntities]) {
           const index = Number(entity.providerId.split(":").at(-1));
-          expect(entity.fields[GENERIC_FIELDS.providerType]).toBe(
-            PROVIDER_TYPES[index % PROVIDER_TYPES.length],
-          );
+          const providerType = PROVIDER_TYPES[index % PROVIDER_TYPES.length] ?? "";
+          expect(entity.fields[GENERIC_FIELDS.providerType]).toBe(providerType);
           expect(entity.fields[GENERIC_FIELDS.tags]).toEqual(["simulated=true"]);
+          expect(entity.kind === GENERIC_KINDS.storageResource).toBe(isStorageType(providerType));
         }
 
         const placed = new Set<string>();
@@ -189,24 +234,51 @@ describe("the Generic_Extension end to end on the Simulated_Adapter", () => {
           const kinds = [...row.racks]
             .sort((a, b) => a.position - b.position)
             .map((rack) => rack.rackKind);
-          // Req 2.4: the Generic_Racks stand last in their Row. The Network_Racks also stand
-          // last, and Rack_Kinds that stand last follow each other in the alphabetical order of
-          // their names (hall-model Req 3.34), so only Network_Racks may follow a Generic_Rack.
-          const firstGeneric = kinds.indexOf(GENERIC_KINDS.rack);
-          if (firstGeneric >= 0) {
-            const after = kinds.slice(firstGeneric);
-            const firstNetwork = after.indexOf(NETWORK_KINDS.networkRack);
-            const generics = firstNetwork < 0 ? after : after.slice(0, firstNetwork);
-            const networks = firstNetwork < 0 ? [] : after.slice(firstNetwork);
-            expect(generics.every((kind) => kind === GENERIC_KINDS.rack)).toBe(true);
-            expect(networks.every((kind) => kind === NETWORK_KINDS.networkRack)).toBe(true);
+          // Req 2.4: the Generic_Racks stand last in their Row. The Network_Racks and the
+          // Storage_Racks also stand last, and Rack_Kinds that stand last follow each other in the
+          // alphabetical order of their names (hall-model Req 3.34).
+          const firstLast = kinds.findIndex((kind) => LAST_KINDS.includes(kind));
+          if (firstLast >= 0) {
+            const order = kinds.slice(firstLast).map((kind) => LAST_KINDS.indexOf(kind));
+            expect(order.every((at, i) => at >= 0 && (i === 0 || at >= (order[i - 1] ?? 0)))).toBe(
+              true,
+            );
+          }
+          // Req 11.3, 11.4: the Storage_Racks stand after the Generic_Racks of their Row.
+          const lastGeneric = kinds.lastIndexOf(GENERIC_KINDS.rack);
+          const firstStorage = kinds.indexOf(GENERIC_KINDS.storageRack);
+          if (lastGeneric >= 0 && firstStorage >= 0) {
+            expect(firstStorage).toBeGreaterThan(lastGeneric);
+            rowsWithBoth += 1;
           }
           for (const rack of row.racks) {
             for (const placement of rack.placements) {
               const entity = entities.get(placement.entityKey);
               expect(entity, placement.entityKey).toBeDefined();
+              if (entity?.kind === GENERIC_KINDS.storageResource) {
+                // Req 11.1: Storage_Equipment of height 1 in a Storage_Rack (design choice 25).
+                expect(placement.equipmentKind).toBe(GENERIC_KINDS.storageEquipment);
+                expect(placement.slotSpan).toBe(1);
+                expect(rack.rackKind).toBe(GENERIC_KINDS.storageRack);
+                // Req 11.5: a Storage_Resource without a zone stands in a Row without one.
+                if (entity.availabilityZone === "none") {
+                  expect(row.availabilityZone).toBeNull();
+                } else {
+                  expect(row.availabilityZone).toBe(entity.availabilityZone);
+                }
+                // Req 9.6, 9.7: the Storage_Resource and its Storage_Equipment carry a
+                // Health_State: Healthy for the status `ok`, Unknown without a status.
+                const hasStatus = entity.healthSignals.some(({ name }) => name === STATUS_SIGNAL);
+                const state = hall.health.items[entity.key]?.state;
+                expect(state, entity.key).toBe(hasStatus ? "Healthy" : "Unknown");
+                expect(hall.health.equipment[entity.key]?.state, entity.key).toBe(state);
+                storageStates[hasStatus ? "Healthy" : "Unknown"] += 1;
+                placed.add(entity.key);
+                continue;
+              }
               if (entity?.kind !== GENERIC_KINDS.resource) {
                 expect(rack.rackKind).not.toBe(GENERIC_KINDS.rack);
+                expect(rack.rackKind).not.toBe(GENERIC_KINDS.storageRack);
                 continue;
               }
               // Req 2.1, 2.2: Generic_Equipment of height 1 in a Generic_Rack.
@@ -223,10 +295,11 @@ describe("the Generic_Extension end to end on the Simulated_Adapter", () => {
             }
           }
         }
-        expect(placed.size).toBe(genericEntities.length);
+        expect(placed.size).toBe(genericEntities.length + storageEntities.length);
 
         if (connectionId === RESOURCES) {
-          expect(genericEntities).toHaveLength(ONLY_PER_ZONE + ONLY_WITHOUT_ZONE);
+          expect(genericEntities).toHaveLength(ONLY_SPLIT.generic);
+          expect(storageEntities).toHaveLength(ONLY_SPLIT.storage);
           // No Host and no VM. The Network_Extension's default counts still give the Region's
           // configured zones their leaf and spine Switches; VLAN Networks without members are left
           // out, while the default subnets and virtual network stay, with their Virtual_Switches
@@ -235,14 +308,16 @@ describe("the Generic_Extension end to end on the Simulated_Adapter", () => {
             hall.entities.every(
               (e) =>
                 e.kind === GENERIC_KINDS.resource ||
+                e.kind === GENERIC_KINDS.storageResource ||
                 e.kind === NETWORK_KINDS.switch ||
                 e.kind === NETWORK_KINDS.network,
             ),
           ).toBe(true);
           expect(hall.dataHall.rows.some((row) => row.availabilityZone === null)).toBe(true);
         } else {
-          expect(genericEntities).toHaveLength(LAB_ZONES * LAB_PER_ZONE + LAB_WITHOUT_ZONE);
-          // Each zone's Row holds the compute Racks and then two Generic_Racks (45 > 40 slots).
+          expect(genericEntities).toHaveLength(LAB_SPLIT.generic);
+          expect(storageEntities).toHaveLength(LAB_SPLIT.storage);
+          // Each zone's Row holds the compute Racks and then two Generic_Racks (42 > 40 slots).
           const zoneRows = hall.dataHall.rows.filter((row) => row.availabilityZone !== null);
           for (const row of zoneRows) {
             const generics = row.racks.filter((rack) => rack.rackKind === GENERIC_KINDS.rack);
@@ -252,17 +327,36 @@ describe("the Generic_Extension end to end on the Simulated_Adapter", () => {
         }
       }
       expect(genericCount).toBe(EXPECTED_GENERIC);
+      expect(storageCount).toBe(EXPECTED_STORAGE);
+      expect(rowsWithBoth).toBeGreaterThan(0);
+      expect(storageStates.Healthy + storageStates.Unknown).toBe(EXPECTED_STORAGE);
+      expect(storageStates.Healthy).toBeGreaterThan(0);
 
-      // Req 5.5: the tags field is a search field, so `simulated=true` finds the Generic_Resources.
+      // Req 9.3: the provider type is a search field of the Storage_Resources, so `storage bucket`
+      // finds every Storage_Resource of that type.
+      expect(bucketCount).toBeGreaterThan(0);
+      const buckets = await getJson<SearchResponse>(
+        `${url}${HALL_DATA_ROUTES.search}?${SEARCH_QUERY_PARAMETER}=${encodeURIComponent("storage bucket")}`,
+        cookie,
+      );
+      expect(buckets.total).toBe(bucketCount);
+      expect(buckets.results.length).toBeGreaterThan(0);
+      for (const record of buckets.results) {
+        expect(record.kind).toBe(GENERIC_KINDS.storageResource);
+        expect(record.searchFields[GENERIC_FIELDS.providerType]).toBe("storage bucket");
+      }
+
+      // Req 5.5: the tags field is a search field of both kinds, so `simulated=true` finds the
+      // Generic_Resources and the Storage_Resources.
       const search = await getJson<SearchResponse>(
         `${url}${HALL_DATA_ROUTES.search}?${SEARCH_QUERY_PARAMETER}=${encodeURIComponent("simulated=true")}`,
         cookie,
       );
-      expect(search.total).toBe(EXPECTED_GENERIC);
+      expect(search.total).toBe(EXPECTED_GENERIC + EXPECTED_STORAGE);
       expect(search.results.length).toBeGreaterThan(0);
       for (const record of search.results) {
         expect(record.category).toBe("entity");
-        expect(record.kind).toBe(GENERIC_KINDS.resource);
+        expect([GENERIC_KINDS.resource, GENERIC_KINDS.storageResource]).toContain(record.kind);
         expect(record.searchFields[GENERIC_FIELDS.tags]).toEqual(["simulated=true"]);
       }
 

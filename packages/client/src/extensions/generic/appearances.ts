@@ -17,6 +17,10 @@
 //   Requirement 3, criteria 4, 5).
 // - `generic-rack`: an Overview_Map cell with a dashed outline and a dot pattern, a look that no
 //   other Rack_Kind takes (Requirement 5, criterion 3).
+// - `generic-storage-unit`: the `generic` plate with the marker of a bold stacked-bar band and the
+//   letters "STO", and the provider type on the front (Requirement 12, criteria 1, 2).
+// - `generic-storage-rack`: an Overview_Map cell with a solid outline and horizontal lines
+//   (Requirement 12, criterion 3).
 import type { PanelFace } from "@rackwalk/contract";
 import {
   BOTH_FACES,
@@ -37,6 +41,8 @@ export const GENERIC_EXTENSION_NAME = "Generic";
 export const GENERIC_APPEARANCE_IDS = {
   equipment: "generic-unit",
   rack: "generic-rack",
+  storageEquipment: "generic-storage-unit",
+  storageRack: "generic-storage-rack",
 } as const;
 
 /** The field of a Generic_Resource that holds the provider's name for its type. */
@@ -135,11 +141,46 @@ export const GENERIC_RACK_OVERVIEW: OverviewAppearance = {
   rackLook: { frameTint: "#3e3226" },
 };
 
+// The storage appearances (design choice 27; Requirement 12, criteria 1 to 3): Storage_Equipment
+// keeps the `generic` face style and the Status_LED, and sets itself apart from Generic_Equipment
+// by its marker, a bold band of stacked bars with the letters "STO", and its Overview_Map cell.
+
+/** The storage marker: a bold band of stacked bars and the letters "STO" on the front and the rear. */
+export const GENERIC_STORAGE_MARKER: FaceMarker = {
+  pattern: "stacked-bar-band",
+  weight: "bold",
+  text: "STO",
+  faces: BOTH_FACES,
+};
+
+/** The front label of Storage_Equipment: the provider type, or "Storage" where it has none. */
+export const GENERIC_STORAGE_LABEL: FaceLabel = {
+  text: "Storage",
+  field: PROVIDER_TYPE_FIELD,
+  keep: "end",
+  faces: ["front"],
+};
+
+export const GENERIC_STORAGE_UNIT_APPEARANCE: EquipmentAppearance = {
+  id: GENERIC_APPEARANCE_IDS.storageEquipment,
+  faceStyle: GENERIC_FACE_STYLE,
+  statusLed: true,
+  label: GENERIC_STORAGE_LABEL,
+  marker: GENERIC_STORAGE_MARKER,
+};
+
+/** The Storage_Rack cell: a solid outline and horizontal lines, with the plain frame tint. */
+export const GENERIC_STORAGE_RACK_OVERVIEW: OverviewAppearance = {
+  id: GENERIC_APPEARANCE_IDS.storageRack,
+  outline: "solid",
+  pattern: "horizontal-lines",
+};
+
 /** The Generic client part, registered through `registerClientPart`. */
 export const GENERIC_CLIENT_PART: ClientExtensionPart = {
   extension: GENERIC_EXTENSION_NAME,
   appearances: {
-    equipment: [GENERIC_UNIT_APPEARANCE],
-    overview: [GENERIC_RACK_OVERVIEW],
+    equipment: [GENERIC_UNIT_APPEARANCE, GENERIC_STORAGE_UNIT_APPEARANCE],
+    overview: [GENERIC_RACK_OVERVIEW, GENERIC_STORAGE_RACK_OVERVIEW],
   },
 };

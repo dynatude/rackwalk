@@ -1,17 +1,20 @@
 // The Azure Provider_Support of the Generic_Extension (design.md, "The Provider_Supports").
 //
-// One reader reports Generic_Resource, the only kind of the `generic-resources` feature. It lists
-// the resources of the subscription through the backend's Azure client, which reads the list from
-// Resource Manager and the zones from Resource Graph, and maps each record by the Requirement 4
-// table. The fallback-kind classifier of the backend later drops the resources that another kind
-// reports and those of excluded types. No credential reaches this module.
+// One reader reports Generic_Resource and Storage_Resource, the kinds of the `generic-resources`
+// feature. It lists the resources of the subscription once through the backend's Azure client,
+// which reads the list from Resource Manager and the zones from Resource Graph, maps each record by
+// the Requirement 4 table, and splits the records of a Storage_Type into Storage_Resources
+// (`splitStorage`, design choice 18). The fallback-kind classifier of the backend later drops the
+// fallback resources that another kind reports and those of excluded types. No credential reaches
+// this module.
 //
 // `azureGenericConsoleLink` builds the Console_Link of each Generic_Resource (hall-polish
 // Req 19.8, design choice 20; decisions item 32) from its resource identifier alone, without a
 // provider request: the Azure portal's overview of the resource,
 // `https://portal.azure.com/#@/resource<resourceId>/overview`, which the portal opens for any
 // resource type. Each segment of the identifier is percent-encoded, so that the identifier cannot
-// end the fragment's path early or add a query.
+// end the fragment's path early or add a query. A Storage_Resource gets the same Console_Link as
+// a Generic_Resource of the same identifier (Requirement 4, criterion 13; design choice 22).
 import {
   type AzureResourceReadClient,
   type ConsoleLinkTarget,
@@ -23,6 +26,7 @@ import {
   zoneOrRegion,
 } from "@rackwalk/contract";
 import { GENERIC_FIELDS, GENERIC_KINDS } from "../declaration.js";
+import { splitStorage } from "../storage.js";
 import { regionOrGlobal } from "./shared.js";
 
 /**
@@ -31,8 +35,9 @@ import { regionOrGlobal } from "./shared.js";
  */
 export const AZURE_ZONES_UNAVAILABLE_PROBLEM =
   "Azure Resource Graph refused the query for the zones of the resources (AuthorizationFailed), " +
-  "so every Generic_Resource stands in the Availability_Zone named after its Region and the " +
-  "Availability_Zones of the Generic_Resources may be wrong";
+  "so every Generic_Resource and every Storage_Resource stands in the Availability_Zone named " +
+  "after its Region and the Availability_Zones of the Generic_Resources and the Storage_Resources " +
+  "may be wrong";
 
 /** The resource name where present, else the id's last segment after its final `/`. */
 function azureName(record: ProviderResource): string {
@@ -76,12 +81,14 @@ function toFallbackResource(
 }
 
 /**
- * The Console_Link of a Generic_Resource: the Azure portal's overview of the resource, or
- * undefined for any other kind and for an identifier that does not start with `/` or holds an
- * empty, `.`, or `..` segment. Pure.
+ * The Console_Link of a Generic_Resource or a Storage_Resource: the Azure portal's overview of the
+ * resource, or undefined for any other kind and for an identifier that does not start with `/` or
+ * holds an empty, `.`, or `..` segment. Pure.
  */
 export function azureGenericConsoleLink(target: ConsoleLinkTarget): string | undefined {
-  if (target.kind !== GENERIC_KINDS.resource) return undefined;
+  if (target.kind !== GENERIC_KINDS.resource && target.kind !== GENERIC_KINDS.storageResource) {
+    return undefined;
+  }
   const id = target.providerId;
   if (!id.startsWith("/")) return undefined;
   const segments = id.slice(1).split("/");
@@ -94,22 +101,25 @@ export function azureGenericConsoleLink(target: ConsoleLinkTarget): string | und
 
 /**
  * The Azure Provider_Support: it covers `generic-resources` through its reader's kind, and
- * `consoleLink` builds the Console_Link of each Generic_Resource.
+ * `consoleLink` builds the Console_Link of each Generic_Resource and Storage_Resource.
  */
 export const AZURE_GENERIC_SUPPORT: ProviderSupport<AzureResourceReadClient> = {
   readers: [
     {
-      kinds: [GENERIC_KINDS.resource],
-      async read({ client }) {
+      kinds: [GENERIC_KINDS.resource, GENERIC_KINDS.storageResource],
+      async read({ client, isLeftOut }) {
         const { resources, zonesUnavailable } = await client.listResources();
+        const { entities, fallbackResources } = splitStorage(
+          resources.map((record) => toFallbackResource(record, zonesUnavailable)),
+          { ...(isLeftOut !== undefined ? { isLeftOut } : {}) },
+        );
         // The Resource Graph query covers the whole subscription, so the record names no Region.
         const incompleteReads: IncompleteRead[] = zonesUnavailable
           ? [{ kind: GENERIC_KINDS.resource, problem: AZURE_ZONES_UNAVAILABLE_PROBLEM }]
           : [];
         return {
-          fallbackResources: resources.map((record) =>
-            toFallbackResource(record, zonesUnavailable),
-          ),
+          entities,
+          fallbackResources,
           ...(incompleteReads.length > 0 ? { incompleteReads } : {}),
         };
       },

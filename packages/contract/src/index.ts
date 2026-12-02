@@ -21,6 +21,7 @@ export * from "./provider-resource.js";
 export * from "./records.js";
 export * from "./schemas/backend-config.js";
 export * from "./settings.js";
+export * from "./storage-types.js";
 export * from "./text-forms.js";
 export * from "./topology-definition-file.js";
 export * from "./wire.js";

@@ -9,6 +9,7 @@ import {
   type ConnectionId,
   type ItemKey,
   type KindName,
+  type LeftOutCheck,
   type ProviderId,
   type ProviderSupport,
   type RawEntity,
@@ -16,6 +17,7 @@ import {
   type RawFallbackResource,
   type ReadResult,
 } from "@rackwalk/contract";
+import { GENERIC_KINDS } from "@rackwalk/extension-generic";
 import { describe, expect, it } from "vitest";
 import { fakeAdapterRuntime } from "../../test/support/fake-runtime.js";
 import { entityKey } from "../core/keys.js";
@@ -145,6 +147,34 @@ function genericSupport(read: () => RawExtensionItems): ExtensionProviderSupport
   return {
     extension: "Generic",
     support: { readers: [{ kinds: [GROUP], read: () => Promise.resolve(read()) }], operations: [] },
+  };
+}
+
+/** A Storage_Resource entity as the Generic reader reports it after the storage split. */
+function storageEntity(id: string, status: string): RawEntity {
+  return {
+    providerId: id as ProviderId,
+    kind: GENERIC_KINDS.storageResource,
+    name: id,
+    region: "eu-west-1",
+    healthSignals: [{ name: "status", value: status }],
+    fields: { providerType: "ec2:volume" },
+  };
+}
+
+/** A Generic Provider_Support of one reader of both kinds, like the AWS and Azure ones. */
+function twoKindSupport(read: () => RawExtensionItems): ExtensionProviderSupport {
+  return {
+    extension: "Generic",
+    support: {
+      readers: [
+        {
+          kinds: [GENERIC_KINDS.resource, GENERIC_KINDS.storageResource],
+          read: () => Promise.resolve(read()),
+        },
+      ],
+      operations: [],
+    },
   };
 }
 
@@ -421,6 +451,31 @@ describe("ProductionAdapter.retrieveInventory", () => {
     });
   });
 
+  it("records a refused generic list once for each kind, Generic_Resource and Storage_Resource (generic-resources Req 1.6, 4.5)", async () => {
+    const adapter = adapterOf([
+      computeSupport(() => Promise.resolve([vm("i-1", "eu-west-1", "eu-west-1a")])),
+      {
+        extension: "Generic",
+        support: {
+          readers: [
+            {
+              kinds: [GENERIC_KINDS.resource, GENERIC_KINDS.storageResource],
+              read: () => Promise.reject(new Refused()),
+            },
+          ],
+          operations: [],
+        },
+      },
+    ]);
+    const inventory = okValue(await adapter.retrieveInventory());
+    expect(inventory.entities.map((entity) => entity.providerId)).toEqual(["i-1"]);
+    expect(inventory.fallbackResources).toEqual([]);
+    expect(inventory.incompleteReads).toEqual([
+      { kind: GENERIC_KINDS.resource, problem: "The provider refused the read" },
+      { kind: GENERIC_KINDS.storageResource, problem: "The provider refused the read" },
+    ]);
+  });
+
   describe("providerIdComparison (generic-resources design choice 10; Req 4.2)", () => {
     const vmId =
       "/subscriptions/s1/resourceGroups/RG-A/providers/Microsoft.Compute/virtualMachines/vm-1";
@@ -564,6 +619,111 @@ describe("ProductionAdapter.readOne", () => {
       result: "found",
       item: { category: "fallback-resource", providerId: "disk-1", name: "after" },
     });
+  });
+
+  it("reads a Storage_Resource by running its reader again (generic-resources Req 4.5)", async () => {
+    let calls = 0;
+    let status = "ok";
+    const client = stubClient();
+    const adapter = adapterOf(
+      [
+        twoKindSupport(() => {
+          calls += 1;
+          return {
+            entities: [storageEntity("vol-1", status)],
+            fallbackResources: [listed("snap-1", "ec2:snapshot")],
+          };
+        }),
+      ],
+      client,
+    );
+    const inventory = okValue(await adapter.retrieveInventory());
+    expect(inventory.entities.map((entity) => entity.providerId)).toEqual(["vol-1"]);
+    status = "fault";
+    const read = okValue(await adapter.readOne(entityKey(CONNECTION_ID, "vol-1" as ProviderId)));
+    expect(calls).toBe(2);
+    expect(client.reads).toEqual([]);
+    expect(read).toMatchObject({
+      result: "found",
+      item: {
+        category: "entity",
+        kind: GENERIC_KINDS.storageResource,
+        providerId: "vol-1",
+        healthSignals: [{ name: "status", value: "fault" }],
+      },
+    });
+  });
+
+  it("gives every reader a Left_Out_Check of exactly the listed types (Req 10.4, 10.10)", async () => {
+    const checks: { stage: string; isLeftOut: LeftOutCheck | undefined }[] = [];
+    const compute: ExtensionProviderSupport = {
+      extension: COMPUTE_EXTENSION_NAME,
+      support: {
+        readers: [
+          {
+            kinds: [COMPUTE_KINDS.vm],
+            read: ({ isLeftOut }) => {
+              checks.push({ stage: "compute", isLeftOut });
+              return Promise.resolve({ entities: [vm("i-1", "eu-west-1", "eu-west-1a")] });
+            },
+          },
+        ],
+        operations: [],
+      },
+    };
+    const generic: ExtensionProviderSupport = {
+      extension: "Generic",
+      support: {
+        readers: [
+          {
+            kinds: [GROUP],
+            read: ({ isLeftOut }) => {
+              checks.push({ stage: "other", isLeftOut });
+              return Promise.resolve({ fallbackResources: [listed("disk-1", "rds:db")] });
+            },
+          },
+        ],
+        operations: [],
+      },
+    };
+    const adapter = adapterOf([compute, generic], stubClient(), ["AWS::EC2::Volume", "s3:bucket"]);
+    okValue(await adapter.retrieveInventory());
+    okValue(await adapter.readOne(entityKey(CONNECTION_ID, "disk-1" as ProviderId)));
+
+    expect(checks.map((check) => check.stage)).toEqual(["compute", "other", "other"]);
+    for (const { isLeftOut } of checks) {
+      if (isLeftOut === undefined) {
+        throw new Error("a reader received no Left_Out_Check");
+      }
+      expect(isLeftOut("AWS::EC2::Volume")).toBe(true);
+      expect(isLeftOut("s3:bucket")).toBe(true);
+      expect(isLeftOut("aws::ec2::volume")).toBe(false);
+      expect(isLeftOut("rds:db")).toBe(false);
+    }
+  });
+
+  it("gives readers a Left_Out_Check that leaves out nothing for an empty list", async () => {
+    const checks: (LeftOutCheck | undefined)[] = [];
+    const adapter = adapterOf([
+      {
+        extension: "Generic",
+        support: {
+          readers: [
+            {
+              kinds: [GROUP],
+              read: ({ isLeftOut }) => {
+                checks.push(isLeftOut);
+                return Promise.resolve({});
+              },
+            },
+          ],
+          operations: [],
+        },
+      },
+    ]);
+    okValue(await adapter.retrieveInventory());
+    expect(checks).toHaveLength(1);
+    expect(checks[0]?.("AWS::EC2::Volume")).toBe(false);
   });
 
   it("gives a provider error without the message where the client throws", async () => {

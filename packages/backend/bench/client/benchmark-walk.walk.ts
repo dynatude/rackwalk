@@ -1022,8 +1022,9 @@ describe("hall-view Requirement 8 and hall-polish Requirement 27: client renderi
       const { scale } = hall;
       notes.push(
         `Profile: ${hall.profile}; ${scale.hosts} Hosts, ${scale.vms} VMs, ` +
-          `${scale.genericResources} Generic_Resources, ${scale.racks} Racks ` +
-          `(${scale.genericRacks} Generic_Racks), ${scale.rows} Rows`,
+          `${scale.genericResources} Generic_Resources, ${scale.storageResources} Storage_Resources, ` +
+          `${scale.racks} Racks (${scale.genericRacks} Generic_Racks, ` +
+          `${scale.storageRacks} Storage_Racks), ${scale.rows} Rows`,
         `The ${hall.profile} profile's counts, checked before measuring: ${scaleCountsLine(scale, hall.profile)}`,
       );
       const layers = PROFILE_VIEW_LAYERS[hall.profile];

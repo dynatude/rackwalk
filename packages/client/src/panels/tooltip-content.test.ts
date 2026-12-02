@@ -15,6 +15,12 @@ import {
 import { describe, expect, it } from "vitest";
 import { COMPUTE_PUBLIC_DECLARATION } from "../../test/support/arb/declarations.js";
 import { fixedComponent, fixedHallResponse, fixedLink } from "../../test/support/fixed-hall.js";
+import {
+  GENERIC_PUBLIC_DECLARATION,
+  SNAPSHOT,
+  storageHallResponse,
+  VOLUME,
+} from "../../test/support/storage-hall.js";
 import { type DisplayedState, fromLayoutAndState } from "../state/displayed-state.js";
 import { POWER_INDICATORS } from "./panel-content.js";
 import {
@@ -255,6 +261,24 @@ describe("Link tooltips", () => {
         text: "nic0 (vm-1) to p1 (switch-1): Health_Rule cable-errors; errors = 5",
       }),
       displayFields: [{ name: "length", label: "Length", value: 3 }],
+    });
+  });
+});
+
+describe("Storage_Equipment tooltips (generic-resources Req 12.7)", () => {
+  const state = fromLayoutAndState(storageHallResponse());
+  const decls = [GENERIC_PUBLIC_DECLARATION];
+
+  it("shows the provider type of a Storage_Resource as it does for a Generic_Resource", () => {
+    expect(equipmentTooltip(state, VOLUME, decls)).toMatchObject({
+      entityKind: "Storage_Resource",
+      health: "Critical",
+      displayFields: [{ name: "providerType", label: "Provider type", value: "ec2:volume" }],
+      vm: undefined,
+    });
+    expect(equipmentTooltip(state, SNAPSHOT, decls)).toMatchObject({
+      entityKind: "Generic_Resource",
+      displayFields: [{ name: "providerType", label: "Provider type", value: "ec2:snapshot" }],
     });
   });
 });

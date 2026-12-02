@@ -20,9 +20,10 @@
 //
 // The profile. The above is the `fixture` profile, the default. `RACKWALK_BENCH_PROFILE=generic`
 // runs the same measurements against the `generic` profile of the scale hall (generic-resources
-// design choice 16): the Compute_Extension and the Generic_Extension, 2,000 Hosts, 20,000 VMs, and
-// 20,000 Generic_Resources in at least 502 Generic_Racks, which the benchmark checks before it
-// measures, and rounds of 500 VMs to fault and 500 Generic_Resources to warning.
+// design choices 16 and 30): the Compute_Extension and the Generic_Extension, 2,000 Hosts, 20,000
+// VMs, 12,000 Generic_Resources in at least 302 Generic_Racks, and 8,000 Storage_Resources in at
+// least 200 Storage_Racks, which the benchmark checks and reports apart before it measures, and
+// rounds of 500 VMs to fault and 250 Generic_Resources and 250 Storage_Resources to warning.
 // `RACKWALK_BENCH_PROFILE=network` runs them against the `network` profile (network-topology
 // design choice 14; Requirement 12, criteria 1 and 2): the Compute_Extension and the
 // Network_Extension, 2,000 Hosts, 20,000 VMs, 416 Switches, 44,800 Network_Ports, 80,000
@@ -454,11 +455,13 @@ describe("Requirement 7: backend performance at the scale target", () => {
         `Profile: ${profile}`,
         `Data_Hall ${hallId}: ${integer.format(scale.hosts)} Hosts, ${integer.format(scale.vms)} VMs, ` +
           `${integer.format(scale.extensionEquipment)} Extension Equipment items ` +
-          `(${integer.format(scale.genericResources)} Generic_Resources), ` +
+          `(${integer.format(scale.genericResources)} Generic_Resources, ` +
+          `${integer.format(scale.storageResources)} Storage_Resources), ` +
           `${integer.format(scale.entitiesWithoutEquipment)} Extension entities without Equipment, ` +
           `${integer.format(scale.components)} Components, ${integer.format(scale.links)} Links, ` +
           `${integer.format(scale.memberships)} memberships, in ${integer.format(scale.racks)} Racks ` +
-          `(${integer.format(scale.genericRacks)} Generic_Racks) and ${integer.format(scale.rows)} Rows`,
+          `(${integer.format(scale.genericRacks)} Generic_Racks, ` +
+          `${integer.format(scale.storageRacks)} Storage_Racks) and ${integer.format(scale.rows)} Rows`,
         `The ${profile} profile's counts, checked before measuring: ${scaleCountsLine(scale, profile)}`,
         `Startup: the first full refresh was applied ${integer.format(refreshMs)} ms after start (not bounded by Requirement 7)`,
       );

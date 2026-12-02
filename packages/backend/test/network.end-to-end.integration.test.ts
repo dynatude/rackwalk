@@ -7,7 +7,7 @@
 // Availability_Zones. The network counts are set explicitly: 2 leaf Switches per zone, 2 spine
 // Switches, 2 Network_Ports per Host, 1 Virtual_Interface per VM (so each interface carries all of
 // its VM's IP addresses), and 3 Networks per zone. The Generic_Extension keeps its default counts,
-// so the Rows also hold Generic_Racks, the other Rack_Kind that stands last.
+// so the Rows also hold Generic_Racks and Storage_Racks, the other Rack_Kinds that stand last.
 //
 // After the first refresh, an Administrator signed in through the sign-in routes fetches over real
 // HTTP the Data_Hall list, the Layout and state of the Data_Hall, and searches for a MAC address,
@@ -35,6 +35,7 @@ import {
   type WireComponent,
   type WireEntity,
 } from "@rackwalk/contract";
+import { GENERIC_KINDS } from "@rackwalk/extension-generic";
 import {
   NETWORK_COUNTS,
   NETWORK_EXTENSION_NAME,
@@ -211,12 +212,18 @@ describe("the Network_Extension end to end on the Simulated_Adapter", () => {
         const racks = [...row.racks].sort((a, b) => a.position - b.position);
         // Req 3.1: the Network_Racks stand last. The Generic_Racks also stand last, and Rack_Kinds
         // that stand last follow each other in the alphabetical order of their names (hall-model
-        // Req 3.34), so Generic_Rack comes before Network_Rack and nothing follows a Network_Rack.
+        // Req 3.34), so Generic_Rack comes before Network_Rack, and only the Storage_Racks, which
+        // also stand last, follow a Network_Rack.
         const kinds = racks.map((rack) => rack.rackKind);
         const firstNetwork = kinds.indexOf(NETWORK_KINDS.networkRack);
         if (firstNetwork >= 0) {
+          const after = kinds.slice(firstNetwork);
+          const firstStorage = after.indexOf(GENERIC_KINDS.storageRack);
+          const networkRun = firstStorage < 0 ? after : after.slice(0, firstStorage);
+          const storageRun = firstStorage < 0 ? [] : after.slice(firstStorage);
           expect(
-            kinds.slice(firstNetwork).every((kind) => kind === NETWORK_KINDS.networkRack),
+            networkRun.every((kind) => kind === NETWORK_KINDS.networkRack) &&
+              storageRun.every((kind) => kind === GENERIC_KINDS.storageRack),
             `Rack_Kinds of Row ${row.id}: ${kinds.join(", ")}`,
           ).toBe(true);
         }
