@@ -66,7 +66,7 @@ const SQLITE_PATH = "var/rackwalk.sqlite";
 const LAB = "lab" as ConnectionId;
 const MODULES = [computeExtension, fixtureExtension];
 /** The default VM_Slots_Per_Rack, which the configuration leaves in effect. */
-const VM_SLOTS_PER_RACK = 40;
+const VM_SLOTS_PER_RACK = 30;
 
 const CONFIG = {
   access: TEST_ACCESS_CONFIG,

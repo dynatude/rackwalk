@@ -103,6 +103,29 @@ describe("createPermissionsStore", () => {
     expect(listener).toHaveBeenCalledTimes(2);
   });
 
+  it("records when each known permission was determined (hall-polish Req 36.3)", async () => {
+    const fetch = fakeFetch();
+    let clock = 1_000;
+    const store = createPermissionsStore({
+      fetchPermissions: fetch.fetchPermissions,
+      now: () => clock,
+    });
+    store.open([vm1]);
+    expect(store.determinedAt(vm1, powerOff)).toBeUndefined();
+    clock = 2_000;
+    fetch.calls[0]?.resolve(answer([vm1, powerOff, "Permitted"]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.determinedAt(vm1, powerOff)).toBe(2_000);
+    expect(store.determinedAt(vm1, reboot)).toBeUndefined();
+
+    // A later answer, even an unchanged one, renews the time.
+    await vi.advanceTimersByTimeAsync(PERMISSION_REFRESH_MS);
+    clock = 9_000;
+    fetch.calls[1]?.resolve(answer([vm1, powerOff, "Permitted"]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.determinedAt(vm1, powerOff)).toBe(9_000);
+  });
+
   it("leaves out targets without a Cloud_Identity and asks nothing when none is left", () => {
     const fetch = fakeFetch();
     const store = createPermissionsStore({

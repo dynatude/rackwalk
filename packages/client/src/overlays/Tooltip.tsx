@@ -31,10 +31,18 @@ export interface TooltipProps {
   at: Pixel;
   viewport: ViewportSize;
   id?: string;
+  /** The Power_Button's action line, shown first (hall-polish Req 36.9). */
+  actionLine?: string;
 }
 
 /** The tooltip; nothing without content. */
-export function Tooltip({ content, at, viewport, id }: TooltipProps): JSX.Element | null {
+export function Tooltip({
+  content,
+  at,
+  viewport,
+  id,
+  actionLine,
+}: TooltipProps): JSX.Element | null {
   if (content === undefined) return null;
   const anchor = tooltipAnchor(at, viewport);
   const px = (value: number | undefined) => (value === undefined ? undefined : `${value}px`);
@@ -45,6 +53,7 @@ export function Tooltip({ content, at, viewport, id }: TooltipProps): JSX.Elemen
   );
   return (
     <div role="tooltip" id={id} style={{ ...BOX, ...position }}>
+      {actionLine !== undefined && <div style={TITLE}>{actionLine}</div>}
       <TooltipBody content={content} />
     </div>
   );
@@ -54,6 +63,11 @@ export function Tooltip({ content, at, viewport, id }: TooltipProps): JSX.Elemen
 export interface TooltipTarget {
   key: ItemKey;
   at: Pixel;
+  /**
+   * The line at the top of a VM_Server's tooltip while the pointer rests on its Power_Button:
+   * the action that a press takes (hall-polish Req 36.9).
+   */
+  actionLine?: string;
 }
 
 export interface HallTooltipProps {
@@ -81,6 +95,7 @@ export function HallTooltip({ store, target, viewport, id }: HallTooltipProps): 
       at={current.at}
       viewport={viewport.value}
       {...(id === undefined ? {} : { id })}
+      {...(current.actionLine === undefined ? {} : { actionLine: current.actionLine })}
     />
   );
 }

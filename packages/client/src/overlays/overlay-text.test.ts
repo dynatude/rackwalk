@@ -104,6 +104,7 @@ describe("notificationBody (Req 11.8, 11.10)", () => {
     const body = notificationBody(notification(), {
       declarations: DECLARATIONS,
       location,
+      zoneLabel: "westeurope zone 2",
       arrivedAt: 0,
       now: 3 * MIN,
     });
@@ -114,13 +115,15 @@ describe("notificationBody (Req 11.8, 11.10)", () => {
       fullName: "web-01",
       dataHall: "us-east-1 (Lab)",
       row: "row-2",
+      zone: "westeurope zone 2",
       rack: "row-2/rack-12",
       slot: "slot 4",
       reason: "Status check reports a fault",
       age: "3 min ago",
     });
+    // The Zone_Label beside the Short_Row_Name (hall-polish Requirement 41, criterion 6).
     expect(notificationPlaceText(body)).toBe(
-      "Row row-2, Rack row-2/rack-12, slot 4, us-east-1 (Lab)",
+      "Row row-2 (westeurope zone 2), Rack row-2/rack-12, slot 4, us-east-1 (Lab)",
     );
   });
 

@@ -117,7 +117,7 @@ export interface LinkLayerOptions {
 export function highlightedLinkKeys(source: HighlightSource): Set<LinkKey> {
   const summary = summaryHighlight(source.state, source.geometry, source.pick);
   const base = buildHighlights({ ...source, summary });
-  const outlines = buildOutlines(source, source.outlines ?? NO_OUTLINES);
+  const outlines = buildOutlines(source, source.outlines ?? NO_OUTLINES, source.selection);
   const keys = new Set<LinkKey>();
   for (const instance of [...base.instances, ...outlines.instances]) {
     if (instance.target === "link") keys.add(instance.key as LinkKey);

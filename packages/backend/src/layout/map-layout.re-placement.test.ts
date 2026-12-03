@@ -108,8 +108,8 @@ describe("the one-time re-placement (hall-polish Req 24.5, 24.6)", () => {
     const previous = bottomFilled();
     const result = mapLayout(inputOf(VMS, previous, new Set()));
 
-    // N = 40: the Middle_Out_Order starts 21, 20, 22.
-    expect(slotsOf(result.layout)).toEqual(["a@21", "b@20", "c@22"]);
+    // N = 30: the Middle_Out_Order starts 16, 15, 17.
+    expect(slotsOf(result.layout)).toEqual(["a@16", "b@15", "c@17"]);
     // Every Rack keeps its identifier, Row, and position, and every item its Rack.
     const shape = (layout: Layout) =>
       layout.dataHalls.flatMap((hall) =>
@@ -154,7 +154,7 @@ describe("the one-time re-placement (hall-polish Req 24.5, 24.6)", () => {
   it("places new Equipment around the re-placed Equipment, and records nothing for a new Data_Hall", () => {
     const previous = bottomFilled();
     const result = mapLayout(inputOf([...VMS, vm("d")], previous, new Set()));
-    expect(slotsOf(result.layout)).toEqual(["a@21", "b@20", "c@22", "d@19"]);
+    expect(slotsOf(result.layout)).toEqual(["a@16", "b@15", "c@17", "d@14"]);
 
     const fresh = mapLayout(inputOf(VMS, { dataHalls: [] }, new Set()));
     expect(fresh.rePlaced).toEqual([]);

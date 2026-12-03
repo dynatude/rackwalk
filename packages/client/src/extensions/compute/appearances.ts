@@ -10,18 +10,27 @@
 //
 // The identifiers restate the `appearanceId` and `overviewAppearanceId` values of the
 // Compute_Extension's declaration in the backend module, which the client cannot import:
-// - `compute-host-server`: a plain 1-slot server face with a Status_LED.
-// - `compute-vm-server`: the same face with the VM_Marker, a bold diagonal hatch band and the
-//   letters "VM" on the front and the rear, a shape-and-text cue readable without colour
-//   (Requirement 1, criterion 5).
+// - `compute-host-server`: the Host_Server Face_Design (hall-polish design choice 36;
+//   Requirement 29, criterion 8): a Pattern_Zone with a row of eight drive bays at its left, each
+//   with an outline, a handle bar along its lower edge, and a neutral light at its top, and the
+//   rest of the Pattern_Zone free as the front Component_Area; no Kind_Tag, no Power_Button,
+//   and no Type_Accent (Requirement 32, criterion 3; Requirement 35, criterion 6).
+// - `compute-vm-server`: the VM_Server Face_Design (Requirement 29, criterion 9): the VM_Marker,
+//   which is the vent-slit Pattern_Zone right of the Kind_Tag VM on the front and the Kind_Tag
+//   plate VM on the rear (Requirement 32, criterion 1; design choice 46), the Power_Button in the
+//   Control_Zone (`faceContentOf` gives the VM_Server front the Power_Indicator; task 62 draws the
+//   button), and the Type_Accent (Requirement 35, criterion 6). The 80 mm hatch band is gone.
 // - `compute-host-rack` and `compute-vm-rack`: Overview_Map cells with a solid and a double
 //   outline, so the two Rack_Kinds differ without colour (Requirement 3, criterion 10).
 //
 // The Quantity_Gauges and Color_By_Modes (hall-polish design choice 6; Requirement 4, criteria 1
 // to 5; Requirement 26, criterion 17): the VM_Server shows vCPU pips, a memory size bar, and the
-// CPU and memory activity bars; the Host_Server shows CPU and memory load bars. The activity
+// CPU and memory activity bars, and keeps the CPU activity bar beside the Power_Button's
+// Activity_Step (Requirement 37, criterion 13); the Host_Server shows CPU and memory load bars.
+// Both draw them on the lower line of the Name_Zone (Requirement 29, criterion 5). The activity
 // gauges read Activity_Values, which reach the client under the `vm-activity` feature.
 import type { PanelFace } from "@rackwalk/contract";
+import { HALL_COLOURS } from "../../overlays/palette.js";
 import {
   BOTH_FACES,
   type ClientExtensionPart,
@@ -49,9 +58,12 @@ export const COMPUTE_APPEARANCE_IDS = {
 /** The face style of both Server appearances, which `three-appearances.ts` turns into materials. */
 export const SERVER_FACE_STYLE = "server";
 
-/** The VM_Marker: a bold diagonal hatch band and the letters "VM" on the front and the rear. */
+/**
+ * The VM_Marker's Kind_Tag: the plain plate with the letters "VM" on the front, at the left end
+ * of the vent-slit Pattern_Zone, and on the rear (hall-polish Requirement 32, criterion 1).
+ */
 export const VM_MARKER: FaceMarker = {
-  pattern: "diagonal-hatch-band",
+  pattern: "plain-tag",
   weight: "bold",
   text: "VM",
   faces: BOTH_FACES,
@@ -103,7 +115,10 @@ export const MEMORY_GAUGE: QuantityGauge = {
   zeroIsNoValue: true,
 };
 
-/** The CPU activity gauge of a VM_Server, from its Activity_Values (Req 26.17, 26.18). */
+/**
+ * The CPU activity gauge of a VM_Server, from its Activity_Values (Req 26.17, 26.18). It stays
+ * beside the Activity_Step of the Power_Button's ring (Req 37.13; decisions item 71).
+ */
 export const VM_CPU_ACTIVITY_GAUGE: QuantityGauge = {
   field: COMPUTE_GAUGE_FIELDS.cpuUtilization,
   label: "CPU",
@@ -137,88 +152,192 @@ export const HOST_MEMORY_GAUGE: QuantityGauge = {
   scale: PERCENT_SCALE,
 };
 
-// The shape features (hall-polish design choice 5; Requirement 3, criteria 1, 2). Rectangles are
-// face-relative (`FaceRect`); the metres in the comments are on the 0.480 m face, whose Status_LED
-// and icon take u up to about -0.18 m and whose VM_Marker text ends at about -0.03 m. The features
-// are on the front only: the rear holds the Network_Ports and Virtual_Interfaces, so its
-// Component_Area keeps its width. The colours stand at 1.5:1 to 2.4:1 against `unitFace`.
+// The Face_Design features (hall-polish design choices 5, 36, and 46; Requirement 3, criteria 1,
+// 2; Requirement 29, criteria 2, 8, 9). Rectangles are face-relative (`FaceRect`, shares of the
+// face width and height from the face centre); the metres in the comments are on the 0.480 m face,
+// whose zones (`render-model/face-design.ts`) are, from the viewer's left: the margin to -0.234 m,
+// the left rack ear to -0.220 m, the Name_Zone to -0.080 m, the Pattern_Zone to 0.130 m, the
+// Control_Zone to 0.220 m, the right rack ear to 0.234 m, and the margin. The heights are the
+// shares of the size table of Requirement 30 (`FACE_SIZE_TABLE`), which `face-design.ts` holds
+// between their smallest and largest sizes. The features are on the front only: the rear has no
+// Pattern_Zone (Requirement 29, criterion 12), and it holds the Network_Ports and
+// Virtual_Interfaces, so its Component_Area keeps its width.
 const FRONT: readonly PanelFace[] = ["front"];
 
-/** The bezel: a rail along the top and the bottom margin, outside the Component grid's height. */
+/** Metres on the 0.480 m face as a share of the face width. */
+const u = (metres: number): number => metres / 0.48;
+
+/**
+ * The bezel: a rail along the top and the bottom of the Pattern_Zone, from -0.078 to 0.128 m,
+ * above and below the bays, the vents, and the Kind_Tag plate, and outside the Component grid's
+ * height, so it reserves nothing (Requirement 3, criteria 1, 2).
+ */
 export const SERVER_BEZEL: ShapeFeature = {
   name: "bezel",
   rects: [
-    { u0: -0.47, u1: 0.47, v0: 0.41, v1: 0.47 },
-    { u0: -0.47, u1: 0.47, v0: -0.47, v1: -0.41 },
+    { u0: u(-0.078), u1: u(0.128), v0: 0.41, v1: 0.47 },
+    { u0: u(-0.078), u1: u(0.128), v0: -0.47, v1: -0.41 },
   ],
   colour: "#363b42",
   fill: "solid",
   faces: FRONT,
 };
 
-/** A handle at each side, 4 to 10 mm in from the side edges, inside the edge margins. */
+/**
+ * A handle at each side, from 2 to 5 mm in from the side edges, in the 6 mm margins outside the
+ * rack ears, so the left one stays clear of the Type_Accent on the left rack ear (Requirement 3,
+ * criteria 1, 2; Requirement 35, criterion 12).
+ */
 export const SERVER_HANDLES: ShapeFeature = {
   name: "handles",
   rects: [
-    { u0: -0.4917, u1: -0.4792, v0: -0.36, v1: 0.36 },
-    { u0: 0.4792, u1: 0.4917, v0: -0.36, v1: 0.36 },
+    { u0: u(-0.238), u1: u(-0.235), v0: -0.36, v1: 0.36 },
+    { u0: u(0.235), u1: u(0.238), v0: -0.36, v1: 0.36 },
   ],
   colour: "#8a939e",
   fill: "solid",
   faces: FRONT,
 };
 
-/** The Host_Server's row of eight drive-bay outlines, from -0.144 to 0.048 m (Req 3.1). */
+/**
+ * The number of drive bays in the Host_Server's Pattern_Zone: eight, so that the bays leave the
+ * right part of the Pattern_Zone free as the front Component_Area (user decision during hall-polish
+ * task 60.1; Requirement 3, criterion 10; Requirement 29, criterion 13).
+ */
+export const HOST_DRIVE_BAY_COUNT = 8;
+
+/** The pitch of the drive bays, in metres. */
+export const HOST_DRIVE_BAY_PITCH = 0.017;
+
+/** The left end of the row of drive bays: 3 mm in from the Pattern_Zone's left edge, in metres. */
+const BAY_ROW_X0 = -0.077;
+
+/**
+ * The u-extent of the row of drive bays: eight bays of 17 mm from 3 mm inside the Pattern_Zone's
+ * left edge (-0.077 to 0.059 m). Right of it, from 0.065 m (the bays' clearance) to 0.126 m (the
+ * Status_LED's clearance), 61 mm of the Pattern_Zone stay free as the front Component_Area.
+ */
+const BAY_ROW = {
+  u0: u(BAY_ROW_X0),
+  u1: u(BAY_ROW_X0 + HOST_DRIVE_BAY_COUNT * HOST_DRIVE_BAY_PITCH),
+} as const;
+
+/**
+ * The Host_Server's row of drive-bay outlines, 17 mm apart, each 0.70 of the face height tall
+ * (the size table's drive-bay share; 60 mm on the 86 mm face of a Host_Rack of 20) and centred
+ * in v (Requirement 29, criterion 8; Requirement 3, criterion 1).
+ */
 export const HOST_DRIVE_BAYS: ShapeFeature = {
   name: "drive-bays",
-  rects: [{ u0: -0.3, u1: 0.1, v0: -0.3, v1: 0.3 }],
-  colour: "#22262b",
+  rects: [{ ...BAY_ROW, v0: -0.35, v1: 0.35 }],
+  // Lighter than the dark Host_Server Pattern_Zone tone (`HOST_PATTERN_TONE`), so that each
+  // outline keeps about 2.3:1 against the background that the painter derives (task 60.1).
+  colour: "#4a525c",
   fill: "outline",
-  cells: { columns: 8, rows: 1 },
+  cells: { columns: HOST_DRIVE_BAY_COUNT, rows: 1 },
   faces: FRONT,
   fineDetail: true,
 };
 
-/** The VM_Server's band of twelve vent slots, from 0 to 0.06 m (Req 3.2). */
-export const VM_VENT_SLOTS: ShapeFeature = {
-  name: "vent-slots",
-  rects: [{ u0: 0, u1: 0.125, v0: -0.3, v1: 0.3 }],
+/**
+ * The handle bar of each drive bay, along its lower edge, 0.08 of the face height tall (the size
+ * table's handle-bar share), one per bay (Requirement 29, criterion 8).
+ */
+export const HOST_DRIVE_BAY_HANDLES: ShapeFeature = {
+  name: "drive-bay-handles",
+  rects: [{ ...BAY_ROW, v0: -0.33, v1: -0.25 }],
+  colour: "#8a939e",
+  fill: "solid",
+  cells: { columns: HOST_DRIVE_BAY_COUNT, rows: 1 },
+  faces: FRONT,
+  fineDetail: true,
+};
+
+/**
+ * The light of each drive bay, at the top of the bay, 0.06 of the face height tall (the size
+ * table's light share), one per bay, in the one neutral `HALL_COLOURS.patternLight` (Requirement 29,
+ * criteria 8 and 11). The face shaders of today draw each as the slot of its bay's cell; the
+ * Face_Design painter (`renderer/face-paint.ts`, task 60.1) paints it as the square of the size
+ * table in the bay's upper corner (`slot: "corner"`).
+ */
+export const HOST_DRIVE_BAY_LIGHTS: ShapeFeature = {
+  name: "drive-bay-lights",
+  rects: [{ ...BAY_ROW, v0: 0.25, v1: 0.31 }],
+  colour: HALL_COLOURS.patternLight,
+  fill: "solid",
+  slot: "corner",
+  cells: { columns: HOST_DRIVE_BAY_COUNT, rows: 1 },
+  faces: FRONT,
+  fineDetail: true,
+};
+
+/** The number of vent slits in the VM_Server's Pattern_Zone. */
+export const VM_VENT_SLIT_COUNT = 24;
+
+/**
+ * The VM_Server's vertical vent slits right of the Kind_Tag, from -0.022 to 0.124 m: the widest
+ * Kind_Tag plate (Kind_Tag letters at their largest em of 20 mm) ends at -0.026 m, so the slits
+ * never reach it. 24 slits at a pitch of 6.1 mm and a width of half the pitch, 3.0 mm, which is
+ * the size table's vent-slit width on the 56 mm face of a VM_Rack of 30 (Requirement 29,
+ * criterion 9; Requirement 30; Requirement 32, criterion 1), each 0.70 of the face height tall.
+ */
+export const VM_VENT_SLITS: ShapeFeature = {
+  name: "vent-slits",
+  rects: [{ u0: u(-0.022), u1: u(0.124), v0: -0.35, v1: 0.35 }],
   colour: "#1b1e22",
   fill: "solid",
-  cells: { columns: 12, rows: 1 },
+  cells: { columns: VM_VENT_SLIT_COUNT, rows: 1 },
   faces: FRONT,
   fineDetail: true,
 };
 
-/** The Host_Server's gauge area, from 0.072 to 0.202 m, right of the drive bays. */
-export const HOST_GAUGE_AREA: GaugeArea = {
-  rect: { u0: 0.15, u1: 0.42, v0: -0.16, v1: 0.16 },
+/**
+ * The gauge area of both Servers: the lower line of the Name_Zone, inside its 3 mm side pads
+ * (-0.217 to -0.083 m), from 2 mm above the bottom edge to the height of the size table's gauge
+ * share on the default faces (Requirement 29, criterion 5). `face-design.ts` gives each gauge's
+ * rectangle on that line at every face height (`FaceDesignLayout.quantityGauges`).
+ */
+export const NAME_ZONE_GAUGE_AREA: GaugeArea = {
+  rect: { u0: u(-0.217), u1: u(-0.083), v0: -0.47, v1: -0.35 },
   faces: FRONT,
 };
 
-/** The VM_Server's gauge area, from 0.072 to 0.192 m, between the vents and the Power_Indicator. */
-export const VM_GAUGE_AREA: GaugeArea = {
-  rect: { u0: 0.15, u1: 0.4, v0: -0.36, v1: 0.36 },
-  faces: FRONT,
-};
+/**
+ * The Pattern_Zone tones of the two Servers (hall-polish Requirement 32, criterion 4; decisions
+ * item 98), relative luminance 0.025 and 0.050 in the hue of `unitFace`: the Host_Server is the
+ * darkest of the four groups, so its light handle bars, lights, and bay outlines read on it, and
+ * the VM_Server the second, so its dark vent slits keep about 1.9:1 against its background. The
+ * Switch takes 0.090 and the Sealed_Units 0.150 (task 60.1).
+ */
+export const HOST_PATTERN_TONE = "#282c32";
+export const VM_PATTERN_TONE = "#3a4048";
 
 export const HOST_SERVER_APPEARANCE: EquipmentAppearance = {
   id: COMPUTE_APPEARANCE_IDS.hostServer,
   faceStyle: SERVER_FACE_STYLE,
   statusLed: true,
+  patternTone: HOST_PATTERN_TONE,
   gauges: [HOST_CPU_GAUGE, HOST_MEMORY_GAUGE],
-  gaugeArea: HOST_GAUGE_AREA,
-  features: [SERVER_BEZEL, SERVER_HANDLES, HOST_DRIVE_BAYS],
+  gaugeArea: NAME_ZONE_GAUGE_AREA,
+  features: [
+    SERVER_BEZEL,
+    SERVER_HANDLES,
+    HOST_DRIVE_BAYS,
+    HOST_DRIVE_BAY_HANDLES,
+    HOST_DRIVE_BAY_LIGHTS,
+  ],
 };
 
 export const VM_SERVER_APPEARANCE: EquipmentAppearance = {
   id: COMPUTE_APPEARANCE_IDS.vmServer,
   faceStyle: SERVER_FACE_STYLE,
   statusLed: true,
+  patternTone: VM_PATTERN_TONE,
   marker: VM_MARKER,
   gauges: [VCPU_GAUGE, MEMORY_GAUGE, VM_CPU_ACTIVITY_GAUGE, VM_MEMORY_ACTIVITY_GAUGE],
-  gaugeArea: VM_GAUGE_AREA,
-  features: [SERVER_BEZEL, SERVER_HANDLES, VM_VENT_SLOTS],
+  gaugeArea: NAME_ZONE_GAUGE_AREA,
+  features: [SERVER_BEZEL, SERVER_HANDLES, VM_VENT_SLITS],
+  typeAccent: true,
 };
 
 /** The Compute Color_By_Modes, in menu order (Req 4.4, 4.5; hall-polish design choice 6). */

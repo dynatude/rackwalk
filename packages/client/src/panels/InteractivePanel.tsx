@@ -151,6 +151,11 @@ export interface InteractivePanelProps {
   /** The User picked the Cloud_Sign_In control of the Cloud_Connection (Req 2.7, 7.8). */
   onCloudSignIn?: (connectionId: ConnectionId) => void;
   /**
+   * The User pressed the Power_Button control of a VM_Server's Front_Panel, by Enter or a click,
+   * which counts as a pointer press within Interaction_Distance (hall-polish Req 36.10).
+   */
+  onPowerButton?: (entityKey: EntityKey) => void;
+  /**
    * The targets whose Operation_Permissions the panel shows, on entering Interactive_Mode and on
    * each change (Req 6.5); the returned function runs when they change again or the panel closes.
    */
@@ -265,6 +270,7 @@ function Leader(props: {
 function PanelBody(props: InteractivePanelProps): JSX.Element | null {
   const { store, drawnLinks, focusRequest, onFocusTarget, onTabOrder, onGoToRearPanel } = props;
   const { onOperation, onCloudSignIn, onOperationTargets, copy, consoleLink } = props;
+  const { onPowerButton } = props;
   const [detailsOpen, setDetailsOpen] = useState(false);
   const rootRef = useRef<HTMLElement>(null);
 
@@ -465,12 +471,21 @@ function PanelBody(props: InteractivePanelProps): JSX.Element | null {
       )}
 
       {ops !== undefined &&
-        (ops.entity.length > 0 ||
+        (model.powerButton ||
+          ops.entity.length > 0 ||
           ops.access.identityName !== undefined ||
           ops.access.signIn !== undefined) && (
           <section aria-label={OPERATION_TEXTS.heading}>
             <h3 style={SUBHEADING}>{OPERATION_TEXTS.heading}</h3>
             <RunsAs name={ops.access.identityName} style={MUTED} />
+            {model.powerButton &&
+              model.faceContent.face === "front" &&
+              model.faceContent.content.type === "vm" &&
+              control(
+                PANEL_CONTROLS.powerButton,
+                powerButtonLabel(model.faceContent.content.power.label),
+                () => onPowerButton?.(model.entityKey),
+              )}
             {ops.entity.map(operationButton)}
             {signIn !== undefined &&
               control(PANEL_CONTROLS.cloudSignIn, signIn.label, () =>
@@ -750,6 +765,11 @@ function Rows({ rows }: { rows: readonly [string, JSX.Element | string][] }): JS
 function Fields({ fields }: { fields: readonly PanelField[] }): JSX.Element | null {
   if (fields.length === 0) return null;
   return <Rows rows={fields.map((f) => [f.label, fieldValueText(f.value)])} />;
+}
+
+/** The text of the Power_Button control: the button with the displayed Power_State. */
+export function powerButtonLabel(powerLabel: string): string {
+  return `Power_Button (${powerLabel})`;
 }
 
 function Power({ power }: { power: PowerIndicator }): JSX.Element {

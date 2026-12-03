@@ -16,7 +16,7 @@ import {
   GEOMETRY_RACK_KINDS,
 } from "../../test/support/arb/geometry.js";
 import { DEFAULT_FACE_FURNITURE } from "./face-layout.js";
-import { type GeometryOptions, type HallGeometry, placeHall } from "./place-hall.js";
+import { type GeometryOptions, type HallGeometry, placeHall, RACK_DEPTH } from "./place-hall.js";
 import { type PlacementChanges, rePlaceHall, sameData } from "./re-place-hall.js";
 
 type Edit =
@@ -303,13 +303,13 @@ describe("rePlaceHall", () => {
       ],
     };
     // A third Row of zone-a goes to the near side behind a, which lengthens block zone-a by one
-    // Row band and one aisle: 1.2 + a.
+    // Row band and one aisle: RACK_DEPTH + a, 1.0 + a with the 1.0 m Rack.
     const after: DataHall = { ...before, rows: [...before.rows, rowOf("e", 5, "zone-a", 2)] };
     const previous = placeHall(before);
     const result = rePlaceHall(previous, after, { rows: ["e" as RowId], racks: [] });
     expect(result.geometry).toStrictEqual(placeHall(after));
     expect(result.frameMoved).toBe(true);
-    const shift = 1.2 + previous.options.aisleWidth;
+    const shift = RACK_DEPTH + previous.options.aisleWidth;
     for (const id of ["c", "d"] as RowId[]) {
       expect(result.movedRows.has(id)).toBe(true);
       const was = previous.rows.get(id);
@@ -332,7 +332,55 @@ describe("rePlaceHall", () => {
     expect([...result.movedEquipment].every((key) => !/^[ab]-/.test(key))).toBe(true);
   });
 
-  it("moves the frame and every Row when Racks_Per_Row changes", () => {
+  it("moves the frame and every Row when the longest Row changes W", () => {
+    const hall = edit(
+      {
+        id: "c1:r1" as DataHall["id"],
+        connectionId: "c1" as DataHall["connectionId"],
+        regionName: "r1",
+        rows: [],
+      },
+      [
+        { kind: "addRow", position: 1, racks: 3 },
+        { kind: "addRow", position: 2, racks: 3 },
+      ],
+    );
+    // Four more Racks in the first Row make it 7 Racks long, so W = 10 (design choice 48).
+    const added = [4, 5, 6, 7].map((p) => `rack-extra-${p}` as RackId);
+    const long: DataHall = {
+      ...hall,
+      rows: hall.rows.map((row, i) =>
+        i === 0
+          ? {
+              ...row,
+              racks: [
+                ...row.racks,
+                ...added.map((id, k) => ({
+                  id,
+                  position: 4 + k,
+                  rackKind: NEW_KIND.rackKind,
+                  slotCount: 20,
+                  placements: [],
+                })),
+              ],
+            }
+          : row,
+      ),
+    };
+    const previous = placeHall(long);
+    expect(previous.sideRacks).toBe(10);
+    // Taking the four Racks out again leaves 3 Racks in the longest Row, so W = 5.
+    const result = rePlaceHall(previous, hall, { rows: [], racks: added });
+    expect(result.geometry).toStrictEqual(placeHall(hall));
+    expect(result.geometry.sideRacks).toBe(5);
+    expect(result.frameMoved).toBe(true);
+    // Each side narrows from a + 0.6 + 0.6 × 10 to a + 0.6 + 0.6 × 5: 3 m, so 6 m in all.
+    expect(previous.bounds.maxX - result.geometry.bounds.maxX).toBeCloseTo(6, 9);
+    expect(result.movedRows).toEqual(new Set(previous.rows.keys()));
+    expect(result.movedRacks).toEqual(new Set(previous.racks.keys()));
+  });
+
+  it("moves only the frame when Racks_Per_Row changes and W does not", () => {
     const hall = edit(
       {
         id: "c1:r1" as DataHall["id"],
@@ -347,13 +395,14 @@ describe("rePlaceHall", () => {
     );
     const previous = placeHall(hall);
     expect(previous.options.racksPerRow).toBe(20);
-    const result = rePlaceHall(previous, hall, { rows: [], racks: [] }, { racksPerRow: 10 });
-    expect(result.geometry).toStrictEqual(placeHall(hall, { racksPerRow: 10 }));
+    const result = rePlaceHall(previous, hall, { rows: [], racks: [] }, { racksPerRow: 1 });
+    expect(result.geometry).toStrictEqual(placeHall(hall, { racksPerRow: 1 }));
+    // The Free_Rack_Positions now stop at one per Row, so the Decoration moved; W stays 5.
     expect(result.frameMoved).toBe(true);
-    // Each side narrows from a + 0.6 + 0.6 × 20 to a + 0.6 + 0.6 × 10: 6 m, so 12 m in all.
-    expect(previous.bounds.maxX - result.geometry.bounds.maxX).toBeCloseTo(12, 9);
-    expect(result.movedRows).toEqual(new Set(previous.rows.keys()));
-    expect(result.movedRacks).toEqual(new Set(previous.racks.keys()));
+    expect(result.geometry.sideRacks).toBe(5);
+    expect(result.geometry.bounds).toBe(previous.bounds);
+    expect(result.movedRows.size).toBe(0);
+    expect(result.movedRacks.size).toBe(0);
   });
 
   it("compares the face furniture table by identity and moves only the frame", () => {

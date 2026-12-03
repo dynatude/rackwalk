@@ -53,6 +53,14 @@
 // A walk whose page does not have every declared View_Layer on, or does not apply the requested
 // rows, stops the run, because its numbers would not measure Requirement 27.
 //
+// At 30 Rack_Slots (hall-polish task 66.2; Requirement 40, criteria 5 and 6; Requirement 46,
+// criteria 4 and 5): the `all` profile runs with VM_Slots_Per_Rack at its default of 30, which the
+// scale hall checks, and the report gives the Racks of each Rack_Kind, as served and as the page
+// of `main` drew them, with the frame rates. The row walks also turn off each row of the
+// Requirement 46 table on its own (`REQUIREMENT_46_ROWS`: the Pattern_Zone tone and the
+// Relief_Highlight), with every other effect of Requirements 29 to 45 drawn, reported as 46.5; the
+// bounds of Requirement 27, criteria 2 to 5 hold at 30 Rack_Slots as before.
+//
 // The browser. One browser for the whole run, chosen by `RACKWALK_BENCH_BROWSER`: `chromium` (the
 // default; Playwright's Chromium in its full build, the `chromium` channel), `msedge` (the installed
 // Edge), `firefox`, or `webkit` (Playwright's WebKit, the engine of Safari). It runs headless unless
@@ -105,6 +113,8 @@ import { COMPUTE_EXTENSION_NAME } from "../../src/extensions/compute-name.js";
 import {
   benchProfile,
   CHANGED_ITEMS,
+  type RackKindCount,
+  rackCountsLine,
   type ScaleHallProfile,
   type StartedScaleHall,
   scaleCountsLine,
@@ -129,7 +139,7 @@ const BOUND_27_5_DRAW_CALLS = 200;
  * `REDUCED_DETAIL_ROWS` (`packages/client/src/render-model/draw-set.ts`) names them; the backend
  * does not depend on the client package, and a walk whose page does not apply its row stops the run.
  */
-const REDUCED_DETAIL_ROWS = [
+const REQUIREMENT_27_ROWS = [
   "slotNumbers",
   "faceFineDetail",
   "perforation",
@@ -139,8 +149,19 @@ const REDUCED_DETAIL_ROWS = [
   "linkStyle",
 ] as const;
 
+/**
+ * The rows of the hall-polish Requirement 46 table that change what is drawn (task 66.1), as the
+ * client's `REDUCED_DETAIL_ROWS` names them; each is turned off on its own in a walk of its own
+ * (Requirement 46, criterion 5; task 66.2).
+ */
+const REQUIREMENT_46_ROWS = ["patternZoneTone", "reliefHighlight"] as const;
+
+const REDUCED_DETAIL_ROWS = [...REQUIREMENT_27_ROWS, ...REQUIREMENT_46_ROWS] as const;
+
+type ReducedDetailRow = (typeof REDUCED_DETAIL_ROWS)[number];
+
 /** What each row of `REDUCED_DETAIL_ROWS` leaves out, for the report. */
-const REDUCED_DETAIL_ROW_LABELS: Readonly<Record<(typeof REDUCED_DETAIL_ROWS)[number], string>> = {
+const REDUCED_DETAIL_ROW_LABELS: Readonly<Record<ReducedDetailRow, string>> = {
   slotNumbers: "Rack_Slot numbers left out",
   faceFineDetail: "vent slots, drive bays, port outlines, drive sleds left out",
   perforation: "Cold_Aisle perforation left out",
@@ -148,6 +169,8 @@ const REDUCED_DETAIL_ROW_LABELS: Readonly<Record<(typeof REDUCED_DETAIL_ROWS)[nu
   lighting: "pools of light, sheen, contact shadows, shadows between units, glow left out",
   rearFittings: "power strips and cable managers left out",
   linkStyle: "Links as simple lines",
+  patternZoneTone: "Pattern_Zone lights and details of servers and Switches as the average tone",
+  reliefHighlight: "Relief_Highlight left out",
 };
 
 /** Req 8.2: 50 Mbps, in bytes per second as the DevTools Protocol takes it. */
@@ -286,6 +309,8 @@ interface BenchSnapshot {
     readonly depth: number;
     readonly loopLength: number;
   } | null;
+  /** The Racks of each Rack_Kind that the page drew (`benchRackCounts`); null until navigable. */
+  readonly racks: readonly RackKindCount[] | null;
   readonly walkStartedAt: number | null;
   readonly walkEndedAt: number | null;
   readonly hiddenIntervals: readonly { readonly start: number; readonly end: number }[];
@@ -397,7 +422,7 @@ interface WalkSpec {
   readonly name: string;
   readonly variants: readonly ("lines" | "nocull" | "update" | "reduced")[];
   /** The Reduced_Detail rows applied with the mode inactive (the page's `rows` option). */
-  readonly rows?: readonly (typeof REDUCED_DETAIL_ROWS)[number][];
+  readonly rows?: readonly ReducedDetailRow[];
   readonly throttle: boolean;
   readonly deliverUpdate: boolean;
   /** Whether the page must have every declared View_Layer on (hall-polish Req 27.2). */
@@ -948,12 +973,14 @@ function requirement27Rows(
   });
   rows.push(...updateRows("    reduced:", reduced, false, true, notes));
 
-  // 27.7: each row of the table turned off on its own, the mode inactive.
+  // 27.7 and 46.5: each row of the tables of Requirements 27 and 46 turned off on its own, the
+  // mode inactive, with every other effect of Requirements 29 to 45 drawn.
   for (const row of REDUCED_DETAIL_ROWS) {
     const run = runNamed(runs, `row-${row}`);
+    const criterion = (REQUIREMENT_46_ROWS as readonly string[]).includes(row) ? "46.5" : "27.7";
     rows.push(
       ...walkRows(
-        `27.7 row ${row} turned off (${REDUCED_DETAIL_ROW_LABELS[row]})`,
+        `${criterion} row ${row} turned off (${REDUCED_DETAIL_ROW_LABELS[row]})`,
         run.snapshot.stats,
         false,
       ),
@@ -1032,6 +1059,8 @@ describe("hall-view Requirement 8 and hall-polish Requirement 27: client renderi
           `${scale.racks} Racks (${scale.genericRacks} Generic_Racks, ` +
           `${scale.storageRacks} Storage_Racks), ${scale.rows} Rows`,
         `The ${hall.profile} profile's counts, checked before measuring: ${scaleCountsLine(scale, hall.profile)}`,
+        // hall-polish Requirement 40, criterion 5: the Racks of each Rack_Kind with the frame rates.
+        `Racks of each Rack_Kind (served): ${rackCountsLine(hall.rackCounts)}`,
       );
       const layers = PROFILE_VIEW_LAYERS[hall.profile];
       if (layers.length > 0) {
@@ -1059,6 +1088,18 @@ describe("hall-view Requirement 8 and hall-polish Requirement 27: client renderi
             `${spec.name}: the tab was hidden ${run.snapshot.hiddenIntervals.length} time(s); the walk clock paused`,
           );
         }
+      }
+
+      // The Racks of each Rack_Kind that the page of `main` drew, against those served.
+      const drawnRacks = runNamed(runs, "main").snapshot.racks;
+      if (drawnRacks === null) {
+        notes.push("Racks of each Rack_Kind (drawn): not read from the page");
+      } else {
+        const same = rackCountsLine(drawnRacks) === rackCountsLine(hall.rackCounts);
+        notes.push(
+          `Racks of each Rack_Kind (drawn in main): ${rackCountsLine(drawnRacks)}` +
+            (same ? " (the served counts)" : " (DIFFERS from the served counts)"),
+        );
       }
 
       const walk = runNamed(runs, "main").snapshot.walk;

@@ -24,6 +24,7 @@ import {
   type ConnectionId,
   type EntityKey,
   type KindName,
+  type OperationName,
   type OperationPublic,
   type OperationRequestBody,
 } from "@rackwalk/contract";
@@ -94,6 +95,8 @@ export interface OperationsControllerDeps {
   onSessionEnded(): void;
   logger: TransportLogger;
   timers?: PermissionTimers;
+  /** The clock of `permissionDeterminedAt`, epoch milliseconds. Default `Date.now`. */
+  now?: () => number;
 }
 
 export interface OperationsController {
@@ -103,6 +106,11 @@ export interface OperationsController {
   readonly dialog: ReadonlySignal<OpenDialog | null>;
   readonly notices: ReadonlySignal<readonly RequestNotice[]>;
   pick(pick: OperationPick): void;
+  /**
+   * When the known Operation_Permission of the target was determined, or undefined while it is
+   * not, for the Power_Button (hall-polish Req 36.3 to 36.5).
+   */
+  permissionDeterminedAt(target: OperationTargetKey, operation: OperationName): number | undefined;
   typeName(text: string): void;
   acknowledge(): void;
   confirm(): void;
@@ -153,6 +161,7 @@ export function createOperationsController(deps: OperationsControllerDeps): Oper
         reason: error instanceof Error ? error.message : String(error),
       }),
     ...(deps.timers === undefined ? {} : { timers: deps.timers }),
+    ...(deps.now === undefined ? {} : { now: deps.now }),
   });
   const unpermissions = permissions.subscribe(() => {
     permissionVersion.value = permissionVersion.peek() + 1;
@@ -282,6 +291,7 @@ export function createOperationsController(deps: OperationsControllerDeps): Oper
       }
       dialog.value = { state: route.dialog, decl, invoker };
     },
+    permissionDeterminedAt: (target, operation) => permissions.determinedAt(target, operation),
     typeName: (text) => {
       const open = dialog.peek();
       if (open !== null) dialog.value = { ...open, state: typeTargetName(open.state, text) };

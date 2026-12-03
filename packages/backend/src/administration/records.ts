@@ -565,7 +565,11 @@ export interface RecordsWorldState {
   readonly health: { readonly unmatched: readonly UnmatchedHealthSignals[] };
   readonly problems: {
     readonly layout: readonly (LayoutEntrySkipped | LayoutIdentifierUnmatched)[];
-    /** The one-time re-placements of the Data_Halls (hall-polish Req 24.5); none where absent. */
+    /**
+     * The one-time re-placements of the Data_Halls (hall-polish Req 24.5); none where absent. A
+     * re-placement on a Rack_Slot count change names each Rack with its old and new counts in
+     * `slotCountChanges` and in the problem text (Req 40.3).
+     */
     readonly rePlaced?: readonly LayoutRePlaced[];
   };
 }

@@ -3,17 +3,20 @@
 // margins, has a positive width, and keeps `COMPONENT_CLEARANCE` from every piece of furniture.
 // **Validates: Requirements 2.4, 2.5**
 //
-// The widths start at the 0.480 m Equipment face of hall-polish (decisions item 16). On that face a
-// marker and a full-size face label together can leave no free interval; only then may the area
+// The widths start at the 0.480 m Equipment face of hall-polish (decisions item 16). On a rear face
+// a Kind_Tag and a full-size face label together can leave no free interval; only then may the area
 // fall back to ignoring the face label (design.md, Fix Implementation, Part 1, item 6), and it still
 // clears every other piece of furniture (user decision during hall-polish task 6.3).
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   BOUND_TEXT_MEASURE,
+  COMPONENT_CLEARANCE,
   EDGE_MARGIN,
   type FaceFurniture,
   faceLayout,
+  kindTagPlacement,
+  typeAccentPlacement,
   type UInterval,
 } from "./face-layout.js";
 import { RACK_FRAME } from "./place-hall.js";
@@ -37,10 +40,15 @@ const text = (min: number, max: number) =>
 
 // Kept within the face-label bound of design.md, Fix Implementation, Part 1, item 6: only a
 // VM_Server front has the Power_Indicator, and its plain label "VM_Server" has 9 code points.
+// Since hall-polish task 57 the marker is the Kind_Tag (one to four letters) and either face may
+// carry the Type_Accent; the front lays out the Face_Design zones (Requirement 32, criterion 8).
+const arbFace = fc.constantFrom("front" as const, "rear" as const);
 const arbFurniture: fc.Arbitrary<FaceFurniture> = fc.oneof(
   fc.record({
+    face: arbFace,
     marker: fc.option(text(1, 4), { nil: undefined }),
     power: fc.constant(false),
+    typeAccent: fc.boolean(),
     label: fc.option(
       fc.oneof(
         text(1, 24).map((t) => ({ kind: "text" as const, text: t })),
@@ -50,8 +58,10 @@ const arbFurniture: fc.Arbitrary<FaceFurniture> = fc.oneof(
     ),
   }),
   fc.record({
+    face: arbFace,
     marker: fc.option(text(1, 4), { nil: undefined }),
     power: fc.constant(true),
+    typeAccent: fc.boolean(),
     label: fc.option(
       text(1, 9).map((t) => ({ kind: "text" as const, text: t })),
       { nil: undefined },
@@ -91,6 +101,18 @@ describe("faceLayout Component area (Property 2)", () => {
           }
           for (const r of clearOf) {
             expect(u1 <= r.u0 + 1e-12 || u0 >= r.u1 - 1e-12).toBe(true);
+          }
+          // The Kind_Tag plate and the Type_Accent take the place of the marker band: the area
+          // keeps `COMPONENT_CLEARANCE` from both on either face.
+          const gap = COMPONENT_CLEARANCE;
+          const size = { width, height };
+          const parts = [
+            kindTagPlacement(size, furniture)?.plate,
+            typeAccentPlacement(size, furniture),
+          ];
+          for (const r of parts) {
+            if (r === undefined) continue;
+            expect(u1 <= r.u0 - gap + 1e-12 || u0 >= r.u1 + gap - 1e-12).toBe(true);
           }
         },
       ),

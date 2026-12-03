@@ -5,7 +5,8 @@
 // a frame with the mode on or off, or with one bench switch of `RenderSettings.reducedRows` set, and
 // the test reads what each row of the table changes: the `LIGHTING` block, the Light_Fixtures, the
 // Cold_Aisle perforation, the Rack_Slot numbers, the power strips and cable managers, the face
-// shaders' Reduced_Detail branch, and the Link style. The glyph atlases, which need a 2D canvas, are
+// shaders' Reduced_Detail branch, the Link style, and the two rows of Requirement 46's table (task
+// 66.1): the Pattern_Zone tone and the Relief_Highlight. The glyph atlases, which need a 2D canvas, are
 // atlases without glyphs, as in `lighting.test.ts`; no WebGL is needed, since nothing is drawn.
 import {
   COMPUTE_KINDS,
@@ -14,6 +15,7 @@ import {
   type ExtensionDeclarationPublic,
   type KindName,
   type LinkKey,
+  type RowId,
 } from "@rackwalk/contract";
 import {
   DataTexture,
@@ -41,10 +43,12 @@ import { BlockMarkLayer } from "./block-mark-layer.js";
 import { hallCamera } from "./camera.js";
 import { DecorationLayer } from "./decoration-layer.js";
 import { EquipmentLayer } from "./equipment-layer.js";
-import { FACE_DETAIL_UNIFORMS, setFaceReducedDetail } from "./face-shapes.js";
+import { createFacePaintMaterial } from "./face-material.js";
+import type { FacePaint } from "./face-paint.js";
+import { FACE_DETAIL_UNIFORMS, setFacePatternTone, setFaceReducedDetail } from "./face-shapes.js";
 import type { GlyphAtlas, GlyphAtlases } from "./glyph-atlas.js";
 import type { FrameContext } from "./hall-renderer.js";
-import { LIGHTING, setFixtureLight, setLightingStrength } from "./lighting.js";
+import { LIGHTING, setFixtureLight, setLightingStrength, setReliefHighlight } from "./lighting.js";
 import { LinkLayer } from "./link-layer.js";
 import { StaticHallLayer } from "./static-hall.js";
 
@@ -80,7 +84,7 @@ const DECLARATIONS: ExtensionDeclarationPublic[] = [
 
 /** Every layer that takes a row of the table, on one fixed Data_Hall, with shared settings. */
 function setup() {
-  const glyphs: GlyphAtlases = { medium: emptyAtlas(), bold: emptyAtlas() };
+  const glyphs: GlyphAtlases = { medium: emptyAtlas(), bold: emptyAtlas(), mono: emptyAtlas() };
   const scene = new Scene();
   const { state, geometry } = fixedHall([
     {
@@ -168,6 +172,8 @@ function setup() {
     lighting: LIGHTING.uniforms.rwLighting.value === 0,
     rearFittings: !fittings.visible,
     linkStyle: uniform(linkMesh, "shading") === 0,
+    patternZoneTone: FACE_DETAIL_UNIFORMS.rwPatternTone.value === 1,
+    reliefHighlight: LIGHTING.uniforms.rwReliefStrength.value === 0,
   });
   /** The objects of the kept rows: frames, boxes, bands, beacons, labels, floor, walls, Equipment. */
   const kept = (): Object3D[] => [
@@ -193,6 +199,8 @@ afterEach(() => {
   setLightingStrength(1);
   setFixtureLight(true);
   setFaceReducedDetail(false);
+  setFacePatternTone(false);
+  setReliefHighlight(true);
 });
 
 describe("the Reduced_Detail_Mode table", () => {
@@ -247,6 +255,91 @@ describe("the Reduced_Detail_Mode table", () => {
   });
 });
 
+// ---- The table of Requirement 46 (hall-polish task 66.1; Requirements 3.11, 32.6, 46.3) ----
+//
+// Two rows change what is drawn: the server and Switch Pattern_Zones as their average tone, and
+// the Relief_Highlight left out. The face material reads them from the shared switches; every
+// other effect of Requirements 29 to 45 (the Text_Window backlight, the Type_Accent, the painted
+// design, the Free_Rack_Position outlines) reads no Reduced_Detail switch.
+
+describe("the Reduced_Detail_Mode table of Requirement 46", () => {
+  const paint = {
+    texture: {} as unknown,
+    reducedTones: new Float32Array(16),
+    layerCount: 4,
+  } as unknown as FacePaint;
+
+  it("gives every face material the shared Pattern_Zone and Relief_Highlight switches", () => {
+    const material = createFacePaintMaterial(paint);
+    expect(material.uniforms.rwPatternTone).toBe(FACE_DETAIL_UNIFORMS.rwPatternTone);
+    expect(material.uniforms.rwReliefStrength).toBe(LIGHTING.uniforms.rwReliefStrength);
+    // The kept effects read no Reduced_Detail switch: the face material holds none but these two.
+    expect(material.uniforms.rwReducedDetail).toBeUndefined();
+    const shader = material.fragmentShader;
+    expect(shader).toContain("if (rwPatternTone > 0.5 && reduced.a > 0.5");
+    expect(shader).toContain("rwReliefStrength <= 0.0");
+    // The backlight and the Type_Accent are drawn whatever the switches.
+    expect(shader).toMatch(/if \(vBacklight\.a > 0\.5\) \{/);
+    expect(shader).toContain("colour = mix(colour, vAccentColour, accent);");
+    material.dispose();
+  });
+
+  it("with the mode on, draws the Pattern_Zones as their tone and leaves out the Relief_Highlight", () => {
+    const { update, dispose } = setup();
+    update(true);
+    expect(FACE_DETAIL_UNIFORMS.rwPatternTone.value).toBe(1);
+    expect(LIGHTING.uniforms.rwReliefStrength.value).toBe(0);
+    dispose();
+  });
+
+  it("with the mode off, draws the Pattern_Zone details and the Relief_Highlight", () => {
+    const { update, dispose } = setup();
+    update(true);
+    update(false);
+    expect(FACE_DETAIL_UNIFORMS.rwPatternTone.value).toBe(0);
+    expect(LIGHTING.uniforms.rwReliefStrength.value).toBe(1);
+    expect(LIGHTING.uniforms.rwLighting.value).toBe(1);
+    dispose();
+  });
+
+  it("keeps the Free_Rack_Position outlines drawn with the mode on", () => {
+    const { geometry } = fixedHall([
+      {
+        id: "row-1",
+        racks: [{ id: "rack-1", position: 1, slotCount: 20, placements: [] }],
+      },
+    ]);
+    const withFree = {
+      ...geometry,
+      decoration: {
+        ...geometry.decoration,
+        freeRackPositions: [
+          ...geometry.decoration.freeRackPositions,
+          {
+            row: "row-1" as RowId,
+            position: 1,
+            footprint: { minX: 4, minZ: 0, maxX: 4.6, maxZ: 1.2 },
+          },
+        ],
+      },
+    };
+    const glyphs: GlyphAtlases = { medium: emptyAtlas(), bold: emptyAtlas(), mono: emptyAtlas() };
+    const layer = new DecorationLayer({ scene: new Scene(), glyphs });
+    layer.setHall(withFree);
+    const camera = hallCamera(
+      { position: vec3(1.5, 1.6, 0.2), heading: 0, pitch: 0 },
+      16 / 9,
+      null,
+    );
+    layer.update({ camera, time: 0, delta: 16, reducedDetail: true });
+    const outlines = layer.freeRackOutlines;
+    expect(outlines).not.toBeNull();
+    expect(outlines?.visible).toBe(true);
+    expect(outlines?.count).toBeGreaterThan(0);
+    layer.dispose();
+  });
+});
+
 // ---- The zone-block marks keep their rows (hall-polish task 46.1; Req 27.6; design choice 35) ----
 //
 // The Block_Marks, the Block_Tint on the Rack tops with the Row and zone names, and the Links
@@ -274,7 +367,7 @@ describe("the zone-block rows of the Reduced_Detail_Mode table", () => {
   });
 
   it("keeps the strips, the floor names, and the Rack-top texts equal with the mode on and off", () => {
-    const glyphs: GlyphAtlases = { medium: emptyAtlas(), bold: emptyAtlas() };
+    const glyphs: GlyphAtlases = { medium: emptyAtlas(), bold: emptyAtlas(), mono: emptyAtlas() };
     const snapshot = (reducedDetail: boolean) => {
       const layer = new BlockMarkLayer({ scene: new Scene(), glyphs, overheadView: () => true });
       layer.setHall(zoned().geometry);
@@ -305,7 +398,7 @@ describe("the zone-block rows of the Reduced_Detail_Mode table", () => {
   });
 
   it("gives the strips the floor's LIGHTING terms, which the mode sets to 0", () => {
-    const glyphs: GlyphAtlases = { medium: emptyAtlas(), bold: emptyAtlas() };
+    const glyphs: GlyphAtlases = { medium: emptyAtlas(), bold: emptyAtlas(), mono: emptyAtlas() };
     const layer = new BlockMarkLayer({ scene: new Scene(), glyphs });
     layer.setHall(zoned().geometry);
     const material = layer.stripMesh?.material as ShaderMaterial;
@@ -316,7 +409,7 @@ describe("the zone-block rows of the Reduced_Detail_Mode table", () => {
   });
 
   it("keeps the Block_Tint on the Rack tops equal with the mode on and off", () => {
-    const glyphs: GlyphAtlases = { medium: emptyAtlas(), bold: emptyAtlas() };
+    const glyphs: GlyphAtlases = { medium: emptyAtlas(), bold: emptyAtlas(), mono: emptyAtlas() };
     const registry = buildAppearanceRegistry([COMPUTE_CLIENT_PART]).registry;
     const snapshot = (reducedDetail: boolean) => {
       const layer = new StaticHallLayer({

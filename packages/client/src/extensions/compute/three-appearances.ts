@@ -10,9 +10,9 @@
 //   bezel rails and handles, and the Host_Server's drive-bay outlines or the VM_Server's vent
 //   slots, which the Reduced_Detail branch leaves out (`renderer/face-shapes.ts`). Every pattern
 //   is drawn from its coverage of each pixel (Requirement 9, criterion 9).
-// - The `diagonal-hatch-band` pattern of the VM_Marker: bold diagonal stripes, half stripe and half
-//   gap, inside a thin outline, so the band reads as a shape without colour (Requirement 1,
-//   criterion 5). The letters "VM" beside it are face text that the layer draws.
+// - The `plain-tag` pattern of the VM_Marker's Kind_Tag plate: a flat plate in its instance colour
+//   with a thin lighter edge, and no hatch (hall-polish Requirement 32, criterion 1; design choice
+//   46). The letters "VM" in the plate are face text that the layer draws.
 // - The Power_Indicator symbols of the VM_Server front: ▶ Running, ■ Stopped, ❚❚ Suspended, and
 //   an open ring for Pending, each a flat shape centred on the origin within the unit square
 //   (Requirement 3, criterion 6). Unknown is the text "?" (`UNKNOWN_POWER_TEXT`).
@@ -43,12 +43,8 @@ import { COMPUTE_EXTENSION_NAME, SERVER_FACE_STYLE, VM_MARKER } from "./appearan
 
 /** The width of the server face bevel, in metres. */
 export const SERVER_BEVEL_WIDTH = 0.0015;
-/** The distance between neighbouring hatch stripes, in metres. */
-export const HATCH_PERIOD = 0.014;
-/** The share of each hatch period that the stripe takes: bold, half stripe and half gap. */
-export const HATCH_DUTY = 0.5;
-/** The width of the outline around the hatch band, in metres. */
-export const HATCH_OUTLINE_WIDTH = 0.0015;
+/** The width of the lighter edge around the Kind_Tag plate, in metres. */
+export const KIND_TAG_EDGE_WIDTH = 0.001;
 
 const INSTANCED_VERTEX_SHADER = /* glsl */ `
 varying vec2 vUv;
@@ -86,12 +82,10 @@ void main() {
 }
 `;
 
-// The stripes are the share of the pixel's footprint along x + y that the repeated stripe covers;
-// the band's alpha is the union of the stripes and the outline, so the band blends into the plate.
-const HATCH_FRAGMENT_SHADER = /* glsl */ `
-uniform float period;
-uniform float duty;
-uniform float outline;
+// The Kind_Tag plate is opaque in its instance colour; its edge is lighter, by its coverage of the
+// pixel, so the plate keeps its outline without a pattern.
+const KIND_TAG_FRAGMENT_SHADER = /* glsl */ `
+uniform float edgeWidth;
 varying vec2 vUv;
 varying vec2 vSize;
 varying vec3 vColor;
@@ -99,12 +93,9 @@ ${FACE_COVERAGE_GLSL}
 void main() {
   vec2 local = (vUv - 0.5) * vSize;
   vec2 w = rwFootprint(local);
-  float edge = 1.0 - rwCoverInset(local, w, 0.5 * vSize, outline);
-  float s = local.x + local.y;
-  float stripe = rwCoverRepeatAll(s, max(fwidth(s), 1e-7), period, 0.0, duty * period);
-  float alpha = edge + (1.0 - edge) * stripe;
-  if (alpha < 0.004) discard;
-  gl_FragColor = vec4(vColor, alpha);
+  float edge = 1.0 - rwCoverInset(local, w, 0.5 * vSize, edgeWidth);
+  vec3 colour = mix(vColor, min(vColor * 1.6 + 0.02, vec3(1.0)), edge);
+  gl_FragColor = vec4(colour, 1.0);
 #include <colorspace_fragment>
 }
 `;
@@ -125,18 +116,13 @@ export function createServerFaceMaterial(shape: FaceShape = NO_FACE_SHAPE): Mate
   });
 }
 
-/** The material of the VM_Marker's `diagonal-hatch-band`. */
-export function createHatchBandMaterial(): Material {
+/** The material of the VM_Marker's `plain-tag` Kind_Tag plate. */
+export function createKindTagPlateMaterial(): Material {
   return new ShaderMaterial({
-    uniforms: {
-      period: { value: HATCH_PERIOD },
-      duty: { value: HATCH_DUTY },
-      outline: { value: HATCH_OUTLINE_WIDTH },
-    },
+    uniforms: { edgeWidth: { value: KIND_TAG_EDGE_WIDTH } },
     vertexShader: INSTANCED_VERTEX_SHADER,
-    fragmentShader: HATCH_FRAGMENT_SHADER,
+    fragmentShader: KIND_TAG_FRAGMENT_SHADER,
     side: FrontSide,
-    transparent: true,
   });
 }
 
@@ -188,5 +174,5 @@ export function createPowerSymbolGeometry(shape: PowerSymbolShape): BufferGeomet
 export const COMPUTE_THREE_PART: ThreeAppearancePart = {
   extension: COMPUTE_EXTENSION_NAME,
   faceStyles: { [SERVER_FACE_STYLE]: createServerFaceMaterial },
-  markerPatterns: { [VM_MARKER.pattern]: createHatchBandMaterial },
+  markerPatterns: { [VM_MARKER.pattern]: createKindTagPlateMaterial },
 };

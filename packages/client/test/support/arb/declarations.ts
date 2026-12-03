@@ -711,8 +711,8 @@ function arbEquipmentAppearance(id: string): fc.Arbitrary<EquipmentAppearance> {
       marker: fc.option(
         fc.record({
           pattern: fc.constantFrom<MarkerPattern>(
-            "diagonal-hatch-band",
-            "dot-grid-band",
+            "plain-tag",
+            "single-border-tag",
             "port-row-band",
           ),
           weight: fc.constantFrom<"bold" | "regular">("bold", "regular"),

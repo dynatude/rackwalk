@@ -143,8 +143,23 @@ describe("the See_Through_Outline pass (hall-polish task 15.2, Req 13.9, 13.10)"
     expect(seeThrough.depthFunc).toBe(GreaterDepth);
     expect(seeThrough.depthWrite).toBe(false);
     expect(seeThrough.depthTest).toBe(true);
-    expect(seeThrough.transparent).toBe(false);
+    // Blended, as every highlight pass: each line is drawn from its pixel coverage (Req 42.8),
+    // which puts it after every opaque layer.
+    expect(seeThrough.transparent).toBe(true);
+    expect(inView.transparent).toBe(true);
     expect(seeThrough.defines?.SEE_THROUGH).toBeDefined();
+    expect(seeThrough.defines?.OWN_RACK).toBeUndefined();
+    // The Equipment pass with the own-Rack test (hall-polish task 63.3, Req 42.3): the same
+    // buffer and depth test, against the depth that its fragment shader writes.
+    const ownRack = layer.ownRackSeeThroughMesh.material as ShaderMaterial;
+    expect(layer.object.children).toContain(layer.ownRackSeeThroughMesh);
+    expect(layer.ownRackSeeThroughMesh.geometry).toBe(layer.mesh.geometry);
+    expect(ownRack.depthFunc).toBe(GreaterDepth);
+    expect(ownRack.depthWrite).toBe(false);
+    expect(ownRack.defines?.SEE_THROUGH).toBeDefined();
+    expect(ownRack.defines?.OWN_RACK).toBeDefined();
+    expect(ownRack.fragmentShader).toContain("gl_FragDepth");
+    expect(layer.ownRackSeeThroughMesh.renderOrder).toBe(SEE_THROUGH_RENDER_ORDER);
     // The opaque layers draw at render order 3 or less; the in-view highlights at 3.
     expect(layer.mesh.renderOrder).toBe(HIGHLIGHT_RENDER_ORDER);
     expect(layer.seeThroughMesh.renderOrder).toBeGreaterThan(HIGHLIGHT_RENDER_ORDER);
@@ -211,8 +226,13 @@ describe("the Hover_Outline and the Focus_Outline (hall-polish task 15.1, Req 10
   });
 
   it("draws the Focus_Outline on the focused item only", () => {
+    // The Focus_Outline shows while Keyboard_Focus_Visible holds (hall-polish Req 43.1).
     const layer = layerWith(
-      source({ kind: "none" }, null, { hover: null, focus: { key: vm1, face: "front" } }),
+      source({ kind: "none" }, null, {
+        hover: null,
+        focus: { key: vm1, face: "front" },
+        keyboardFocusVisible: true,
+      }),
     );
     const focus = layer.model?.instances.filter((i) => i.role === "focus") ?? [];
     expect(focus.map((i) => i.key)).toEqual([vm1]);

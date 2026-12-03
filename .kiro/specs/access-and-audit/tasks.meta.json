@@ -1,0 +1,1404 @@
+{
+  "pbtResults": {
+    "4.8 Write property test for the return path": {
+      "status": "passed",
+      "lastRunTimestamp": 1795794472377
+    },
+    "3.5 Write property test for the Audit_Entry builder": {
+      "status": "passed",
+      "lastRunTimestamp": 1795794817960
+    },
+    "4.5 Write property test for the access decision": {
+      "status": "passed",
+      "lastRunTimestamp": 1795794827040
+    },
+    "4.7 Write property test for Role assignment": {
+      "status": "passed",
+      "lastRunTimestamp": 1795795182080
+    },
+    "4.6 Write property test for viewing and Cloud_Identity access": {
+      "status": "passed",
+      "lastRunTimestamp": 1795795215931
+    },
+    "3.6 Write property test for the append-only audit output": {
+      "status": "passed",
+      "lastRunTimestamp": 1795795535389
+    },
+    "5.7 Write property test for vault transitions": {
+      "status": "passed",
+      "lastRunTimestamp": 1795795541395
+    },
+    "5.6 Write property test for vault isolation": {
+      "status": "passed",
+      "lastRunTimestamp": 1795795594058
+    },
+    "5.8 Write property test for the renewal time": {
+      "status": "passed",
+      "lastRunTimestamp": 1795795749933
+    },
+    "4.9 Write property test for the Session deadline": {
+      "status": "passed",
+      "lastRunTimestamp": 1795796167621
+    },
+    "7.7 Write property test for the per-view redaction": {
+      "status": "passed",
+      "lastRunTimestamp": 1795805601112
+    },
+    "8.6 Write property test for the credential-free SessionInfo": {
+      "status": "passed",
+      "lastRunTimestamp": 1795807174890
+    },
+    "8.7 Write property test for the Rackwalk_Settings round trip": {
+      "status": "passed",
+      "lastRunTimestamp": 1795807573099
+    },
+    "7.8 Write property test for the authorization-error entries": {
+      "status": "passed",
+      "lastRunTimestamp": 1795808280546
+    },
+    "11.4 Write property test for the activity-report schedule": {
+      "status": "passed",
+      "lastRunTimestamp": 1795812982245
+    }
+  },
+  "executionHistory": {
+    "1.1 Add the access types and the Permission_Matrix": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792159171
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792181505
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792545282
+      }
+    ],
+    "1.2 Move the Rackwalk_Settings into the contract": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792159324
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792560152
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795793741166
+      }
+    ],
+    "1.3 Add the session messages to the wire and make the Cloud_Sign_In descriptor nullable": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792159472
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792560333
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795793741427
+      }
+    ],
+    "1.4 Add the access, audit, TLS, and Cloud_Sign_In sections to the Backend_Configuration schema": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792159686
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792182032
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792545449
+      }
+    ],
+    "1.5 Write unit tests for the contract additions": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792159935
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795793873381
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794345384
+      }
+    ],
+    "2.1 Add the new startup faults to `validateConfig`": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792160109
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792560553
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795793741758
+      }
+    ],
+    "2.2 Resolve the Cloud_Sign_In secrets with the Cloud_Connection's credentials": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792160291
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795793874101
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794345793
+      }
+    ],
+    "2.3 Write unit tests for the configuration checks": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792160455
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794670771
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795075245
+      }
+    ],
+    "3.1 Implement the Audit_Entry builder": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792160604
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792560996
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795793741938
+      }
+    ],
+    "3.2 Implement the audit outputs": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792160745
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795793875114
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794346370
+      }
+    ],
+    "3.3 Implement the AuditLog queue": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792160895
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794671155
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795076166
+      }
+    ],
+    "3.4 Write the audit event arbitraries": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792161070
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795793875613
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794346953
+      }
+    ],
+    "3.5 Write property test for the Audit_Entry builder": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792161260
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794672186
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795076665
+      }
+    ],
+    "3.6 Write property test for the append-only audit output": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792161420
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795353899
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795636104
+      }
+    ],
+    "3.7 Write unit tests for the audit outputs and the queue": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792161599
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795354634
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795636718
+      }
+    ],
+    "4.1 Implement Role assignment and the access decision": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792161782
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792561199
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795793742147
+      }
+    ],
+    "4.2 Implement the return-path check": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792161917
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795793753222
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795793867544
+      }
+    ],
+    "4.3 Implement the SessionStore and the Session deadline": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792162086
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795353767
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795635093
+      }
+    ],
+    "4.4 Write the access arbitraries": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792162246
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794366796
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794663358
+      }
+    ],
+    "4.5 Write property test for the access decision": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792162461
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794673218
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795078169
+      }
+    ],
+    "4.6 Write property test for viewing and Cloud_Identity access": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792162698
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795093195
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795343174
+      }
+    ],
+    "4.7 Write property test for Role assignment": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792162878
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795094139
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795344178
+      }
+    ],
+    "4.8 Write property test for the return path": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792163076
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794367630
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794664376
+      }
+    ],
+    "4.9 Write property test for the Session deadline": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792163218
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796012125
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796267389
+      }
+    ],
+    "4.10 Write unit tests for the SessionStore": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792163353
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796012431
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796267842
+      }
+    ],
+    "5.1 Implement the Cloud_Identity credentials wrapper": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792163483
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795793753453
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795793867988
+      }
+    ],
+    "5.2 Implement the vault": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792163617
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795793876346
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794347320
+      }
+    ],
+    "5.3 Implement the Cloud_Sign_In flow interface and the simulated flow": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792163749
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794367893
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794664652
+      }
+    ],
+    "5.4 Give each Cloud_Connection its Cloud_Sign_In flow": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792163921
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794673623
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795078323
+      }
+    ],
+    "5.5 Write the vault event arbitraries": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792164104
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795094342
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795344428
+      }
+    ],
+    "5.6 Write property test for vault isolation": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792164245
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795355574
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795638086
+      }
+    ],
+    "5.7 Write property test for vault transitions": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792164406
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795355765
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795638229
+      }
+    ],
+    "5.8 Write property test for the renewal time": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792164539
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795658031
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795996742
+      }
+    ],
+    "5.9 Write unit tests for the credentials, the vault shell, and the flows": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792164689
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795658351
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795997290
+      }
+    ],
+    "6. Checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792164855
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796279340
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796439933
+      }
+    ],
+    "7.1 Add the new backend dependencies": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792165012
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796453979
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796923871
+      }
+    ],
+    "7.2 Implement the access gate": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792165159
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796934965
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795805728036
+      }
+    ],
+    "7.3 Serve over TLS and register the gate in the server": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792165301
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795806775985
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808017577
+      }
+    ],
+    "7.4 Bind State_Sync sockets to their Session": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792165442
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795805750770
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795806761236
+      }
+    ],
+    "7.5 Project State_Sync updates per view": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792165594
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796454410
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796924236
+      }
+    ],
+    "7.6 Serve the hall data per view and declare the hall data routes": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792165723
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795805751120
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795806761405
+      }
+    ],
+    "7.7 Write property test for the per-view redaction": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792165877
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796935418
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795805728240
+      }
+    ],
+    "7.8 Write property test for the authorization-error entries": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792166023
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808044712
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808365535
+      }
+    ],
+    "7.9 Write unit tests for the gate, the server, the socket, and the views": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792166166
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808380352
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808975517
+      }
+    ],
+    "8.1 Implement the Identity_Provider client": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792166329
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796936072
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795805728607
+      }
+    ],
+    "8.2 Implement the sign-in routes and pages": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792166529
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795805751360
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795806761876
+      }
+    ],
+    "8.3 Store the Rackwalk_Settings per User": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792166919
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796454588
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796924461
+      }
+    ],
+    "8.4 Implement the Session routes": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792167044
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795805751799
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795806762190
+      }
+    ],
+    "8.5 Implement the Cloud_Identity routes": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792167177
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795806776210
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808017764
+      }
+    ],
+    "8.6 Write property test for the credential-free SessionInfo": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792167322
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795806776951
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808018156
+      }
+    ],
+    "8.7 Write property test for the Rackwalk_Settings round trip": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792167475
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795806778224
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808019135
+      }
+    ],
+    "8.8 Write unit tests for the Identity_Provider client": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792167644
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795806778603
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808019611
+      }
+    ],
+    "8.9 Write unit tests for the sign-in routes and pages": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792167799
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808045134
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808365959
+      }
+    ],
+    "8.10 Write unit tests for the Session, settings, and Cloud_Identity routes": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792167976
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808381016
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808975997
+      }
+    ],
+    "9.1 Add the startup step, the wiring, and the stop order to `createBackend`": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792168137
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808987549
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795809933596
+      }
+    ],
+    "9.2 Sign in from the existing backend-level tests and the bench": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792168292
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795809942071
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811131512
+      }
+    ],
+    "9.3 Add the new sections to the example Backend_Configuration": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792168435
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795809942770
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795810749741
+      }
+    ],
+    "9.4 Write the gate integration test": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792168592
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811143149
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811584852
+      }
+    ],
+    "9.5 Write the Session lifecycle integration test": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792168762
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811143623
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811585809
+      }
+    ],
+    "9.6 Write the Cloud_Sign_In integration test": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792168923
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811145098
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811586361
+      }
+    ],
+    "9.7 Write the TLS and startup smoke test": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792169090
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811147048
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811587834
+      }
+    ],
+    "9.8 Write the audit ordering integration test": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792169243
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811147340
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811588154
+      }
+    ],
+    "10. Checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792169385
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811598215
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811855060
+      }
+    ],
+    "11.1 Detect an ended Session in the transport": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792169527
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811866810
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812303512
+      }
+    ],
+    "11.2 Fetch the SessionInfo and build the sign-in URL": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792169682
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812317842
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812790912
+      }
+    ],
+    "11.3 Implement the activity reports": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792169856
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812318508
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812791918
+      }
+    ],
+    "11.4 Write property test for the activity-report schedule": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792169989
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812801090
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795813649772
+      }
+    ],
+    "11.5 Store the Rackwalk_Settings on the backend": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792170146
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812319848
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812792900
+      }
+    ],
+    "11.6 Implement the Cloud_Sign_In popup handling": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792170304
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811867081
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812304023
+      }
+    ],
+    "11.7 Implement the AccountPanel": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792170429
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812321347
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812793910
+      }
+    ],
+    "11.8 Wire access into the bootstrap": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792170560
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812802073
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795813650686
+      }
+    ],
+    "11.9 Write unit tests for the transport": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792170693
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812322205
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812794628
+      }
+    ],
+    "11.10 Write unit tests for the backend-stored settings": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792170836
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812803062
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795813651652
+      }
+    ],
+    "11.11 Write DOM tests for the AccountPanel and the popup": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792170965
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795812803824
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795813652382
+      }
+    ],
+    "12. Final checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795792171105
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795813664773
+      },
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795813821091
+      }
+    ],
+    "1. Add the access types, the moved Rackwalk_Settings, and the configuration sections to the contract": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795794345581
+      }
+    ],
+    "2. Check the new settings at startup and treat Cloud_Sign_In secrets as credentials": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795075561
+      }
+    ],
+    "3. Implement the Audit_Log": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795636867
+      }
+    ],
+    "5. Implement the Cloud_Identity vault and the Cloud_Sign_In flows": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795795997466
+      }
+    ],
+    "4. Implement Role assignment, the access decision, the return path, and Sessions": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795796268057
+      }
+    ],
+    "7. Put the TLS server, the access gate, and the per-Role hall data views in front of the existing routes": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808975681
+      }
+    ],
+    "8. Implement the sign-in, Session, settings, and Cloud_Identity routes": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795808976222
+      }
+    ],
+    "9. Wire the Auth_Service and the Audit_Log into the Rackwalk_Backend": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795811589513
+      }
+    ],
+    "11. Implement the client side of access": [
+      {
+        "executionId": "c2d508e4-90d4-411b-a79d-df37bca0a450",
+        "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
+        "timestamp": 1795813652580
+      }
+    ]
+  }
+}

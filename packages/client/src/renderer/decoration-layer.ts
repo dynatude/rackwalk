@@ -26,6 +26,14 @@
 //   face shades, so the Reduced_Detail_Mode and the Overhead_View can treat them apart.
 // - The aisle signs' text: the Bold and Medium `TextQuads` of a `WeightedTextQuads`. The Row signs,
 //   on the Cooling_Units' end faces, are drawn by the static hall (`renderer/static-hall.ts`).
+// - The outlines of the Free_Rack_Positions (hall-polish task 53.3; Requirement 44, criteria 5
+//   and 6; design choice 48): one instanced floor quad per `Decoration.freeRackPositions` entry,
+//   `FREE_RACK_OUTLINE_LIFT` above the floor, widened in the vertex shader by 1.5 pixel footprints
+//   as the block-mark strips are. The fragment shader draws a band `FREE_RACK_OUTLINE_WIDTH` wide,
+//   `FREE_RACK_OUTLINE_INSET` inside the footprint, from its coverage of each pixel, in
+//   `HALL_COLOURS.freeRackOutline` under the top shade and the floor's light terms, so it fades to
+//   the floor where it is narrower than a pixel. Transparent without depth writes; kept in the
+//   Reduced_Detail_Mode and the Overhead_View.
 //
 // Decoration takes no pick, tooltip, highlight, or focus (Requirement 1, criterion 6): picks are
 // CPU ray tests against the hall geometry (`navigation/pick.ts`), which never read Decoration, and
@@ -59,6 +67,7 @@ import {
   type RenderSettings,
   rowReduced,
 } from "../render-model/draw-set.js";
+import { FREE_RACK_OUTLINE_INSET, FREE_RACK_OUTLINE_WIDTH } from "../render-model/floor-marks.js";
 import { BASE_FACE_SHADES } from "../render-model/shading.js";
 import {
   type BoxInstance,
@@ -70,6 +79,7 @@ import {
   plexBoldMeasure,
   type TextMeasure,
 } from "../render-model/static-hall.js";
+import { AISLE_SIGN_ZONE_LABEL_EM_HEIGHT, fitAisleZoneLabel } from "../render-model/zone-label.js";
 import { type GlyphAtlases, WeightedTextQuads } from "./glyph-atlas.js";
 import { layoutText, srgbHexToLinear, type TextLabel } from "./glyph-layout.js";
 import type { FrameContext, RenderLayer } from "./hall-renderer.js";
@@ -90,10 +100,17 @@ export const CEILING_THICKNESS = 0.05;
 export const AISLE_SIGN_PLATE_THICKNESS = 0.01;
 /** The em height of the aisle sign title, "Cold aisle" or "Hot aisle", in Bold. */
 export const AISLE_SIGN_TITLE_EM_HEIGHT = 0.11;
-/** The em height of the line that names the Rows on both sides. */
+/**
+ * The em height of the Zone_Label line below the title, where it fits (hall-polish Requirement 41,
+ * criteria 4 and 5).
+ */
+export const AISLE_SIGN_ZONE_EM_HEIGHT = AISLE_SIGN_ZONE_LABEL_EM_HEIGHT;
+/** The em height of the line that names the Rows on both sides (Requirement 41, criterion 4). */
 export const AISLE_SIGN_ROWS_EM_HEIGHT = 0.07;
 /** The margin of the sign text at each edge of the plate. */
 export const AISLE_SIGN_MARGIN = 0.03;
+/** The margin of the Zone_Label at each side of the plate (Requirement 41, criterion 5). */
+export const AISLE_SIGN_ZONE_SIDE_MARGIN = 0.02;
 /** The share of a tile's colour that its joints keep. */
 export const FLOOR_JOINT_SHADE = 0.5;
 /** The share of a Cold_Aisle tile's colour that its holes keep. */
@@ -103,6 +120,15 @@ export const PERFORATION_MARGIN = 0.03;
 /** The pitch of the hole grid: 12 holes across the 0.54 m inside the border of a 0.6 m tile. */
 export const PERFORATION_PITCH = 0.045;
 export const PERFORATION_HOLE_RADIUS = 0.011;
+// The outline band's width and inset live in `render-model/floor-marks.ts`, which the Legend
+// reads too; re-exported so every import is unchanged.
+export { FREE_RACK_OUTLINE_INSET, FREE_RACK_OUTLINE_WIDTH };
+/** The height of the Free_Rack_Position outlines above the floor, in metres. */
+export const FREE_RACK_OUTLINE_LIFT = 0.002;
+/** The margin by which each outline quad reaches beyond its footprint, in metres. */
+export const FREE_RACK_OUTLINE_AA_MARGIN = 0.05;
+/** The drawing buffer height where a frame does not give one. */
+const DEFAULT_VIEWPORT_HEIGHT = 1080;
 
 // ---- Pure instance data -------------------------------------------------------------------------
 
@@ -278,17 +304,35 @@ export function lightFixtureBoxes(decoration: Decoration): BoxInstance[] {
 }
 
 /**
- * The two lines of an aisle sign (Requirement 5, criterion 4): "Cold aisle" or "Hot aisle" in Bold
- * at `AISLE_SIGN_TITLE_EM_HEIGHT`, above the Short_Row_Names of the Rows on both sides at
- * `AISLE_SIGN_ROWS_EM_HEIGHT`, each centred on the plate and shrunk to fit within its margins.
+ * The footprints whose outlines the layer draws: one per Free_Rack_Position, in the order of
+ * `Decoration.freeRackPositions` (hall-polish Requirement 44, criterion 5). Pure.
+ */
+export function freeRackOutlineRects(decoration: Decoration): Rect[] {
+  return decoration.freeRackPositions.map((p) => p.footprint);
+}
+
+/**
+ * The three lines of an aisle sign (Requirement 5, criterion 4; hall-polish Requirement 41,
+ * criteria 4 and 5): "Cold aisle" or "Hot aisle" in Bold at `AISLE_SIGN_TITLE_EM_HEIGHT`, then the
+ * Zone_Label of the Rows on both sides, once, at `AISLE_SIGN_ZONE_EM_HEIGHT` (down to 50 mm, then
+ * cut at its start, within `AISLE_SIGN_ZONE_SIDE_MARGIN` of each side), then the Short_Row_Names
+ * of those Rows at `AISLE_SIGN_ROWS_EM_HEIGHT`, each centred on the plate; the title and the
+ * Short_Row_Names shrink to fit within the margins.
  */
 export function aisleSignLabels(sign: AisleSign, measure: TextMeasure): TextLabel[] {
   const { face } = sign;
   const width = face.width - 2 * AISLE_SIGN_MARGIN;
   const inner = face.height - 2 * AISLE_SIGN_MARGIN;
-  const gap = Math.max(0, (inner - AISLE_SIGN_TITLE_EM_HEIGHT - AISLE_SIGN_ROWS_EM_HEIGHT) / 3);
+  const slots = [AISLE_SIGN_TITLE_EM_HEIGHT, AISLE_SIGN_ZONE_EM_HEIGHT, AISLE_SIGN_ROWS_EM_HEIGHT];
+  const gap = Math.max(0, (inner - slots.reduce((s, h) => s + h, 0)) / (slots.length + 1));
   const titleRise = inner / 2 - gap - AISLE_SIGN_TITLE_EM_HEIGHT / 2;
+  const zoneRise = titleRise - AISLE_SIGN_TITLE_EM_HEIGHT / 2 - gap - AISLE_SIGN_ZONE_EM_HEIGHT / 2;
   const rowsRise = -inner / 2 + gap + AISLE_SIGN_ROWS_EM_HEIGHT / 2;
+  const zone = fitAisleZoneLabel(
+    sign.zoneLabel,
+    measure,
+    face.width - 2 * AISLE_SIGN_ZONE_SIDE_MARGIN,
+  );
   const frame = (rise: number): TextLabel["frame"] => ({
     center: add3(add3(face.center, scale3(face.up, rise)), scale3(face.normal, LABEL_OFFSET)),
     right: face.right,
@@ -303,6 +347,12 @@ export function aisleSignLabels(sign: AisleSign, measure: TextMeasure): TextLabe
       height: fitTextHeight(plexBoldMeasure, sign.title, AISLE_SIGN_TITLE_EM_HEIGHT, width),
       color: HALL_TEXT_COLOURS.aisleSign,
       weight: "bold",
+    },
+    {
+      text: zone.text,
+      frame: frame(zoneRise),
+      height: zone.height,
+      color: HALL_TEXT_COLOURS.aisleSign,
     },
     {
       text: rows,
@@ -393,6 +443,61 @@ void main() {
   colour = mix(colour, vColor * ${glsl(FLOOR_JOINT_SHADE)}, joint);
   colour = min(colour * ${glsl(BASE_FACE_SHADES.py)}, vec3(1.0)) * rwFloorLight(vWorld);
   gl_FragColor = vec4(colour, 1.0);
+#include <colorspace_fragment>
+}
+`;
+
+// The Free_Rack_Position outlines: each quad corner moves outward until the quad covers every
+// pixel that the outline touches (1.5 pixel footprints on the floor, stretched by the floor's
+// slant to the view), as the block-mark strips do.
+const OUTLINE_VERTEX_SHADER = /* glsl */ `
+attribute vec4 outlineRect;
+uniform float rwViewportHeight;
+varying vec3 vWorld;
+varying vec4 vRect;
+void main() {
+  vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vec4 clip = projectionMatrix * viewMatrix * world;
+  vec3 toEye = isOrthographic
+    ? vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2])
+    : normalize(cameraPosition - world.xyz);
+  float pixel = 2.0 * abs(clip.w) / (abs(projectionMatrix[1][1]) * max(rwViewportHeight, 1.0));
+  float grow = max(0.0, 1.5 * pixel / max(abs(toEye.y), 0.05) - ${glsl(FREE_RACK_OUTLINE_AA_MARGIN)});
+  world.xz += sign(position.xz) * grow;
+  vWorld = world.xyz;
+  vRect = outlineRect;
+  gl_Position = projectionMatrix * viewMatrix * world;
+}
+`;
+
+const OUTLINE_FRAGMENT_SHADER = /* glsl */ `
+${LIGHTING_FRAGMENT_GLSL}
+uniform vec3 outlineColor;
+varying vec3 vWorld;
+varying vec4 vRect;
+
+// The share of the pixel footprint \`w\` wide around \`x\` that the interval [a, b] covers.
+float rwCover(float x, float w, float a, float b) {
+  float h = 0.5 * max(w, 1e-6);
+  return clamp((min(x + h, b) - max(x - h, a)) / (2.0 * h), 0.0, 1.0);
+}
+
+void main() {
+  vec2 fw = fwidth(vWorld.xz);
+  float inset = ${glsl(FREE_RACK_OUTLINE_INSET)};
+  float band = ${glsl(FREE_RACK_OUTLINE_WIDTH)};
+  // The outline's outer edge, inset from the footprint, and its inner edge.
+  vec4 o = vRect + vec4(inset, inset, -inset, -inset);
+  vec4 i = o + vec4(band, band, -band, -band);
+  float x = vWorld.x;
+  float z = vWorld.z;
+  // The bands along z (at the x ends) and along x (at the z ends), each within the outline.
+  float sides = (rwCover(x, fw.x, o.x, i.x) + rwCover(x, fw.x, i.z, o.z)) * rwCover(z, fw.y, i.y, i.w);
+  float ends = (rwCover(z, fw.y, o.y, i.y) + rwCover(z, fw.y, i.w, o.w)) * rwCover(x, fw.x, o.x, o.z);
+  float cover = clamp(sides + ends, 0.0, 1.0);
+  if (cover < 0.004) discard;
+  vec3 colour = min(outlineColor * ${glsl(BASE_FACE_SHADES.py)}, vec3(1.0)) * rwFloorLight(vWorld);
+  gl_FragColor = vec4(colour, cover);
 #include <colorspace_fragment>
 }
 `;
@@ -495,6 +600,10 @@ export class DecorationLayer implements RenderLayer {
   readonly #boxMaterial: ShaderMaterial;
   readonly #ceilingMaterial: ShaderMaterial;
   readonly #fixtureMaterial: ShaderMaterial;
+  readonly #outlineMaterial: ShaderMaterial;
+  readonly #viewportHeight: IUniform<number> = { value: DEFAULT_VIEWPORT_HEIGHT };
+  /** The Free_Rack_Position outlines of the built hall, or null where it has none. */
+  #outlines: InstancedMesh | null = null;
   /** The aisle sign lines. */
   readonly #text: WeightedTextQuads;
   #floor: Mesh | null = null;
@@ -549,6 +658,20 @@ export class DecorationLayer implements RenderLayer {
         fragmentShader: FIXTURE_FRAGMENT_SHADER,
       }),
     );
+    this.#outlineMaterial = withHallLighting(
+      new ShaderMaterial({
+        name: "decoration-free-rack-outline",
+        uniforms: {
+          ...LIGHTING.uniforms,
+          outlineColor: { value: linear(HALL_COLOURS.freeRackOutline) },
+          rwViewportHeight: this.#viewportHeight,
+        },
+        vertexShader: OUTLINE_VERTEX_SHADER,
+        fragmentShader: OUTLINE_FRAGMENT_SHADER,
+        transparent: true,
+        depthWrite: false,
+      }),
+    );
     this.#text = new WeightedTextQuads(options.glyphs, 512);
     this.object.add(this.#text.object);
     options.scene.add(this.object);
@@ -574,6 +697,11 @@ export class DecorationLayer implements RenderLayer {
     this.#ceiling = this.#createCeiling(ceilingBox(decoration));
     this.#fixtures = this.#createBoxes(lightFixtureBoxes(decoration), this.#fixtureMaterial);
     this.object.add(this.#floor, this.#boxes, this.#ceiling, this.#fixtures);
+    const outlines = freeRackOutlineRects(decoration);
+    if (outlines.length > 0) {
+      this.#outlines = this.#createOutlines(outlines);
+      this.object.add(this.#outlines);
+    }
     this.setOverheadView(this.#overhead);
     const { layout } = this.#options.glyphs.medium;
     const measure: TextMeasure = (text, height) => layoutText(layout, text, height).width;
@@ -587,7 +715,7 @@ export class DecorationLayer implements RenderLayer {
 
   /** The meshes of the layer, for the tests: every one takes no pick. */
   get meshes(): readonly Mesh[] {
-    return [this.#floor, this.#boxes, this.#ceiling, this.#fixtures].filter(
+    return [this.#floor, this.#boxes, this.#ceiling, this.#fixtures, this.#outlines].filter(
       (m): m is Mesh => m !== null,
     );
   }
@@ -601,6 +729,7 @@ export class DecorationLayer implements RenderLayer {
    * from the meshes (design choice 7; Requirement 5, criterion 12).
    */
   update(frame: FrameContext): void {
+    this.#viewportHeight.value = frame.viewportHeight ?? DEFAULT_VIEWPORT_HEIGHT;
     const settings = this.#options.renderSettings?.();
     const reduced = (row: ReducedDetailRow): boolean =>
       rowReduced(frame.reducedDetail, settings, row);
@@ -673,6 +802,52 @@ export class DecorationLayer implements RenderLayer {
     this.#boxMaterial.dispose();
     this.#ceilingMaterial.dispose();
     this.#fixtureMaterial.dispose();
+    this.#outlineMaterial.dispose();
+  }
+
+  /** The mesh of the Free_Rack_Position outlines, one instance per position; null for none. */
+  get freeRackOutlines(): InstancedMesh | null {
+    return this.#outlines;
+  }
+
+  #createOutlines(rects: readonly Rect[]): InstancedMesh {
+    const count = rects.length;
+    // A horizontal unit quad facing up, as the block-mark strips use.
+    const geometry = this.#quad.clone();
+    geometry.rotateX(-Math.PI / 2);
+    const data = new Float32Array(count * 4);
+    const mesh = new InstancedMesh(geometry, this.#outlineMaterial, count);
+    const matrices = mesh.instanceMatrix.array as Float32Array;
+    const m = FREE_RACK_OUTLINE_AA_MARGIN;
+    rects.forEach((r, i) => {
+      data.set([r.minX, r.minZ, r.maxX, r.maxZ], i * 4);
+      // Column-major: scale x and z, translate to the footprint centre at the lift.
+      matrices.set(
+        [
+          r.maxX - r.minX + 2 * m,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          r.maxZ - r.minZ + 2 * m,
+          0,
+          (r.minX + r.maxX) / 2,
+          FREE_RACK_OUTLINE_LIFT,
+          (r.minZ + r.maxZ) / 2,
+          1,
+        ],
+        i * 16,
+      );
+    });
+    geometry.setAttribute("outlineRect", new InstancedBufferAttribute(data, 4));
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.name = "decoration-free-rack-outlines";
+    return decorationMesh(mesh);
   }
 
   #createFloor(tiles: readonly FloorTileInstance[]): Mesh {
@@ -729,6 +904,12 @@ export class DecorationLayer implements RenderLayer {
       this.#floor.geometry.dispose();
     }
     if (this.#ceiling !== null) this.object.remove(this.#ceiling);
+    if (this.#outlines !== null) {
+      this.object.remove(this.#outlines);
+      this.#outlines.geometry.dispose();
+      this.#outlines.dispose();
+      this.#outlines = null;
+    }
     this.#floor = null;
     this.#boxes = null;
     this.#decoration = null;

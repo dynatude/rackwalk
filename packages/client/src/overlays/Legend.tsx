@@ -9,7 +9,9 @@
 // Each entry is a small SVG sample beside its text name. The sample draws only from the entry's
 // `sample`, which holds the table entry that the Hall_Renderer draws the cue from: the colour, the
 // icon shape, and the Link dash lengths of a Health_State, the glyph primitives of a state cue, the
-// Power_Indicator symbol, the face marker, the Rack_Look's frame tint and band with its
+// Power_State symbol on the Power_Button cap with its ring colour or Pending pulse levels, the
+// face marker in its Pattern_Zone tone with its Kind_Tag border and letters, the flat pattern's
+// cells, the Type_Accent palette, the Free_Rack_Position band and the Landing_Mark ring, the Rack_Look's frame tint and band with its
 // Overview_Map cell (`outlineStrokes`, as the Overview_Map draws it), the highlight style's
 // colour, shape, pattern, and least width, the Link widths and sleeve spacing, the Quantity_Gauge
 // form and outline width, and the palette colour. The SVG is decorative (`aria-hidden`): the text
@@ -22,9 +24,11 @@ import type { AppStore } from "../app/store.js";
 import type { HallGeometry } from "../geometry/place-hall.js";
 import type {
   AppearanceRegistry,
+  FaceMarker,
   MarkerPattern,
   OverviewLook,
   OverviewPattern,
+  ShapeFeature,
 } from "../render-model/appearances.js";
 import type { ResolvedColorBy } from "../render-model/color-by.js";
 import { GAUGE_COLOUR, GAUGE_PIP_OFF_COLOUR } from "../render-model/equipment-instances.js";
@@ -90,8 +94,10 @@ function groupHeading(group: LegendGroup, colorBy: ResolvedColorBy): string {
       return "Health";
     case "equipment":
       return "Equipment";
+    case "pattern":
+      return "Patterns";
     case "power":
-      return "Power";
+      return "Power button";
     case "component":
       return "Components";
     case "link":
@@ -102,6 +108,8 @@ function groupHeading(group: LegendGroup, colorBy: ResolvedColorBy): string {
       return "Aisles";
     case "block":
       return "Zone blocks";
+    case "floor":
+      return "Floor marks";
     case "highlight":
       return "Highlights";
     case "gauge":
@@ -223,14 +231,182 @@ function patternFill(id: string, pattern: OverviewPattern, stroke: string): JSX.
   }
 }
 
-/** The swatch look of each face marker pattern; the Virtual_Switch band has dashed edges. */
-const MARKER_SWATCH_LOOKS: Readonly<Record<MarkerPattern, OverviewLook>> = {
-  "diagonal-hatch-band": { outline: "solid", pattern: "diagonal-hatch" },
-  "dot-grid-band": { outline: "solid", pattern: "dots" },
-  "port-row-band": { outline: "solid", pattern: "horizontal-lines" },
-  "dashed-port-row-band": { outline: "dashed", pattern: "horizontal-lines" },
-  "stacked-bar-band": { outline: "double", pattern: "horizontal-lines" },
+/** The Kind_Tag border of each face marker pattern: none, single, or double (Req 32, 33.5). */
+const MARKER_BORDERS: Readonly<Record<MarkerPattern, 0 | 1 | 2>> = {
+  "plain-tag": 0,
+  "single-border-tag": 1,
+  "double-border-tag": 2,
+  "port-row-band": 0,
+  "dashed-port-row-band": 0,
 };
+
+/** Whether the Pattern_Zone right of the Kind_Tag holds a row of port outlines, and dashed. */
+const MARKER_PORTS: Readonly<Record<MarkerPattern, "none" | "solid" | "dashed">> = {
+  "plain-tag": "none",
+  "single-border-tag": "none",
+  "double-border-tag": "none",
+  "port-row-band": "solid",
+  "dashed-port-row-band": "dashed",
+};
+
+/**
+ * A face marker: the Pattern_Zone in its tone with the Kind_Tag plate at its left end, the plate's
+ * border, its letters, and the row of port outlines of a Switch pattern (hall-polish Req 32, 34).
+ */
+function MarkerSample({
+  marker,
+  plate,
+  tone,
+}: {
+  marker: FaceMarker;
+  plate: string;
+  tone: string;
+}): JSX.Element {
+  const border = MARKER_BORDERS[marker.pattern];
+  const ports = MARKER_PORTS[marker.pattern];
+  const stroke = TEXT_COLOURS.primary;
+  const tag = { x: 0.2, y: 0.18, w: 1.2, h: 0.64 };
+  return (
+    <Svg viewBox="0 0 2.8 1">
+      <rect x={0} y={0} width={2.8} height={1} fill={plate} />
+      <rect x={0.1} y={0.06} width={2.6} height={0.88} fill={tone} />
+      <rect x={tag.x} y={tag.y} width={tag.w} height={tag.h} fill={tone} />
+      {border >= 1 ? (
+        <rect
+          x={tag.x + 0.02}
+          y={tag.y + 0.02}
+          width={tag.w - 0.04}
+          height={tag.h - 0.04}
+          fill="none"
+          stroke={stroke}
+          stroke-width={0.04}
+        />
+      ) : (
+        <g />
+      )}
+      {border === 2 ? (
+        <rect
+          x={tag.x + 0.1}
+          y={tag.y + 0.1}
+          width={tag.w - 0.2}
+          height={tag.h - 0.2}
+          fill="none"
+          stroke={stroke}
+          stroke-width={0.04}
+        />
+      ) : (
+        <g />
+      )}
+      <text
+        x={tag.x + tag.w / 2}
+        y={0.66}
+        font-size={0.42}
+        text-anchor="middle"
+        fill={stroke}
+        font-weight={marker.weight === "bold" ? 700 : 400}
+      >
+        {marker.text}
+      </text>
+      {ports === "none" ? (
+        <g />
+      ) : (
+        <g>
+          {[0, 1, 2, 3, 4].map((i) => (
+            <rect
+              key={i}
+              x={1.55 + i * 0.22}
+              y={0.38}
+              width={0.16}
+              height={0.24}
+              fill="none"
+              stroke={stroke}
+              stroke-width={0.03}
+              stroke-dasharray={ports === "dashed" ? "0.05 0.04" : undefined}
+            />
+          ))}
+        </g>
+      )}
+    </Svg>
+  );
+}
+
+/** One cell mark of a flat pattern, filled or outlined, in the box (x, y, w, h). */
+function cellMark(
+  shape: NonNullable<ShapeFeature["cellShape"]>,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): string {
+  switch (shape) {
+    case "rect":
+      return `M${x},${y} h${w} v${h} h${-w} Z`;
+    case "disc": {
+      const r = Math.min(w, h) / 2;
+      const cx = x + w / 2;
+      const cy = y + h / 2;
+      return `M${cx - r},${cy} a${r},${r} 0 1,0 ${2 * r},0 a${r},${r} 0 1,0 ${-2 * r},0 Z`;
+    }
+    case "chevron":
+      return `M${x},${y} L${x + w},${y + h / 2} L${x},${y + h} L${x + w / 3},${y + h / 2} Z`;
+    case "diamond":
+      return `M${x + w / 2},${y} L${x + w},${y + h / 2} L${x + w / 2},${y + h} L${x},${y + h / 2} Z`;
+  }
+}
+
+/**
+ * A flat pattern, drawn from its feature: each rectangle, split into its cells, with each cell's
+ * mark (hall-polish Requirement 33, criterion 2), on the Pattern_Zone tone.
+ */
+function FlatPatternSample({
+  feature,
+  plate,
+  tone,
+}: {
+  feature: ShapeFeature;
+  plate: string;
+  tone: string;
+}): JSX.Element {
+  const u0 = Math.min(...feature.rects.map((r) => r.u0));
+  const u1 = Math.max(...feature.rects.map((r) => r.u1));
+  const v0 = Math.min(...feature.rects.map((r) => r.v0));
+  const v1 = Math.max(...feature.rects.map((r) => r.v1));
+  const box = { x: 4, y: 3, w: W - 8, h: H - 6 };
+  const sx = (u: number) => box.x + ((u - u0) / (u1 - u0 || 1)) * box.w;
+  const sy = (v: number) => box.y + ((v1 - v) / (v1 - v0 || 1)) * box.h;
+  const columns = Math.max(1, feature.cells?.columns ?? 1);
+  const rows = Math.max(1, feature.cells?.rows ?? 1);
+  const shape = feature.cellShape ?? "rect";
+  const marks: string[] = [];
+  for (const r of feature.rects) {
+    const x0 = sx(r.u0);
+    const y0 = sy(r.v1);
+    const cw = (sx(r.u1) - x0) / columns;
+    const ch = (sy(r.v0) - y0) / rows;
+    for (let c = 0; c < columns; c += 1) {
+      for (let row = 0; row < rows; row += 1) {
+        // A repeated solid rectangle is a slot of its cell; every other mark fills most of it.
+        const narrow = feature.cells !== undefined && shape === "rect" && feature.fill === "solid";
+        const w = narrow ? cw * 0.5 : cw * 0.8;
+        const h = feature.cells === undefined ? ch : ch * 0.8;
+        marks.push(cellMark(shape, x0 + c * cw + (cw - w) / 2, y0 + row * ch + (ch - h) / 2, w, h));
+      }
+    }
+  }
+  const outline = feature.fill === "outline";
+  return (
+    <Svg>
+      <rect x={0} y={0} width={W} height={H} fill={plate} />
+      <rect x={2} y={1} width={W - 4} height={H - 2} fill={tone} />
+      <path
+        d={marks.join(" ")}
+        fill={outline ? "none" : feature.colour}
+        stroke={outline ? feature.colour : "none"}
+        stroke-width={outline ? 1 : 0}
+      />
+    </Svg>
+  );
+}
 
 /** A Rack_Kind look over a footprint: fill, pattern, and outline strokes. */
 function LookCell({
@@ -393,22 +569,25 @@ function Sample({ sample, id }: { sample: LegendSample; id: string }): JSX.Eleme
           />
         </Svg>
       );
-    case "face-marker": {
-      const look = MARKER_SWATCH_LOOKS[sample.marker.pattern];
+    case "face-marker":
+      return <MarkerSample marker={sample.marker} plate={sample.plate} tone={sample.tone} />;
+    case "flat-pattern":
+      return <FlatPatternSample feature={sample.feature} plate={sample.plate} tone={sample.tone} />;
+    case "type-accent": {
+      const n = Math.max(1, sample.palette.length);
+      const w = (W - 4) / n;
       return (
-        <Svg viewBox="0 0 2.8 1">
-          <rect x={0} y={0} width={2.8} height={1} fill={sample.plate} />
-          <LookCell id={id} look={look} fill={sample.plate} minX={0.1} maxX={1} />
-          <text
-            x={1.9}
-            y={0.72}
-            font-size={0.6}
-            text-anchor="middle"
-            fill={TEXT_COLOURS.primary}
-            font-weight={sample.marker.weight === "bold" ? 700 : 400}
-          >
-            {sample.marker.text}
-          </text>
+        <Svg>
+          {sample.palette.map((colour, i) => (
+            <rect
+              key={`${i}:${colour}`}
+              x={2 + i * w}
+              y={3}
+              width={Math.max(1, w - 1)}
+              height={H - 6}
+              fill={colour}
+            />
+          ))}
         </Svg>
       );
     }
@@ -422,20 +601,48 @@ function Sample({ sample, id }: { sample: LegendSample; id: string }): JSX.Eleme
           </text>
         </Svg>
       );
-    case "power":
+    case "power": {
+      // The ring around the cap in its Ring_Form's colour; the Pending pulse as its four levels,
+      // one quarter of the ring each. The symbol in the face text colour on the cap.
+      const cx = W / 2;
+      const r = 8;
+      const levels = sample.pulse ?? [];
+      const quarter = (i: number): string => {
+        const a0 = (i * Math.PI) / 2 - Math.PI / 2;
+        const a1 = a0 + Math.PI / 2;
+        return `M${cx + r * Math.cos(a0)},${mid + r * Math.sin(a0)} A${r},${r} 0 0,1 ${cx + r * Math.cos(a1)},${mid + r * Math.sin(a1)}`;
+      };
       return (
         <Svg>
-          <text
-            x={W / 2}
-            y={mid + 5}
-            font-size={14}
-            text-anchor="middle"
-            fill={TEXT_COLOURS.primary}
-          >
+          {levels.length > 0 ? (
+            <g>
+              {levels.map((colour, i) => (
+                <path
+                  key={`${i}:${colour}`}
+                  d={quarter(i)}
+                  fill="none"
+                  stroke={colour}
+                  stroke-width={2.5}
+                />
+              ))}
+            </g>
+          ) : (
+            <circle
+              cx={cx}
+              cy={mid}
+              r={r}
+              fill="none"
+              stroke={sample.ringColour}
+              stroke-width={2.5}
+            />
+          )}
+          <circle cx={cx} cy={mid} r={r - 1.5} fill={sample.cap} />
+          <text x={cx} y={mid + 3} font-size={8} text-anchor="middle" fill={TEXT_COLOURS.primary}>
             {sample.indicator.symbol}
           </text>
         </Svg>
       );
+    }
     case "state-cue":
       return (
         <Svg viewBox="-2.8 -1 5.6 2">
@@ -578,6 +785,45 @@ function Sample({ sample, id }: { sample: LegendSample; id: string }): JSX.Eleme
           >
             Aa
           </text>
+        </Svg>
+      );
+    }
+    case "free-rack": {
+      // A floor square with the outline band inset from its edge, at 200 px per metre.
+      const px = 200;
+      const inset = sample.inset * px;
+      const band = Math.max(1, sample.width * px);
+      return (
+        <Svg>
+          <rect x={0} y={0} width={W} height={H} fill={sample.floor} />
+          <rect
+            x={inset + band / 2}
+            y={inset / 2 + band / 2}
+            width={W - 2 * inset - band}
+            height={H - inset - band}
+            fill="none"
+            stroke={sample.outline}
+            stroke-width={band}
+          />
+        </Svg>
+      );
+    }
+    case "landing-mark": {
+      // The ring at 25 px per metre: its mid radius and its width from the two radii.
+      const px = 25;
+      const r = ((sample.innerRadius + sample.outerRadius) / 2) * px;
+      const width = Math.max(1, (sample.outerRadius - sample.innerRadius) * px);
+      return (
+        <Svg>
+          <rect x={0} y={0} width={W} height={H} fill={sample.floor} />
+          <circle
+            cx={W / 2}
+            cy={mid}
+            r={r}
+            fill="none"
+            stroke={sample.colour}
+            stroke-width={width}
+          />
         </Svg>
       );
     }

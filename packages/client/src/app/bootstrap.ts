@@ -88,6 +88,7 @@ import { GENERIC_CLIENT_PART } from "../extensions/generic/appearances.js";
 import { NETWORK_CLIENT_PART } from "../extensions/network/appearances.js";
 import type { TextMeasure } from "../geometry/face-layout.js";
 import type { HallGeometry, Pose } from "../geometry/place-hall.js";
+import type { Vec2 } from "../geometry/vec.js";
 import {
   cameraViewProjection,
   createInputController,
@@ -98,6 +99,7 @@ import { isFocusSwitchKey, keyLabel } from "../input/key-map.js";
 import { panelTargetOf } from "../navigation/face-panel.js";
 import { type NavigationClock, NavigationController } from "../navigation/navigation-controller.js";
 import { type OffScreenCue, offScreenCues } from "../navigation/off-screen.js";
+import type { PendingOverlay } from "../operations/operations-api.js";
 import {
   createOperationsController,
   type OperationsController,
@@ -141,6 +143,7 @@ import {
 import { faceFurnitureTable } from "../render-model/face-furniture.js";
 import { type InteractionOutlines, NO_OUTLINES } from "../render-model/highlight-instances.js";
 import { hallCamera } from "../renderer/camera.js";
+import type { PowerPress } from "../renderer/equipment-layer.js";
 import { HallSync, type HallSyncLayers } from "../renderer/hall-renderer.js";
 import { WebGL2UnavailableError } from "../renderer/viewport.js";
 import {
@@ -195,13 +198,30 @@ export interface RendererContext {
   onLowFrameRate(): void;
   /** The hovered and the focused Hall_Item, from the input controller (hall-polish Req 10.1). */
   outlines(): InteractionOutlines;
+  /**
+   * The floor point of the Landing_Mark, from the input controller, or null while none is shown
+   * (hall-polish Req 45.7); absent: never shown.
+   */
+  landingMark?(): Vec2 | null;
   /** Whether the Overhead_View is active, from the Navigation_Controller (hall-polish Req 5.12). */
   overheadView?(): boolean;
+  /**
+   * The Pending overlay of the accepted Operations (`OperationContext.pending`), which the
+   * Power_Button's ring reads (hall-polish Req 36.12); absent: none.
+   */
+  pendingOverlay?(): PendingOverlay | undefined;
+  /** The latest press of a Power_Button, for its press form (hall-polish Req 36.8); absent: none. */
+  powerPress?(): PowerPress | null;
   /**
    * How far the door is open during the Arrival_Transition, 0 to 1, from the Navigation_Controller
    * (hall-polish Req 10.6).
    */
   doorOpen?(): number;
+  /**
+   * The client log, where the renderer records a Face_Design that did not paint (hall-polish
+   * design.md, Error Handling); absent: nothing is recorded.
+   */
+  logger?: TransportLogger;
 }
 
 /** A renderer as the client uses it: the layers that `HallSync` keeps current, and its frame loop. */
@@ -609,10 +629,19 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
   let sync: HallSync | undefined;
 
   const outlines = signal<InteractionOutlines>(NO_OUTLINES);
+  // The Landing_Mark point that the input controller reports (hall-polish Req 45.7).
+  const landingMark = signal<Vec2 | null>(null);
+  // The latest Power_Button press, for its press form (hall-polish task 62.4; Req 36.8).
+  const powerPress = signal<PowerPress | null>(null);
+  // The Pending overlay of the Operations controller, which is created after the renderer.
+  let pendingOverlay: () => PendingOverlay | undefined = () => undefined;
   let renderer: HallRendererHandle;
   try {
     renderer = deps.createRenderer({
       outlines: () => outlines.peek(),
+      landingMark: () => landingMark.peek(),
+      pendingOverlay: () => pendingOverlay(),
+      powerPress: () => powerPress.peek(),
       canvas,
       store,
       settings,
@@ -624,6 +653,7 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
       geometry: () => sync?.geometry ?? null,
       renderSettings: frameSettings,
       reducedMotion,
+      logger: deps.logger,
       onLowFrameRate: () => {
         if (offer.tryOffer()) store.markReducedDetailOffered();
       },
@@ -728,7 +758,9 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
     onSessionEnded: leaveForSignIn,
     logger: deps.logger,
     timers: deps.timers,
+    now: deps.now,
   });
+  pendingOverlay = () => operations.context.peek()?.pending;
   const activity = startActivityReporter({
     target: document,
     client: backend,
@@ -1102,12 +1134,36 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
     settings,
     viewport: () => viewport.peek(),
     frames: deps.navigationClock,
+    // The Power_Button presses go to the same Operation request as the Front_Panel controls
+    // (hall-polish task 62.3; Req 36.16).
+    powerButton: {
+      registry,
+      context: () => {
+        const context = operations.context.peek();
+        return context === null
+          ? null
+          : {
+              ...context,
+              decls: store.declarations.peek(),
+              permissionDeterminedAt: operations.permissionDeterminedAt,
+              now: deps.now(),
+            };
+      },
+      request: (target, operation) => operations.pick({ target, operation, invoker: null }),
+      // The press form of the cap (Req 36.8), numbered so that a second press restarts it.
+      pressed: (key) => {
+        powerPress.value = { key, seq: (powerPress.peek()?.seq ?? 0) + 1 };
+      },
+    },
     effects: {
       showTooltip: (target) => {
         tooltip.value = target;
       },
       showOutlines: (next) => {
         outlines.value = next;
+      },
+      showLandingMark: (point) => {
+        landingMark.value = point;
       },
       announce,
       focusHallTarget: (target) => {
@@ -1236,6 +1292,11 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
       // A flip of the activity staleness redraws the activity gauges and traffic marks (Req 26.18).
       void store.activityStale.value;
       void outlines.value;
+      // The Landing_Mark shows from the next frame and leaves with the pointer (Req 45.7).
+      void landingMark.value;
+      // A Power_Button press and a new Pending overlay change the Power_Button (Req 36.8, 36.13).
+      void powerPress.value;
+      void operations.context.value?.pending;
       renderer.markDirty();
     }),
   ];
@@ -1399,6 +1460,9 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
           navigation.faceRearPanel(entityKey),
         );
         if (moved) store.enterInteractive(entityKey, "rear");
+      },
+      pressPowerButton: (entityKey) => {
+        input.pressPowerButton(entityKey);
       },
       panelFocused: (target) => input.panelFocused(target),
       panelTabOrder: (panel) => input.panelTabOrder(panel),

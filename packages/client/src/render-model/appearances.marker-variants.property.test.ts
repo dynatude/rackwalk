@@ -17,11 +17,11 @@ import {
 } from "./appearances.js";
 
 const PATTERNS: readonly MarkerPattern[] = [
-  "diagonal-hatch-band",
-  "dot-grid-band",
+  "plain-tag",
   "port-row-band",
   "dashed-port-row-band",
-  "stacked-bar-band",
+  "single-border-tag",
+  "double-border-tag",
 ];
 const FIELD_NAMES = ["represents", "kind", "tier"] as const;
 const WORDS = ["subnet", "virtual network", "vlan", "Port Group", "VSW"] as const;

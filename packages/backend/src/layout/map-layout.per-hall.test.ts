@@ -110,12 +110,12 @@ describe("mapLayout with one Layout_Definition per Data_Hall (administration des
 
     expect(skipped).toEqual([]);
     // New Equipment takes the Middle_Out_Order (hall-polish Req 24.1): 2, 1 for 2 Rack_Slots and
-    // 21, 20, 22 for 40.
+    // 16, 15, 17 for 30.
     expect(summary(layout, "region-1")).toEqual(["1 az-a: 1:2[v3@1 v1@2] 2:2[v2@2]"]);
     expect(summary(layout, "region-2")).toEqual([
       "1 az-b: 1:1[v4@1] 2:1[v5@1]",
       "2 az-b: 1:1[v6@1]",
     ]);
-    expect(summary(layout, "region-3")).toEqual(["1 az-c: 1:40[v8@20 v7@21 v9@22]"]);
+    expect(summary(layout, "region-3")).toEqual(["1 az-c: 1:30[v8@15 v7@16 v9@17]"]);
   });
 });

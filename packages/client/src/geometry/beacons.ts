@@ -3,7 +3,7 @@
 //
 // Each Row has four viewpoints at the eye height of 1.6 m: the centre line of the front aisle and
 // of the rear aisle, each 0.5 m beyond either end Rack. A face onto a Block_Aisle has that
-// Block_Aisle as its aisle, so its viewpoints stand on the Block_Aisle's centre line, 0.6 + 0.75 a
+// Block_Aisle as its aisle, so its viewpoints stand on the Block_Aisle's centre line, 0.5 + 0.75 a
 // from the Row's centre line; a face onto an outer aisle or onto the aisle shared with a
 // neighbouring Row of its side stands on that aisle's centre line (zone blocks, task 25.4). The
 // viewpoints read `row.frontAisle` and `row.rearAisle`, which `placeHall` sets for every case.

@@ -2,13 +2,15 @@
 //
 // **Validates: Requirements 3.8, 3.9, 3.10**
 //
-// For all pairs of the five Equipment appearances of Requirement 3, criteria 1 to 5
-// (`compute-host-server`, `compute-vm-server`, `network-switch`, `generic-unit`, and its
-// disk-shelf variant), the two appearances differ in at least one front shape feature that is at
-// least 20 mm wide on the drawn face and that stands at an On_Screen_Contrast of at least 1.2
-// against both plate shades around it. Every shape feature of each Equipment item of a generated
-// Layout lies within the Equipment box, and neither the Component_Area of either face nor the grid
-// cell of any Component on either face overlaps a shape feature of that face.
+// For all pairs of the Face_Designs of Requirement 3, criteria 1 to 5, Requirement 33, and
+// Requirement 34 (`compute-host-server`, `compute-vm-server`, the three Switch Face_Designs of
+// `network-switch`, and the Sealed_Unit Face_Design of each of the ten Resource_Category
+// patterns, which `generic-unit` and `generic-storage-unit` share; the disk-shelf variant is now
+// the storage pattern), the two differ in at least one front shape feature that is at least 20 mm
+// wide on the drawn face and that stands at an On_Screen_Contrast of at least 1.2 against both
+// plate shades around it. Every shape feature of each Equipment item of a generated Layout lies
+// within the Equipment box, and neither the Component_Area of either face nor the grid cell of
+// any Component on either face overlaps a shape feature of that face.
 import type {
   ComponentKey,
   EntityKey,
@@ -26,12 +28,19 @@ import { componentCellRect, rectsOverlap } from "../../test/support/face-footpri
 import { fixedComponent } from "../../test/support/fixed-hall.js";
 import { COMPUTE_APPEARANCE_IDS, COMPUTE_CLIENT_PART } from "../extensions/compute/appearances.js";
 import {
-  DISK_SHELF_TYPES,
   GENERIC_APPEARANCE_IDS,
   GENERIC_CLIENT_PART,
   PROVIDER_TYPE_FIELD,
 } from "../extensions/generic/appearances.js";
-import { NETWORK_APPEARANCE_IDS, NETWORK_CLIENT_PART } from "../extensions/network/appearances.js";
+import {
+  NAMED_PROVIDER_TYPES,
+  RESOURCE_CATEGORIES,
+} from "../extensions/generic/resource-categories.js";
+import {
+  NETWORK_APPEARANCE_IDS,
+  NETWORK_CLIENT_PART,
+  NETWORK_CUE_FIELDS,
+} from "../extensions/network/appearances.js";
 import {
   componentArea,
   componentPosition,
@@ -96,10 +105,30 @@ function registered(id: string): EquipmentAppearance {
 }
 
 const GENERIC_UNIT = registered(GENERIC_APPEARANCE_IDS.equipment);
-const DISK_SHELF = GENERIC_UNIT.shapeVariants?.find((v) => v.name === "disk-shelf");
+const STORAGE_UNIT = registered(GENERIC_APPEARANCE_IDS.storageEquipment);
+const SWITCH_UNIT = registered(NETWORK_APPEARANCE_IDS.switchEquipment);
+const SEALED_IDS: ReadonlySet<string> = new Set([
+  GENERIC_APPEARANCE_IDS.equipment,
+  GENERIC_APPEARANCE_IDS.storageEquipment,
+]);
 
-/** The five appearances of Requirement 3, criteria 1 to 5, each with its shape features. */
-const FIVE: readonly { name: string; features: readonly ShapeFeature[] }[] = [
+/** The features of the variant `name` of `appearance`. */
+function variantFeatures(appearance: EquipmentAppearance, name: string): readonly ShapeFeature[] {
+  return appearance.shapeVariants?.find((v) => v.name === name)?.features ?? [];
+}
+
+/**
+ * The Face_Design name of an item: a Sealed_Unit by its Resource_Category alone, since both
+ * Sealed_Unit appearances share each pattern (Requirement 33, criterion 6); any other by its
+ * appearance and variant.
+ */
+function designName(appearance: EquipmentAppearance, variant: string | undefined): string {
+  if (SEALED_IDS.has(appearance.id)) return `sealed-unit ${variant ?? "other"}`;
+  return variant === undefined ? appearance.id : `${appearance.id} ${variant}`;
+}
+
+/** The Face_Designs of Requirements 3, 33, and 34, each with its front shape features. */
+const DESIGNS: readonly { name: string; features: readonly ShapeFeature[] }[] = [
   {
     name: "compute-host-server",
     features: registered(COMPUTE_APPEARANCE_IDS.hostServer).features ?? [],
@@ -108,17 +137,31 @@ const FIVE: readonly { name: string; features: readonly ShapeFeature[] }[] = [
     name: "compute-vm-server",
     features: registered(COMPUTE_APPEARANCE_IDS.vmServer).features ?? [],
   },
+  { name: "network-switch", features: SWITCH_UNIT.features ?? [] },
+  { name: "network-switch subnet", features: variantFeatures(SWITCH_UNIT, "subnet") },
   {
-    name: "network-switch",
-    features: registered(NETWORK_APPEARANCE_IDS.switchEquipment).features ?? [],
+    name: "network-switch virtual-network",
+    features: variantFeatures(SWITCH_UNIT, "virtual-network"),
   },
-  { name: "generic-unit", features: GENERIC_UNIT.features ?? [] },
-  { name: "generic-unit disk-shelf", features: DISK_SHELF?.features ?? [] },
+  ...RESOURCE_CATEGORIES.map((category) => ({
+    name: `sealed-unit ${category}`,
+    features:
+      category === "other"
+        ? (GENERIC_UNIT.features ?? [])
+        : variantFeatures(GENERIC_UNIT, category),
+  })),
 ];
 
 /** The look of a feature, without its name or faces: what a viewer sees. */
 const lookOf = (f: ShapeFeature) =>
-  JSON.stringify({ rects: f.rects, colour: f.colour, fill: f.fill, cells: f.cells ?? null });
+  JSON.stringify({
+    rects: f.rects,
+    colour: f.colour,
+    fill: f.fill,
+    cells: f.cells ?? null,
+    cellShape: f.cellShape ?? "rect",
+    dashed: f.dashed === true,
+  });
 
 /** The front features of `own` that `other` has not got in the same look. */
 function unmatchedFront(
@@ -206,27 +249,32 @@ const overlaps = (
     { u0: b.u0, u1: b.u1, v0: b.v0, v1: b.v1 },
   );
 
-/** A provider type: a disk-shelf type in any letter case, or another type. */
+/**
+ * A provider type: a type that the Resource_Category mapping names, so every category's pattern
+ * appears, in any letter case, or a type that it does not name.
+ */
 const arbProviderType: fc.Arbitrary<string | undefined> = fc.oneof(
   fc
     .tuple(
-      fc.constantFrom(...DISK_SHELF_TYPES),
-      fc.array(fc.boolean(), { minLength: 40, maxLength: 40 }),
+      fc.constantFrom(...NAMED_PROVIDER_TYPES.map(([type]) => type)),
+      fc.array(fc.boolean(), { minLength: 60, maxLength: 60 }),
     )
     .map(([t, up]) =>
       Array.from(t)
         .map((c, i) => (up[i] === true ? c.toUpperCase() : c.toLowerCase()))
         .join(""),
     ),
-  fc.constantFrom(
-    "ec2:instance",
-    "rds:db",
-    "Microsoft.Sql/servers",
-    "s3:buckets",
-    "ec2:volume ",
-    "",
-  ),
+  fc.constantFrom("no:such-type", "s3:buckets", "ec2:volume ", ""),
   fc.constant(undefined),
+);
+
+/** What a Switch stands for: nothing, a subnet, or a virtual network, in any letter case. */
+const arbRepresents: fc.Arbitrary<string | undefined> = fc.constantFrom(
+  undefined,
+  "subnet",
+  "SUBNET",
+  "virtual network",
+  "Virtual Network",
 );
 
 const SLOTS = 64;
@@ -240,6 +288,7 @@ const arbCase = fc.record({
     maxLength: SLOTS,
   }),
   types: fc.array(arbProviderType, { minLength: SLOTS, maxLength: SLOTS }),
+  represents: fc.array(arbRepresents, { minLength: SLOTS, maxLength: SLOTS }),
 });
 
 /** The Layout and state with provider types on the Generic entities and Components on both faces. */
@@ -250,6 +299,10 @@ function buildState(c: CaseValue): LayoutAndState {
     const providerType = c.types[i % SLOTS];
     if (entity.kind === GENERIC && providerType !== undefined) {
       entity.fields = { ...entity.fields, [PROVIDER_TYPE_FIELD]: providerType };
+    }
+    const represents = c.represents[i % SLOTS];
+    if (entity.kind === SWITCH && represents !== undefined) {
+      entity.fields = { ...entity.fields, [NETWORK_CUE_FIELDS.represents]: represents };
     }
     const [front, rear] = c.counts[i % SLOTS] ?? [0, 0];
     const add = (face: PanelFace, n: number) => {
@@ -268,12 +321,15 @@ function buildState(c: CaseValue): LayoutAndState {
 type CaseValue = typeof arbCase extends fc.Arbitrary<infer T> ? T : never;
 
 describe("Property 6: Equipment appearances differ by a shape feature without colour", () => {
-  it("has the five appearances registered, the disk-shelf variant among them", () => {
-    expect(DISK_SHELF).toBeDefined();
-    for (const a of FIVE) expect(a.features.length, a.name).toBeGreaterThan(0);
+  it("has the fifteen Face_Designs registered, and the two Sealed_Unit appearances share each pattern", () => {
+    expect(DESIGNS).toHaveLength(15);
+    expect(new Set(DESIGNS.map((d) => d.name)).size).toBe(DESIGNS.length);
+    for (const a of DESIGNS) expect(a.features.length, a.name).toBeGreaterThan(0);
+    expect(STORAGE_UNIT.features).toEqual(GENERIC_UNIT.features);
+    expect(STORAGE_UNIT.shapeVariants).toEqual(GENERIC_UNIT.shapeVariants);
   });
 
-  it("every pair of the five differs by a wide, contrasting front feature; every feature lies in the box and outside the Component_Area", () => {
+  it("every pair of the Face_Designs differs by a wide, contrasting front feature; every feature lies in the box and outside the Component_Area", () => {
     fc.assert(
       fc.property(arbCase, (c) => {
         const state = fromLayoutAndState(buildState(c));
@@ -286,15 +342,15 @@ describe("Property 6: Equipment appearances differ by a shape feature without co
           const fields = state.entities.get(entityKey as EntityKey)?.fields;
           const variant = shapeVariantOf(appearance, fields);
           const features = variant?.features ?? appearance.features ?? [];
-          const name = variant !== undefined ? `${appearance.id} ${variant.name}` : appearance.id;
-          const own = FIVE.find((a) => a.name === name);
+          const name = designName(appearance, variant?.name);
+          const own = DESIGNS.find((a) => a.name === name);
           if (own === undefined) {
-            failures.push(`${entityKey}: appearance ${name} is none of the five`);
+            failures.push(`${entityKey}: Face_Design ${name} is none of the fifteen`);
             continue;
           }
 
-          // Req 3.8: against each other of the five, seen on this item's front face.
-          for (const other of FIVE) {
+          // Req 3.8, 33.4, 34.4: against each other Face_Design, seen on this item's front face.
+          for (const other of DESIGNS) {
             if (other.name === own.name) continue;
             if (distinguishing(own.features, other.features, equipment.frontFace) === undefined) {
               failures.push(`${name} and ${other.name} differ by no qualifying shape feature`);

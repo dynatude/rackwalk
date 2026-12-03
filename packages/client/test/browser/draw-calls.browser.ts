@@ -38,6 +38,12 @@
 // facing the whole first block (`frontPose`), facing the Rear_Panel of the first Host_Server,
 // which looks across the Hot_Aisle at the Rear_Panels of the next Row, and in the Overhead_View.
 // Reduced motion is on, so each move is instant and no Critical indicator blinks.
+//
+// Task 66.3 (Requirement 27, criterion 5; Requirement 29, criterion 14; Requirement 38, criterion
+// 3): the VM_Racks hold 30 Rack_Slots, and the frames also record which additions of 2026-12-03
+// drew, by the names of the layers' meshes (`featureOf`): the Power_Buttons, the Kind_Tags, the
+// Type_Accents (a plate instance with an accent rectangle), the Rack_Cores (instances of the Rack
+// boxes in the Rack_Core colour, one per Rack), and the Free_Rack_Position outlines.
 import {
   COMPUTE_KINDS,
   type ComponentKey,
@@ -64,6 +70,7 @@ import { act } from "preact/test-utils";
 import {
   type BufferGeometry,
   type Camera,
+  InstancedMesh,
   type Material,
   type Object3D,
   Scene,
@@ -82,6 +89,9 @@ import { threeRenderer } from "../../src/app/bootstrap-three.js";
 import { EYE_HEIGHT, type Pose, placeHall } from "../../src/geometry/place-hall.js";
 import { vec3 } from "../../src/geometry/vec.js";
 import { browserNavigationClock } from "../../src/navigation/navigation-controller.js";
+import { HALL_COLOURS } from "../../src/overlays/palette.js";
+import { ACCENT_RECT_ATTRIBUTE } from "../../src/renderer/face-material.js";
+import { srgbHexToLinear } from "../../src/renderer/glyph-layout.js";
 import type { SettingsStorage } from "../../src/settings/settings.js";
 import { fromLayoutAndState } from "../../src/state/displayed-state.js";
 import { fakeFetch, fakeWebSocketCtor, flush } from "../support/fake-transport.js";
@@ -194,6 +204,8 @@ const DECLARATIONS = [COMPUTE_DECL, NETWORK_DECL, GENERIC_DECL];
 
 // ---- The halls ----------------------------------------------------------------------------------
 
+/** The VM_Slots_Per_Rack default of hall-polish Requirement 40 (task 66.3). */
+const VM_SLOTS_PER_RACK = 30;
 const HOSTS_PER_RACK = 4;
 const VMS_PER_RACK = 8;
 const SWITCHES_PER_RACK = 2;
@@ -267,7 +279,7 @@ function block(id: string, firstPosition: number): Block {
   const power = (i: number): FieldValues => ({ powerState: i % 4 === 3 ? "Stopped" : "Running" });
   const racks = [
     rack(1, 20, HOSTS_PER_RACK, host),
-    rack(2, 40, VMS_PER_RACK, vm, power),
+    rack(2, VM_SLOTS_PER_RACK, VMS_PER_RACK, vm, power),
     rack(3, 40, SWITCHES_PER_RACK, {
       rackKind: NET.networkRack,
       equipmentKind: NET.switchEquipment,
@@ -281,7 +293,7 @@ function block(id: string, firstPosition: number): Block {
       (i) => ({ providerType: PROVIDER_TYPES[i % PROVIDER_TYPES.length] ?? "" }),
     ),
     rack(5, 20, HOSTS_PER_RACK, host),
-    rack(6, 40, VMS_PER_RACK, vm, power),
+    rack(6, VM_SLOTS_PER_RACK, VMS_PER_RACK, vm, power),
   ];
   const keysOf = (r: FixedRack | undefined) => (r?.placements ?? []).map(([key]) => key);
   const hosts = [...keysOf(racks[0]), ...keysOf(racks[4])];
@@ -452,11 +464,64 @@ interface FrameCount {
   calls: number;
   /** The draws of the scene pass by object, labelled by the path of names from the scene. */
   byObject: Map<string, number>;
+  /** The Face_Design additions that the scene pass drew (task 66.3; `featuresOf`). */
+  features: Set<Feature>;
+  /** The Rack_Cores among the drawn instances of the Rack boxes (Req 38.3). */
+  rackCores: number;
+}
+
+/** The additions of 2026-12-03 whose draws task 66.3 checks. */
+const FEATURES = [
+  "Power_Button",
+  "Kind_Tag",
+  "Type_Accent",
+  "Rack_Core",
+  "Free_Rack_Position",
+] as const;
+type Feature = (typeof FEATURES)[number];
+
+const RACK_CORE_LINEAR = srgbHexToLinear(HALL_COLOURS.rackCore);
+
+/** The instances of `mesh` whose colour is the Rack_Core's. */
+function rackCoreCount(mesh: InstancedMesh): number {
+  const colours = mesh.instanceColor?.array;
+  if (colours === undefined) return 0;
+  let n = 0;
+  for (let i = 0; i < mesh.count; i++) {
+    if (RACK_CORE_LINEAR.every((c, j) => Math.abs((colours[i * 3 + j] ?? -1) - c) < 1e-5)) n++;
+  }
+  return n;
+}
+
+/** Whether a drawn plate instance of `mesh` carries a Type_Accent rectangle that is not empty. */
+function drawsAccent(mesh: InstancedMesh): boolean {
+  const rects = mesh.geometry.getAttribute(ACCENT_RECT_ATTRIBUTE)?.array;
+  if (rects === undefined) return false;
+  for (let i = 0; i < mesh.count; i++) {
+    const u0 = rects[i * 4] ?? 0;
+    const u1 = rects[i * 4 + 2] ?? 0;
+    if (u1 > u0) return true;
+  }
+  return false;
+}
+
+/** The feature of task 66.3 that a drawn object shows, by the names of the layers' meshes. */
+function featureOf(object: Object3D): Feature | undefined {
+  if (!(object instanceof InstancedMesh) || object.count === 0) return undefined;
+  const name = object.name;
+  if (name.startsWith("power-button-")) return "Power_Button";
+  if (name.startsWith("kind-tag ")) return "Kind_Tag";
+  if (name.startsWith("face-plates ")) return drawsAccent(object) ? "Type_Accent" : undefined;
+  if (name === "rack-boxes") return rackCoreCount(object) > 0 ? "Rack_Core" : undefined;
+  if (name === "decoration-free-rack-outlines") return "Free_Rack_Position";
+  return undefined;
 }
 
 const frames: FrameCount[] = [];
 const hooked = new WeakSet<Object3D>();
 let current: Map<string, number> | null = null;
+let currentFeatures = new Set<Feature>();
+let currentRackCores = 0;
 
 function materialName(material: Material | Material[]): string {
   const one = Array.isArray(material) ? material[0] : material;
@@ -517,6 +582,9 @@ function hookScene(scene: Scene): void {
       if (current !== null && calls > 0) {
         const label = labelOf(object);
         current.set(label, (current.get(label) ?? 0) + calls);
+        const feature = featureOf(object);
+        if (feature !== undefined) currentFeatures.add(feature);
+        if (feature === "Rack_Core") currentRackCores = rackCoreCount(object as InstancedMesh);
       }
       after.call(this, renderer, ...rest);
     };
@@ -553,11 +621,18 @@ function installCounter(): void {
     if (target === null) return;
     renderer.info.reset();
     current = new Map();
+    currentFeatures = new Set();
+    currentRackCores = 0;
     hookScene(this);
   };
   hooks.onAfterRender = function (this: Scene, renderer: WebGLRenderer) {
     if (renderer.getRenderTarget() !== null) return;
-    frames.push({ calls: renderer.info.render.calls, byObject: current ?? new Map() });
+    frames.push({
+      calls: renderer.info.render.calls,
+      byObject: current ?? new Map(),
+      features: currentFeatures,
+      rackCores: currentRackCores,
+    });
     current = null;
   };
 }
@@ -891,5 +966,52 @@ describe("the draw calls per frame with zone blocks (Req 27.5; task 46.2)", () =
     expect(differences(s, l)).toEqual([]);
     expect(l.calls).toBe(s.calls);
     expect(l.calls).toBeLessThanOrEqual(MAX_DRAW_CALLS);
+  });
+});
+
+describe("the draw calls per frame with the Face_Designs (Req 27.5, 29.14, 38.3; task 66.3)", () => {
+  /** The features drawn in any pose of `measured`. */
+  const drawn = (measured: Record<PoseName, FrameCount>) =>
+    [...new Set(POSES.flatMap((pose) => [...measured[pose].features]))].sort();
+
+  it("lays the VM_Racks out at 30 Rack_Slots", () => {
+    const vmRacks = SMALL.response.dataHall.rows
+      .flatMap((row) => row.racks)
+      .filter((rack) => rack.rackKind === COMPUTE_KINDS.vmRack);
+    expect(vmRacks.length).toBeGreaterThan(0);
+    for (const rack of vmRacks) expect(rack.slotCount).toBe(VM_SLOTS_PER_RACK);
+  });
+
+  it("draws the Power_Buttons, Kind_Tags, Type_Accents, Rack_Cores, and Free_Rack_Position outlines in both halls", () => {
+    const all = [...FEATURES].sort();
+    expect(drawn(small)).toEqual(all);
+    expect(drawn(large)).toEqual(all);
+    // The Power_Buttons, the Kind_Tags, and the Type_Accents of the faces facing the camera.
+    for (const measured of [small, large]) {
+      for (const feature of ["Power_Button", "Kind_Tag", "Type_Accent"] as const) {
+        expect(measured.front.features.has(feature)).toBe(true);
+      }
+    }
+  });
+
+  it("draws every Rack_Core within the Rack boxes, so no Rack_Core adds a draw call (Req 38.3)", () => {
+    for (const [data, measured] of [
+      [SMALL, small],
+      [LARGE, large],
+    ] as const) {
+      for (const pose of POSES) {
+        expect(measured[pose].rackCores).toBe(data.counts.racks);
+        const rackBoxCalls = [...measured[pose].byObject]
+          .filter(([label]) => label.includes(" rack-boxes "))
+          .reduce((n, [, calls]) => n + calls, 0);
+        expect(rackBoxCalls).toBe(1);
+      }
+    }
+  });
+
+  it.each(POSES)("keeps the same number of draw calls with them, at most 200 (%s)", (pose) => {
+    expect(differences(small[pose], large[pose])).toEqual([]);
+    expect(large[pose].calls).toBe(small[pose].calls);
+    expect(large[pose].calls).toBeLessThanOrEqual(MAX_DRAW_CALLS);
   });
 });

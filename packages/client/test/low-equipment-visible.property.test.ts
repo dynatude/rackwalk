@@ -1,9 +1,9 @@
 // Feature: low-equipment-not-visible, Property 1: Bug Condition - Every Rack_Slot can be brought into view.
 // For any hall laid out with the default geometry options, including low-equipment halls of every
-// Rack_Kind and Rack_Slot count and the reported hall, and for any Rack face, (a) `dMax ≥ 2.8 m`
-// and the level farthest walkable pose of that face has the whole face (0 to 2.0 m) in view, so
-// every resolved Equipment item of the Rack shows its Status_LED (and VM_Marker on a VM_Server) on
-// that face; and (b) for any hall laid out with the default options or an explicit aisle width,
+// Rack_Kind and Rack_Slot count and the reported hall, and for any Rack face, (a) `dMax ≥ 1.6 m`
+// and the farthest walkable pose of that face, with the view tilted down by 15 degrees, has the
+// whole face (0 to the Rack top at 2.0 m) in view, so every resolved Equipment item of the Rack
+// shows its Status_LED (and VM_Marker on a VM_Server) on that face; and (b) for any hall laid out with the default options or an explicit aisle width,
 // any Equipment item, and any face, `facePanel` gives a walkable pose within Interaction_Distance
 // of the panel, pitched within ±60°, from which the panel is in view and its Status_LED is shown.
 //
@@ -18,6 +18,11 @@
 // largest distance, at most Interaction_Distance, at which the floor point on the face's normal
 // through the face centre is walkable and lies in that face's aisle.
 //
+// Part (a) is restated for the 2.0 m default aisle (hall-polish task 70.4, design choice 51,
+// decisions item 112, option A): it checked `dMax ≥ 2.8 m` with a level view, which a 2.0 m aisle
+// cannot give; it now checks `dMax ≥ 1.6 m` with the view pitched −15 degrees, from which the
+// lens shows the face from the floor up to the Rack top at every distance from 1.6 to 2.0 m.
+//
 // For the reported case (2 VM_Servers in Rack_Slots 1 and 2 of one VM_Rack in one Row), the draw
 // path of the Hall_Renderer runs without WebGL, from the (a) pose and the (b) poses, front and
 // rear: the store's hall event goes through the real `HallSync` (renderer/hall-renderer.ts) to a
@@ -26,7 +31,7 @@
 //      camera's view;
 //   2. instances: `EquipmentLayer.instances` holds it;
 //   3. indicators and batches: its `FaceIndicator` on that face draws the Status_LED and the
-//      VM_Marker, and `equipmentFrameBatches` holds its plate, Status_LED, icon, marker band, and,
+//      VM_Marker, and `equipmentFrameBatches` holds its plate, Status_LED, icon, Kind_Tag plate, and,
 //      on the front, its Power_Indicator;
 //   4. meshes: every batch is the instance data of a mesh of the layer that is in the scene graph,
 //      visible, counted, with an unlimited draw range, instance colours, and an update range.
@@ -114,8 +119,13 @@ const NUM_RUNS = 100;
 const TEST_TIMEOUT_MS = 300_000;
 /** The aspect ratio of a 1920 × 1080 view. */
 const ASPECT = 16 / 9;
-/** The farthest walkable pose must stand at least this far from the face (design.md, Property 1a). */
-const MIN_FARTHEST_DISTANCE = 2.8;
+/**
+ * The farthest walkable pose must stand at least this far from the face (design.md, Property 1a,
+ * restated by hall-polish decisions item 112 for the 2.0 m default aisle).
+ */
+const MIN_FARTHEST_DISTANCE = 1.6;
+/** The pitch of the part (a) view: tilted down by 15 degrees (hall-polish decisions item 112). */
+const FARTHEST_VIEW_PITCH = -Math.PI / 12;
 /** The pitch range of a `facePanel` pose, a constant of this test (design.md, PITCH_LIMIT). */
 const MAX_PITCH = Math.PI / 3;
 const FACES: readonly PanelFace[] = ["front", "rear"];
@@ -175,10 +185,24 @@ function dMax(geometry: HallGeometry, rack: RackPlacement, face: PanelFace): num
   return Math.max(0, d);
 }
 
+/** The pose at eye height `d` metres out from the face centre, facing the face, with the pitch. */
+function poseFacing(face: PlaneRect, d: number, pitch: number): Pose {
+  const p = floorOut(face, d);
+  return poseOf(
+    vec3(p.x, EYE_HEIGHT, p.z),
+    headingOf({ x: -face.normal.x, z: -face.normal.z }),
+    pitch,
+  );
+}
+
 /** The level pose at eye height `d` metres out from the face centre, facing the face. */
 function levelPoseFacing(face: PlaneRect, d: number): Pose {
-  const p = floorOut(face, d);
-  return poseOf(vec3(p.x, EYE_HEIGHT, p.z), headingOf({ x: -face.normal.x, z: -face.normal.z }), 0);
+  return poseFacing(face, d, 0);
+}
+
+/** The part (a) pose: `d` metres out from the face, tilted down by FARTHEST_VIEW_PITCH. */
+function farthestPoseFacing(face: PlaneRect, d: number): Pose {
+  return poseFacing(face, d, FARTHEST_VIEW_PITCH);
 }
 
 /** The Hall_Renderer's camera at the pose. */
@@ -189,6 +213,11 @@ function cameraFor(geometry: HallGeometry, pose: Pose): Camera {
 /** The lowest height on a face that a camera with the pitch sees from horizontal distance `d`. */
 function lowestVisible(d: number, pitch: number): number {
   return EYE_HEIGHT + d * Math.tan(pitch - HALL_FOV_Y / 2);
+}
+
+/** The highest height on a face that a camera with the pitch sees from horizontal distance `d`. */
+function highestVisible(d: number, pitch: number): number {
+  return EYE_HEIGHT + d * Math.tan(pitch + HALL_FOV_Y / 2);
 }
 
 /** The Equipment items of each Rack. */
@@ -218,7 +247,7 @@ const m = (v: number) => `${v.toFixed(3)} m`;
 
 // ---- Part (a): the farthest walkable pose ---------------------------------------------------
 
-/** `dMax ≥ 2.8 m` for every face of every Rack. */
+/** `dMax ≥ 1.6 m` for every face of every Rack. */
 function assertFarEnough(geometry: HallGeometry): void {
   for (const rack of geometry.racks.values()) {
     for (const face of FACES) {
@@ -243,13 +272,19 @@ function assertFarthestPoseShowsAll(state: DisplayedState, geometry: HallGeometr
         d,
         `(a) dMax of the ${face} face of ${rack.id} is ${m(d)}, below ${MIN_FARTHEST_DISTANCE} m`,
       ).toBeGreaterThanOrEqual(MIN_FARTHEST_DISTANCE);
-      const lowest = lowestVisible(d, 0);
+      const lowest = lowestVisible(d, FARTHEST_VIEW_PITCH);
       expect(
         lowest,
-        `(a) the lowest height in the level view ${m(d)} from the ${face} face of ${rack.id} ` +
-          `is ${m(lowest)}, above the floor`,
+        `(a) the lowest height in the view pitched −15° ${m(d)} from the ${face} face of ` +
+          `${rack.id} is ${m(lowest)}, above the floor`,
       ).toBeLessThanOrEqual(0);
-      const pose = levelPoseFacing(plane, d);
+      const highest = highestVisible(d, FARTHEST_VIEW_PITCH);
+      expect(
+        highest,
+        `(a) the highest height in the view pitched −15° ${m(d)} from the ${face} face of ` +
+          `${rack.id} is ${m(highest)}, below the Rack top at ${m(RACK_HEIGHT)}`,
+      ).toBeGreaterThanOrEqual(RACK_HEIGHT);
+      const pose = farthestPoseFacing(plane, d);
       const camera = cameraFor(geometry, pose);
       for (const y of [0, RACK_HEIGHT]) {
         expect(
@@ -510,8 +545,8 @@ function assertDrawn(hall: DrawnHall, keys: readonly EntityKey[], face: PanelFac
       faceInstances.marker !== undefined &&
         batches.markerBands
           .get(faceInstances.marker.pattern)
-          ?.includes(faceInstances.marker.band) === true,
-      `step 3 (batches): ${face} VM_Marker band of ${key}`,
+          ?.includes(faceInstances.marker.plate) === true,
+      `step 3 (batches): ${face} VM_Marker Kind_Tag plate of ${key}`,
     ).toBe(true);
     if (face === "front") {
       const power = faceInstances.power;
@@ -527,7 +562,7 @@ function assertDrawn(hall: DrawnHall, keys: readonly EntityKey[], face: PanelFac
     }
   }
   // Step 4: meshes. The layer writes the batches under the size laws of the frame's view
-  // (hall-polish task 14.2, decisions item 3), which may grow the Status_LEDs, icons, and bands
+  // (hall-polish task 14.2, decisions item 3), which may grow the Status_LEDs, icons, and Kind_Tag plates
   // of far faces, so the meshes are compared with the batches of that view.
   const meshes = instancedMeshes(layer.object);
   const written = equipmentFrameBatches(layer.instances, indicators, sizeLawView(camera));
@@ -582,7 +617,7 @@ describe("Property 1 (reported case): 2 VM_Servers in Rack_Slots 1 and 2 of one 
   const state = fromLayoutAndState(response);
   const geometry = placeHall(state.layout);
 
-  it("(a) shows the whole VM_Rack, front and rear, from the farthest walkable level pose", () => {
+  it("(a) shows the whole VM_Rack, front and rear, from the farthest walkable pose pitched −15°", () => {
     assertFarthestPoseShowsAll(state, geometry);
   });
 
@@ -591,10 +626,10 @@ describe("Property 1 (reported case): 2 VM_Servers in Rack_Slots 1 and 2 of one 
   });
 
   for (const face of FACES) {
-    it(`(a) draws both VM_Servers on the ${face} from the farthest walkable level pose`, () => {
+    it(`(a) draws both VM_Servers on the ${face} from the farthest walkable pose pitched −15°`, () => {
       drawAndAssert(response, REPORTED_VM_KEYS, face, (g) => {
         const rack = reportedRack(g);
-        return cameraFor(g, levelPoseFacing(rackFace(rack, face), dMax(g, rack, face)));
+        return cameraFor(g, farthestPoseFacing(rackFace(rack, face), dMax(g, rack, face)));
       });
     });
 
@@ -665,7 +700,7 @@ describe("Property 1: every Rack_Slot can be brought into view", () => {
   );
 
   it(
-    "(a) generated halls with the default options: dMax ≥ 2.8 m for every Rack face",
+    "(a) generated halls with the default options: dMax ≥ 1.6 m for every Rack face",
     () => {
       fc.assert(
         fc.property(arbDataHallLayout(), (hall) => {

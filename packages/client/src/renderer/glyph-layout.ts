@@ -428,6 +428,12 @@ export interface TextLabel {
    */
   weight?: TextWeight;
   /**
+   * The atlas family: the Plex Sans atlas of `weight` unless stated; `mono` for the texts in the
+   * Text_Windows of the Equipment faces, which the Equipment layer draws with the Mono atlas
+   * (hall-polish design choice 36). `labelInstances` lays a label out with the atlas it is given.
+   */
+  font?: "mono";
+  /**
    * The factor, from `MIN_WIDTH_SCALE` to 1 and 1 by default, that `labelInstances` multiplies
    * into the `right` axis of each glyph's offset and width, so a floor name narrows to fit its
    * place. The em height, which the size laws read, is unchanged (hall-polish design choice 29).

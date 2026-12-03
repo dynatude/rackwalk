@@ -15,7 +15,9 @@
 //   Requirement 2, criteria 1, 9, 10). Each empty Rack_Slot (`blankingSlots`) holds a
 //   Blanking_Panel on the front and on the rear, flush with the outer plane of the posts and
 //   spanning the 0.484 m between them (criterion 7); a Blanking_Panel is a plain dark box with no
-//   Status_LED, label, face marker, or shape feature (criterion 8).
+//   Status_LED, label, face marker, or shape feature (criterion 8). Behind them, each Rack holds its
+//   Rack_Core (`rackCoreBox`, from `RackPlacement.core`), a dark box among the Rack boxes, so the
+//   slot gaps show it and nothing behind the Rack (hall-polish Requirement 38, criteria 1 and 3).
 // - The top cap, from 1.88 m to 2.0 m, carries on its front and rear faces the Rack_Look band
 //   (`RackBandInstance`: the outline and pattern of the Rack_Kind's Overview_Map cell, pattern
 //   features at least `RACK_BAND_MIN_FEATURE_LENGTH` long) along its upper edge, and below the
@@ -23,24 +25,27 @@
 //   that stood on the Rack top from 2.0 m to 2.04 m is gone: nothing of a Rack but the
 //   Rack_Beacon rises above 2.0 m (hall-polish Requirement 2, criterion 13; decisions item 16).
 //   Seen from a Row-end viewpoint at the aisle centre, a sight line to height h of a beacon
-//   crosses the footprint edge at 1.6 + t × (h − 1.6), where t = (a / 2) / (a / 2 + 0.6) for the
-//   aisle width a (design choice 11). For the bottom of the light band at 2.45 m, the 1.2 m
-//   minimum aisle (t = 0.5) gives about 2.03 m and the 3.0 m default aisle (t = 5 / 7) about
-//   2.21 m, both above the 2.0 m Rack top, so the whole band stays in view (Requirement 3,
-//   criterion 3). With the strip, the 1.2 m aisle hid the band below 2.48 m. Decorations above
+//   crosses the footprint edge at 1.6 + t × (h − 1.6), where t = (a / 2) / (a / 2 + 0.5) for the
+//   aisle width a and the 1.0 m Rack depth (design choices 11 and 39). For the bottom of the light
+//   band at 2.45 m, the 1.2 m minimum aisle (t = 6 / 11) gives about 2.06 m and the 2.0 m default
+//   aisle (t = 2 / 3) about 2.17 m; a viewpoint on a Block_Aisle (1.5 a wide, t = 0.75 a /
+//   (0.75 a + 0.5)) gives about 2.15 m at the narrowest and 2.24 m at the default. Every crossing
+//   lies above the 2.0 m Rack top, so the whole band stays in view (Requirement 3, criterion 3). With the strip, the 1.2 m aisle hid the band below 2.48 m. Decorations above
 //   the Rows stay at or above 2.7 m, above every sight line from 1.6 m to a band (at most 2.6 m);
 //   the rises of Links from the top caps into the Cable_Trays stand between 2.0 m and 2.8 m and
 //   count among the parts that may block a sight line (hall-polish design, Property 5).
 // - The Rack label is two lines in the top cap below the band (hall-polish Requirement 9,
 //   criterion 2; decisions items 1 and 16): the Short_Rack_Name in Bold at 56 mm, and below it the
 //   Rack_Kind's name at 32 mm, 88 mm of em height in the 92 mm between the cap bottom and the band.
-//   While the Availability_Zone Color_By_Mode is active, the second line names the Availability_Zone
-//   of the Rack's Row, or states `NO_AVAILABILITY_ZONE_TEXT` (hall-polish Requirement 4,
-//   criterion 10): the cap has no room for a third line, and the Rack_Kind stays shown by the frame
+//   While the Availability_Zone Color_By_Mode is active, the second line is the Zone_Label of the
+//   Rack's Row, or states `NO_AVAILABILITY_ZONE_TEXT` (hall-polish Requirement 4, criterion 10;
+//   Requirement 41, criteria 7 and 8): the cap has no room for a third line, and the Rack_Kind stays shown by the frame
 //   tint and the Rack_Look band.
-// - A Row sign shows the Short_Row_Name in Bold at 150 mm and the Availability_Zone, or
-//   `NO_AVAILABILITY_ZONE_TEXT` for a Row that holds none, at 80 mm (Requirement 1, criterion 3;
-//   hall-polish Requirement 9, criterion 4; decisions item 2).
+// - A Row sign shows the Zone_Label in Bold at 150 mm, or broken over two lines of 90 to 120 mm by
+//   `breakZoneLabel` where it is wider than the plate less 20 mm at each side, and below it the
+//   Short_Row_Name at 80 mm; a Row that holds no Availability_Zone shows `NO_AVAILABILITY_ZONE_TEXT`
+//   in place of the Zone_Label (Requirement 1, criterion 3; hall-polish Requirement 9, criterion 4;
+//   Requirement 41, criteria 2, 3, and 8; design choice 45; decisions items 2, 68, and 105).
 // - The Rack_Slot numbers stand on the front and rear posts at the viewer's left of each face, at
 //   `slotNumberEmMetres` of the slot height (hall-polish Requirement 2, criterion 12). They are kept
 //   apart from `labels`, so the renderer draws them in their own text meshes (task 13.1).
@@ -102,6 +107,7 @@ import { plexBoldWidthEm } from "./font-metrics.js";
 import { HEALTH_ICON } from "./health-icons.js";
 import { shortRackName, shortRowName } from "./short-names.js";
 import { slotNumberEmMetres } from "./text-size.js";
+import { breakZoneLabel, ROW_SIGN_ZONE_LABEL_EM_HEIGHT } from "./zone-label.js";
 
 // ---- Dimensions and colours ---------------------------------------------------------------------
 
@@ -140,12 +146,17 @@ export const RACK_BAND_OFFSET = 0.001;
 export const LABEL_OFFSET = 0.002;
 /** The thickness of a Row sign plate, between the Row's end face and the sign face. */
 export const ROW_SIGN_PLATE_THICKNESS = 0.01;
-/** The em height of the Short_Row_Name, in Bold (hall-polish Requirement 9, criterion 4). */
-export const ROW_SIGN_TITLE_EM_HEIGHT = 0.15;
-/** The em height of the Availability_Zone line (hall-polish Requirement 9, criterion 4). */
-export const ROW_SIGN_ZONE_EM_HEIGHT = 0.08;
-/** The margin of the sign text at each edge of the plate. */
+/**
+ * The em height of the large line, the Zone_Label in Bold, where it fits on one line (hall-polish
+ * Requirement 9, criterion 4; Requirement 41, criterion 2).
+ */
+export const ROW_SIGN_TITLE_EM_HEIGHT = ROW_SIGN_ZONE_LABEL_EM_HEIGHT;
+/** The em height of the small line, the Short_Row_Name (hall-polish Requirement 9, criterion 4). */
+export const ROW_SIGN_ROW_NAME_EM_HEIGHT = 0.08;
+/** The margin of the sign text at the top and bottom edges of the plate. */
 export const ROW_SIGN_MARGIN = 0.04;
+/** The margin of the sign text at each side of the plate (hall-polish Requirement 41, criterion 2). */
+export const ROW_SIGN_SIDE_MARGIN = 0.02;
 /** The statement on the Row sign of a Row that holds no Availability_Zone (Requirement 1.3). */
 export const NO_AVAILABILITY_ZONE_TEXT = "No Availability Zone";
 export const TRAY_RAIL_WIDTH = 0.02;
@@ -163,6 +174,8 @@ export const STATIC_HALL_COLOURS = {
   aisle: "#3a414a",
   /** The Blanking_Panel over each empty Rack_Slot (hall-polish Requirement 2, criterion 8). */
   blankingPanel: HALL_COLOURS.blankingPanel,
+  /** The Rack_Core inside each Rack_Frame, darker than every face (hall-polish Requirement 38). */
+  rackCore: HALL_COLOURS.rackCore,
   /** The strokes and features of the Rack_Look band on the top cap. */
   rackBand: TEXT_COLOURS.muted,
   rackLabel: HALL_TEXT_COLOURS.rackLabel,
@@ -316,12 +329,14 @@ export function buildStaticHall(
   const topColours = rackTopColours(geometry, blockTints(geometry));
   for (const rack of geometry.racks.values()) {
     const look = rackLookOf(rack.rackKind);
-    boxes.push(...rackBoxes(rack, look, topColours.get(rack.id)));
+    boxes.push(...rackBoxes(rack, look, topColours.get(rack.id)), rackCoreBox(rack));
     rearFittings.push(...rearFittingBoxes(rack));
     bands.push(...rackBands(rack, look));
     const zone =
       options.availabilityZoneMode === true
-        ? { availabilityZone: geometry.rows.get(rack.row)?.availabilityZone ?? null }
+        ? {
+            zoneLabel: geometry.rows.get(rack.row)?.zoneLabel ?? NO_AVAILABILITY_ZONE_TEXT,
+          }
         : undefined;
     labels.push(...rackLabels(rack, geometry.dataHallId, measure, zone));
     slotNumbers.push(...slotNumberLabels(rack));
@@ -417,6 +432,18 @@ export function rackBoxes(
 }
 
 /**
+ * The Rack_Core of `rack` from `RackPlacement.core`: one plain box in `rackCore`, between the
+ * posts, from the plinth top to the top-cap bottom, and between the front and rear planes of the
+ * Equipment boxes, so the gaps around the units show it and nothing behind the Rack. It is one
+ * more instance of the Rack box mesh, so it adds no draw call (hall-polish Requirement 38,
+ * criteria 1 and 3; design choice 41). Its top lies under the top cap, so it keeps its colour in
+ * the Overhead_View.
+ */
+export function rackCoreBox(rack: RackPlacement): BoxInstance {
+  return boxBetween(rack.core.min, rack.core.max, STATIC_HALL_COLOURS.rackCore);
+}
+
+/**
  * The rear fittings of `rack` from `RackPlacement.rearFittings`: the two power strips, then the two
  * cable managers, left then right as seen from the rear. Each is a plain box in its dark colour,
  * with no light in a Health_State colour, standing in the channel between a rear post and its
@@ -493,17 +520,17 @@ export const plexBoldMeasure: TextMeasure = (text, height) => plexBoldWidthEm(te
 /**
  * The two lines of a Rack label (Requirement 1, criterion 2; hall-polish Requirement 9,
  * criterion 2): the Short_Rack_Name, then the Rack_Kind's name, or, with `zone` (the
- * Availability_Zone mode), the zone statement of the Rack's Row (hall-polish Requirement 4,
- * criterion 10).
+ * Availability_Zone mode), the Zone_Label of the Rack's Row (hall-polish Requirement 4,
+ * criterion 10; Requirement 41, criterion 7).
  */
 export function rackLabelLines(
   rack: Pick<RackPlacement, "id" | "rackKind">,
   dataHallId: DataHallId,
-  zone?: Pick<RowPlacement, "availabilityZone">,
+  zone?: Pick<RowPlacement, "zoneLabel">,
 ): { name: string; second: string } {
   return {
     name: shortRackName(rack.id, dataHallId),
-    second: zone === undefined ? rack.rackKind : rowZoneText(zone),
+    second: zone === undefined ? rack.rackKind : zone.zoneLabel,
   };
 }
 
@@ -529,7 +556,7 @@ export function rackLabels(
   rack: RackPlacement,
   dataHallId: DataHallId,
   measure: TextMeasure,
-  zone?: Pick<RowPlacement, "availabilityZone">,
+  zone?: Pick<RowPlacement, "zoneLabel">,
 ): TextLabel[] {
   const { name, second } = rackLabelLines(rack, dataHallId, zone);
   const nameHeight = fitTextHeight(plexBoldMeasure, name, RACK_NAME_EM_HEIGHT, RACK_LABEL_WIDTH);
@@ -579,11 +606,6 @@ export function slotNumberLabels(rack: RackPlacement): TextLabel[] {
   return out;
 }
 
-/** The text of the second line of a Row sign (Requirement 1, criterion 3). */
-export function rowZoneText(row: Pick<RowPlacement, "availabilityZone">): string {
-  return row.availabilityZone ?? NO_AVAILABILITY_ZONE_TEXT;
-}
-
 /** The plate of a Row sign, between the Row's end face and the sign face. */
 export function rowSignPlate(sign: RowSign): BoxInstance {
   const { face } = sign;
@@ -600,25 +622,28 @@ export function rowSignPlate(sign: RowSign): BoxInstance {
 }
 
 /**
- * The rises of the two Row sign lines above the sign centre (negative below it) on a plate of
- * `plateHeight`: the 150 mm title above the 80 mm zone line, within `ROW_SIGN_MARGIN` of the top
- * and bottom edges, with the height left split evenly above, between, and below them.
+ * The rises above the sign centre (negative below it) of lines of the em heights `heights`, top
+ * to bottom, on a plate of `plateHeight`: within `ROW_SIGN_MARGIN` of the top and bottom edges,
+ * with the height left split evenly above, between, and below them.
  */
-export function rowSignLineRises(plateHeight: number): { title: number; zone: number } {
+export function rowSignLineRises(plateHeight: number, heights: readonly number[]): number[] {
   const inner = plateHeight - 2 * ROW_SIGN_MARGIN;
-  const gap = Math.max(0, (inner - ROW_SIGN_TITLE_EM_HEIGHT - ROW_SIGN_ZONE_EM_HEIGHT) / 3);
-  const top = inner / 2;
-  return {
-    title: top - gap - ROW_SIGN_TITLE_EM_HEIGHT / 2,
-    zone: -top + gap + ROW_SIGN_ZONE_EM_HEIGHT / 2,
-  };
+  const total = heights.reduce((sum, h) => sum + h, 0);
+  const gap = Math.max(0, (inner - total) / (heights.length + 1));
+  let top = inner / 2;
+  return heights.map((h) => {
+    const rise = top - gap - h / 2;
+    top -= gap + h;
+    return rise;
+  });
 }
 
 /**
- * The two lines of a Row sign (Requirement 1, criterion 3; hall-polish Requirement 9,
- * criterion 4): the Short_Row_Name in Bold at `ROW_SIGN_TITLE_EM_HEIGHT`, then the
- * Availability_Zone statement at `ROW_SIGN_ZONE_EM_HEIGHT`, each centred within the plate less
- * `ROW_SIGN_MARGIN` at each side; a line wider than that shrinks to fit.
+ * The lines of a Row sign (Requirement 1, criterion 3; hall-polish Requirement 9, criterion 4;
+ * Requirement 41, criteria 2, 3, and 8): the Zone_Label in Bold at `ROW_SIGN_TITLE_EM_HEIGHT`, or
+ * the two lines of `breakZoneLabel` at 90 to 120 mm, then the Short_Row_Name at
+ * `ROW_SIGN_ROW_NAME_EM_HEIGHT`, each centred within the plate less `ROW_SIGN_SIDE_MARGIN` at each
+ * side; a Short_Row_Name wider than that shrinks to fit.
  */
 export function rowSignLabels(
   row: RowPlacement,
@@ -627,24 +652,27 @@ export function rowSignLabels(
   measure: TextMeasure,
 ): TextLabel[] {
   const { face } = sign;
-  const width = face.width - 2 * ROW_SIGN_MARGIN;
-  const rises = rowSignLineRises(face.height);
-  const at = (rise: number) =>
-    labelFrame({ ...face, center: add3(face.center, scale3(face.up, rise)) });
-  const title = shortRowName(row.id, dataHallId);
-  const zone = rowZoneText(row);
+  const width = face.width - 2 * ROW_SIGN_SIDE_MARGIN;
+  const name = shortRowName(row.id, dataHallId);
+  const zoneLines = breakZoneLabel(sign.zoneLabel, plexBoldMeasure, width);
+  const nameHeight = fitTextHeight(measure, name, ROW_SIGN_ROW_NAME_EM_HEIGHT, width);
+  const rises = rowSignLineRises(face.height, [...zoneLines.map((l) => l.height), nameHeight]);
+  const at = (i: number) =>
+    labelFrame({ ...face, center: add3(face.center, scale3(face.up, rises[i] ?? 0)) });
   return [
+    ...zoneLines.map(
+      (line, i): TextLabel => ({
+        text: line.text,
+        frame: at(i),
+        height: line.height,
+        color: STATIC_HALL_COLOURS.signTitle,
+        weight: "bold",
+      }),
+    ),
     {
-      text: title,
-      frame: at(rises.title),
-      height: fitTextHeight(plexBoldMeasure, title, ROW_SIGN_TITLE_EM_HEIGHT, width),
-      color: STATIC_HALL_COLOURS.signTitle,
-      weight: "bold",
-    },
-    {
-      text: zone,
-      frame: at(rises.zone),
-      height: fitTextHeight(measure, zone, ROW_SIGN_ZONE_EM_HEIGHT, width),
+      text: name,
+      frame: at(zoneLines.length),
+      height: nameHeight,
       color: STATIC_HALL_COLOURS.signZone,
     },
   ];

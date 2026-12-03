@@ -66,7 +66,11 @@
 // Generic_Resources in at least 300 Generic_Racks and 8,000 Storage_Resources in at least 200
 // Storage_Racks, below the network scale of Assumption 7 where `ALL_SCALE` says why. Its Rows
 // therefore hold five Availability_Zones, and the 2,000 resources without a zone fill Rows without
-// one, so the Data_Hall has five Zone_Blocks and the Regional_Block (hall-polish task 46.4). Its rounds
+// one, so the Data_Hall has five Zone_Blocks and the Regional_Block (hall-polish task 46.4). It
+// leaves VM_Slots_Per_Rack at its default of 30 (hall-polish Requirement 40, criterion 5; task
+// 66.2), so its 20,000 VMs fill at least 670 VM_Racks (134 per zone, about 667 in all), and the
+// scale hall checks that every VM_Rack has 30 Rack_Slots; `rackCountsOf` gives the Racks of each
+// Rack_Kind that the benchmarks report. Its rounds
 // turn 250 VMs to fault, 250 Network_Ports to `linkState` Down, 250 Virtual_Interfaces to
 // `connectionState` Disconnected, and 250 Generic_Resources to warning. The `virtual-switch`
 // profile (network-topology design choice 24; Requirement 11, criterion 29) enables the
@@ -225,6 +229,13 @@ export interface HallScale {
   /** The Switches that report `represents`: the Virtual_Switches (network-topology Req 14). */
   readonly virtualSwitches: number;
   readonly networkRacks: number;
+  readonly hostRacks: number;
+  readonly vmRacks: number;
+  /**
+   * The Rack_Slot count of every VM_Rack: 0 without VM_Racks, -1 where two VM_Racks differ
+   * (hall-polish Requirement 40, criterion 5).
+   */
+  readonly vmRackSlots: number;
   readonly networkPorts: number;
   readonly virtualInterfaces: number;
   readonly networkCables: number;
@@ -349,6 +360,19 @@ const ALL_SCALE = {
   storageResources: 8_000,
 } as const;
 
+/**
+ * VM_Slots_Per_Rack of the `all` profile (hall-polish Requirement 40, criterion 5; task 66.2). The
+ * profile's Backend_Configuration sets no `vmSlotsPerRack`, so the default of 30 is in effect, and
+ * the scale hall checks that every VM_Rack has that many Rack_Slots before anything is measured.
+ */
+const ALL_VM_SLOTS_PER_RACK = CORE_SETTING_RANGES.vmSlotsPerRack.default;
+/** 4,000 VMs per zone in VM_Racks of 30 Rack_Slots: 134 per zone (about 667 for 20,000 VMs). */
+const ALL_MIN_VM_RACKS =
+  ALL_ZONES * Math.ceil(SCALE_TARGET.vms / ALL_ZONES / ALL_VM_SLOTS_PER_RACK);
+/** 400 Hosts per zone in Host_Racks of 20 Rack_Slots: 20 per zone. */
+const ALL_MIN_HOST_RACKS =
+  ALL_ZONES *
+  Math.ceil(SCALE_TARGET.hosts / ALL_ZONES / CORE_SETTING_RANGES.hostSlotsPerRack.default);
 /** 54 per zone for 2,160 at 40 Rack_Slots, and 30 for the 1,200 without a zone. */
 const ALL_MIN_GENERIC_RACKS = 300;
 /** 36 per zone for 1,440 at 40 Rack_Slots, and 20 for the 800 without a zone. */
@@ -595,10 +619,18 @@ const PROFILES: Readonly<Record<ScaleHallProfile, ProfileSetup>> = {
     },
     extensionCounts: ALL_EXTENSION_COUNTS,
     expected: {
-      exact: { ...ALL_SCALE },
-      atLeast: { genericRacks: ALL_MIN_GENERIC_RACKS, storageRacks: ALL_MIN_STORAGE_RACKS },
+      exact: { ...ALL_SCALE, vmRackSlots: ALL_VM_SLOTS_PER_RACK },
+      atLeast: {
+        hostRacks: ALL_MIN_HOST_RACKS,
+        vmRacks: ALL_MIN_VM_RACKS,
+        genericRacks: ALL_MIN_GENERIC_RACKS,
+        storageRacks: ALL_MIN_STORAGE_RACKS,
+      },
     },
     countsLine: (scale) =>
+      `${formatCount(scale.hosts)} Hosts in ${formatCount(scale.hostRacks)} Host_Racks, ` +
+      `${formatCount(scale.vms)} VMs in ${formatCount(scale.vmRacks)} VM_Racks of ` +
+      `${formatCount(scale.vmRackSlots)} Rack_Slots, ` +
       `${formatCount(scale.switches)} Switches in ${formatCount(scale.networkRacks)} Network_Racks, ` +
       `${formatCount(scale.networkPorts)} Network_Ports, ` +
       `${formatCount(scale.virtualInterfaces)} Virtual_Interfaces, ` +
@@ -750,8 +782,16 @@ export function scaleOf(state: WorldState, id: DataHallId): HallScale {
   let genericRacks = 0;
   let storageRacks = 0;
   let networkRacks = 0;
+  let hostRacks = 0;
+  let vmRacks = 0;
+  let vmRackSlots = 0;
   for (const rack of contents.racks.values()) {
-    if (rack.rackKind === GENERIC_KINDS.rack) {
+    if (rack.rackKind === COMPUTE_KINDS.hostRack) {
+      hostRacks += 1;
+    } else if (rack.rackKind === COMPUTE_KINDS.vmRack) {
+      vmRacks += 1;
+      vmRackSlots = vmRacks === 1 || vmRackSlots === rack.slotCount ? rack.slotCount : -1;
+    } else if (rack.rackKind === GENERIC_KINDS.rack) {
       genericRacks += 1;
     } else if (rack.rackKind === GENERIC_KINDS.storageRack) {
       storageRacks += 1;
@@ -774,6 +814,9 @@ export function scaleOf(state: WorldState, id: DataHallId): HallScale {
     switches,
     virtualSwitches,
     networkRacks,
+    hostRacks,
+    vmRacks,
+    vmRackSlots,
     networkPorts,
     virtualInterfaces,
     networkCables,
@@ -782,6 +825,48 @@ export function scaleOf(state: WorldState, id: DataHallId): HallScale {
     racks: contents.racks.size,
     rows: contents.rows.size,
   };
+}
+
+/** The Racks of one Rack_Kind in the Data_Hall, with their distinct Rack_Slot counts ascending. */
+export interface RackKindCount {
+  readonly rackKind: string;
+  readonly racks: number;
+  readonly slotCounts: readonly number[];
+}
+
+/**
+ * The Racks of each Rack_Kind of the Data_Hall in the WorldState, by Rack_Kind name in code-unit
+ * order, which the benchmarks report with the frame rates (hall-polish Requirement 40, criterion 5).
+ */
+export function rackCountsOf(state: WorldState, id: DataHallId): RackKindCount[] {
+  const contents = hallContentsOf(state, id);
+  if (contents === undefined) {
+    throw new Error(`expected the Data_Hall ${id}`);
+  }
+  const byKind = new Map<string, { racks: number; slotCounts: Set<number> }>();
+  for (const rack of contents.racks.values()) {
+    const entry = byKind.get(rack.rackKind) ?? { racks: 0, slotCounts: new Set<number>() };
+    entry.racks += 1;
+    entry.slotCounts.add(rack.slotCount);
+    byKind.set(rack.rackKind, entry);
+  }
+  return [...byKind.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([rackKind, { racks, slotCounts }]) => ({
+      rackKind,
+      racks,
+      slotCounts: [...slotCounts].sort((a, b) => a - b),
+    }));
+}
+
+/** The Rack counts of each Rack_Kind as one line of a report. */
+export function rackCountsLine(counts: readonly RackKindCount[]): string {
+  return counts
+    .map(
+      ({ rackKind, racks, slotCounts }) =>
+        `${formatCount(racks)} ${rackKind} (${slotCounts.join(" or ")} Rack_Slots)`,
+    )
+    .join(", ");
 }
 
 /** Where the scale differs from the expectation, one line each; empty where it meets it. */
@@ -1180,6 +1265,8 @@ export interface StartedScaleHall extends ScaleHall {
   readonly hallId: DataHallId;
   /** The counts of the Data_Hall after the first full refresh, checked against the profile's. */
   readonly scale: HallScale;
+  /** The Racks of each Rack_Kind of the Data_Hall after the first full refresh (`rackCountsOf`). */
+  readonly rackCounts: readonly RackKindCount[];
   /** The Change_Events built from the first full read. */
   readonly changes: ScaleChanges;
   /**
@@ -1236,10 +1323,11 @@ export async function startScaleHall(
         `the ${profile} scale hall does not hold the profile's counts: ${mismatches.join("; ")}`,
       );
     }
+    const rackCounts = rackCountsOf(state, hallId);
     const changes = new ScaleChanges(raw, profile);
     const user = await hall.signIn("Administrator");
     progress(
-      `the ${profile} scale hall ${hallId} (${scale.racks} Racks; ${scaleCountsLine(scale, profile)}) is served at ${address.url}`,
+      `the ${profile} scale hall ${hallId} (${scale.racks} Racks: ${rackCountsLine(rackCounts)}; ${scaleCountsLine(scale, profile)}) is served at ${address.url}`,
     );
     return {
       ...hall,
@@ -1247,6 +1335,7 @@ export async function startScaleHall(
       user,
       hallId,
       scale,
+      rackCounts,
       changes,
       deliverChangedItems: (round) => {
         const events = changes.round(round);

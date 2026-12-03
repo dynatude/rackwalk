@@ -86,7 +86,7 @@ describe("resolveLayoutOptions without a Layout_Definition", () => {
   it("uses the glossary defaults where the Backend_Configuration sets nothing", () => {
     expect(optionsFor({}).options).toEqual({
       hostSlotsPerRack: 20,
-      vmSlotsPerRack: 40,
+      vmSlotsPerRack: 30,
       racksPerRow: 20,
       rackKindSlots: {},
     });
@@ -123,7 +123,7 @@ describe("resolveLayoutOptions without a Layout_Definition", () => {
 
     expect(optionsFor(config).options).toEqual({
       hostSlotsPerRack: 12,
-      vmSlotsPerRack: 40,
+      vmSlotsPerRack: 30,
       racksPerRow: 20,
       rackKindSlots: {},
     });

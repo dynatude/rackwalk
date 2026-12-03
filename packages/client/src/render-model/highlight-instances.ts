@@ -9,9 +9,16 @@
 //   Association_Kind and Link_Kind, from `resolveAssociations` (`selection/associations.ts`);
 // - the Equipment items or Links of the picked Health_Summary count, from `summaryHighlight`
 //   (`health/summary.ts`). Its Overview_Map Racks are the Overview_Map's to draw, not the 3D view's.
-// This module turns each highlighted Hall_Item into line segments: an outline around both faces
-// of an Equipment item, an outline in front of a Component's marker, and a hollow band, two rails,
-// along a Link's route through the Cable_Trays (`routeLink`).
+// This module turns each highlighted Hall_Item into line segments: an outline around the
+// Camera_Side_Face of an Equipment item (`cameraSideFace` from the frame's `eye`; hall-polish
+// Req 42.1, 42.2, task 63.3), or around both faces without an `eye`, an outline in front of a
+// Component's marker, and a hollow band, two rails, along a Link's route through the Cable_Trays
+// (`routeLink`). Each segment carries its neighbours along the line, so the Hall_Renderer joins
+// the lines at each corner and bend without a notch or an overlap, and an Equipment segment
+// carries the box of the item's own Rack for the own-Rack test of the See_Through_Outline
+// (design choice 47; Req 42.3, 42.8). The Hall_Renderer draws every line from its pixel coverage,
+// at least `HIGHLIGHT_MIN_LINE_PIXELS` wide, with every dash and gap at least
+// `HIGHLIGHT_MIN_DASH_PIXELS` long (`highlightPatternScale`; Req 42.6 to 42.8).
 //
 // Telling the highlights apart without colour perception (Requirement 5, criterion 5):
 // - the Selected_Item highlight is a solid outline, and a solid pair of rails on a Link;
@@ -58,7 +65,7 @@ import {
 } from "../geometry/component-position.js";
 import { routeLink } from "../geometry/link-route.js";
 import type { HallGeometry } from "../geometry/place-hall.js";
-import { add3, distance3, scale3, sub3, type Vec3 } from "../geometry/vec.js";
+import { add3, type Box3, distance3, scale3, sub3, type Vec3 } from "../geometry/vec.js";
 import type { HighlightSet } from "../health/summary.js";
 import { OUTLINE_RIM } from "../overlays/palette.js";
 import { srgbHexToLinear } from "../renderer/glyph-layout.js";
@@ -69,8 +76,9 @@ import {
   isEquipmentResolved,
   isLinkResolved,
 } from "../state/displayed-state.js";
+import { cameraSideFace, outlineFor } from "./camera-side.js";
 import { MARKER_DEPTH, markerSize } from "./component-instances.js";
-import { linkKindOf } from "./link-instances.js";
+import { LINK_MIN_DASH_PIXELS, linkKindOf, linkPatternScale } from "./link-instances.js";
 
 // ---- Patterns ---------------------------------------------------------------------------------
 
@@ -201,6 +209,221 @@ float highlightCross(float side, float halfPixels, float hollow) {
 }
 `;
 
+// ---- Pixel-sized patterns and coverage (hall-polish Requirement 42, criteria 6 to 8) ----------
+
+/** The shortest dash or gap that a highlight is drawn with, in pixels (Req 42.6). */
+export const HIGHLIGHT_MIN_DASH_PIXELS = LINK_MIN_DASH_PIXELS;
+/** The narrowest that any highlight line, or either rail of a Link band, is drawn, in pixels (Req 42.7). */
+export const HIGHLIGHT_MIN_LINE_PIXELS = 1.5;
+
+/** The shortest dash or gap of the pattern of `code`, in pattern units; Infinity for solid. */
+export function highlightShortestUnits(code: number): number {
+  if (code > -0.5 && code < 0.5) return Number.POSITIVE_INFINITY;
+  if (code < -1.5) return Math.min(PATTERN_LONG_DASH, PATTERN_LONG_DASH_PERIOD - PATTERN_LONG_DASH);
+  if (code < 0) return Math.min(PATTERN_DOT, PATTERN_DOT_PERIOD - PATTERN_DOT);
+  return Math.round(code) >= 2
+    ? Math.min(PATTERN_DASH, PATTERN_GAP, PATTERN_GROUP_GAP)
+    : Math.min(PATTERN_DASH, PATTERN_GROUP_GAP);
+}
+
+/**
+ * The factor by which the whole pattern of `code` is lengthened where one pattern unit covers
+ * `pixelsPerUnit` pixels, so each dash and gap is at least `HIGHLIGHT_MIN_DASH_PIXELS` long
+ * (Req 42.6): `linkPatternScale` over the pattern's shortest length in units, 1 where the units
+ * already give that, else the least power of two that does. The Hall_Renderer takes it for each
+ * fragment of each segment from the segment's own units per pixel; `HIGHLIGHT_COVERAGE_GLSL`
+ * agrees.
+ */
+export function highlightPatternScale(code: number, pixelsPerUnit: number): number {
+  return linkPatternScale(highlightShortestUnits(code), pixelsPerUnit);
+}
+
+/** The lit length of the pattern of `code` over [0, t] pattern units, repeated with its period. */
+export function highlightLitIntegral(code: number, t: number): number {
+  if (code > -0.5 && code < 0.5) return t;
+  const repeat = (period: number, on: number) => {
+    const k = Math.floor(t / period);
+    return k * on + Math.min(Math.max(t - k * period, 0), on);
+  };
+  if (code < -1.5) return repeat(PATTERN_LONG_DASH_PERIOD, PATTERN_LONG_DASH);
+  if (code < 0) return repeat(PATTERN_DOT_PERIOD, PATTERN_DOT);
+  const dashes = Math.round(code);
+  const step = PATTERN_DASH + PATTERN_GAP;
+  const group = dashes * step - PATTERN_GAP;
+  const period = group + PATTERN_GROUP_GAP;
+  const k = Math.floor(t / period);
+  const u = Math.min(t - k * period, group);
+  const j = Math.floor(u / step);
+  return (
+    k * dashes * PATTERN_DASH + j * PATTERN_DASH + Math.min(Math.max(u - j * step, 0), PATTERN_DASH)
+  );
+}
+
+/**
+ * The share of a pixel whose footprint along the line is `footprint` pattern units, centred at
+ * `along`, that the pattern of `code` lights: the dash ends drawn from their coverage (Req 42.8).
+ */
+export function highlightPatternCoverage(code: number, along: number, footprint: number): number {
+  if (code > -0.5 && code < 0.5) return 1;
+  const w = Math.max(footprint, 1e-6);
+  const lit = highlightLitIntegral(code, along + w / 2) - highlightLitIntegral(code, along - w / 2);
+  return Math.min(Math.max(lit / w, 0), 1);
+}
+
+/**
+ * The half width in pixels of a highlight line of `width` metres at `pixelsPerMetre`, at least
+ * half its `minPixels`, and wide enough that the line, or each rail of a band whose middle share
+ * `hollow` is empty, is at least `HIGHLIGHT_MIN_LINE_PIXELS` wide (Req 42.7). The vertex shader
+ * agrees.
+ */
+export function highlightHalfPixels(
+  width: number,
+  pixelsPerMetre: number,
+  minPixels: number,
+  hollow: number,
+): number {
+  const half = 0.5 * Math.max(width * pixelsPerMetre, minPixels);
+  const least =
+    hollow > 0 ? HIGHLIGHT_MIN_LINE_PIXELS / (1 - hollow) : 0.5 * HIGHLIGHT_MIN_LINE_PIXELS;
+  return Math.max(half, least);
+}
+
+/**
+ * The coverage of a pixel `sidePixels` across from the middle of a highlight line of half width
+ * `halfPixels` with the middle share `hollow` empty (Req 42.8): `all`, the share that the line and
+ * its rim cover, and `lit`, the share that the line alone covers, each from the pixel's overlap
+ * with the band's edges, so every edge of the line and of its rim is smooth. The pixel shows
+ * `lit` of the line colour, `all - lit` of the rim colour, and the rest of what lies behind.
+ * `HIGHLIGHT_COVERAGE_GLSL` agrees; `highlightCross` gives the same bands at the pixel centre.
+ */
+export function highlightCoverage(
+  sidePixels: number,
+  halfPixels: number,
+  hollow: number,
+): { all: number; lit: number } {
+  const clamp01 = (n: number) => Math.min(Math.max(n, 0), 1);
+  const d = Math.abs(sidePixels);
+  const inner = hollow * halfPixels;
+  const innerAll = hollow > 0 ? clamp01(d - (inner - OUTLINE_RIM_PIXELS) + 0.5) : 1;
+  const innerLit = hollow > 0 ? clamp01(d - inner + 0.5) : 1;
+  const all = clamp01(halfPixels + OUTLINE_RIM_PIXELS - d + 0.5) * innerAll;
+  const lit = Math.min(clamp01(halfPixels - d + 0.5) * innerLit, all);
+  return { all, lit };
+}
+
+/** The distance by which the own-Rack test moves the Rack's entry point towards the camera, in metres. */
+export const OWN_RACK_EPSILON = 0.005;
+
+/**
+ * The share of the way from `eye` to `point`, in [0, 1], at which the line between them enters
+ * `box`: 0 where the eye is inside the box, 1 where the line does not meet the box before the
+ * point. The own-Rack test of design choice 47 (Req 42.3, 42.4): a point of an Equipment item's
+ * outline that the depth buffer finds hidden counts as hidden only where something lies nearer to
+ * the camera than this entry into the item's own Rack. `HIGHLIGHT_OWN_RACK_GLSL` agrees.
+ */
+export function ownRackEntry(box: Box3, eye: Vec3, point: Vec3): number {
+  let near = 0;
+  let far = 1;
+  for (const axis of ["x", "y", "z"] as const) {
+    const from = eye[axis];
+    const d = point[axis] - from;
+    const lo = box.min[axis];
+    const hi = box.max[axis];
+    if (Math.abs(d) < 1e-9) {
+      if (from < lo || from > hi) return 1;
+      continue;
+    }
+    const t1 = (lo - from) / d;
+    const t2 = (hi - from) / d;
+    near = Math.max(near, Math.min(t1, t2));
+    far = Math.min(far, Math.max(t1, t2));
+  }
+  return near > far ? 1 : near;
+}
+
+/**
+ * GLSL: `float highlightPatternScale(float code, float pixelsPerUnit)`,
+ * `float highlightPatternCoverage(float code, float along, float footprint)`,
+ * `vec2 highlightCoverage(float side, float halfPixels, float hollow)` (x all, y lit), and
+ * `float highlightHalfPixels(float width, float pixelsPerMetre, float minPixels, float hollow)`,
+ * as the functions of the same names.
+ */
+export const HIGHLIGHT_COVERAGE_GLSL = /* glsl */ `
+float highlightShortestUnits(float code) {
+  if (code > -0.5 && code < 0.5) return 0.0;
+  if (code < -1.5) return ${glslFloat(highlightShortestUnits(-2))};
+  if (code < 0.0) return ${glslFloat(highlightShortestUnits(-1))};
+  return floor(code + 0.5) >= 2.0 ? ${glslFloat(highlightShortestUnits(2))} : ${glslFloat(highlightShortestUnits(1))};
+}
+float highlightPatternScale(float code, float pixelsPerUnit) {
+  float shortest = highlightShortestUnits(code);
+  if (shortest <= 0.0 || pixelsPerUnit <= 0.0) return 1.0;
+  float needed = ${glslFloat(HIGHLIGHT_MIN_DASH_PIXELS)} / (shortest * pixelsPerUnit);
+  return needed <= 1.0 ? 1.0 : exp2(ceil(log2(needed)));
+}
+float highlightRepeat(float t, float period, float on) {
+  float k = floor(t / period);
+  return k * on + clamp(t - k * period, 0.0, on);
+}
+float highlightLitIntegral(float code, float t) {
+  if (code > -0.5 && code < 0.5) return t;
+  if (code < -1.5) return highlightRepeat(t, ${glslFloat(PATTERN_LONG_DASH_PERIOD)}, ${glslFloat(PATTERN_LONG_DASH)});
+  if (code < 0.0) return highlightRepeat(t, ${glslFloat(PATTERN_DOT_PERIOD)}, ${glslFloat(PATTERN_DOT)});
+  float dashes = floor(code + 0.5);
+  float stride = ${glslFloat(PATTERN_DASH + PATTERN_GAP)};
+  float group = dashes * stride - ${glslFloat(PATTERN_GAP)};
+  float period = group + ${glslFloat(PATTERN_GROUP_GAP)};
+  float k = floor(t / period);
+  float u = min(t - k * period, group);
+  float j = floor(u / stride);
+  return k * dashes * ${glslFloat(PATTERN_DASH)} + j * ${glslFloat(PATTERN_DASH)} + clamp(u - j * stride, 0.0, ${glslFloat(PATTERN_DASH)});
+}
+float highlightPatternCoverage(float code, float along, float footprint) {
+  if (code > -0.5 && code < 0.5) return 1.0;
+  float w = max(footprint, 1e-6);
+  float lit = highlightLitIntegral(code, along + 0.5 * w) - highlightLitIntegral(code, along - 0.5 * w);
+  return clamp(lit / w, 0.0, 1.0);
+}
+float highlightHalfPixels(float width, float pixelsPerMetre, float minPixels, float hollow) {
+  float halfW = 0.5 * max(width * pixelsPerMetre, minPixels);
+  float least = hollow > 0.0 ? ${glslFloat(HIGHLIGHT_MIN_LINE_PIXELS)} / (1.0 - hollow) : ${glslFloat(0.5 * HIGHLIGHT_MIN_LINE_PIXELS)};
+  return max(halfW, least);
+}
+vec2 highlightCoverage(float side, float halfPixels, float hollow) {
+  float d = abs(side);
+  float inner = hollow * halfPixels;
+  float innerAll = hollow > 0.0 ? clamp(d - (inner - ${glslFloat(OUTLINE_RIM_PIXELS)}) + 0.5, 0.0, 1.0) : 1.0;
+  float innerLit = hollow > 0.0 ? clamp(d - inner + 0.5, 0.0, 1.0) : 1.0;
+  float cover = clamp(halfPixels + ${glslFloat(OUTLINE_RIM_PIXELS)} - d + 0.5, 0.0, 1.0) * innerAll;
+  float lit = min(clamp(halfPixels - d + 0.5, 0.0, 1.0) * innerLit, cover);
+  return vec2(cover, lit);
+}
+`;
+
+/** GLSL: `float ownRackEntry(vec3 boxMin, vec3 boxMax, vec3 eye, vec3 point)`, as `ownRackEntry`. */
+export const HIGHLIGHT_OWN_RACK_GLSL = /* glsl */ `
+const float OWN_RACK_EPSILON = ${glslFloat(OWN_RACK_EPSILON)};
+float ownRackEntry(vec3 boxMin, vec3 boxMax, vec3 eye, vec3 point) {
+  float tNear = 0.0;
+  float tFar = 1.0;
+  for (int axis = 0; axis < 3; axis++) {
+    float from = eye[axis];
+    float d = point[axis] - from;
+    float lo = boxMin[axis];
+    float hi = boxMax[axis];
+    if (abs(d) < 1e-9) {
+      if (from < lo || from > hi) return 1.0;
+      continue;
+    }
+    float t1 = (lo - from) / d;
+    float t2 = (hi - from) / d;
+    tNear = max(tNear, min(t1, t2));
+    tFar = min(tFar, max(t1, t2));
+  }
+  return tNear > tFar ? 1.0 : tNear;
+}
+`;
+
 // ---- Styles -----------------------------------------------------------------------------------
 
 export type HighlightRole =
@@ -272,6 +495,20 @@ export const SELECTED_STYLE: HighlightStyle = {
   linkWidth: 0.022,
   linkMinPixels: 10,
   linkPattern: { kind: "solid" },
+};
+
+/**
+ * The heavier Selected_Item highlight (hall-polish Requirement 43, criterion 3; decisions item 76):
+ * the Selected_Item highlight with lines at least 6 pixels wide, which tells it apart without
+ * colour from the Selected_Item highlight (3 pixels) and from the Focus_Outline (5 pixels, 20 mm
+ * out), and rails of at least 5 pixels on a Link.
+ */
+export const SELECTED_HEAVY_STYLE: HighlightStyle = {
+  ...SELECTED_STYLE,
+  lineWidth: 0.008,
+  lineMinPixels: 6,
+  linkWidth: 0.034,
+  linkMinPixels: 26,
 };
 
 export const SUMMARY_STYLE: HighlightStyle = {
@@ -359,7 +596,11 @@ export function seeThroughStyle(inView: HighlightStyle): HighlightStyle {
     role: "see-through",
     pattern: SEE_THROUGH_PATTERN,
     lineWidth: inView.lineWidth * SEE_THROUGH_WIDTH_SHARE,
-    lineMinPixels: inView.lineMinPixels * SEE_THROUGH_WIDTH_SHARE,
+    // Never under the least line width of Req 42.7, as the vertex shader takes it.
+    lineMinPixels: Math.max(
+      inView.lineMinPixels * SEE_THROUGH_WIDTH_SHARE,
+      HIGHLIGHT_MIN_LINE_PIXELS,
+    ),
     linkWidth: inView.linkWidth * SEE_THROUGH_WIDTH_SHARE,
     linkMinPixels: inView.linkMinPixels * SEE_THROUGH_WIDTH_SHARE,
     linkPattern: SEE_THROUGH_PATTERN,
@@ -390,9 +631,14 @@ export function associationStyle(index: number): HighlightStyle {
 /**
  * The floats of one segment: start (3), end (3), linear colour (3), pattern code (1), pattern units
  * along at the start and at the end (2), world width (1), least pixel width (1), hollow share (1),
- * the point of the Component_Draw_Distance test (3), and 1 when that test applies, else 0 (1).
+ * the point of the Component_Draw_Distance test (3), and 1 when that test applies, else 0 (1),
+ * the point before the start (3) and the point after the end (3) along the outline, bracket, or
+ * route, each equal to the start or the end where the line ends there, so the Hall_Renderer joins
+ * two lines at a shared point without a notch or an overlap (Req 42.8), and the box of the
+ * Equipment item's own Rack, min (3) and max (3), for the own-Rack test of the
+ * See_Through_Outline (Req 42.3), with min above max for a Component or a Link (`NO_OWN_RACK`).
  */
-export const HIGHLIGHT_SEGMENT_STRIDE = 19;
+export const HIGHLIGHT_SEGMENT_STRIDE = 31;
 export const HIGHLIGHT_OFFSETS = {
   start: 0,
   end: 3,
@@ -404,7 +650,17 @@ export const HIGHLIGHT_OFFSETS = {
   hollow: 14,
   cullPoint: 15,
   cullFlag: 18,
+  prev: 19,
+  next: 22,
+  boxMin: 25,
+  boxMax: 28,
 } as const;
+
+/** The own-Rack box of a segment that has none: min above max. */
+export const NO_OWN_RACK: Box3 = Object.freeze({
+  min: Object.freeze({ x: 1, y: 1, z: 1 }),
+  max: Object.freeze({ x: -1, y: -1, z: -1 }),
+});
 
 export type HighlightTarget = "equipment" | "component" | "link";
 
@@ -437,6 +693,16 @@ export interface HighlightInput {
   associations: AssociationResult;
   /** `summaryHighlight(state, geometry, pick)`. */
   summary: HighlightSet;
+  /**
+   * The camera position of the frame: each Equipment highlight is drawn on the item's
+   * Camera_Side_Face only (`cameraSideFace`; hall-polish Req 42.1, 42.2). Absent, on both faces.
+   */
+  eye?: Vec3;
+  /**
+   * Whether the Selected_Item takes the heavier Selected_Item highlight (`SELECTED_HEAVY_STYLE`;
+   * hall-polish Req 43.2, 43.3), as `outlineFor` gives it.
+   */
+  heavySelection?: boolean;
 }
 
 /** What one Hall_Item's highlight is built from: no selection, association, or summary. */
@@ -458,9 +724,40 @@ export interface OutlineTarget {
 export interface InteractionOutlines {
   hover: OutlineTarget | null;
   focus: OutlineTarget | null;
+  /**
+   * Whether Keyboard_Focus_Visible holds (hall-polish Req 43.1): the Focus_Outline and the
+   * heavier Selected_Item highlight show only while it does; false when absent.
+   */
+  keyboardFocusVisible?: boolean;
 }
 
 export const NO_OUTLINES: InteractionOutlines = Object.freeze({ hover: null, focus: null });
+
+/** Whether two `InteractionOutlines` name the same targets and Keyboard_Focus_Visible state. */
+export function sameInteractionOutlines(a: InteractionOutlines, b: InteractionOutlines): boolean {
+  return (
+    sameOutlineTarget(a.hover, b.hover) &&
+    sameOutlineTarget(a.focus, b.focus) &&
+    (a.keyboardFocusVisible === true) === (b.keyboardFocusVisible === true)
+  );
+}
+
+/**
+ * Whether the Selected_Item takes the heavier Selected_Item highlight under `outlines`
+ * (`outlineFor`; hall-polish Req 43.2, 43.3).
+ */
+export function heavySelectionOf(selection: Selection, outlines: InteractionOutlines): boolean {
+  if (selection.kind !== "item") return false;
+  return (
+    outlineFor(
+      selection.key as EntityKey,
+      outlines.hover,
+      outlines.focus,
+      outlines.keyboardFocusVisible === true,
+      selection,
+    ) === "selected-heavy"
+  );
+}
 
 /** Whether two outline targets name the same Hall_Item and face. */
 export function sameOutlineTarget(a: OutlineTarget | null, b: OutlineTarget | null): boolean {
@@ -476,6 +773,7 @@ class SegmentWriter {
   readonly #minPixels: number;
   readonly #hollow: number;
   readonly #cull: Vec3 | undefined;
+  readonly #box: Box3;
 
   constructor(
     colour: string,
@@ -484,6 +782,7 @@ class SegmentWriter {
     minPixels: number,
     hollow: number,
     cull: Vec3 | undefined,
+    box: Box3 = NO_OWN_RACK,
   ) {
     this.#colour = srgbHexToLinear(colour);
     this.#code = patternCode(pattern);
@@ -491,10 +790,16 @@ class SegmentWriter {
     this.#minPixels = minPixels;
     this.#hollow = hollow;
     this.#cull = cull;
+    this.#box = box;
   }
 
-  push(a: Vec3, b: Vec3, alongA: number, alongB: number): void {
+  /**
+   * One segment from `a` to `b`, joined to the line from `prev` at `a` and to the line to `next`
+   * at `b`; `prev` equal to `a`, or `next` equal to `b`, leaves that end free.
+   */
+  push(a: Vec3, b: Vec3, alongA: number, alongB: number, prev: Vec3 = a, next: Vec3 = b): void {
     const c = this.#cull;
+    const { min, max } = this.#box;
     this.values.push(
       a.x,
       a.y,
@@ -513,42 +818,69 @@ class SegmentWriter {
       c?.y ?? 0,
       c?.z ?? 0,
       c === undefined ? 0 : 1,
+      prev.x,
+      prev.y,
+      prev.z,
+      next.x,
+      next.y,
+      next.z,
+      min.x,
+      min.y,
+      min.z,
+      max.x,
+      max.y,
+      max.z,
     );
   }
 
-  /** The closed outline through the corners, with the pattern running on around it. */
+  /**
+   * The closed outline through the corners, with the pattern running on around it and each side
+   * joined to its neighbours at the corners.
+   */
   outline(corners: readonly Vec3[], unit: number): void {
+    const n = corners.length;
     let along = 0;
     corners.forEach((a, i) => {
-      const b = corners[(i + 1) % corners.length] as Vec3;
+      const b = corners[(i + 1) % n] as Vec3;
+      const prev = corners[(i + n - 1) % n] as Vec3;
+      const after = corners[(i + 2) % n] as Vec3;
       const next = along + distance3(a, b) / unit;
-      this.push(a, b, along, next);
+      this.push(a, b, along, next, prev, after);
       along = next;
     });
   }
 
-  /** Two arms at each corner, along its two sides, of `arm` metres each. */
+  /**
+   * Two arms at each corner, along its two sides, of `arm` metres each, joined to each other at
+   * the corner and free at their other ends.
+   */
   brackets(corners: readonly Vec3[], arm: number, unit: number): void {
     corners.forEach((corner, i) => {
       const n = corners.length;
+      const ends: Vec3[] = [];
       for (const other of [corners[(i + 1) % n], corners[(i + n - 1) % n]] as Vec3[]) {
         const side = distance3(corner, other);
         if (side <= 0) continue;
         const t = Math.min(arm, side / 2) / side;
-        const end = add3(corner, scale3(sub3(other, corner), t));
-        this.push(corner, end, 0, distance3(corner, end) / unit);
+        ends.push(add3(corner, scale3(sub3(other, corner), t)));
       }
+      ends.forEach((end, k) => {
+        const partner = ends.length === 2 ? (ends[1 - k] as Vec3) : corner;
+        this.push(corner, end, 0, distance3(corner, end) / unit, partner, end);
+      });
     });
   }
 
-  /** The polyline, with the pattern running on across its bends. */
+  /** The polyline, with the pattern running on across its bends, joined at each bend. */
   polyline(points: readonly Vec3[], unit: number): void {
     let along = 0;
     for (let i = 1; i < points.length; i++) {
       const a = points[i - 1] as Vec3;
       const b = points[i] as Vec3;
+      const prev = i >= 2 ? (points[i - 2] as Vec3) : a;
+      const after = i + 1 < points.length ? (points[i + 1] as Vec3) : b;
       const next = along + distance3(a, b) / unit;
-      this.push(a, b, along, next);
+      this.push(a, b, along, next, prev, after);
       along = next;
     }
   }
@@ -636,6 +968,7 @@ function equipmentSegments(
     style.lineMinPixels,
     0,
     undefined,
+    input.geometry.racks.get(equipment.rack)?.box ?? NO_OWN_RACK,
   );
   const faces =
     only === "front"
@@ -768,9 +1101,17 @@ export function buildHighlights(input: HighlightInput): HighlightModel {
     if (instance !== undefined) instances.push(instance);
   };
 
-  for (const key of input.summary.equipment) {
-    add(instanceWith(input, key, SUMMARY_STYLE, undefined, kinds));
-  }
+  // Each Equipment highlight lies on the item's Camera_Side_Face only (hall-polish Req 42.1, 42.2).
+  const eye = input.eye;
+  const faceOf = (key: ItemKey): PanelFaceName | undefined => {
+    if (eye === undefined) return undefined;
+    const equipment = input.geometry.equipment.get(key as EntityKey);
+    return equipment === undefined ? undefined : cameraSideFace(equipment, eye);
+  };
+  const on = (key: ItemKey, style: HighlightStyle, kind: HighlightInstance["kind"] = undefined) =>
+    instanceWith(input, key, style, kind, kinds, faceOf(key));
+
+  for (const key of input.summary.equipment) add(on(key, SUMMARY_STYLE));
   for (const key of input.summary.links) {
     add(instanceWith(input, key, SUMMARY_STYLE, undefined, kinds));
   }
@@ -787,11 +1128,12 @@ export function buildHighlights(input: HighlightInput): HighlightModel {
     }
     const style = associationStyle(rank);
     const kind = { name: group.kind, category: group.category };
-    for (const member of group.members) add(instanceWith(input, member, style, kind, kinds));
+    for (const member of group.members) add(on(member, style, kind));
   }
 
   if (input.selection.kind === "item") {
-    add(instanceWith(input, input.selection.key, SELECTED_STYLE, undefined, kinds));
+    const style = input.heavySelection === true ? SELECTED_HEAVY_STYLE : SELECTED_STYLE;
+    add(on(input.selection.key, style));
   }
 
   let segmentCount = 0;
@@ -808,15 +1150,32 @@ export function buildHighlights(input: HighlightInput): HighlightModel {
  * Hall_Renderer draws its Hall_Item, as every other highlight. Both carry the dark rim of every
  * highlight line (Req 10.3). Kept apart from `buildHighlights` so that a hover, which can change
  * every frame, rebuilds only these two instances.
+ *
+ * The Focus_Outline shows only while Keyboard_Focus_Visible holds (Req 10.2, 43.1). On an
+ * Equipment item each shows only where `outlineFor` gives it under `selection`, so each item
+ * carries one outline (Req 43.2): the Selected_Item takes its own highlight from
+ * `buildHighlights` and no Hover_Outline or Focus_Outline here.
  */
-export function buildOutlines(input: ItemInput, outlines: InteractionOutlines): HighlightModel {
+export function buildOutlines(
+  input: ItemInput,
+  outlines: InteractionOutlines,
+  selection: Selection = { kind: "none" },
+): HighlightModel {
   const kinds = indexKinds(input.declarations, input.layersOn);
   const instances: HighlightInstance[] = [];
-  for (const [target, style] of [
-    [outlines.hover, HOVER_STYLE],
-    [outlines.focus, FOCUS_STYLE],
+  const visible = outlines.keyboardFocusVisible === true;
+  for (const [target, style, outline] of [
+    [outlines.hover, HOVER_STYLE, "hover"],
+    [visible ? outlines.focus : null, FOCUS_STYLE, "focus"],
   ] as const) {
     if (target === null) continue;
+    if (
+      targetOf(input.state, target.key) === "equipment" &&
+      outlineFor(target.key as EntityKey, outlines.hover, outlines.focus, visible, selection) !==
+        outline
+    ) {
+      continue;
+    }
     const instance = instanceWith(input, target.key, style, undefined, kinds, target.face);
     if (instance !== undefined) instances.push(instance);
   }

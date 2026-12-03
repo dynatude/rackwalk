@@ -357,13 +357,16 @@ function expectOthersKept(
           }
           const now = placed.get(placement.entityKey);
           expect(now, `the Equipment of ${placement.entityKey}`).toBeDefined();
+          // A Rack whose Rack_Slot count changed is re-placed within itself once (hall-polish
+          // Req 24.5, 40.3), so its Equipment keeps the Rack but not always its Rack_Slots.
+          const countChanged = rack.slotCount !== slotCount;
           expect({
             rack: now?.rack.id,
-            firstSlot: now?.placement.firstSlot,
+            firstSlot: countChanged ? undefined : now?.placement.firstSlot,
             slotSpan: now?.placement.slotSpan,
           }).toEqual({
             rack: rack.id,
-            firstSlot: placement.firstSlot,
+            firstSlot: countChanged ? undefined : placement.firstSlot,
             slotSpan: placement.slotSpan,
           });
           coverage.keptPlacements += 1;

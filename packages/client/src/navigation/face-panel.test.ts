@@ -315,9 +315,9 @@ describe("facePanel aims at the panel centre (bugfix low-equipment-not-visible)"
   // The Rack_Slots fill the 1.80 m above the 0.08 m plinth (hall-polish, decisions item 16).
   const slotHeight = SLOTS_HEIGHT / 48;
   // Rack_Slot n's panel centre is at 0.08 + (n − 0.5) × slotHeight; the standoff from the panel is
-  // 1.5 m by default.
+  // min(a / 2, PANEL_STANDOFF_MAX) = 1.0 m at the default 2.0 m aisle (hall-polish design choice 51).
   const expectedDegrees = (slot: number) =>
-    (Math.atan2(RACK_FRAME.slotsBottom + (slot - 0.5) * slotHeight - EYE_HEIGHT, 1.5) * 180) /
+    (Math.atan2(RACK_FRAME.slotsBottom + (slot - 0.5) * slotHeight - EYE_HEIGHT, 1.0) * 180) /
     Math.PI;
 
   for (const face of ["front", "rear"] as const) {

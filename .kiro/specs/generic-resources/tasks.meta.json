@@ -1,0 +1,1648 @@
+{
+  "pbtResults": {
+    "2.6 Write property test for the simulation generator": {
+      "status": "passed",
+      "lastRunTimestamp": 1795897582958
+    },
+    "5.4 Write property test for the provider mapping": {
+      "status": "passed",
+      "lastRunTimestamp": 1795897628432
+    },
+    "7.3 Write property test for Generic_Resource health": {
+      "status": "passed",
+      "lastRunTimestamp": 1795898614211
+    },
+    "7.6 Write property test for disabling the Generic_Extension": {
+      "status": "passed",
+      "lastRunTimestamp": 1795898674109
+    },
+    "7.4 Write property test for Racks with Generic_Resources without a status": {
+      "status": "passed",
+      "lastRunTimestamp": 1795898724018
+    },
+    "7.5 Write property test for the simulated Generic_Resources' health": {
+      "status": "passed",
+      "lastRunTimestamp": 1795898758398
+    },
+    "12.4 Write property test for the Left_Out_Check": {
+      "status": "passed",
+      "lastRunTimestamp": 1796212297913
+    },
+    "13.8 Update the property test for the simulation generator": {
+      "status": "passed",
+      "lastRunTimestamp": 1796214555844
+    },
+    "13.9 Write property test for the Storage_Resource Console_Link": {
+      "status": "passed",
+      "lastRunTimestamp": 1796214581508
+    },
+    "13.7 Update the property test for the provider mapping": {
+      "status": "passed",
+      "lastRunTimestamp": 1796214624621
+    },
+    "15.4 Write property test for the client's storage category": {
+      "status": "passed",
+      "lastRunTimestamp": 1796215628079
+    },
+    "16.3 Write property test for Storage_Racks with Storage_Resources without a status": {
+      "status": "passed",
+      "lastRunTimestamp": 1796215672239
+    },
+    "16.4 Write property test for the storage partition": {
+      "status": "passed",
+      "lastRunTimestamp": 1796215699907
+    },
+    "16.2 Write property test for Storage_Resource health": {
+      "status": "passed",
+      "lastRunTimestamp": 1796215733523
+    },
+    "16.8 Write property test for the Storage_Rack contents": {
+      "status": "passed",
+      "lastRunTimestamp": 1796216017852
+    },
+    "16.9 Write property test for the Layout without Storage_Resources": {
+      "status": "passed",
+      "lastRunTimestamp": 1796216043315
+    },
+    "16.5 Write property test for the key of a Storage_Resource": {
+      "status": "passed",
+      "lastRunTimestamp": 1796216069553
+    },
+    "16.7 Write property test for the simulated split": {
+      "status": "passed",
+      "lastRunTimestamp": 1796216071402
+    },
+    "16.6 Write property test for left-out Storage_Resources across the Cloud_Adapters": {
+      "status": "passed",
+      "lastRunTimestamp": 1796216321484
+    },
+    "16.10 Write property test for the re-placement of former Generic_Equipment": {
+      "status": "passed",
+      "lastRunTimestamp": 1796216610841
+    },
+    "17.2 Update the property test for the simulated health": {
+      "status": "passed",
+      "lastRunTimestamp": 1796216842654
+    },
+    "17.3 Update the property test for disabling the Generic_Extension": {
+      "status": "passed",
+      "lastRunTimestamp": 1796216977385
+    },
+    "17.1 Write property test for the Compute and Network reads": {
+      "status": "passed",
+      "lastRunTimestamp": 1796217250881
+    }
+  },
+  "executionHistory": {
+    "1.1 Add `ProviderResource` and the resource read-client interfaces": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896081570
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896101869
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896466309
+      }
+    ],
+    "1.2 Let a reader report a non-failing incomplete read": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896081752
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896102492
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896469689
+      }
+    ],
+    "1.3 Move `zoneOrRegion` into the contract": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896081885
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896486814
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896664736
+      }
+    ],
+    "1.4 Write unit tests for the contract additions": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896082011
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896670405
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897092439
+      }
+    ],
+    "2.1 Set up the package and its build wiring": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896082132
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896103367
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896471521
+      }
+    ],
+    "2.2 Write the Extension_Declaration and the Health_Rule conditions": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896082334
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896487660
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896663615
+      }
+    ],
+    "2.3 Implement the simulation generator": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896082489
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896670874
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897093153
+      }
+    ],
+    "2.4 Assemble the Extension module": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896082665
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897107570
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897268290
+      }
+    ],
+    "2.5 Write unit tests for the declaration, the conditions, and the generator": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896082803
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897425064
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897645300
+      }
+    ],
+    "2.6 Write property test for the simulation generator": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896082923
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897426102
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897646278
+      }
+    ],
+    "3.1 Add the case-insensitive provider-id comparison to the classifier": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896083040
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896103921
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896473565
+      }
+    ],
+    "3.2 Fold readers' incomplete reads and find fallback sources through a map": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896083171
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896671869
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897093952
+      }
+    ],
+    "3.3 Leave items without their fault's signals out of the Simulated_Adapter's fault pool": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896083301
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896104500
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896476213
+      }
+    ],
+    "3.4 Write unit tests for the classifier option and the Production_Adapter changes": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896083421
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897108613
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897269295
+      }
+    ],
+    "3.5 Write unit tests for the refined fault pool": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896083557
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896487972
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896664967
+      }
+    ],
+    "4.1 Add the Resource Explorer reads to `AwsClient`": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896083737
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896672845
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897094454
+      }
+    ],
+    "4.2 Add the Resource Manager and Resource Graph reads to `AzureClient`": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896083871
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896673307
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897095072
+      }
+    ],
+    "4.3 Write unit tests for the AWS resource reads": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896084002
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897109083
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897271272
+      }
+    ],
+    "4.4 Write unit tests for the Azure resource reads": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896084157
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897110601
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897269705
+      }
+    ],
+    "5.1 Implement the AWS Provider_Support": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896084285
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897110995
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897272232
+      }
+    ],
+    "5.2 Implement the Azure Provider_Support": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896084417
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897281860
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897420471
+      }
+    ],
+    "5.3 Add the Provider_Supports to the module": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896084543
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897426633
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897646791
+      }
+    ],
+    "5.4 Write property test for the provider mapping": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896084667
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897427243
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897647435
+      }
+    ],
+    "6. Checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896084809
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897651988
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897985605
+      }
+    ],
+    "7.1 Register the module in `EXTENSION_MODULES`": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896084930
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897992201
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795898480900
+      }
+    ],
+    "7.2 Write unit tests for the registered module": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896085124
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795898487962
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795899601991
+      }
+    ],
+    "7.3 Write property test for Generic_Resource health": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896085321
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795898488537
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795899602869
+      }
+    ],
+    "7.4 Write property test for Racks with Generic_Resources without a status": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896085461
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795898489585
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795899603497
+      }
+    ],
+    "7.5 Write property test for the simulated Generic_Resources' health": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896085578
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795898490148
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795899605181
+      }
+    ],
+    "7.6 Write property test for disabling the Generic_Extension": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896085697
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795898490740
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795899605617
+      }
+    ],
+    "7.7 Write integration tests for the AWS and Azure resource reads": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896085856
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795899611154
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795900065923
+      }
+    ],
+    "7.8 Write integration tests for the simulated faults": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896086008
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795899612389
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795900066355
+      }
+    ],
+    "7.9 Write the end-to-end integration test on the Simulated_Adapter": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896086119
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795899613204
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795900066631
+      }
+    ],
+    "8.1 Add field labels and the `dot-grid-band` marker to the appearance registry": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896086247
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897992751
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795898481200
+      }
+    ],
+    "8.2 Implement and register the Generic client part": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896086368
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795899614025
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795900067302
+      }
+    ],
+    "8.3 Write unit tests for the field labels": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896086518
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795899614334
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795900067803
+      }
+    ],
+    "8.4 Write unit tests for the Generic client part": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896086667
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795900231269
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795900362424
+      }
+    ],
+    "9.1 Add `ScaleHallProfile` to the scale hall and the benchmarks": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896086822
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897993498
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795898481739
+      }
+    ],
+    "9.2 Write unit tests for the bench profiles": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896086957
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795900080037
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795900226562
+      }
+    ],
+    "10. Final checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795896087073
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795900367224
+      },
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795919128147
+      }
+    ],
+    "1. Add the shared types to the contract": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897092908
+      }
+    ],
+    "3. Change the shared backend code that the Generic_Extension relies on": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897269498
+      }
+    ],
+    "4. Add the resource-list reads to the provider clients": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897271413
+      }
+    ],
+    "2. Create the `@rackwalk/extension-generic` package with its declaration and simulation": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897646419
+      }
+    ],
+    "5. Implement the Provider_Supports in the extension package": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795897647565
+      }
+    ],
+    "7. Add the Generic_Extension to the backend and test it there": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795900066883
+      }
+    ],
+    "9. Add the generic profile to the bench harness": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795900226867
+      }
+    ],
+    "8. Implement the generic appearances in the client": [
+      {
+        "executionId": "0e62f3cd-5bd1-4ee1-9dbf-ee6f7defe048",
+        "chatSessionId": "sess_34333998-463f-4548-86ee-c6e53ef990e1",
+        "timestamp": 1795900362745
+      }
+    ],
+    "11.1 Add the list of Storage_Types": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211949399
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211964881
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212078050
+      }
+    ],
+    "11.2 Add `LeftOutCheck` and the optional `isLeftOut`": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211949582
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211965552
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212078481
+      }
+    ],
+    "11.3 Write unit tests for the Storage_Types": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211949894
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212087150
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212188111
+      }
+    ],
+    "12.1 Add `buildLeftOutCheck` and use it in the classifier": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211950009
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212087809
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212188716
+      }
+    ],
+    "12.2 Pass the Left_Out_Check to the readers of the Production_Adapter": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211950112
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212201994
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212331365
+      }
+    ],
+    "12.3 Pass the Left_Out_Check to the simulation generators": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211950244
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212202917
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212332392
+      }
+    ],
+    "12.4 Write property test for the Left_Out_Check": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211950390
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212203278
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212332699
+      }
+    ],
+    "12.5 Write unit tests for the Left_Out_Check wiring": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211950502
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212339452
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212600141
+      }
+    ],
+    "13.1 Declare the storage kinds": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211950602
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212607988
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796213182705
+      }
+    ],
+    "13.2 Implement `splitStorage`": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211950690
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796213189357
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796213317650
+      }
+    ],
+    "13.3 Split the provider listings in the AWS and Azure readers": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211950792
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796213324300
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796213821897
+      }
+    ],
+    "13.4 Build the Console_Link for Storage_Resources": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211950987
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796213829851
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796214458556
+      }
+    ],
+    "13.5 Split the simulated resources": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211951144
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796213830303
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796214459406
+      }
+    ],
+    "13.6 Write unit tests for the storage kinds, the split, and the readers": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211951252
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796214466660
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796214691406
+      }
+    ],
+    "13.7 Update the property test for the provider mapping": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211951355
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796214467634
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796214692408
+      }
+    ],
+    "13.8 Update the property test for the simulation generator": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211951451
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796214468373
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796214693179
+      }
+    ],
+    "13.9 Write property test for the Storage_Resource Console_Link": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211951542
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796214469037
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796214693593
+      }
+    ],
+    "14. Checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211951641
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796214700560
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215069844
+      }
+    ],
+    "15.1 Take the Storage_Types of the category mapping from the contract": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211951734
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215079638
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215558501
+      }
+    ],
+    "15.2 Add the `stacked-bar-band` marker pattern": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211951841
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215080860
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215559811
+      }
+    ],
+    "15.3 Add the storage appearances to the Generic client part": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211951939
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215568460
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215847507
+      }
+    ],
+    "15.4 Write property test for the client's storage category": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211952059
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215569108
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215849001
+      }
+    ],
+    "15.5 Write unit tests for the storage appearances": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211952157
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216749797
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217310964
+      }
+    ],
+    "15.6 Write unit tests for the kind-free storage labels": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211952257
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216750388
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217312169
+      }
+    ],
+    "16.1 Add the storage test helpers": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211952365
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215081032
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215560230
+      }
+    ],
+    "16.2 Write property test for Storage_Resource health": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211952457
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215570008
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215849678
+      }
+    ],
+    "16.3 Write property test for Storage_Racks with Storage_Resources without a status": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211952574
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215570923
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215850509
+      }
+    ],
+    "16.4 Write property test for the storage partition": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211952696
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215571720
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215850824
+      }
+    ],
+    "16.5 Write property test for the key of a Storage_Resource": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211952830
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215864272
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216343231
+      }
+    ],
+    "16.6 Write property test for left-out Storage_Resources across the Cloud_Adapters": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211952942
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215864980
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216344129
+      }
+    ],
+    "16.7 Write property test for the simulated split": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211953061
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215866075
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216344899
+      }
+    ],
+    "16.8 Write property test for the Storage_Rack contents": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211953176
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215867024
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216346105
+      }
+    ],
+    "16.9 Write property test for the Layout without Storage_Resources": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211953298
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796215867291
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216346372
+      }
+    ],
+    "16.10 Write property test for the re-placement of former Generic_Equipment": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211953411
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216362201
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216735818
+      }
+    ],
+    "16.11 Write unit tests for storage placement": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211953535
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216362585
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216736664
+      }
+    ],
+    "16.12 Write the integration test for storage in an existing Data_Hall": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211953643
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216363093
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216736969
+      }
+    ],
+    "17.1 Write property test for the Compute and Network reads": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211953758
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216751206
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217310210
+      }
+    ],
+    "17.2 Update the property test for the simulated health": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211953874
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216752193
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217312734
+      }
+    ],
+    "17.3 Update the property test for disabling the Generic_Extension": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211954095
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216752842
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217309231
+      }
+    ],
+    "17.4 Extend the unit tests of the registry, the Production_Adapter, and the fault pool": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211954226
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217332732
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217750783
+      }
+    ],
+    "17.5 Extend the integration tests of the AWS and Azure reads": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211954340
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217333897
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217750943
+      }
+    ],
+    "17.6 Extend the integration tests of the simulated faults and the end-to-end flow": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211954441
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217334168
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217751594
+      }
+    ],
+    "18.1 Update the `generic` profile and the benchmarks": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211954541
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217758917
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217958312
+      }
+    ],
+    "18.2 Update the unit tests of the bench profiles": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211954638
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217966050
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796218201157
+      }
+    ],
+    "19. Final checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796211954737
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796218214807
+      },
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796218545486
+      }
+    ],
+    "11. Add the storage types and the Left_Out_Check type to the contract": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212188448
+      }
+    ],
+    "12. Build the Left_Out_Check in the backend and give it to every reader and generator": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796212600318
+      }
+    ],
+    "13. Add the storage kinds to the Generic_Extension": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796214693749
+      }
+    ],
+    "16. Test storage health, the partition, and placement in the backend": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796216737255
+      }
+    ],
+    "15. Add the storage visuals to the client": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217312370
+      }
+    ],
+    "17. Check the other Extensions' reads and update the existing Generic tests": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796217751719
+      }
+    ],
+    "18. Count both kinds in the generic bench profile": [
+      {
+        "executionId": "8ec24722-074b-4921-9797-28ece88899cd",
+        "chatSessionId": "sess_1982ed6b-c793-4e67-bd03-3f3604fd217a",
+        "timestamp": 1796218201303
+      }
+    ]
+  }
+}

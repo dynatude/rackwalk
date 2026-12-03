@@ -56,7 +56,7 @@ describe("backendConfigSchema defaults", () => {
       storage: { sqlitePath: "rackwalk.sqlite" },
       refreshIntervalSeconds: 30,
       hostSlotsPerRack: 20,
-      vmSlotsPerRack: 40,
+      vmSlotsPerRack: 30,
       racksPerRow: 20,
       operationTimeoutSeconds: 300,
       rackKindSlots: {},
@@ -247,7 +247,7 @@ describe("range checks of the core settings", () => {
     ).toEqual([
       ["Refresh_Interval", 5, 300, 30],
       ["Host_Slots_Per_Rack", 1, 48, 20],
-      ["VM_Slots_Per_Rack", 1, 48, 40],
+      ["VM_Slots_Per_Rack", 1, 48, 30],
       ["Racks_Per_Row", 1, 50, 20],
       ["Operation_Timeout", 10, 3_600, 300],
       ["Migration_Rate", 0, 1_000, undefined],

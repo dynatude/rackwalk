@@ -18,7 +18,6 @@
 // with the cross aisle. `blockAt` names the block or the Block_Aisle at the point, and the readout
 // puts that name before the place.
 import type { DataHallId, RowId } from "@rackwalk/contract";
-import type { BlockAssignment } from "../geometry/blocks.js";
 import {
   type BlockAisle,
   type BlockPlacement,
@@ -29,7 +28,7 @@ import {
 } from "../geometry/place-hall.js";
 import { rectContains, type Vec2 } from "../geometry/vec.js";
 import { shortRowName } from "../render-model/short-names.js";
-import { NO_AVAILABILITY_ZONE_TEXT } from "../render-model/static-hall.js";
+import { rowNameWithZone, zoneLabelText } from "../render-model/zone-label.js";
 
 /** The kinds of place that the Position_Readout names. */
 export type PositionPlaceKind =
@@ -46,11 +45,14 @@ export interface PositionReadout {
   dataHall: DataHallId;
   regionName: string;
   place: PositionPlaceKind;
-  /** The Short_Row_Names of the Rows beside the camera, in hall order. */
+  /**
+   * The Rows beside the camera, in hall order: each Short_Row_Name with the Zone_Label of its Row
+   * beside it, such as `row-3 (westeurope zone 2)` (hall-polish Requirement 41, criterion 6).
+   */
   rows: readonly string[];
   /**
-   * The block part: `Zone <name>` or `No Availability Zone` for a block, `Block aisle between
-   * <block> and <block>` for a Block_Aisle (the block nearer the Hall_Entrance first); null
+   * The block part: `blockText` of a block (`Zone us-east-1d`, `westeurope zone 2`, or
+   * `No Availability Zone`), `Block aisle between <block> and <block>` for a Block_Aisle (the block nearer the Hall_Entrance first); null
    * outside the bounds or without Rows.
    */
   block: string | null;
@@ -63,11 +65,13 @@ export type BlockAt =
   | { kind: "block"; block: BlockPlacement }
   | { kind: "block-aisle"; aisle: BlockAisle; crossing: boolean };
 
-/** `Zone <name>` for a Zone_Block, `No Availability Zone` for the Regional_Block. */
-export function blockText(block: Pick<BlockAssignment, "availabilityZone">): string {
-  return block.availabilityZone === null
-    ? NO_AVAILABILITY_ZONE_TEXT
-    : `Zone ${block.availabilityZone}`;
+/**
+ * `Zone <Zone_Label>` for a Zone_Block, the Zone_Label alone where it already holds the word
+ * "zone" (`westeurope zone 2`), and `No Availability Zone` for the Regional_Block (hall-polish
+ * Requirement 41, criteria 7 and 8; decisions item 105).
+ */
+export function blockText(block: Pick<BlockPlacement, "zoneLabel">): string {
+  return zoneLabelText(block.zoneLabel);
 }
 
 /** The distance along the hall (z) from `z` to the Row's footprint. */
@@ -207,7 +211,11 @@ export function positionReadout(
     dataHall: geometry.dataHallId,
     regionName,
     place,
-    rows: rows.map((row) => shortRowName(row, geometry.dataHallId)),
+    rows: rows.map((row) => {
+      const name = shortRowName(row, geometry.dataHallId);
+      const placed = geometry.rows.get(row);
+      return placed === undefined ? name : rowNameWithZone(name, placed.zoneLabel);
+    }),
     block: at === null ? null : blockAtText(geometry, at),
     crossing: at?.kind === "block-aisle" && at.crossing,
   };

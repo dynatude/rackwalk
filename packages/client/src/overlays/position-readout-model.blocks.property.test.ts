@@ -35,7 +35,7 @@ const arbHall = fc
   .map(([{ dataHall, racksPerRow }, options]) => {
     const geometry = placeHall(dataHall, { ...options, racksPerRow });
     const state = fromLayoutAndState({ ...standaloneLayoutAndState(dataHall), dataHall });
-    return { geometry, state };
+    return { geometry, state, regionName: dataHall.regionName };
   });
 
 const arbHallAndPoint = arbHall.chain(({ geometry }) =>
@@ -106,14 +106,21 @@ describe("Property 47: The Position_Readout and the Guided_Walk name the block",
     );
   });
 
-  it("names a Zone_Block by its Availability_Zone and the Regional_Block by the fixed text", () => {
+  it("names a Zone_Block by its Zone_Label and the Regional_Block by the fixed text", () => {
     fc.assert(
-      fc.property(arbHall, ({ geometry }) => {
+      fc.property(arbHall, ({ geometry, regionName }) => {
         for (const block of geometry.blocks) {
+          const zone = block.availabilityZone;
+          // The Zone_Label (hall-polish Requirement 41, criterion 1), alone where it already holds
+          // the word "zone", so that no block reads "Zone westeurope zone 2" (decisions item 105).
+          const label =
+            zone === null ? null : /^[0-9]+$/.test(zone) ? `${regionName} zone ${zone}` : zone;
           expect(blockText(block)).toBe(
-            block.availabilityZone === null
+            label === null
               ? NO_AVAILABILITY_ZONE_TEXT
-              : `Zone ${block.availabilityZone}`,
+              : /\bzone\b/i.test(label)
+                ? label
+                : `Zone ${label}`,
           );
         }
       }),

@@ -77,13 +77,22 @@ import {
   stepPalette,
 } from "../render-model/color-by.js";
 import { cueSymbolOf } from "../render-model/component-instances.js";
+import { KIND_TAG_PLATE_COLOUR } from "../render-model/equipment-instances.js";
 import { faceContentOf } from "../render-model/face-furniture.js";
+import {
+  FREE_RACK_OUTLINE_INSET,
+  FREE_RACK_OUTLINE_WIDTH,
+  LANDING_MARK_COLOUR,
+  LANDING_MARK_INNER_RADIUS,
+  LANDING_MARK_OUTER_RADIUS,
+} from "../render-model/floor-marks.js";
 import { HEALTH_ICON, HEALTH_ICON_SHAPE } from "../render-model/health-icons.js";
 import {
   associationStyle,
   CHANGE_PULSE_STYLE,
   FOCUS_STYLE,
   HOVER_STYLE,
+  SELECTED_HEAVY_STYLE,
   SELECTED_STYLE,
   SUMMARY_STYLE,
   seeThroughStyle,
@@ -95,9 +104,17 @@ import {
   LINK_TIER_SLEEVE,
   PLAIN_LINE_PIXEL_WIDTH,
 } from "../render-model/link-instances.js";
+import {
+  PENDING_PULSE_LEVELS,
+  POWER_CAP_COLOURS,
+  ringColour,
+  ringForm,
+} from "../render-model/power-button.js";
 import { gaugesDrawn, stepOf } from "../render-model/quantity.js";
 import { CUE_GLYPHS } from "../render-model/state-cues.js";
 import { gaugeOutlinePixels } from "../render-model/text-size.js";
+import { TYPE_ACCENT_PALETTE } from "../render-model/type-code.js";
+import { zoneLabel } from "../render-model/zone-label.js";
 import {
   LEGEND_GROUPS,
   type LegendBlock,
@@ -174,12 +191,22 @@ const arbDeclarations: fc.Arbitrary<ExtensionDeclarationPublic[]> = arbPublicDec
   )
   .map(([enabled, repeated]) => (repeated === undefined ? enabled : [...enabled, repeated]));
 
-const ZONES = Array.from({ length: 15 }, (_, i) => `zone-${String.fromCharCode(111 - i)}`);
+// Azure names its zones by digits only, which the Zone_Label puts after the Region name.
+const ZONES = [
+  ...Array.from({ length: 15 }, (_, i) => `zone-${String.fromCharCode(111 - i)}`),
+  "1",
+  "2",
+  "3",
+];
+const LEGEND_REGION = "westeurope";
 
 const arbRows: fc.Arbitrary<LegendRow[] | undefined> = fc.option(
-  fc.array(fc.record({ availabilityZone: fc.option(fc.constantFrom(...ZONES), { nil: null }) }), {
-    maxLength: 24,
-  }),
+  fc.array(
+    fc
+      .option(fc.constantFrom(...ZONES), { nil: null })
+      .map((zone) => ({ availabilityZone: zone, zoneLabel: zoneLabel(LEGEND_REGION, zone) })),
+    { maxLength: 24 },
+  ),
   { nil: undefined, freq: 4 },
 );
 
@@ -204,7 +231,10 @@ const arbZonedRowsAndBlocks: fc.Arbitrary<{ rows: LegendRow[]; blocks: LegendBlo
   arbZonedDataHall({ maxRows: 16 }).map(({ dataHall, racksPerRow }) => {
     const geometry = placeHall(dataHall, { aisleWidth: DEFAULT_AISLE_WIDTH, racksPerRow });
     return {
-      rows: [...geometry.rows.values()].map((r) => ({ availabilityZone: r.availabilityZone })),
+      rows: [...geometry.rows.values()].map((r) => ({
+        availabilityZone: r.availabilityZone,
+        zoneLabel: r.zoneLabel,
+      })),
       blocks: geometry.blocks,
     };
   });
@@ -331,11 +361,35 @@ function reference(setupValue: Setup): Expected[] {
     });
   }
 
-  // Equipment faces and the Power_Indicator.
+  // Equipment faces, the flat patterns, the Type_Accent, and the Power_Button.
   let power = false;
+  const accented: string[] = [];
+  const patterns = new Map<string, Expected & { kinds: string[] }>();
   for (const kind of equipmentKinds) {
     const content = faceContentOf(kind.name, decls, registry);
     const label = kindLabel(kind.name);
+    const own = content.appearance.source === "appearance" ? content.appearance.appearance : null;
+    // The Pattern_Zone tone in which the Face_Design painter paints the Kind_Tag plate.
+    const tone = own?.patternTone ?? KIND_TAG_PLATE_COLOUR;
+    if (content.typeAccent) accented.push(label);
+    for (const feature of [
+      ...(own?.shapeVariants ?? []).flatMap((v) => v.features),
+      ...(own?.features ?? []),
+    ]) {
+      if (feature.legendName === undefined) continue;
+      const known = patterns.get(feature.name);
+      if (known !== undefined) {
+        if (!known.kinds.includes(label)) known.kinds.push(label);
+        continue;
+      }
+      patterns.set(feature.name, {
+        group: "pattern",
+        sampleId: `pattern:${feature.name}`,
+        sample: { kind: "flat-pattern", feature, plate: content.plateColour, tone },
+        nameHas: [feature.legendName],
+        kinds: [label],
+      });
+    }
     if (content.appearance.source === "plain") {
       out.push({
         group: "equipment",
@@ -348,8 +402,8 @@ function reference(setupValue: Setup): Expected[] {
       out.push({
         group: "equipment",
         sampleId: `marker:${kind.name}`,
-        sample: { kind: "face-marker", marker: content.marker, plate: content.plateColour },
-        nameHas: [label, content.marker.text],
+        sample: { kind: "face-marker", marker: content.marker, plate: content.plateColour, tone },
+        nameHas: [label, content.marker.text, "pattern zone"],
       });
     }
     // Each marker variant: its own entry with its field condition.
@@ -357,20 +411,41 @@ function reference(setupValue: Setup): Expected[] {
       out.push({
         group: "equipment",
         sampleId: `marker:${kind.name}:${variant.name}`,
-        sample: { kind: "face-marker", marker: variant.marker, plate: content.plateColour },
+        sample: { kind: "face-marker", marker: variant.marker, plate: content.plateColour, tone },
         nameHas: [label, variant.field, variant.marker.text, ...variant.values],
       });
     }
     if (content.powerFaces.length > 0) power = true;
   }
+  if (accented.length > 0) {
+    out.push({
+      group: "equipment",
+      sampleId: "type-accent",
+      sample: { kind: "type-accent", palette: TYPE_ACCENT_PALETTE },
+      nameHas: [...accented, "provider type", "name stem"],
+    });
+  }
+  for (const { kinds, ...entry } of patterns.values()) {
+    out.push({ ...entry, nameHas: [...entry.nameHas, ...kinds] });
+  }
   if (power) {
     for (const state of POWER_STATES) {
-      out.push({
-        group: "power",
-        sampleId: `power:${state}`,
-        sample: { kind: "power", indicator: POWER_INDICATORS[state] },
-        nameHas: [POWER_INDICATORS[state].label],
-      });
+      for (const step of state === "Running" ? ([1, 2, 3] as const) : ([1] as const)) {
+        const ring = ringForm(state, step);
+        out.push({
+          group: "power",
+          sampleId: state === "Running" ? `power:${state}:${step}` : `power:${state}`,
+          sample: {
+            kind: "power",
+            indicator: POWER_INDICATORS[state],
+            ring,
+            ringColour: ringColour(ring),
+            ...(ring.form === "Pending" ? { pulse: PENDING_PULSE_LEVELS } : {}),
+            cap: POWER_CAP_COLOURS.cap,
+          },
+          nameHas: [POWER_INDICATORS[state].label, POWER_INDICATORS[state].symbol],
+        });
+      }
     }
   }
 
@@ -508,6 +583,34 @@ function reference(setupValue: Setup): Expected[] {
     });
   }
 
+  // The Free_Rack_Position outline and the Landing_Mark, as the floor layers draw them.
+  out.push(
+    {
+      group: "floor",
+      sampleId: "floor:free-rack-position",
+      sample: {
+        kind: "free-rack",
+        outline: HALL_COLOURS.freeRackOutline,
+        floor: HALL_COLOURS.floorTile,
+        width: FREE_RACK_OUTLINE_WIDTH,
+        inset: FREE_RACK_OUTLINE_INSET,
+      },
+      nameHas: [],
+    },
+    {
+      group: "floor",
+      sampleId: "floor:landing-mark",
+      sample: {
+        kind: "landing-mark",
+        colour: LANDING_MARK_COLOUR,
+        floor: HALL_COLOURS.floorTile,
+        innerRadius: LANDING_MARK_INNER_RADIUS,
+        outerRadius: LANDING_MARK_OUTER_RADIUS,
+      },
+      nameHas: [],
+    },
+  );
+
   // The highlight styles; Association_Kinds, then Link_Kinds, of each declaration take the ranks.
   const highlight = (id: string, style: unknown, nameHas: readonly string[] = []): Expected => ({
     group: "highlight",
@@ -517,6 +620,7 @@ function reference(setupValue: Setup): Expected[] {
   });
   out.push(
     highlight("selected", SELECTED_STYLE),
+    highlight("selected-heavy", SELECTED_HEAVY_STYLE),
     highlight("hover", HOVER_STYLE),
     highlight("focus", FOCUS_STYLE),
     highlight("see-through", seeThroughStyle(SELECTED_STYLE)),
@@ -583,7 +687,9 @@ function reference(setupValue: Setup): Expected[] {
     if (zones.length > 0) {
       for (const zone of zones) {
         const colour = faceColourFor(colorBy, { appearance: probe, availabilityZone: zone }, tints);
-        out.push(step(`zone:${zone}`, colour, [zone]));
+        // The entry names the zone by its Zone_Label (hall-polish Requirement 41, criterion 7).
+        const label = (rows ?? []).find((r) => r.availabilityZone === zone)?.zoneLabel ?? zone;
+        out.push(step(`zone:${zone}`, colour, [label]));
       }
     } else {
       AVAILABILITY_ZONE_TINTS.forEach((tint, i) => {

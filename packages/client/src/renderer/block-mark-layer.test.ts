@@ -62,7 +62,7 @@ function setup() {
   let dirty = 0;
   const layer = new BlockMarkLayer({
     scene,
-    glyphs: { medium: emptyAtlas(), bold: emptyAtlas() },
+    glyphs: { medium: emptyAtlas(), bold: emptyAtlas(), mono: emptyAtlas() },
     markDirty: () => {
       dirty += 1;
     },
@@ -175,7 +175,7 @@ describe("BlockMarkLayer Rack-top texts (task 42.3)", () => {
     let overhead = false;
     const layer = new BlockMarkLayer({
       scene,
-      glyphs: { medium: emptyAtlas(), bold: emptyAtlas() },
+      glyphs: { medium: emptyAtlas(), bold: emptyAtlas(), mono: emptyAtlas() },
       overheadView: () => overhead,
     });
     const frame = (): FrameContext => ({
@@ -271,7 +271,7 @@ describe("BlockMarkLayer Rack-top texts of the Regional_Block and of short Rows 
   function regionalLayer(rackCount: number) {
     const layer = new BlockMarkLayer({
       scene: new Scene(),
-      glyphs: { medium: emptyAtlas(), bold: measuredAtlas() },
+      glyphs: { medium: emptyAtlas(), bold: measuredAtlas(), mono: emptyAtlas() },
     });
     const racks = Array.from({ length: rackCount }, (_, i) => ({
       ...rack(`rack-${i + 1}`),

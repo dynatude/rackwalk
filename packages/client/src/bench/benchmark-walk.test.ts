@@ -332,8 +332,10 @@ describe("benchmarkWalk edge cases and options", () => {
     expect(walk.laps).toBe(1);
     expect(walk.duration).toBe(BENCH_MIN_DURATION_MS);
     expect(walk.segments).toHaveLength(1);
+    // At the Hall_Entrance's place and heading, level: the Benchmark_Walk poses stay level while
+    // the Hall_Entrance looks down by ENTRANCE_PITCH (hall-polish design choice 51).
     for (const t of [-1, 0, 30_000, 60_000, 90_000])
-      expect(walkPoseAt(walk, t)).toEqual(geometry.entrance);
+      expect(walkPoseAt(walk, t)).toEqual({ ...geometry.entrance, pitch: 0 });
   });
 
   it("scales the lap with the speed and the laps with the minimum duration", () => {
@@ -369,7 +371,11 @@ describe("walkPoseAt and segmentAt", () => {
 
   it("repeats every lap and clamps before the start and after the end", () => {
     expect(walk.laps).toBeGreaterThan(1);
-    const t = walk.lapDuration / 3;
+    // The middle of the segment a third into the lap, so that rounding of t + lapDuration cannot
+    // land on the neighbouring turn (hall-polish task 53.4: the 6.6 m side puts a segment start
+    // exactly at a third of the lap).
+    const third = must(segmentAt(walk, walk.lapDuration / 3));
+    const t = third.start + third.duration / 2;
     const p = walkPoseAt(walk, t);
     const q = walkPoseAt(walk, t + walk.lapDuration);
     expect(q.position.x).toBeCloseTo(p.position.x, 6);
@@ -386,7 +392,7 @@ describe("walkPoseAt and segmentAt", () => {
 
 // hall-polish task 22.7: the captions of the Guided_Walk (Requirement 20, criterion 6).
 describe("walkLegs", () => {
-  it("captions each leg with its aisle, the Row's short name, and what it shows", () => {
+  it("captions each leg with its aisle, the Row's short name and Zone_Label, and what it shows", () => {
     const { state, geometry } = fixedHall(must(CASES[0]).rows, must(CASES[0]).extras);
     const walk = benchmarkWalk(geometry, state);
     const legs = walkLegs(walk, geometry);
@@ -405,13 +411,13 @@ describe("walkLegs", () => {
     // task 45.2, design choice 34). This hall is one zone block, so no leg splits at a Block_Aisle.
     expect(legs.map((l) => l.block)).toEqual(Array(7).fill("Zone az-1"));
     expect(legs.map((l) => l.caption)).toEqual([
-      "Zone az-1. Front aisle of r2: the front panels, with their status lights, power indicators, and VM markers.",
-      "Zone az-1. Stop in the front aisle of r2: the rack with the most components, facing its front panels.",
-      "Zone az-1. Front aisle of r2: the front panels, with their status lights, power indicators, and VM markers.",
-      "Zone az-1. End of r2: round the end of the row from its front aisle to its rear aisle.",
-      "Zone az-1. Rear aisle of r2: the rear panels, with their ports and the cables that rise to the trays overhead.",
-      "Zone az-1. Cross aisle beside r2: the aisle between the ends of the rows, under the cross cable tray that carries cables between rows.",
-      "Zone az-1. Outer aisle from r2 back to the entrance: the rack beacons along the rows and the hall walls.",
+      "Zone az-1. Front aisle of r2 (az-1): the front panels, with their status lights, power indicators, and VM markers.",
+      "Zone az-1. Stop in the front aisle of r2 (az-1): the rack with the most components, facing its front panels.",
+      "Zone az-1. Front aisle of r2 (az-1): the front panels, with their status lights, power indicators, and VM markers.",
+      "Zone az-1. End of r2 (az-1): round the end of the row from its front aisle to its rear aisle.",
+      "Zone az-1. Rear aisle of r2 (az-1): the rear panels, with their ports and the cables that rise to the trays overhead.",
+      "Zone az-1. Cross aisle beside r2 (az-1): the aisle between the ends of the rows, under the cross cable tray that carries cables between rows.",
+      "Zone az-1. Outer aisle from r2 (az-1) back to the entrance: the rack beacons along the rows and the hall walls.",
     ]);
     // The legs cover the lap end to end, and each starts at the walk's pose at its start.
     let clock = 0;
@@ -432,6 +438,7 @@ describe("walkLegs", () => {
     expect(legs[0]?.caption).toBe(
       "Zone az-1. Hall entrance: this hall has no racks to walk past yet.",
     );
-    expect(legs[0]?.pose).toEqual(geometry.entrance);
+    // Level, at the Hall_Entrance's place and heading (hall-polish design choice 51).
+    expect(legs[0]?.pose).toEqual({ ...geometry.entrance, pitch: 0 });
   });
 });

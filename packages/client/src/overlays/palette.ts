@@ -99,10 +99,36 @@ export const HALL_COLOURS = {
    * linear RGB scaled by one factor, so the hue stays (hall-polish task 6.5).
    */
   unitFacePlainAlternate: "#626b77",
+  /**
+   * The one neutral colour of every light of a drive bay and every link light of a port of a
+   * Face_Design, the same whatever the state of the Equipment item (hall-polish Requirement 29,
+   * criterion 11; decisions item 65): CIELAB L* 40.6, relative luminance 0.116, CIEDE2000 from
+   * the Health_State colours Healthy 37.7, Degraded 46.7, Critical 36.7, Unknown 24.4 (at least
+   * 20), measured with `labOf` and `ciede2000`.
+   */
+  patternLight: "#5c6066",
   /** The Blanking_Panel over an empty Rack_Slot, darker than every frame front (Req 2.6, 2.8). */
   blankingPanel: "#24272c",
+  /**
+   * The Rack_Core that closes each Rack between its Equipment face planes (hall-polish
+   * Requirement 38, criteria 1 and 3; design choice 41; drawn by task 60.4). On a face along z,
+   * luminance 0.0085: below the Blanking_Panel's 0.0201 and the darkest of the 357 face colours
+   * that a plate can take (the four neutral faces, `PLATE_COLOURS`, every colour of
+   * `stepPalette(1)` to `stepPalette(256)`, and the twelve `AVAILABILITY_ZONE_TINTS`), 0.0771 for
+   * `#005a42`. CIEDE2000 from the Health_State colours: Healthy 54.8, Degraded 71.9, Critical
+   * 52.8, Unknown 48.7 (at least 20; Req 1.8).
+   */
+  rackCore: "#15171a",
   /** The floor tile, a top face (Req 7.1). */
   floorTile: "#2a2d31",
+  /**
+   * The floor outline of each Free_Rack_Position (hall-polish Requirement 44, criteria 5 and 6;
+   * design choice 48), drawn on the plain floor tile of the end aisle. Measured with
+   * `onScreenContrast` on a top face against `floorTile` on a top face: 1.21 (1.1 to 1.3,
+   * quieter than the block outlines at 1.5). CIEDE2000 from the Health_State colours as drawn on
+   * a top face: Healthy 43.3, Degraded 54.6, Critical 41.8, Unknown 33.7 (at least 20; Req 1.8).
+   */
+  freeRackOutline: "#33363a",
   /** The Cable_Trays and the Rack_Beacon masts, darker than every frame front (Req 7.1, 7.2). */
   cableTray: "#1c1f23",
   /**
@@ -188,6 +214,30 @@ export type HallTextColourName = keyof typeof HALL_TEXT_COLOURS;
  * Kept apart from `HALL_COLOURS`, whose entries the hierarchy and Decoration properties check.
  */
 export const LABEL_BACKING = "#14171a";
+
+/**
+ * The backlight of the lit Text_Windows of the Equipment item under the pointer, with keyboard
+ * focus, or selected (hall-polish Requirement 31, criteria 11 to 13; design choice 37; task 60.5).
+ * Measured with `labOf`, `ciede2000`, `relativeLuminance`, and `onScreenContrast` on a face along
+ * z: CIELAB L* 48.0, chroma 0.00, relative luminance 0.168, below every Health_State colour
+ * (Critical 0.297 the lowest). CIEDE2000 from the Health_State colours: Healthy 30.2, Degraded
+ * 38.5, Critical 30.2, Unknown 16.6 (at least 15). Against the unlit window, the Name_Zone of an
+ * appearance face: `unitFace` 1.52, `unitFaceAlternate` 1.39 (at least 1.3). The texts of a lit
+ * Text_Window are drawn in `HALL_TEXT_COLOURS.faceLabel`, 4.81 against it (at least 4.5), because
+ * `TEXT_COLOURS.primary`, the unlit face text, would keep only 4.36. Not a Health_State colour;
+ * kept apart from `HALL_COLOURS` as `LABEL_BACKING` is.
+ */
+export const TEXT_WINDOW_BACKLIGHT = "#727272";
+
+/**
+ * The backlight of a lit Text_Window on a face whose plate `TEXT_WINDOW_BACKLIGHT` leaves under
+ * 1.3:1, the plain unit faces (`unitFacePlain` 1.23, `unitFacePlainAlternate` 1.12 against it):
+ * a darker neutral, chosen by `textWindowBacklight` (`render-model/equipment-instances.ts`).
+ * Measured as above: CIELAB L* 34.0, chroma 0.00, relative luminance 0.080; CIEDE2000 Healthy 39.8,
+ * Degraded 50.3, Critical 38.5, Unknown 31.8; against `unitFacePlain` 1.36 and
+ * `unitFacePlainAlternate` 1.49; `HALL_TEXT_COLOURS.faceLabel` against it 8.06.
+ */
+export const TEXT_WINDOW_BACKLIGHT_DARK = "#505050";
 
 /**
  * The dark rim of at least `OUTLINE_RIM_PIXELS` (`render-model/highlight-instances.ts`) on both

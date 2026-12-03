@@ -534,6 +534,8 @@ describe("InputController look keys", () => {
 
   it("tilts the view while Page Down or Page Up is held, and stops on release", () => {
     const { navigation, clock, send } = setup();
+    // From a level pose at the Hall_Entrance, which itself looks down by ENTRANCE_PITCH.
+    navigation.placeAt({ ...navigation.pose, pitch: 0 });
     const start = navigation.pose;
     expect(start.pitch).toBe(0);
 
@@ -562,6 +564,8 @@ describe("InputController look keys", () => {
 
   it("stops the tilt on release with a modifier held, and leaves Ctrl+Page Up to the browser", () => {
     const { navigation, clock, send } = setup();
+    // From a level pose at the Hall_Entrance, which itself looks down by ENTRANCE_PITCH.
+    navigation.placeAt({ ...navigation.pose, pitch: 0 });
     send("keyDown", "PageUp", "PageUp");
     clock.advance(200);
     send("keyUp", "PageUp", "PageUp", (e) => {
@@ -873,9 +877,11 @@ describe("InputController movement additions", () => {
   it("culls the draw set with the zoomed field of view", () => {
     const { navigation, geometry, store, send } = setup();
     navigation.goTo(hostA);
-    // Turned so that hostA lies about 40 degrees off the view axis: inside the full field of view,
-    // outside the zoomed one.
-    navigation.turnBy(0.7);
+    // Turned by about 52 degrees so that hostA lies off the view axis: inside the full field of
+    // view, outside the zoomed one. The Go_To pose stands 1.0 m from the panel in the default
+    // 2.0 m aisle (hall-polish design choice 51), so the near edge of hostA's box lies about
+    // 17 degrees nearer the axis than its centre.
+    navigation.turnBy(0.9);
     const state = store.displayed.peek();
     if (state === null) throw new Error("the hall is loaded");
     const drawn = () =>
@@ -895,11 +901,14 @@ describe("InputController movement additions", () => {
     const { navigation, geometry, store, click, press } = setup();
     const start = navigation.pose;
     const selection = store.selection.peek();
+    // 2.5 m ahead of the Hall_Entrance along the cross aisle: in the hall of 2.0 m aisles
+    // (hall-polish design choice 51) the far wall stands 5.0 m from the near one, and the point
+    // keeps the landing clearance from it, so the camera lands on the point itself.
     const ahead = clampToWalkable(
       geometry,
       vec2(
-        start.position.x + Math.sin(start.heading) * 4,
-        start.position.z + Math.cos(start.heading) * 4,
+        start.position.x + Math.sin(start.heading) * 2.5,
+        start.position.z + Math.cos(start.heading) * 2.5,
       ),
     );
     const at = pixelOf(navigation, geometry, vec3(ahead.x, 0, ahead.z));

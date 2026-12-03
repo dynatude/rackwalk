@@ -23,8 +23,13 @@
 // - a primary click through `pickPointer` against the current draw set (`drawnItems`): the picked
 //   Equipment item, Component, or Link becomes the Selected_Item (Req 5.1, 5.18, 5.19), and a
 //   picked panel within Interaction_Distance enters Interactive_Mode (Req 4.1); a click on a floor
-//   point of the Walkable_Area under which no Hall_Item lies walks the camera there along the
-//   `floorGuide` path (`walkToFloorPoint`; hall-polish Requirement 15, criterion 10);
+//   point that `pickFloor` counts and that lies within CLICK_REACH walks the camera to its landing
+//   pose along the `floorGuide` path (`clickLandingPoint`, `walkToFloorPoint`; hall-polish
+//   Requirement 15, criterion 10, and Requirement 45, criteria 2 to 6), and any other floor click
+//   walks nowhere and records no pose;
+// - the Landing_Mark: at each hover pick, with no button held and outside the Overhead_View, the
+//   point where a click at the pointer would end is reported through `showLandingMark`, and null
+//   once the pointer leaves such a point (hall-polish Requirement 45, criterion 7);
 // - pointer movement through the same pick, at most once per animation frame (task 21.2): the
 //   Equipment item, Component, or Link under the pointer is reported through `showTooltip`, and so
 //   is the Hall_View target that has keyboard focus, at its projected position, while the pointer
@@ -47,6 +52,12 @@
 // - each camera pose: once the camera has come to rest beyond Interaction_Distance from the panel
 //   in Interactive_Mode, that panel leaves Interactive_Mode with the selection kept (Req 4.7).
 //
+// - Keyboard_Focus_Visible (hall-polish Requirement 43, criteria 1 and 4; task 63.4): set by Tab,
+//   Shift+Tab, Enter, Space, the comma (`SETS_FOCUS_VISIBLE`), and the Focus_Switch_Key into the
+//   Hall_View, cleared by a press of a pointer button, and reported with the outline targets
+//   through `showOutlines`, so a click focuses the face and its Focus_Outline or the heavier
+//   Selected_Item highlight shows only at the next such key (`outlineFor`).
+//
 // Each focus move and each new Selected_Item is announced through the injected `announce`, which
 // the shell connects to the Screen_Reader_Live_Region (`announcements.ts`; Req 9.3, 9.4, 9.15,
 // 9.16). Only the selections that this controller makes are announced here.
@@ -57,7 +68,7 @@
 // does not handle, such as Enter or Space on a button of the panel, or Tab past the last target,
 // keeps its default action, so the browser activates the button or moves focus out of the canvas
 // (no keyboard trap; Req 9.10).
-import type { ItemKey } from "@rackwalk/contract";
+import type { EntityKey, ItemKey, OperationName } from "@rackwalk/contract";
 import { focusText, selectionText } from "../a11y/announcements.js";
 import {
   FocusModel,
@@ -84,13 +95,17 @@ import {
   type Ray,
   scale3,
   sub3,
+  toFloor,
   transformPoint4,
+  type Vec2,
   type Vec3,
   type ViewBasis,
   vec3,
   viewBasis,
 } from "../geometry/vec.js";
+import { itemName } from "../health/reasons.js";
 import { INTERACTION_DISTANCE } from "../navigation/face-panel.js";
+import { clickLandingPoint } from "../navigation/landing.js";
 import {
   type LookDirection,
   lookRadiansPerPixel,
@@ -102,18 +117,29 @@ import { type PickHit, type PointerPick, pickPointer } from "../navigation/pick.
 import type { TooltipTarget } from "../overlays/Tooltip.js";
 import { interactivePanelModel, panelOrder } from "../panels/panel-model.js";
 import { MIN_PROJECTED_W, type Pixel } from "../panels/placement.js";
+import type { AppearanceRegistry } from "../render-model/appearances.js";
 import {
   type Camera,
   drawnItems,
   type RenderSettings,
   renderSettings,
 } from "../render-model/draw-set.js";
+import { faceContentOf } from "../render-model/face-furniture.js";
 import {
   type InteractionOutlines,
   NO_OUTLINES,
   type OutlineTarget,
-  sameOutlineTarget,
+  sameInteractionOutlines,
 } from "../render-model/highlight-instances.js";
+import {
+  displayedPowerState,
+  type PowerButtonAction,
+  type PowerButtonContext,
+  powerButtonAction,
+  powerButtonAnnouncement,
+  powerButtonOperation,
+  powerButtonTooltipLine,
+} from "../render-model/power-button.js";
 import { hallCamera } from "../renderer/camera.js";
 import type { Settings } from "../settings/settings.js";
 import type { DisplayedState } from "../state/displayed-state.js";
@@ -267,6 +293,11 @@ export interface InputEffects {
    * to draw in the next frame (hall-polish Req 10.1, 10.2); called only when they changed.
    */
   showOutlines?(outlines: InteractionOutlines): void;
+  /**
+   * Shows the Landing_Mark at the floor point where the walk of a click would end, or hides it
+   * with null (hall-polish Req 45.7); called only when it changed.
+   */
+  showLandingMark?(point: Vec2 | null): void;
 }
 
 /** The viewport size of the canvas, in CSS pixels. */
@@ -338,6 +369,26 @@ export interface InputControllerDeps {
   frames: Pick<NavigationClock, "requestFrame" | "cancelFrame">;
   /** The focus model; a new one, with focus in the Hall_View, when absent. */
   focus?: FocusModel;
+  /** The Power_Button presses (hall-polish Requirement 36); absent: no face carries one. */
+  powerButton?: PowerButtonDeps;
+}
+
+/** What a press of the Power_Button reads and calls (hall-polish Requirement 36). */
+export interface PowerButtonDeps {
+  /** The appearances, which tell the faces that carry a Power_Button (`faceContentOf`). */
+  registry: AppearanceRegistry;
+  /** What `powerButtonAction` reads now, or null while no Operations are offered. */
+  context(): PowerButtonContext | null;
+  /**
+   * The same request to the Operation_Service as the Front_Panel controls make
+   * (`OperationsController.pick`), so Power_Off opens the Confirmation_Dialog (Req 36.16).
+   */
+  request(target: EntityKey, operation: OperationName): void;
+  /**
+   * A press taken under Req 36.3 to 36.5, before its request: the Hall_Renderer draws the press
+   * form of the VM's cap (Req 36.8; `EquipmentLayerOptions.powerPress`); absent: none is drawn.
+   */
+  pressed?(target: EntityKey): void;
 }
 
 // ---- Pure decisions -----------------------------------------------------------------------------
@@ -347,6 +398,19 @@ export const CLICK_TOLERANCE_PX = 5;
 /** The pointer button that holds Pointer_Look_Mode (design choice 12). */
 export const LOOK_BUTTON = 2;
 const PRIMARY_BUTTON = 0;
+
+/**
+ * The commands whose keys set Keyboard_Focus_Visible (hall-polish Req 43.1): Tab, Shift with Tab,
+ * Enter, Space, and the face-the-other-panel key. The Focus_Switch_Key sets it only when it moves
+ * keyboard focus into the Hall_View (`InputController.focusSwitch`).
+ */
+export const SETS_FOCUS_VISIBLE: ReadonlySet<HallCommand> = new Set<HallCommand>([
+  "nextFocus",
+  "previousFocus",
+  "select",
+  "toggleInteractive",
+  "faceOtherPanel",
+]);
 
 /** What a key press does. `none` and `leave` keep the key's default action. */
 export type KeyAction =
@@ -710,6 +774,12 @@ export class InputController {
   #hoverOutline: OutlineTarget | null = null;
   /** The outlines last reported through `showOutlines`. */
   #shownOutlines: InteractionOutlines = NO_OUTLINES;
+  /** Keyboard_Focus_Visible (hall-polish Req 43.1): set by the keys of `SETS_FOCUS_VISIBLE`. */
+  #keyboardFocusVisible = false;
+  /** The Landing_Mark point as of the last pick: where a click at the pointer would end. */
+  #landing: Vec2 | null = null;
+  /** The Landing_Mark point last reported through `showLandingMark`. */
+  #shownLanding: Vec2 | null = null;
   #disposed = false;
 
   constructor(deps: InputControllerDeps) {
@@ -771,6 +841,8 @@ export class InputController {
       return;
     }
     this.#deps.effects.focusHallTarget(result.target);
+    // The Focus_Switch_Key into the Hall_View sets Keyboard_Focus_Visible (hall-polish Req 43.1).
+    this.#keyboardFocusVisible = true;
     this.#setFocusTip(result.target);
     if (result.target !== null) this.#announceFocus(result.target);
   }
@@ -791,6 +863,49 @@ export class InputController {
   /** `InteractivePanel.onTabOrder`: the panel's tab order changed, or the panel closed. */
   panelTabOrder(panel: HallTabPanel | null): void {
     this.#reported = panel;
+  }
+
+  /**
+   * A press of the VM's Power_Button within Interaction_Distance, by the pointer or by Enter on
+   * the Power_Button control of the Front_Panel (hall-polish Req 36.3 to 36.5, 36.10): Power_On
+   * is requested, Power_Off goes to the Confirmation_Dialog, both by the same request as the
+   * Front_Panel controls, or the Front_Panel enters Interactive_Mode. The Selected_Item stays
+   * (Req 36.7), and the action taken is announced (Req 36.11). Returns the action, or undefined
+   * where the press does nothing of these, so a pointer press counts as a press on the face.
+   */
+  pressPowerButton(vmKey: EntityKey): Exclude<PowerButtonAction, "select"> | undefined {
+    const { store, navigation, effects, powerButton } = this.#deps;
+    const state = store.displayed.peek();
+    const context = powerButton?.context() ?? null;
+    if (powerButton === undefined || state === null || context === null) return undefined;
+    const action = powerButtonAction(state, vmKey, context, true);
+    if (action === "select") return undefined;
+    powerButton.pressed?.(vmKey);
+    const operation = powerButtonOperation(action);
+    if (operation !== undefined) {
+      powerButton.request(vmKey, operation);
+    } else if (!navigation.overheadView) {
+      store.enterInteractive(vmKey, "front");
+    }
+    const text = powerButtonAnnouncement(action, itemName(state, vmKey));
+    if (text !== undefined) effects.announce(text);
+    return action;
+  }
+
+  /** The action line of the VM_Server's tooltip on the Power_Button's pick target (Req 36.9). */
+  #powerButtonLine(hit: PickHit): string | undefined {
+    if (hit.kind !== "equipment" || hit.powerButton !== true) return undefined;
+    const state = this.#deps.store.displayed.peek();
+    const context = this.#deps.powerButton?.context() ?? null;
+    if (state === null || context === null) return undefined;
+    const within = hit.withinInteractionDistance && !this.#deps.navigation.overheadView;
+    const action = powerButtonAction(state, hit.entityKey, context, within);
+    return powerButtonTooltipLine(
+      action,
+      itemName(state, hit.entityKey),
+      displayedPowerState(state, hit.entityKey, context.pending),
+      state.entities.get(hit.entityKey)?.fields.cpuUtilization,
+    );
   }
 
   /** Removes the event handlers and the pose listener. */
@@ -814,6 +929,10 @@ export class InputController {
     this.#deps.navigation.setRunning(event.shiftKey);
     const command = matchKey(event, this.#deps.settings.get().focusSwitchKey);
     if (command === undefined) return;
+    // Tab, Shift with Tab, Enter, Space, and the comma set Keyboard_Focus_Visible, also where the
+    // key keeps its default action, such as Enter on a button of the panel (hall-polish Req
+    // 43.1); the Focus_Switch_Key sets it in `focusSwitch` when it moves focus into the Hall_View.
+    if (SETS_FOCUS_VISIBLE.has(command)) this.#setKeyboardFocusVisible(true);
     const state = this.#deps.store.displayed.peek();
     const action = decideKey(command, {
       state,
@@ -985,15 +1104,22 @@ export class InputController {
   // ---- Pointer ----------------------------------------------------------------------------------
 
   #pointerDown(event: InputPointerEvent): void {
+    // A press of any pointer button over the Hall_View clears Keyboard_Focus_Visible, so a click
+    // moves keyboard focus to the face without its Focus_Outline (hall-polish Req 43.1, 43.4).
+    this.#setKeyboardFocusVisible(false);
     if (event.button === LOOK_BUTTON) {
       event.preventDefault();
       this.#deps.navigation.beginLook();
       this.#looking = true;
       this.#hovered = null;
       this.#hoverOutline = null;
+      this.#landing = null;
       this.#reportTooltip();
     } else if (event.button === PRIMARY_BUTTON) {
       this.#down = { x: event.x, y: event.y };
+      // No Landing_Mark while a button is held (Req 45.7).
+      this.#landing = null;
+      this.#reportLanding();
     }
   }
 
@@ -1033,6 +1159,7 @@ export class InputController {
     this.#pointer = null;
     this.#hovered = null;
     this.#hoverOutline = null;
+    this.#landing = null;
     this.#reportTooltip();
   }
 
@@ -1047,14 +1174,25 @@ export class InputController {
     if (event.button !== PRIMARY_BUTTON) return;
     const down = this.#down;
     this.#down = null;
+    // With the button released, the Landing_Mark may show again at the pointer (Req 45.7).
+    this.#pointer = { x: event.x, y: event.y };
+    this.#scheduleHover();
     if (down === null || !isClick(down, event)) return;
     this.#click(event.x, event.y);
   }
 
-  /** The Hall_Item that the pointer at (`x`, `y`) picks in the current draw set, if any. */
-  #pick(x: number, y: number): PickHit | undefined {
-    const hit = this.#pointerPick(x, y);
-    return hit === undefined || hit.kind === "floor" ? undefined : hit;
+  /**
+   * Where the walk of a click on the floor hit would end (`clickLandingPoint`), or undefined where
+   * the click walks nowhere: beyond CLICK_REACH of the camera's floor position (Req 45.2, 45.4).
+   */
+  #landingOf(hit: PointerPick | undefined): Vec2 | undefined {
+    const geometry = this.#deps.navigation.geometry;
+    if (hit?.kind !== "floor" || geometry === null) return undefined;
+    return clickLandingPoint(
+      geometry,
+      { x: hit.point.x, z: hit.point.z },
+      toFloor(this.#deps.navigation.pose.position),
+    );
   }
 
   /**
@@ -1068,7 +1206,25 @@ export class InputController {
     if (geometry === null || state === null) return undefined;
     const viewport = this.#deps.viewport();
     const camera = this.#camera(geometry, viewport);
-    const drawn = drawnItems(state, geometry, camera, this.#renderSettings());
+    const items = drawnItems(state, geometry, camera, this.#renderSettings());
+    const powerButton = this.#deps.powerButton;
+    const drawn =
+      powerButton === undefined
+        ? items
+        : {
+            ...items,
+            hasPowerButton: (key: EntityKey) => {
+              const placed = geometry.equipment.get(key);
+              return (
+                placed !== undefined &&
+                faceContentOf(
+                  placed.equipmentKind,
+                  store.declarations.peek(),
+                  powerButton.registry,
+                ).powerFaces.includes("front")
+              );
+            },
+          };
     return pickPointer(
       geometry,
       state,
@@ -1092,8 +1248,30 @@ export class InputController {
     const { store, navigation } = this.#deps;
     const hit = this.#pointerPick(x, y);
     if (hit?.kind === "floor") {
-      navigation.walkToFloorPoint({ x: hit.point.x, z: hit.point.z });
+      // In the Overhead_View the click centres the view on the point (Req 15.3); elsewhere it
+      // walks to the landing pose within CLICK_REACH, or nowhere, recording no pose (Req 45.2-45.6).
+      if (navigation.overheadView) {
+        navigation.walkToFloorPoint({ x: hit.point.x, z: hit.point.z });
+        return;
+      }
+      const landing = this.#landingOf(hit);
+      if (landing !== undefined) navigation.walkToFloorPoint(landing);
       return;
+    }
+    // A press on the Power_Button within Interaction_Distance acts on the VM and keeps the
+    // Selected_Item (hall-polish Req 36.3 to 36.5, 36.7); beyond it, or in the Overhead_View,
+    // where no panel enters Interactive_Mode, it is a press on the face (Req 36.6).
+    if (
+      hit?.kind === "equipment" &&
+      hit.powerButton === true &&
+      hit.withinInteractionDistance &&
+      !navigation.overheadView
+    ) {
+      const panel: PanelFocus = { kind: "panel", entityKey: hit.entityKey, face: "front" };
+      this.#focus.focusHall(panel);
+      this.#setFocusTip(panel);
+      store.recordFocusedEquipment(hit.entityKey);
+      if (this.pressPowerButton(hit.entityKey) !== undefined) return;
     }
     const decision = decidePointer(hit);
     if (decision === undefined) return;
@@ -1131,11 +1309,48 @@ export class InputController {
   /** The pick of the frame: the item under the pointer, at the pointer. */
   #hover(): void {
     const pointer = this.#pointer;
-    const hit = pointer === null || this.#looking ? undefined : this.#pick(pointer.x, pointer.y);
+    const picked =
+      pointer === null || this.#looking ? undefined : this.#pointerPick(pointer.x, pointer.y);
+    const hit = picked === undefined || picked.kind === "floor" ? undefined : picked;
+    const actionLine = hit === undefined ? undefined : this.#powerButtonLine(hit);
     this.#hovered =
-      hit === undefined || pointer === null ? null : { key: hitKey(hit), at: { ...pointer } };
+      hit === undefined || pointer === null
+        ? null
+        : {
+            key: hitKey(hit),
+            at: { ...pointer },
+            ...(actionLine === undefined ? {} : { actionLine }),
+          };
     this.#hoverOutline = hit === undefined || pointer === null ? null : hitOutline(hit);
+    // The Landing_Mark: where a click here would walk, while no button is held and outside the
+    // Overhead_View, whose click centres the view instead of walking (Req 45.7).
+    this.#landing =
+      this.#down === null && !this.#deps.navigation.overheadView
+        ? (this.#landingOf(picked) ?? null)
+        : null;
     this.#reportTooltip();
+  }
+
+  /** Reports the Landing_Mark point; only when it changed. */
+  #reportLanding(): void {
+    const show = this.#deps.effects.showLandingMark;
+    if (show === undefined || this.#disposed) return;
+    const next = this.#landing;
+    const shown = this.#shownLanding;
+    if (
+      next === shown ||
+      (next !== null && shown !== null && next.x === shown.x && next.z === shown.z)
+    ) {
+      return;
+    }
+    this.#shownLanding = next;
+    show(next);
+  }
+
+  #setKeyboardFocusVisible(visible: boolean): void {
+    if (this.#keyboardFocusVisible === visible) return;
+    this.#keyboardFocusVisible = visible;
+    this.#reportOutlines();
   }
 
   #setFocusTip(target: HallFocusTarget | null): void {
@@ -1178,10 +1393,12 @@ export class InputController {
     if (show === undefined) return;
     const hover = this.#hoverOutline;
     const focus = this.#focusTip === null ? null : focusOutline(this.#focusTip);
-    const shown = this.#shownOutlines;
-    if (sameOutlineTarget(hover, shown.hover) && sameOutlineTarget(focus, shown.focus)) return;
+    const keyboardFocusVisible = this.#keyboardFocusVisible;
     const next: InteractionOutlines =
-      hover === null && focus === null ? NO_OUTLINES : { hover, focus };
+      hover === null && focus === null && !keyboardFocusVisible
+        ? NO_OUTLINES
+        : { hover, focus, keyboardFocusVisible };
+    if (sameInteractionOutlines(next, this.#shownOutlines)) return;
     this.#shownOutlines = next;
     show(next);
   }
@@ -1190,6 +1407,7 @@ export class InputController {
   #reportTooltip(): void {
     if (this.#disposed) return;
     this.#reportOutlines();
+    this.#reportLanding();
     const next = this.#hovered ?? this.#focusTooltip();
     const shown = this.#shownTip;
     if (
@@ -1197,6 +1415,7 @@ export class InputController {
       (next !== null &&
         shown !== null &&
         next.key === shown.key &&
+        next.actionLine === shown.actionLine &&
         next.at.x === shown.at.x &&
         next.at.y === shown.at.y)
     ) {

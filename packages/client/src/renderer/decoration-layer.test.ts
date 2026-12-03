@@ -11,10 +11,20 @@ import {
 } from "three";
 import { describe, expect, it } from "vitest";
 import { fixedHall } from "../../test/support/fixed-hall.js";
-import type { Decoration } from "../geometry/place-hall.js";
+import { AISLE_SIGN_HEIGHT, type Decoration } from "../geometry/place-hall.js";
 import { rect } from "../geometry/vec.js";
 import { HALL_COLOURS } from "../overlays/palette.js";
-import { DecorationLayer, doorwayBoxes, floorTileInstances } from "./decoration-layer.js";
+import { plexBoldMeasure } from "../render-model/static-hall.js";
+import {
+  AISLE_SIGN_MARGIN,
+  AISLE_SIGN_ROWS_EM_HEIGHT,
+  AISLE_SIGN_TITLE_EM_HEIGHT,
+  AISLE_SIGN_ZONE_EM_HEIGHT,
+  aisleSignLabels,
+  DecorationLayer,
+  doorwayBoxes,
+  floorTileInstances,
+} from "./decoration-layer.js";
 import type { GlyphAtlas } from "./glyph-atlas.js";
 
 /** An atlas without glyphs: labels lay out to no quads, so no canvas is needed. */
@@ -108,12 +118,68 @@ describe("floorTileInstances", () => {
   });
 });
 
+// hall-polish task 64.1 (Requirement 5, criterion 4; Requirement 41, criteria 4 and 5).
+describe("aisleSignLabels", () => {
+  const signs = fixedHall([
+    { id: "row-1", availabilityZone: "2", racks: [rack("rack-1")] },
+    { id: "row-2", availabilityZone: "2", racks: [rack("rack-2")] },
+    { id: "row-3", availabilityZone: "2", racks: [rack("rack-3")] },
+    { id: "row-4", availabilityZone: "2", racks: [rack("rack-4")] },
+  ]).geometry.decoration.aisleSigns;
+
+  it("writes the title, the Zone_Label once, and the Short_Row_Names, top to bottom, on the plate", () => {
+    expect(signs.length).toBeGreaterThan(0);
+    for (const sign of signs) {
+      expect(sign.zoneLabel).toBe("region-1 zone 2");
+      const { face } = sign;
+      expect(face.height).toBeCloseTo(AISLE_SIGN_HEIGHT, 9);
+      const labels = aisleSignLabels(sign, plexBoldMeasure);
+      expect(labels.map((l) => l.text)).toEqual([
+        sign.title,
+        "region-1 zone 2",
+        `${sign.rowNames[0]} / ${sign.rowNames[1]}`,
+      ]);
+      expect(labels.map((l) => l.height)).toEqual([
+        AISLE_SIGN_TITLE_EM_HEIGHT,
+        AISLE_SIGN_ZONE_EM_HEIGHT,
+        AISLE_SIGN_ROWS_EM_HEIGHT,
+      ]);
+      expect(AISLE_SIGN_ZONE_EM_HEIGHT).toBe(0.07);
+      expect(AISLE_SIGN_ROWS_EM_HEIGHT).toBe(0.07);
+      const rises = labels.map((l) => l.frame.center.y - face.center.y);
+      labels.forEach((label, i) => {
+        const rise = rises[i] ?? 0;
+        expect(rise + label.height / 2).toBeLessThanOrEqual(
+          face.height / 2 - AISLE_SIGN_MARGIN + 1e-9,
+        );
+        expect(rise - label.height / 2).toBeGreaterThanOrEqual(
+          -face.height / 2 + AISLE_SIGN_MARGIN - 1e-9,
+        );
+        const below = labels[i + 1];
+        if (below !== undefined) {
+          expect(rise - label.height / 2).toBeGreaterThan((rises[i + 1] ?? 0) + below.height / 2);
+        }
+      });
+    }
+  });
+
+  it("shrinks a long Zone_Label down to 50 mm and then cuts it at its start", () => {
+    const sign = signs[0];
+    if (sign === undefined) throw new Error("no aisle sign");
+    const long = { ...sign, zoneLabel: "x".repeat(200) };
+    const zone = aisleSignLabels(long, plexBoldMeasure)[1];
+    expect(zone?.height).toBe(0.05);
+    expect(zone?.text.startsWith("\u2026")).toBe(true);
+    expect(zone?.text.endsWith("x")).toBe(true);
+  });
+});
+
 describe("DecorationLayer", () => {
   function setup() {
     const scene = new Scene();
     const layer = new DecorationLayer({
       scene,
-      glyphs: { medium: emptyAtlas(), bold: emptyAtlas() },
+      glyphs: { medium: emptyAtlas(), bold: emptyAtlas(), mono: emptyAtlas() },
     });
     const { geometry } = twoRowHall();
     layer.setHall(geometry);
@@ -122,7 +188,8 @@ describe("DecorationLayer", () => {
 
   it("takes no pick: every mesh has an empty raycast and is marked as Decoration", () => {
     const { layer, geometry } = setup();
-    expect(layer.meshes).toHaveLength(4);
+    // Floor, boxes, ceiling, Light_Fixtures, and the Free_Rack_Position outlines (task 53.3).
+    expect(layer.meshes).toHaveLength(5);
     for (const mesh of layer.meshes) expect(mesh.userData.rwDecoration).toBe(true);
     // A ray straight down onto the middle of the floor, and one along the floor into a wall.
     const f = geometry.decoration.floor.rect;
@@ -152,18 +219,18 @@ describe("DecorationLayer", () => {
   });
 
   // hall-polish task 19.13 (Requirement 5, criterion 12): the meshes are floor, boxes, ceiling,
-  // and Light_Fixtures, in that order.
+  // and Light_Fixtures, in that order, then the Free_Rack_Position outlines (task 53.3).
   it("leaves out the ceiling and the Light_Fixtures in the Overhead_View, and keeps the rest", () => {
     const { layer, geometry } = setup();
     const visible = () => layer.meshes.map((mesh) => mesh.visible);
-    expect(visible()).toEqual([true, true, true, true]);
+    expect(visible()).toEqual([true, true, true, true, true]);
     layer.setOverheadView(true);
-    expect(visible()).toEqual([true, true, false, false]);
+    expect(visible()).toEqual([true, true, false, false, true]);
     // A new hall built while the Overhead_View is active is built without them too.
     layer.setHall(geometry);
-    expect(visible()).toEqual([true, true, false, false]);
+    expect(visible()).toEqual([true, true, false, false, true]);
     layer.setOverheadView(false);
-    expect(visible()).toEqual([true, true, true, true]);
+    expect(visible()).toEqual([true, true, true, true, true]);
   });
 
   // hall-polish task 21.3 (Requirement 10, criterion 6): the door opens during the

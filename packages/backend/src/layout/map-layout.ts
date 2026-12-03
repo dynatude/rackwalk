@@ -42,7 +42,13 @@
 //    order of the previous first Rack_Slots, each in the free run first in the Middle_Out_Order.
 //    No Equipment item changes its Rack, and no Rack its Row or position. The result carries the
 //    marker, so later mappings keep its Rack_Slots (Req 3.12), and `rePlaced` records the
-//    re-placement for Administrators.
+//    re-placement for Administrators. The same re-placement runs, in a marked Data_Hall too, for
+//    each kept Rack whose Rack_Slot count in the Previous_Layout differs from the count in effect
+//    for its Rack_Kind (hall-polish Req 24.5, 40.3; design choice 40; decisions item 74), after
+//    step 3 has left out the Equipment above the new count (hall-model Req 3.23) and
+//    `checkLayoutEntries` has skipped the entries above it (hall-model Req 3.31). The Layout stores
+//    the new count with the Rack, so this happens once per change (Req 24.6), and the record names
+//    each such Rack with its old and new counts.
 // 4. New and displaced Equipment, in the order below. Each item takes a free run of as many
 //    consecutive Rack_Slots as its height (Req 3.24, 3.25) in the first of the existing Racks of
 //    its allowed Rows, in Row and then Rack position order, that has one; else a new Rack after
@@ -133,6 +139,7 @@ import {
   type LayoutDefinition,
   type LayoutOptions,
   type LayoutRePlaced,
+  type LayoutSlotCountChange,
   type ProviderId,
   type Rack,
   type RackId,
@@ -214,7 +221,8 @@ export interface MapLayoutResult {
   readonly skipped: readonly SkippedEntry[];
   /**
    * The Data_Halls that this mapping re-placed because their Previous_Layout lacks the
-   * Middle_Out_Order marker, in Data_Hall order (hall-polish Req 24.5).
+   * Middle_Out_Order marker or holds a Rack whose Rack_Slot count changed, one record per Data_Hall,
+   * in Data_Hall order (hall-polish Req 24.5, 40.3).
    */
   readonly rePlaced: readonly LayoutRePlaced[];
 }
@@ -778,6 +786,75 @@ function rePlaceWithinRack(rack: RackState, placedByEntries: ReadonlySet<EntityK
   return moved;
 }
 
+/**
+ * Step 3a for one Data_Hall: re-places within their Racks every kept Rack where `allRacks` is set
+ * (the Previous_Layout lacks the Middle_Out_Order marker; hall-polish Req 24.5, first case), and
+ * otherwise each kept Rack whose Rack_Slot count in the Previous_Layout differs from the count in
+ * effect for its Rack_Kind (Req 24.5, second case; Req 40.3; decisions item 74). A Rack whose count
+ * is unchanged is not touched in the second case. Step 3 has already left out the Equipment above
+ * the new count, which step 4 places as new (hall-model Req 3.23), and `checkLayoutEntries` has
+ * skipped and recorded each entry above it (hall-model Req 3.31), so only the Equipment that keeps
+ * its Rack is re-placed here. The Layout stores the new count with each Rack, so the next mapping
+ * finds the counts equal and re-places nothing (Req 24.6). Returns the record, or undefined where
+ * nothing was re-placed.
+ */
+function rePlaceKeptRacks(
+  connectionId: ConnectionId,
+  dataHall: DataHallId,
+  keptRacks: readonly KeptRack[],
+  placedByEntries: ReadonlySet<EntityKey>,
+  allRacks: boolean,
+): LayoutRePlaced | undefined {
+  const slotCountChanges: LayoutSlotCountChange[] = [];
+  let moved = 0;
+  for (const { rack, previous } of keptRacks) {
+    const changed = previous.slotCount !== rack.kind.slotCount;
+    if (changed) {
+      slotCountChanges.push({
+        rackId: rack.id,
+        previousSlotCount: previous.slotCount,
+        slotCount: rack.kind.slotCount,
+      });
+    }
+    if (allRacks || changed) {
+      moved += rePlaceWithinRack(rack, placedByEntries);
+    }
+  }
+  if (!allRacks && slotCountChanges.length === 0) {
+    return undefined;
+  }
+
+  const items = `${moved} Equipment ${moved === 1 ? "item" : "items"} took other Rack_Slots in ${moved === 1 ? "its own Rack" : "their own Racks"}`;
+  const causes: string[] = [];
+  if (allRacks) {
+    causes.push(
+      `the stored Layout of Data_Hall ${dataHall} was placed before the Middle_Out_Order, so the ` +
+        "Layout_Mapper placed its Equipment again from the middle of each Rack, once",
+    );
+  }
+  if (slotCountChanges.length > 0) {
+    const racks = slotCountChanges
+      .map(
+        ({ rackId: changedRack, previousSlotCount, slotCount }) =>
+          `${changedRack} from ${previousSlotCount} to ${slotCount}`,
+      )
+      .join(", ");
+    causes.push(
+      `the Rack_Slot count of ${slotCountChanges.length === 1 ? "a Rack" : "Racks"} of Data_Hall ${dataHall} changed (${racks}), ` +
+        `so the Layout_Mapper placed the Equipment of ${slotCountChanges.length === 1 ? "that Rack" : "each of those Racks"} again from the middle of the new count, once`,
+    );
+  }
+  const text = `${causes.join("; and ")}: ${items}, and no Equipment item changed its Rack.`;
+  return {
+    kind: "layout-re-placed",
+    connectionId,
+    dataHall,
+    moved,
+    ...(slotCountChanges.length > 0 ? { slotCountChanges } : {}),
+    problem: `${text.charAt(0).toUpperCase()}${text.slice(1)}`,
+  };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Step 4: new and displaced Equipment
 // ---------------------------------------------------------------------------------------------
@@ -963,25 +1040,13 @@ function mapDataHall(
         });
   const placed = placeEntries(entries.applied, structure.listedRacks);
   const { kept, sameKind } = keepPlacements(structure.keptRacks, placeables, placed);
-  // Step 3a: the one-time re-placement, before step 4 places new Equipment around it.
-  let rePlaced: LayoutRePlaced | undefined;
-  if (rePlace && previous !== undefined) {
-    let moved = 0;
-    for (const { rack } of structure.keptRacks) {
-      moved += rePlaceWithinRack(rack, placed);
-    }
-    rePlaced = {
-      kind: "layout-re-placed",
-      connectionId: inventory.connectionId,
-      dataHall: id,
-      moved,
-      problem:
-        `The stored Layout of Data_Hall ${id} was placed before the Middle_Out_Order, so the ` +
-        `Layout_Mapper placed its Equipment again from the middle of each Rack, once: ${moved} ` +
-        `Equipment ${moved === 1 ? "item" : "items"} took other Rack_Slots in ${moved === 1 ? "its own Rack" : "their own Racks"}, ` +
-        "and no Equipment item changed its Rack.",
-    };
-  }
+  // Step 3a: the one-time re-placements, before step 4 places new Equipment around them. Every kept
+  // Rack where the Previous_Layout lacks the Middle_Out_Order marker, and each kept Rack whose
+  // Rack_Slot count changed (hall-polish Req 24.5, 40.3), is re-placed once in this mapping.
+  const rePlaced =
+    previous === undefined
+      ? undefined
+      : rePlaceKeptRacks(inventory.connectionId, id, structure.keptRacks, placed, rePlace);
   for (const pending of pendingItems(placeables, kept, sameKind)) {
     placeNew(structure.hall, pending, context);
   }

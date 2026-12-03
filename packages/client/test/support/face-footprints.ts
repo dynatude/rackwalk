@@ -160,15 +160,23 @@ export function furnitureFootprints(
     const rect = textFootprint(label, atlas, face);
     if (rect !== undefined) out.push({ name, rect });
   };
+  // The Kind_Tag plate and its letters take the place of the former 80 mm marker band and its
+  // text (hall-polish Requirement 32, criterion 8); the letters are absent where they give way.
   if (eqFace.marker !== undefined) {
-    out.push({ name: "marker band", rect: quadFootprint(eqFace.marker.band.matrix, face) });
-    text("marker text", eqFace.marker.text);
+    out.push({ name: "Kind_Tag plate", rect: quadFootprint(eqFace.marker.plate.matrix, face) });
+    if (eqFace.marker.text !== undefined) text("Kind_Tag letters", eqFace.marker.text);
   }
   if (eqFace.power !== undefined) {
     out.push({ name: "Power_Indicator", rect: quadFootprint(eqFace.power.quad.matrix, face) });
     if (eqFace.power.label !== undefined) text("Power_Indicator text", eqFace.power.label);
   }
   for (const label of eqFace.labels) text("face label", label);
+  // Each Quantity_Gauge, as the union of its outline bars (hall-polish Requirement 29,
+  // criterion 13).
+  for (const gauge of eqFace.gauges ?? []) {
+    const rect = unionRects(gauge.quads.map((q) => quadFootprint(q.matrix, face)));
+    if (rect !== undefined) out.push({ name: "Quantity_Gauge", rect });
+  }
   return out;
 }
 

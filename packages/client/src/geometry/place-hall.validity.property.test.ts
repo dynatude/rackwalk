@@ -19,7 +19,7 @@
 //   mutate its input.
 // - Requirement 1.1 (positions and Rack_Slots): every Row and every Rack of the Layout is placed
 //   once with its Layout values, in exactly one block; the Racks of a Row stand side by side along +x in `position` order inside the Row's footprint,
-//   0.6 m wide, 1.2 m deep, 2.0 m tall, all facing the Row's front; every Equipment placement maps
+//   0.6 m wide, RACK_DEPTH (1.0 m) deep, 2.0 m tall, all facing the Row's front; every Equipment placement maps
 //   to exactly one Rack, its own, at the heights of its Rack_Slots (Rack_Slot 1 at the bottom on the
 //   plinth top at 0.08 m, each 1.80 / slotCount m tall, 2 mm off each end), 0.480 m wide between
 //   the posts, with its faces 16 mm behind the Rack's faces (hall-polish, decisions item 16).

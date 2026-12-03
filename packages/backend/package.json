@@ -2,6 +2,7 @@
   "name": "@rackwalk/backend",
   "version": "0.0.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "Rackwalk_Backend Node service: Inventory_Service, Layout_Mapper, Health_Aggregator, State_Sync, adapters, and storage.",
   "type": "module",
   "scripts": {

@@ -1,0 +1,560 @@
+{
+  "pbtResults": {
+    "2.3 Update the arrow rows of the low-equipment preservation test": {
+      "status": "passed",
+      "lastRunTimestamp": 1796022923490
+    },
+    "4.4 Write property test for Scroll_Pixels": {
+      "status": "passed",
+      "lastRunTimestamp": 1796024171706
+    },
+    "1.4 Write property test for the Turn_Step": {
+      "status": "passed",
+      "lastRunTimestamp": 1796024186802
+    },
+    "1.5 Write property test for the Turn_Entry_Point": {
+      "status": "passed",
+      "lastRunTimestamp": 1796024190350
+    },
+    "2.4 Write property test for Turn_Key matching": {
+      "status": "passed",
+      "lastRunTimestamp": 1796024471690
+    }
+  },
+  "executionHistory": {
+    "1.1 Add the turn rate and the pure Turn_Step": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022546020
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022557709
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022626323
+      }
+    ],
+    "1.2 Hold turns in the frame loop and add the Turn_Entry_Point": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022546106
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022631437
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022855922
+      }
+    ],
+    "1.3 Add the shared test support for turning": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022546262
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022632450
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022856570
+      }
+    ],
+    "2.1 Add the turn commands, their bindings, and the release matcher": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022546386
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022632831
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022856922
+      }
+    ],
+    "2.2 Update the reversed expectations of `key-map.test.ts`": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022546446
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022862473
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022936779
+      }
+    ],
+    "2.3 Update the arrow rows of the low-equipment preservation test": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022546506
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022862706
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022937164
+      }
+    ],
+    "3. Checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022546567
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022942169
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023026532
+      }
+    ],
+    "4.1 Dispatch Turn_Key presses and releases": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022546630
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023032916
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023113239
+      }
+    ],
+    "4.2 Turn the camera on a Sideways_Scroll": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022546699
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023120047
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023207972
+      }
+    ],
+    "4.3 Keep a sideways swipe from leaving the page": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022546760
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023033446
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023114245
+      }
+    ],
+    "5.1 Add the Pointer_Entries to the Key_Map": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022546825
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023033825
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023114630
+      },
+      {
+        "executionId": "b39be37d-978b-42e8-9afc-687b5a444df8",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024978232
+      },
+      {
+        "executionId": "b39be37d-978b-42e8-9afc-687b5a444df8",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796025064764
+      },
+      {
+        "executionId": "49995453-f0cb-45a9-865b-044af63635e3",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796025185781
+      },
+      {
+        "executionId": "49995453-f0cb-45a9-865b-044af63635e3",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796025235367
+      }
+    ],
+    "5.2 Render the Pointer_Entry group": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022546895
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023120367
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023208390
+      }
+    ],
+    "6. Checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022546974
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023215295
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023293563
+      }
+    ],
+    "8.1 Amend the hall-view `requirements.md`": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022547043
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023300800
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023407276
+      }
+    ],
+    "8.2 Amend design choices 12 and 13 of the hall-view `design.md`": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022547111
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023301668
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023407527
+      }
+    ],
+    "8.3 Add item 41 to the hall-view `decisions.md`": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022547232
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023302671
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023407737
+      }
+    ],
+    "8.4 Update the header comment of `key-map.ts`": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022547386
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023303696
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023408268
+      }
+    ],
+    "8.5 Update the header comment of `navigation-controller.ts`": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022547450
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023303963
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023408795
+      }
+    ],
+    "8.6 Update the header comment of `input-controller.ts`": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022547507
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023409247
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023464906
+      }
+    ],
+    "9. Final checkpoint - Run the Workspace_Checks": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022547573
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023469498
+      },
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023730792
+      }
+    ],
+    "1. Turn the camera in the Navigation_Controller": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022856674
+      }
+    ],
+    "2. Bind the Turn_Keys in the Key_Map": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796022937376
+      }
+    ],
+    "4. Dispatch the Turn_Keys and the Sideways_Scroll in the Input_Controller": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023208085
+      }
+    ],
+    "5. List every way to turn in the Keyboard_Help": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023208491
+      }
+    ],
+    "8. Update the hall-view spec and the header comments": [
+      {
+        "executionId": "2e93a36d-dd8d-4e8a-b588-4136a6d23eba",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796023465027
+      }
+    ],
+    "1.4 Write property test for the Turn_Step": [
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024107828
+      },
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024488685
+      }
+    ],
+    "1.5 Write property test for the Turn_Entry_Point": [
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024108311
+      },
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024489351
+      }
+    ],
+    "1.6 Write unit tests for held turns and the Turn_Entry_Point": [
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024108499
+      },
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024490035
+      }
+    ],
+    "2.4 Write property test for Turn_Key matching": [
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024109271
+      },
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024490755
+      }
+    ],
+    "4.4 Write property test for Scroll_Pixels": [
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024109548
+      },
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024491109
+      }
+    ],
+    "2.5 Write unit tests for the turn bindings": [
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024496894
+      },
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024701509
+      }
+    ],
+    "4.5 Write unit tests for Turn_Key and wheel dispatch": [
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024497851
+      },
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024697180
+      }
+    ],
+    "4.6 Write DOM tests for the browser event source": [
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024498851
+      },
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024698429
+      }
+    ],
+    "4.7 Write a test for the page markup": [
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024499838
+      },
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024699263
+      }
+    ],
+    "7.1 Write a DOM test of the Overview_Map": [
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024500200
+      },
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024700198
+      }
+    ],
+    "7. Record that the Overview_Map keeps its arrow keys": [
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024700654
+      }
+    ],
+    "5.3 Write DOM tests for the Keyboard_Help": [
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024701972
+      },
+      {
+        "executionId": "3e980351-2709-4076-88f8-c2a1111df17e",
+        "chatSessionId": "sess_c232d4c8-dd49-40a9-afc1-4d6c29e6d2a5",
+        "timestamp": 1796024879849
+      }
+    ]
+  }
+}

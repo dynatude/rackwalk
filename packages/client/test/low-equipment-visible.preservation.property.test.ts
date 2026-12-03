@@ -5,8 +5,8 @@
 // gives them; for any level camera at the same pose relative to a Rack face and within 1.2 m of it,
 // that Rack's Equipment gives the same `faceIndicators` and the same batch instances in Rack-local
 // coordinates; `placeHall` with an explicit `aisleWidth` and every view result of a level camera
-// equal the recorded outputs of the original; the Hall_Entrance and every Benchmark_Walk pose are
-// level; the Overview_Map camera marker and the walking step do not depend on the pitch; every
+// equal the recorded outputs of the original; every Benchmark_Walk pose is level and the
+// Hall_Entrance looks down by ENTRANCE_PITCH (hall-polish decisions item 113); the Overview_Map camera marker and the walking step do not depend on the pitch; every
 // existing key binding gives the same command; and the hall invariants hold on the default geometry.
 //
 // **Validates: Requirements 3.1, 3.2, 3.3, 3.5, 3.6, 3.7, 3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14, 3.15, 3.18**
@@ -53,6 +53,7 @@ import { GENERIC_CLIENT_PART } from "../src/extensions/generic/appearances.js";
 import { checkBeaconSightLines } from "../src/geometry/beacons.js";
 import {
   clampToWalkable,
+  ENTRANCE_PITCH,
   EYE_HEIGHT,
   type GeometryOptions,
   type HallGeometry,
@@ -508,7 +509,39 @@ const BASELINE_ABOUT =
   "Requirement 9, criterion 4), which changes the Row sign rectangles on purpose. Hall-view " +
   "task 28.6 re-recorded every group once with RACKWALK_RECORD_BASELINE=1 for the zone blocks " +
   "of Requirement 11 (design choices 29 to 31; decisions items 43 to 53), which move the Rows " +
-  "along the hall and fix the side widths on purpose.";
+  "along the hall and fix the side widths on purpose. Hall-polish task 51.2 re-recorded every " +
+  "group once with RACKWALK_RECORD_BASELINE=1 for the 1.0 m Rack depth (RACK_DEPTH 1.2 to " +
+  "1.0 m in geometry/place-hall.ts, Requirement 39, design choice 39, decisions item 93), " +
+  "which shortens every Row band and Cooling_Unit and moves the Rows, Racks, faces, aisles, " +
+  "and trays along the hall (z only) on purpose. Hall-polish task 52.1 re-recorded only the " +
+  "explicit-geometry group with RACKWALK_RECORD_BASELINE=explicit-geometry for the Rack_Core " +
+  "(RackPlacement.core in geometry/place-hall.ts, Requirement 38, design choice 41), which adds " +
+  "one field to every Rack placement on purpose; with that field left out, every recorded " +
+  "digest was unchanged. Hall-polish task 53.4 re-recorded every group once with " +
+  "RACKWALK_RECORD_BASELINE=1 for the side width W of task 53.1 (the longest Row rounded up to " +
+  "a multiple of 5, at least 5, in place of the larger of Racks_Per_Row and the longest Row; " +
+  "Requirement 44, design choice 48, decisions item 88), which moves the cross aisle, the far " +
+  "wall, and every Row along x in steps of 3.0 m on purpose and adds HallGeometry.sideRacks and " +
+  "Decoration.freeRackPositions; with the earlier width and those two fields, every recorded " +
+  "digest was unchanged. Hall-polish task 57.2 re-recorded only the level-camera-components " +
+  "group with RACKWALK_RECORD_BASELINE=components for the Kind_Tag in place of the 80 mm " +
+  "marker band (Requirement 29, criterion 13; Requirement 32; design choice 46; decisions item " +
+  "90), whose Component_Area moves the Components of the front faces into the Pattern_Zone on " +
+  "purpose; with the former area rule, every recorded digest was unchanged. Hall-polish task " +
+  "64.1 re-recorded only the explicit-geometry group with " +
+  "RACKWALK_RECORD_BASELINE=explicit-geometry for the Zone_Label on the signs (ROW_SIGN_HEIGHT " +
+  "0.36 to 0.46 m and AISLE_SIGN_HEIGHT 0.3 to 0.4 m in geometry/place-hall.ts, and the new " +
+  "RowSign.zoneLabel and AisleSign.zoneLabel; Requirement 41, design choice 45), which changes " +
+  "the Row sign and aisle sign rectangles on purpose; with the earlier heights and those two " +
+  "fields left out, every recorded digest was unchanged. Hall-polish task 64.2 re-recorded only " +
+  "the explicit-geometry group with RACKWALK_RECORD_BASELINE=explicit-geometry for the new " +
+  "RowPlacement.zoneLabel and BlockPlacement.zoneLabel in geometry/place-hall.ts (Requirement " +
+  "41, criteria 6 and 7, design choice 45), which add one field to every Row and block on " +
+  "purpose; with those two fields left out, every recorded digest was unchanged. Hall-polish " +
+  "task 70.5 checked every group for the 2.0 m default aisle (DEFAULT_AISLE_WIDTH 3.0 to 2.0 m) " +
+  "and the Hall_Entrance pitch (ENTRANCE_PITCH, decisions item 113) in geometry/place-hall.ts: " +
+  "every case passes an explicit aisleWidth and a digest leaves out pitch, so every recorded " +
+  "digest was unchanged and only this text was written again.";
 
 /**
  * In record mode, writes the group's digests into the baseline file, keeping the other groups.
@@ -898,7 +931,10 @@ describe("Property 2 (recorded baseline): explicit-width geometry and level-came
       const digests = new Map<string, string>();
       for (const [i, [hall, options]] of cases.entries()) {
         const geometry = placeHall(hall, options);
-        expect(pitchOf(geometry.entrance) === 0, "the Hall_Entrance is level").toBe(true);
+        expect(
+          pitchOf(geometry.entrance) === ENTRANCE_PITCH,
+          "the Hall_Entrance looks down by ENTRANCE_PITCH (hall-polish decisions item 113)",
+        ).toBe(true);
         digests.set(caseId("explicit-geometry", i), await digestOf(geometryOutputs(geometry)));
       }
       await checkBaseline("explicit-geometry", digests);
@@ -950,12 +986,15 @@ describe("Property 2 (recorded baseline): explicit-width geometry and level-came
 
 describe("Property 2 (level and heading-only poses)", () => {
   it(
-    "the Hall_Entrance and every Benchmark_Walk pose are level, with the default and explicit options",
+    "the Hall_Entrance looks down by ENTRANCE_PITCH and every Benchmark_Walk pose is level, with the default and explicit options",
     () => {
       fc.assert(
         fc.property(arbHallState(), arbExplicitOptions(), ({ state }, options) => {
           for (const geometry of [placeHall(state.layout), placeHall(state.layout, options)]) {
-            expect(pitchOf(geometry.entrance) === 0, "the Hall_Entrance is level").toBe(true);
+            expect(
+              pitchOf(geometry.entrance) === ENTRANCE_PITCH,
+              "the Hall_Entrance looks down by ENTRANCE_PITCH (hall-polish decisions item 113)",
+            ).toBe(true);
             const walk = benchmarkWalk(geometry, state);
             const times = walk.segments.flatMap((s) => [s.start, s.start + s.duration / 2]);
             for (const t of [...times, walk.duration]) {

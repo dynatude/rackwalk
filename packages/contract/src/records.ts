@@ -13,6 +13,7 @@ import type {
   KindName,
   LinkKey,
   ProviderId,
+  RackId,
 } from "./keys.js";
 import type { LayoutDefinitionEntry } from "./layout.js";
 
@@ -232,6 +233,21 @@ export interface LayoutRePlaced extends RecordedProblemBase {
   dataHall: DataHallId;
   /** How many Equipment items took other Rack_Slots in their own Racks. */
   moved: number;
+  /**
+   * The Racks re-placed because their Rack_Slot count in the Previous_Layout differs from the
+   * count in effect for their Rack_Kind (hall-polish Req 24.5, 40.3), in Row and then Rack position
+   * order, each with the old and the new count. Absent where no Rack's count changed.
+   */
+  slotCountChanges?: LayoutSlotCountChange[];
+}
+
+/** One Rack whose Rack_Slot count changed, as a `layout-re-placed` record names it. */
+export interface LayoutSlotCountChange {
+  rackId: RackId;
+  /** The Rack_Slot count of the Rack in the Previous_Layout. */
+  previousSlotCount: number;
+  /** The Rack_Slot count in effect for the Rack's Rack_Kind. */
+  slotCount: number;
 }
 
 /**

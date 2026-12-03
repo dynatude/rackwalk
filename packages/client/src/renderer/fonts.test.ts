@@ -6,7 +6,11 @@ import {
   BUNDLED_FONT_STACK,
   FALLBACK_FONT_STACK,
   type FontLoadEnv,
+  loadAllBundledFonts,
   loadBundledFonts,
+  loadMonoFont,
+  MONO_FONT_FAMILY,
+  MONO_FONT_STACK,
 } from "./fonts.js";
 
 interface Deferred {
@@ -135,15 +139,53 @@ describe("loadBundledFonts", () => {
   });
 });
 
+describe("loadMonoFont (task 56.1)", () => {
+  it("adds one FontFace of IBM Plex Mono Medium and gives its stack once loaded", async () => {
+    const { env, created, added, warnings } = fakeEnv();
+    const loading = loadMonoFont(env);
+    expect(created.map((f) => [f.family, f.weight])).toEqual([[MONO_FONT_FAMILY, "500"]]);
+    expect(added).toEqual(created);
+    expect(created[0]?.source).toMatch(/format\("woff2"\)$/);
+    created[0]?.loading.resolve();
+    expect(await loading).toBe(MONO_FONT_STACK);
+    expect(warnings).toEqual([]);
+  });
+
+  it("gives the fallback stack and one log entry when it fails", async () => {
+    const { env, created, warnings } = fakeEnv();
+    const loading = loadMonoFont(env);
+    created[0]?.loading.reject(new Error("network"));
+    expect(await loading).toBe(FALLBACK_FONT_STACK);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.detail).toEqual({ family: MONO_FONT_FAMILY, failedWeights: ["500"] });
+  });
+
+  it("loads the Sans weights and Mono together, each with its own fallback", async () => {
+    const { env, created, warnings } = fakeEnv();
+    const loading = loadAllBundledFonts(env);
+    expect(created.map((f) => f.family)).toEqual([
+      BUNDLED_FONT_FAMILY,
+      BUNDLED_FONT_FAMILY,
+      BUNDLED_FONT_FAMILY,
+      MONO_FONT_FAMILY,
+    ]);
+    for (const f of created.slice(0, 3)) f.loading.resolve();
+    created[3]?.loading.reject(new Error("blocked"));
+    expect(await loading).toEqual({ sans: BUNDLED_FONT_STACK, mono: FALLBACK_FONT_STACK });
+    expect(warnings).toHaveLength(1);
+  });
+});
+
 describe("loadThreeRenderer", () => {
-  it("gives the renderer factory, which builds the atlas, only after all three weights loaded", async () => {
-    const { env, face } = fakeEnv();
+  it("gives the renderer factory, which builds the atlases, only after all four faces loaded", async () => {
+    const { env, created, face } = fakeEnv();
     const factory = track(loadThreeRenderer(env));
     face("400").loading.resolve();
     face("500").loading.resolve();
+    face("700").loading.resolve();
     await flush();
     expect(factory.settled()).toBe(false);
-    face("700").loading.resolve();
+    created[3]?.loading.resolve();
     expect(typeof (await factory.promise)).toBe("function");
   });
 
@@ -153,6 +195,7 @@ describe("loadThreeRenderer", () => {
     created[0]?.loading.reject(new Error("network"));
     created[1]?.loading.resolve();
     created[2]?.loading.resolve();
+    created[3]?.loading.resolve();
     expect(typeof (await factory)).toBe("function");
     expect(warnings).toHaveLength(1);
   });

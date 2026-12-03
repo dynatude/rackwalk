@@ -6,6 +6,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { arbGeometryOptions } from "../../test/support/arb/geometry.js";
+import { REGION_NAME } from "../../test/support/arb/hall-state.js";
 import { arbZonedDataHall } from "../../test/support/arb/zoned-hall.js";
 import { fixedAtlasLayout } from "../../test/support/glyph-atlas.js";
 import { type HallGeometry, placeHall, RACK_HEIGHT } from "../geometry/place-hall.js";
@@ -22,7 +23,10 @@ import {
 } from "./block-marks.js";
 import { blockTints } from "./block-tint.js";
 import { shortRowName } from "./short-names.js";
-import { NO_AVAILABILITY_ZONE_TEXT } from "./static-hall.js";
+import { zoneLabel } from "./zone-label.js";
+
+/** The Region of every hall of `arbZonedDataHall`, from which the Zone_Labels are formed. */
+const regionName = REGION_NAME;
 
 const EPS = 1e-6;
 const measure = atlasTextMeasure(fixedAtlasLayout());
@@ -87,7 +91,8 @@ describe("Property 42: the floor marks are laid out as the criteria place them",
           // Names: three, with the zone's text, Bold and fitted to their places.
           const names = layout.names.filter((n) => n.block === block.id);
           expect(names).toHaveLength(3);
-          const text = block.availabilityZone ?? NO_AVAILABILITY_ZONE_TEXT;
+          // The Zone_Label (hall-polish Requirement 41, criteria 1, 7, and 8).
+          const text = zoneLabel(regionName, block.availabilityZone);
           for (const { place, label } of names) {
             expect(label.text).toBe(text);
             expect(label.weight).toBe("bold");
@@ -153,9 +158,10 @@ describe("Property 42: the floor marks are laid out as the criteria place them",
           const f = row.footprint;
           const tray = row.tray.box;
           const centreZ = (f.minZ + f.maxZ) / 2;
-          const text = `${shortRowName(row.id, g.dataHallId)} · ${
-            row.availabilityZone ?? NO_AVAILABILITY_ZONE_TEXT
-          }`;
+          const text = `${shortRowName(row.id, g.dataHallId)} · ${zoneLabel(
+            regionName,
+            row.availabilityZone,
+          )}`;
           for (const { side, label } of mine) {
             expect(label.text).toBe(text);
             expect(label.weight).toBe("bold");
@@ -168,11 +174,19 @@ describe("Property 42: the floor marks are laid out as the criteria place them",
             const sign = side === "minZ" ? 1 : -1;
             expect(up.z).toBeCloseTo(sign, 9);
             expect(Math.sign(centreZ - center.z)).toBe(sign);
-            // The em box lies outside the tray's width and inside the footprint.
+            // The em box lies outside the tray's width and inside the footprint. With the 1.0 m
+            // Rack, the strip between the tray's edge and the Rack's edge is 0.3 m wide, so a
+            // 0.28 m text leaves 10 mm at each edge (hall-polish Requirement 39, criterion 6).
             const lo = center.z - label.height / 2;
             const hi = center.z + label.height / 2;
-            if (side === "minZ") expect(hi).toBeLessThanOrEqual(tray.min.z + EPS);
-            else expect(lo).toBeGreaterThanOrEqual(tray.max.z - EPS);
+            const STRIP_MARGIN = 0.01;
+            if (side === "minZ") {
+              expect(hi).toBeLessThanOrEqual(tray.min.z - STRIP_MARGIN + EPS);
+              expect(lo).toBeGreaterThanOrEqual(f.minZ + STRIP_MARGIN - EPS);
+            } else {
+              expect(lo).toBeGreaterThanOrEqual(tray.max.z + STRIP_MARGIN - EPS);
+              expect(hi).toBeLessThanOrEqual(f.maxZ - STRIP_MARGIN + EPS);
+            }
             expect(lo).toBeGreaterThanOrEqual(f.minZ - EPS);
             expect(hi).toBeLessThanOrEqual(f.maxZ + EPS);
 

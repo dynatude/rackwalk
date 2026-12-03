@@ -94,4 +94,11 @@ describe("bundled assets come from the Rackwalk_Backend's origin (Requirements 1
       expect(new URL(file.url, origin).origin).toBe(origin);
     }
   });
+
+  it("resolves the bundled IBM Plex Mono file on the page's own origin (task 56.1)", async () => {
+    const { MONO_FONT_FILE } = await import("../src/renderer/fonts.js");
+    const origin = "https://rackwalk.test";
+    expect(MONO_FONT_FILE.url).toMatch(/ibm-plex-mono-latin-500-normal/);
+    expect(new URL(MONO_FONT_FILE.url, origin).origin).toBe(origin);
+  });
 });

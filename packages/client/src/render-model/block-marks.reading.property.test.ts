@@ -1,6 +1,7 @@
 // Property 43: The names read from the Hall_Entrance and from above (hall-polish design.md;
 // task 41.7; task 42.5 adds the Rack-top clause). At the Reference_Resolution (1920×1080), the
-// default aisle width of 3.0 m, and the field of view of 60 degrees, with `projectedEmPixels`
+// default aisle width of 2.0 m, and the field of view of 60 degrees, from the Hall_Entrance pose
+// pitched by ENTRANCE_PITCH (design choice 51; decisions item 113), with `projectedEmPixels`
 // through the draw-set `Camera`, over zoned Data_Halls of `arbZonedDataHall` laid out by
 // `placeHall` with the default options and the measure of a fixed synthetic atlas. The Rack-top
 // texts are taken as the block-mark layer draws them, `RACK_TOP_TEXT_LIFT` above the top face.
@@ -13,6 +14,7 @@ import { arbZonedDataHall } from "../../test/support/arb/zoned-hall.js";
 import { fixedAtlasLayout } from "../../test/support/glyph-atlas.js";
 import {
   DEFAULT_AISLE_WIDTH,
+  ENTRANCE_PITCH,
   type HallGeometry,
   type Pose,
   placeHall,
@@ -88,6 +90,8 @@ describe("Property 43: the names read from the Hall_Entrance and from above", ()
   it("shows the nearest block's cross-aisle name whole from the Hall_Entrance at ≥ 7 px", () => {
     fc.assert(
       fc.property(arbGeometry, (g) => {
+        expect(g.options.aisleWidth).toBe(2);
+        expect(g.entrance.pitch).toBe(ENTRANCE_PITCH);
         const camera = cameraAt(g.entrance);
         const first = g.blocks[0];
         expect(first).toBeDefined();

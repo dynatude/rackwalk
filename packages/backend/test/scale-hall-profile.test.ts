@@ -508,8 +508,9 @@ describe("the all profile", () => {
         networks: 4_000,
         genericResources: 12_000,
         storageResources: 8_000,
+        vmRackSlots: 30,
       },
-      atLeast: { genericRacks: 300, storageRacks: 200 },
+      atLeast: { hostRacks: 100, vmRacks: 670, genericRacks: 300, storageRacks: 200 },
     });
     const registry = enabledExtensions("all");
     const slotsOf = (kind: KindName) => {
@@ -535,6 +536,8 @@ describe("the all profile", () => {
       networks: countOf(raw.entities, NETWORK_KINDS.network),
       genericResources: raw.fallbackResources.length,
       storageResources: countOf(raw.entities, GENERIC_KINDS.storageResource),
+      // The Rack_Slot count of the VM_Racks is a Layout count, not one of the full read.
+      vmRackSlots: scaleExpectation("all").exact.vmRackSlots,
     }).toEqual(scaleExpectation("all").exact);
     expect(countOf(raw.links, NETWORK_KINDS.virtualLink)).toBe(0);
     expect(
@@ -691,6 +694,9 @@ describe("scaleMismatches", () => {
     switches: 0,
     virtualSwitches: 0,
     networkRacks: 0,
+    hostRacks: 100,
+    vmRacks: 500,
+    vmRackSlots: 40,
     networkPorts: 0,
     virtualInterfaces: 0,
     networkCables: 0,

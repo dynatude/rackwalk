@@ -42,6 +42,7 @@ import {
   summaryCountLabel,
 } from "../src/overlays/overlay-text.js";
 import { shortRackName, shortRowName } from "../src/render-model/short-names.js";
+import { zoneLabel } from "../src/render-model/zone-label.js";
 import { NO_SELECTION } from "../src/selection/selection.js";
 import { fromLayoutAndState } from "../src/state/displayed-state.js";
 import { arbPublicDeclarations, type PublicDeclarationSet } from "./support/arb/declarations.js";
@@ -346,8 +347,13 @@ async function runScenario(s: Scenario): Promise<void> {
     const slots =
       where.slotSpan <= 1 ? `slot ${where.firstSlot}` : `slots ${where.firstSlot}–${last}`;
     expect(center?.textContent).toContain(`Critical${kind} ${name}`);
+    // The Zone_Label of the Row beside the Short_Row_Name (hall-polish Req 41.6).
+    const zone = zoneLabel(
+      s.after.dataHall.regionName,
+      s.after.dataHall.rows.find((r) => r.id === where.row)?.availabilityZone ?? null,
+    );
     expect(center?.textContent).toContain(
-      `Row ${shortRowName(where.row, hallId)}, Rack ${shortRackName(part.rack, hallId)}, ` +
+      `Row ${shortRowName(where.row, hallId)} (${zone}), Rack ${shortRackName(part.rack, hallId)}, ` +
         `${slots}, ${REGION_NAME} (${CONNECTION_NAME})`,
     );
 

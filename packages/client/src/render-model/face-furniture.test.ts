@@ -87,19 +87,48 @@ describe("faceFurnitureTable", () => {
   it("labels missing appearances and undeclared kinds as the plain unit", () => {
     const t = faceFurnitureTable(DECLARATIONS, EMPTY, BOUND_TEXT_MEASURE);
     expect(t.of(SWITCH, "front")).toEqual({
+      face: "front",
       marker: undefined,
       power: false,
       label: { kind: "text", text: SWITCH },
+      typeAccent: false,
+      lowerLine: { kind: "none" },
     });
     expect(t.of(UNDECLARED, "rear").label).toEqual({ kind: "text", text: UNDECLARED });
   });
 
-  it("reserves a field label at the bound of LABEL_FULL_SIZE_LENGTH code points", () => {
+  it("keeps a front field label in the Name_Zone, outside the Component_Area", () => {
     const t = faceFurnitureTable(DECLARATIONS, FIELD, BOUND_TEXT_MEASURE);
     const furniture = t.of(SWITCH, "front");
     expect(furniture.label).toEqual({ kind: "field" });
     expect(t.of(SWITCH, "rear").label).toBeUndefined();
-    const layout = faceLayout({ width: 0.6, height: 0.04 }, furniture, t.measure);
+    // The Component_Area lies in the Pattern_Zone (−0.080 to 0.130 on the 0.480 m face), right
+    // of the Name_Zone that holds the label, 6 mm clear of the name's Text_Window (to −0.083)
+    // and of the Status_LED (from 0.132; hall-polish Requirement 29, criterion 13).
+    const layout = faceLayout({ width: 0.48, height: 0.04 }, furniture, t.measure);
+    expect(layout.area?.u0).toBeCloseTo(-0.077, 12);
+    expect(layout.area?.u1).toBeCloseTo(0.126, 12);
+  });
+
+  it("reserves a rear field label at the bound of LABEL_FULL_SIZE_LENGTH code points", () => {
+    const rearPart: ClientExtensionPart = {
+      extension: "Network",
+      appearances: {
+        equipment: [
+          {
+            id: "network-switch",
+            faceStyle: "generic",
+            statusLed: true,
+            label: { text: "Resource", field: "type", faces: ["rear"] },
+          },
+        ],
+      },
+    };
+    const registry = buildAppearanceRegistry([COMPUTE_CLIENT_PART, rearPart]).registry;
+    const t = faceFurnitureTable(DECLARATIONS, registry, BOUND_TEXT_MEASURE);
+    const furniture = t.of(SWITCH, "rear");
+    expect(furniture.label).toEqual({ kind: "field" });
+    const layout = faceLayout({ width: 0.48, height: 0.04 }, furniture, t.measure);
     const widths = layout.reserved.map((r) => r.u1 - r.u0);
     const em = Math.min(LABEL_MAX_HEIGHT, 0.04 * 0.6);
     const expected =

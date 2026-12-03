@@ -689,7 +689,10 @@ function zoneChangeViolations(c: LayoutInputCase, layout: Layout, seen: Seen): s
           now.dataHall.id !== before.dataHall.id ||
           now.row.id !== before.row.id ||
           now.rack.id !== before.rack.id ||
-          now.placement.firstSlot !== before.placement.firstSlot
+          // A Rack whose Rack_Slot count changed is re-placed within itself once (hall-polish
+          // Req 24.5, 40.3), so only an unchanged count keeps the Rack_Slots.
+          (before.rack.slotCount === slotCount &&
+            now.placement.firstSlot !== before.placement.firstSlot)
         ) {
           violations.push(
             `${was}, an allowed Row still: moved to ${placementText(now)} (Req 3.12, 3.14)`,

@@ -2,6 +2,7 @@
   "name": "@rackwalk/client",
   "version": "0.0.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "Rackwalk_Client browser app: the 3D Hall_View, its Overlay_Panels, and State_Sync on the client side.",
   "type": "module",
   "scripts": {
@@ -12,6 +13,7 @@
     "dev": "vite"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-mono": "5.3.0",
     "@fontsource/ibm-plex-sans": "5.3.0",
     "@mapbox/tiny-sdf": "2.3.0",
     "@preact/signals": "2.11.4",

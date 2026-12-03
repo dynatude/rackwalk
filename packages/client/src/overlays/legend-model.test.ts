@@ -3,19 +3,33 @@
 import type { ExtensionDeclarationPublic, KindName } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { COMPUTE_PUBLIC_DECLARATION } from "../../test/support/arb/declarations.js";
-import { COMPUTE_CLIENT_PART, VCPU_GAUGE, VM_MARKER } from "../extensions/compute/appearances.js";
+import {
+  COMPUTE_CLIENT_PART,
+  VCPU_GAUGE,
+  VM_MARKER,
+  VM_PATTERN_TONE,
+} from "../extensions/compute/appearances.js";
 import {
   GENERIC_APPEARANCE_IDS,
   GENERIC_CLIENT_PART,
   GENERIC_EXTENSION_NAME,
-  GENERIC_STORAGE_MARKER,
+  GENERIC_KIND_TAG,
+  SEALED_PATTERN_TONE,
+  SEALED_UNIT_PATTERNS,
+  STORAGE_KIND_TAG,
 } from "../extensions/generic/appearances.js";
+import {
+  RESOURCE_CATEGORIES,
+  RESOURCE_CATEGORY_LABELS,
+} from "../extensions/generic/resource-categories.js";
 import {
   CONNECTION_STATE_SYMBOLS,
   LINK_STATE_SYMBOLS,
   NETWORK_APPEARANCE_IDS,
   NETWORK_CLIENT_PART,
   SWITCH_MARKER,
+  SWITCH_PATTERN_TONE,
+  VIRTUAL_SWITCH_MARKER,
 } from "../extensions/network/appearances.js";
 import type { BlockId } from "../geometry/blocks.js";
 import { POWER_INDICATORS, POWER_STATES } from "../panels/panel-content.js";
@@ -31,14 +45,31 @@ import {
   resolveColorBy,
   stepPalette,
 } from "../render-model/color-by.js";
+import { PLATE_COLOURS } from "../render-model/face-furniture.js";
+import {
+  FREE_RACK_OUTLINE_INSET,
+  FREE_RACK_OUTLINE_WIDTH,
+  LANDING_MARK_COLOUR,
+  LANDING_MARK_INNER_RADIUS,
+  LANDING_MARK_OUTER_RADIUS,
+} from "../render-model/floor-marks.js";
 import {
   associationStyle,
+  SELECTED_HEAVY_STYLE,
   SELECTED_STYLE,
   SUMMARY_STYLE,
   seeThroughStyle,
 } from "../render-model/highlight-instances.js";
 import { LINK_DOWN_DASH, LINK_HEALTH_PATTERNS } from "../render-model/link-instances.js";
+import {
+  PENDING_PULSE_LEVELS,
+  POWER_CAP_COLOURS,
+  RING_COLOURS,
+  ringColour,
+  ringForm,
+} from "../render-model/power-button.js";
 import { CUE_GLYPHS } from "../render-model/state-cues.js";
+import { TYPE_ACCENT_PALETTE, TYPE_CODE_TABLE } from "../render-model/type-code.js";
 import { LEGEND_GROUPS, type LegendBlock, type LegendEntry, legendModel } from "./legend-model.js";
 import { HALL_COLOURS, HEALTH_COLOURS } from "./palette.js";
 
@@ -127,14 +158,66 @@ describe("legendModel (Req 12.2, 12.3, 12.6)", () => {
       iconIndex: 2,
     });
 
-    // The VM_Marker; the Host_Server has an appearance and no marker, so no plain unit is listed.
-    expect(ids(entries, "equipment")).toEqual(["marker:VM_Server"]);
-    expect(byId(entries, "marker:VM_Server").sample).toMatchObject({ marker: VM_MARKER });
+    // The VM_Marker in its Pattern_Zone tone, and the Type_Accent that every VM_Server carries;
+    // the Host_Server has an appearance and no marker, so no plain unit is listed.
+    expect(ids(entries, "equipment")).toEqual(["marker:VM_Server", "type-accent"]);
+    expect(byId(entries, "marker:VM_Server").sample).toMatchObject({
+      marker: VM_MARKER,
+      tone: VM_PATTERN_TONE,
+    });
+    expect(byId(entries, "marker:VM_Server").name).toContain("at the left of the pattern zone");
+    // One Type_Accent line for the palette, not each type (hall-polish Req 46.1, 46.2).
+    const accent = byId(entries, "type-accent");
+    expect(accent.sample).toEqual({ kind: "type-accent", palette: TYPE_ACCENT_PALETTE });
+    expect(accent.name).toContain("one colour means one provider type or one name stem");
+    // No flat pattern: no Compute appearance names one.
+    expect(ids(entries, "pattern")).toEqual([]);
 
-    // Every Power_Indicator symbol, from the Power_Indicator table.
-    expect(entries.filter((e) => e.group === "power").map((e) => e.sample)).toEqual(
-      POWER_STATES.map((state) => ({ kind: "power", indicator: POWER_INDICATORS[state] })),
-    );
+    // Each Power_State symbol on the Power_Button cap with its Ring_Form, Running at each of the
+    // three Activity_Steps (hall-polish Req 46.1).
+    expect(ids(entries, "power")).toEqual([
+      "power:Running:1",
+      "power:Running:2",
+      "power:Running:3",
+      ...POWER_STATES.filter((s) => s !== "Running").map((s) => `power:${s}`),
+    ]);
+    for (const step of [1, 2, 3] as const) {
+      const ring = ringForm("Running", step);
+      expect(byId(entries, `power:Running:${step}`).sample).toEqual({
+        kind: "power",
+        indicator: POWER_INDICATORS.Running,
+        ring,
+        ringColour: ringColour(ring),
+        cap: POWER_CAP_COLOURS.cap,
+      });
+      expect(byId(entries, `power:Running:${step}`).name).toContain(`activity step ${step} of 3`);
+    }
+    expect(byId(entries, "power:Stopped").sample).toMatchObject({
+      indicator: POWER_INDICATORS.Stopped,
+      ring: { form: "Dim" },
+      ringColour: RING_COLOURS.dim,
+    });
+    expect(byId(entries, "power:Pending").sample).toMatchObject({
+      ring: { form: "Pending" },
+      pulse: PENDING_PULSE_LEVELS,
+    });
+
+    // The floor marks, from the tables that the decoration and landing-mark layers draw from.
+    expect(ids(entries, "floor")).toEqual(["floor:free-rack-position", "floor:landing-mark"]);
+    expect(byId(entries, "floor:free-rack-position").sample).toEqual({
+      kind: "free-rack",
+      outline: HALL_COLOURS.freeRackOutline,
+      floor: HALL_COLOURS.floorTile,
+      width: FREE_RACK_OUTLINE_WIDTH,
+      inset: FREE_RACK_OUTLINE_INSET,
+    });
+    expect(byId(entries, "floor:landing-mark").sample).toEqual({
+      kind: "landing-mark",
+      colour: LANDING_MARK_COLOUR,
+      floor: HALL_COLOURS.floorTile,
+      innerRadius: LANDING_MARK_INNER_RADIUS,
+      outerRadius: LANDING_MARK_OUTER_RADIUS,
+    });
 
     // The Rack_Looks with their Overview_Map cells, the aisles, and the highlight styles.
     expect(ids(entries, "rack")).toEqual(["rack:Host_Rack", "rack:VM_Rack"]);
@@ -150,6 +233,7 @@ describe("legendModel (Req 12.2, 12.3, 12.6)", () => {
     expect(ids(entries, "aisle")).toEqual(["aisle:cold", "aisle:hot"]);
     expect(ids(entries, "highlight")).toEqual([
       "highlight:selected",
+      "highlight:selected-heavy",
       "highlight:hover",
       "highlight:focus",
       "highlight:see-through",
@@ -157,6 +241,10 @@ describe("legendModel (Req 12.2, 12.3, 12.6)", () => {
       "highlight:association:association:Hosting_Association",
       "highlight:summary",
     ]);
+    expect(byId(entries, "highlight:selected-heavy").sample).toEqual({
+      kind: "highlight",
+      style: SELECTED_HEAVY_STYLE,
+    });
     expect(byId(entries, "highlight:see-through").sample).toEqual({
       kind: "highlight",
       style: seeThroughStyle(SELECTED_STYLE),
@@ -206,11 +294,28 @@ describe("legendModel (Req 12.2, 12.3, 12.6)", () => {
     expect(ids(entries, "equipment")).toEqual([
       "marker:VM_Server",
       "marker:Switch_Equipment",
-      "marker:Switch_Equipment:virtual-switch",
+      "marker:Switch_Equipment:subnet",
+      "marker:Switch_Equipment:virtual-network",
+      "type-accent",
     ]);
+    // The Switch Kind_Tags stand in the Switch's Pattern_Zone tone (hall-polish Req 32.4).
+    expect(byId(entries, "marker:Switch_Equipment:subnet").sample).toMatchObject({
+      tone: SWITCH_PATTERN_TONE,
+    });
+    // The Switch's shape features name no Legend pattern.
+    expect(ids(entries, "pattern")).toEqual([]);
     expect(byId(entries, "marker:Switch_Equipment").sample).toMatchObject({
       marker: SWITCH_MARKER,
     });
+    // The subnet and virtual-network Face_Designs each carry the Kind_Tag VSW (hall-polish Req 34.2, 34.3).
+    for (const [variant, value] of [
+      ["subnet", "subnet"],
+      ["virtual-network", "virtual network"],
+    ] as const) {
+      const entry = byId(entries, `marker:Switch_Equipment:${variant}`);
+      expect(entry.sample).toMatchObject({ marker: VIRTUAL_SWITCH_MARKER });
+      expect(entry.name).toContain(`whose represents is "${value}"`);
+    }
     expect(ids(entries, "component")).toEqual([
       ...Object.keys(LINK_STATE_SYMBOLS).map((v) => `state-cue:Network_Port:${v}`),
       ...Object.keys(CONNECTION_STATE_SYMBOLS).map((v) => `state-cue:Virtual_Interface:${v}`),
@@ -292,6 +397,7 @@ describe("legendModel marker variants (network-topology task 18.5; Req 10.12)", 
       "marker:VM_Server",
       "marker:Switch_Equipment",
       "marker:Switch_Equipment:virtual-switch",
+      "type-accent",
     ]);
     const entry = byId(entries, "marker:Switch_Equipment:virtual-switch");
     expect(entry.sample).toMatchObject({ kind: "face-marker", marker: variant.marker });
@@ -330,18 +436,51 @@ describe("legendModel storage marker (generic-resources Req 12.2)", () => {
     operations: [],
   };
 
-  it("lists the stacked-bar-band with its words beside the dot grid band", () => {
+  it("lists the double-border Kind_Tag with its words beside the single-border one (hall-polish Req 33.5)", () => {
     const registry = buildAppearanceRegistry([COMPUTE_CLIENT_PART, GENERIC_CLIENT_PART]).registry;
     const entries = legendModel([...COMPUTE, GENERIC], registry, NONE);
     expect(ids(entries, "equipment")).toEqual([
       "marker:VM_Server",
       "marker:Generic_Equipment",
       "marker:Storage_Equipment",
+      "type-accent",
     ]);
     const storage = byId(entries, "marker:Storage_Equipment");
-    expect(storage.sample).toMatchObject({ kind: "face-marker", marker: GENERIC_STORAGE_MARKER });
-    expect(storage.name).toContain('"STO" with a band of stacked bars');
-    expect(byId(entries, "marker:Generic_Equipment").name).toContain('"RES" with a dot grid band');
+    expect(storage.sample).toMatchObject({
+      kind: "face-marker",
+      marker: STORAGE_KIND_TAG,
+      tone: SEALED_PATTERN_TONE,
+    });
+    expect(storage.name).toContain('"STO" with a tag plate with a double border');
+    const generic = byId(entries, "marker:Generic_Equipment");
+    expect(generic.sample).toMatchObject({ kind: "face-marker", marker: GENERIC_KIND_TAG });
+    expect(generic.name).toContain('"RES" with a tag plate with a single border');
+    // The Type_Code rule, without listing any provider type (hall-polish Req 46.2).
+    expect(generic.name).toContain("the letters are its type code");
+    for (const type of TYPE_CODE_TABLE.keys()) expect(generic.name).not.toContain(type);
+    expect(byId(entries, "type-accent").name).toContain(
+      "VM Server and Generic Equipment and Storage Equipment",
+    );
+  });
+
+  it("lists the ten flat patterns once each with their Resource_Category names (hall-polish Req 46.1)", () => {
+    const registry = buildAppearanceRegistry([COMPUTE_CLIENT_PART, GENERIC_CLIENT_PART]).registry;
+    const entries = legendModel([...COMPUTE, GENERIC], registry, NONE);
+    const patterns = entries.filter((e) => e.group === "pattern");
+    expect(patterns.map((e) => e.sampleId).sort()).toEqual(
+      RESOURCE_CATEGORIES.map((c) => `pattern:pattern-${c}`).sort(),
+    );
+    for (const category of RESOURCE_CATEGORIES) {
+      const entry = byId(entries, `pattern:pattern-${category}`);
+      expect(entry.sample).toEqual({
+        kind: "flat-pattern",
+        feature: SEALED_UNIT_PATTERNS[category],
+        plate: PLATE_COLOURS.appearance,
+        tone: SEALED_PATTERN_TONE,
+      });
+      expect(entry.name).toMatch(new RegExp(`^${RESOURCE_CATEGORY_LABELS[category]}: `));
+      expect(entry.name).toContain("Generic Equipment and Storage Equipment");
+    }
   });
 });
 
@@ -415,18 +554,22 @@ describe("legendModel palettes (Req 4.14, 12.2)", () => {
   });
 
   it("names the Availability_Zones of the Rows in name order with their tints", () => {
+    // The Zone_Label names each zone (hall-polish Requirement 41, criterion 7): a label that holds
+    // the word "zone" stands alone.
     const rows = [
-      { availabilityZone: "zone-b" },
-      { availabilityZone: null },
-      { availabilityZone: "zone-a" },
-      { availabilityZone: "zone-b" },
+      { availabilityZone: "az-b", zoneLabel: "az-b" },
+      { availabilityZone: null, zoneLabel: "No Availability Zone" },
+      { availabilityZone: "az-a", zoneLabel: "az-a" },
+      { availabilityZone: "2", zoneLabel: "westeurope zone 2" },
+      { availabilityZone: "az-b", zoneLabel: "az-b" },
     ];
     const colorBy = resolve("availability-zone");
     const entries = legendModel(COMPUTE, COMPUTE_REGISTRY, colorBy, rows);
     const palette = entries.filter((e) => e.group === "palette");
     expect(palette.map((e) => [e.name, e.sample])).toEqual([
-      ["Availability zone zone-a", { kind: "palette-step", colour: AVAILABILITY_ZONE_TINTS[0] }],
-      ["Availability zone zone-b", { kind: "palette-step", colour: AVAILABILITY_ZONE_TINTS[1] }],
+      ["westeurope zone 2", { kind: "palette-step", colour: AVAILABILITY_ZONE_TINTS[0] }],
+      ["Availability zone az-a", { kind: "palette-step", colour: AVAILABILITY_ZONE_TINTS[1] }],
+      ["Availability zone az-b", { kind: "palette-step", colour: AVAILABILITY_ZONE_TINTS[2] }],
       ["Row without an availability zone", { kind: "palette-step", colour: HALL_COLOURS.unitFace }],
     ]);
     expect(ids(entries, "gauge")).toEqual([]);
@@ -447,25 +590,51 @@ describe("legendModel blocks (hall-polish task 47.7; Req 12.2, 12.4)", () => {
 
   it("lists one Block_Mark per block in hall order, after the aisles", () => {
     const rows = [
-      { availabilityZone: "zone-b" },
-      { availabilityZone: null },
-      { availabilityZone: "zone-a" },
+      { availabilityZone: "zone-b", zoneLabel: "zone-b" },
+      { availabilityZone: null, zoneLabel: "No Availability Zone" },
+      { availabilityZone: "zone-a", zoneLabel: "zone-a" },
+      { availabilityZone: "2", zoneLabel: "westeurope zone 2" },
     ];
     const blocks: LegendBlock[] = [
-      { id: "zone:zone-b" as BlockId, kind: "zone", availabilityZone: "zone-b" },
-      { id: "zone:zone-a" as BlockId, kind: "zone", availabilityZone: "zone-a" },
-      { id: "regional" as BlockId, kind: "regional", availabilityZone: null },
+      {
+        id: "zone:zone-b" as BlockId,
+        kind: "zone",
+        availabilityZone: "zone-b",
+        zoneLabel: "zone-b",
+      },
+      {
+        id: "zone:zone-a" as BlockId,
+        kind: "zone",
+        availabilityZone: "zone-a",
+        zoneLabel: "zone-a",
+      },
+      {
+        id: "zone:2" as BlockId,
+        kind: "zone",
+        availabilityZone: "2",
+        zoneLabel: "westeurope zone 2",
+      },
+      {
+        id: "regional" as BlockId,
+        kind: "regional",
+        availabilityZone: null,
+        zoneLabel: "No Availability Zone",
+      },
     ];
     const entries = legendModel(COMPUTE, COMPUTE_REGISTRY, NONE, rows, blocks);
     expect(ids(entries, "block")).toEqual([
       "block:zone:zone-b",
       "block:zone:zone-a",
+      "block:zone:2",
       "block:regional",
     ]);
     const all = ids(entries);
     expect(all.indexOf("block:zone:zone-b")).toBe(all.indexOf("aisle:hot") + 1);
     const first = byId(entries, "block:zone:zone-b");
-    expect(first.name).toMatch(/^Zone zone-b: /);
+    // A Zone_Label that holds the word "zone" stands alone, so no name reads "Zone zone-b" or
+    // "Zone westeurope zone 2" (decisions item 105).
+    expect(first.name).toMatch(/^zone-b: /);
+    expect(byId(entries, "block:zone:2").name).toMatch(/^westeurope zone 2: /);
     expect(first.sample).toMatchObject({
       kind: "block-mark",
       outlineWidth: BLOCK_OUTLINE_WIDTH,

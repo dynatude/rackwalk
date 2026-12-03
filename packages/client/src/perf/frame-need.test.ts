@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FrameNeed } from "./frame-need.js";
+import { FrameNeed, isSteppedAnimation } from "./frame-need.js";
 
 /** One refresh of the loop: ask, and take the frame when it is wanted. */
 function tick(need: FrameNeed, blinkPhaseChanged = false) {
@@ -59,6 +59,44 @@ describe("FrameNeed", () => {
     need.markDirty(); // the shell marks the end of an animation
     expect(tick(need)).toEqual({ wanted: true, continuous: false });
     expect(tick(need)).toEqual({ wanted: false, continuous: false });
+  });
+
+  it("wants a text-scroll frame only at each due step, never continuous (Req 46.6)", () => {
+    const need = new FrameNeed();
+    need.setAnimating("text-scroll", true);
+    need.setNextStep("text-scroll", 1_000);
+    const at = (time: number) => {
+      const r = need.refresh(false, time);
+      if (r.wanted) need.tookFrame();
+      return r;
+    };
+    expect(at(500)).toEqual({ wanted: false, continuous: false });
+    expect(at(999)).toEqual({ wanted: false, continuous: false });
+    expect(at(1_000)).toEqual({ wanted: true, continuous: false });
+    need.setNextStep("text-scroll", 1_250);
+    expect(at(1_016)).toEqual({ wanted: false, continuous: false });
+    expect(at(1_266)).toEqual({ wanted: true, continuous: false });
+    // Ending the animation drops its step.
+    need.setAnimating("text-scroll", false);
+    need.setAnimating("text-scroll", true);
+    expect(at(5_000)).toEqual({ wanted: false, continuous: false });
+  });
+
+  it("wants a power-pulse frame only at each due level, never continuous (Req 37.5, 46.6)", () => {
+    const need = new FrameNeed();
+    expect(isSteppedAnimation("power-pulse")).toBe(true);
+    need.setAnimating("power-pulse", true);
+    need.setNextStep("power-pulse", 250);
+    const at = (time: number) => {
+      const r = need.refresh(false, time);
+      if (r.wanted) need.tookFrame();
+      return r;
+    };
+    expect(at(100)).toEqual({ wanted: false, continuous: false });
+    expect(at(250)).toEqual({ wanted: true, continuous: false });
+    need.setNextStep("power-pulse", 500);
+    expect(at(266)).toEqual({ wanted: false, continuous: false });
+    expect(at(500)).toEqual({ wanted: true, continuous: false });
   });
 
   it("treats a repeated start or end of the same animation as one", () => {

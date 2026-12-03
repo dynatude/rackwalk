@@ -25,20 +25,29 @@ import {
   EQUIPMENT_OUTLINE_OFFSET,
   FOCUS_STYLE,
   HIGHLIGHT_COLOURS,
+  HIGHLIGHT_MIN_DASH_PIXELS,
+  HIGHLIGHT_MIN_LINE_PIXELS,
   HIGHLIGHT_OFFSETS,
   HIGHLIGHT_RIM_GLSL,
   HIGHLIGHT_SEGMENT_STRIDE,
   type HighlightInstance,
   type HighlightStyle,
   HOVER_STYLE,
+  highlightCoverage,
   highlightCross,
+  highlightHalfPixels,
   highlightInstance,
+  highlightPatternCoverage,
+  highlightPatternScale,
   highlightSegmentArray,
+  highlightShortestUnits,
   LINK_HOLLOW_SHARE,
   OUTLINE_RIM_COLOUR,
   OUTLINE_RIM_PIXELS,
+  ownRackEntry,
   patternCode,
   patternLit,
+  SELECTED_HEAVY_STYLE,
   SELECTED_STYLE,
   SUMMARY_STYLE,
   seeThroughStyle,
@@ -433,5 +442,146 @@ describe("the dark rim of every highlight line (hall-polish task 10.7)", () => {
     const [r, g, b] = srgbHexToLinear(OUTLINE_RIM_COLOUR);
     expect(HIGHLIGHT_RIM_GLSL).toContain(`vec3(${[r, g, b].map((c) => c.toFixed(6)).join(", ")})`);
     expect(HIGHLIGHT_RIM_GLSL).toContain(`HIGHLIGHT_RIM_PIXELS = ${OUTLINE_RIM_PIXELS}.0`);
+  });
+});
+
+describe("camera side, own Rack, and pixel patterns (hall-polish task 63.3, Req 42, 43.3)", () => {
+  const vecAt = (s: Float32Array, o: number) => [s[o], s[o + 1], s[o + 2]] as number[];
+  function withEye(selection: Selection, eye: ReturnType<typeof vec3>, heavy = false) {
+    const { state, geometry } = hall();
+    const model = buildHighlights({
+      state,
+      geometry,
+      declarations: DECLS,
+      layersOn: NETWORK_ON,
+      selection,
+      associations: resolveAssociations(state, selection, NETWORK_ON, DECLS),
+      summary: summaryHighlight(state, geometry, null),
+      eye,
+      heavySelection: heavy,
+    });
+    return { geometry, model };
+  }
+
+  it("outlines only the Camera_Side_Face of a highlighted Equipment item (Req 42.1, 42.2)", () => {
+    const { geometry } = hall();
+    const equipment = geometry.equipment.get(host);
+    if (equipment === undefined) throw new Error("no equipment");
+    for (const [faceName, face] of [
+      ["front", equipment.frontFace],
+      ["rear", equipment.rearFace],
+    ] as const) {
+      const eye = vec3(
+        face.center.x + face.normal.x,
+        face.center.y + face.normal.y,
+        face.center.z + face.normal.z,
+      );
+      const [selected] = byRole(withEye(item(host), eye).model, "selected");
+      const segs = segments(selected);
+      expect(segs, faceName).toHaveLength(4);
+      for (const s of segs) {
+        const [x = 0, y = 0, z = 0] = s.start;
+        expect(planeRectLocal(face, vec3(x, y, z)).n, faceName).toBeCloseTo(
+          EQUIPMENT_OUTLINE_OFFSET,
+          5,
+        );
+      }
+    }
+  });
+
+  it("carries the own Rack's box on Equipment segments and none on Links (Req 42.3, 42.5)", () => {
+    const { geometry, model } = withEye(item(cable), vec3(0, 1.6, 0));
+    const box = geometry.racks.get(geometry.equipment.get(host)?.rack ?? ("" as never))?.box;
+    if (box === undefined) throw new Error("no rack");
+    const hostHighlight = model.instances.find((i) => i.key === host);
+    const s = hostHighlight?.segments ?? new Float32Array();
+    expect(vecAt(s, HIGHLIGHT_OFFSETS.boxMin)).toEqual(
+      [box.min.x, box.min.y, box.min.z].map(Math.fround),
+    );
+    expect(vecAt(s, HIGHLIGHT_OFFSETS.boxMax)).toEqual(
+      [box.max.x, box.max.y, box.max.z].map(Math.fround),
+    );
+    const link = byRole(model, "selected")[0]?.segments ?? new Float32Array();
+    expect(link[HIGHLIGHT_OFFSETS.boxMin] as number).toBeGreaterThan(
+      link[HIGHLIGHT_OFFSETS.boxMax] as number,
+    );
+  });
+
+  it("joins each side of an outline to its neighbours at the corners (Req 42.8)", () => {
+    const [selected] = byRole(withEye(item(host), vec3(0, 1.6, -50)).model, "selected");
+    const s = selected?.segments ?? new Float32Array();
+    const n = s.length / HIGHLIGHT_SEGMENT_STRIDE;
+    for (let i = 0; i < n; i++) {
+      const at = (k: number) => ((k + n) % n) * HIGHLIGHT_SEGMENT_STRIDE;
+      expect(vecAt(s, at(i) + HIGHLIGHT_OFFSETS.prev)).toEqual(vecAt(s, at(i - 1)));
+      expect(vecAt(s, at(i) + HIGHLIGHT_OFFSETS.next)).toEqual(
+        vecAt(s, at(i + 1) + HIGHLIGHT_OFFSETS.end),
+      );
+    }
+  });
+
+  it("draws the heavier Selected_Item highlight with lines of at least 5 pixels (Req 43.3)", () => {
+    const [selected] = byRole(withEye(item(host), vec3(0, 1.6, 0), true).model, "selected");
+    expect(selected?.style).toBe(SELECTED_HEAVY_STYLE);
+    expect(SELECTED_HEAVY_STYLE.lineMinPixels).toBeGreaterThanOrEqual(5);
+    expect(SELECTED_HEAVY_STYLE.lineMinPixels).not.toBe(FOCUS_STYLE.lineMinPixels);
+    const railPixels = (SELECTED_HEAVY_STYLE.linkMinPixels / 2) * (1 - LINK_HOLLOW_SHARE);
+    expect(railPixels).toBeGreaterThanOrEqual(5);
+  });
+
+  it("lengthens every pattern so each dash and gap is at least 3 pixels (Req 42.6)", () => {
+    for (const code of [-2, -1, 1, 2, 3]) {
+      for (const pixelsPerUnit of [0.05, 0.3, 1, 2.5, 40]) {
+        const scale = highlightPatternScale(code, pixelsPerUnit);
+        const pixels = highlightShortestUnits(code) * scale * pixelsPerUnit;
+        expect(pixels).toBeGreaterThanOrEqual(HIGHLIGHT_MIN_DASH_PIXELS - 1e-9);
+        if (highlightShortestUnits(code) * pixelsPerUnit >= HIGHLIGHT_MIN_DASH_PIXELS) {
+          expect(scale).toBe(1);
+        }
+      }
+    }
+    expect(highlightPatternScale(0, 0.01)).toBe(1);
+  });
+
+  it("draws dash ends and line edges from their coverage (Req 42.7, 42.8)", () => {
+    // Away from a dash end, a pixel footprint gives the pattern's own lit or unlit.
+    for (const code of [-2, -1, 1, 2]) {
+      for (let along = 0.05; along < 12; along += 0.1) {
+        const near = [along - 0.02, along + 0.02].map((a) => patternLit(code, a));
+        if (near[0] !== near[1]) continue;
+        expect(highlightPatternCoverage(code, along, 0.01)).toBeCloseTo(near[0] ? 1 : 0, 6);
+      }
+      // Across the end of the first dash, the coverage is partial.
+      const firstEnd = code === -2 ? 3 : code === -1 ? 0.5 : 1.5;
+      const cover = highlightPatternCoverage(code, firstEnd, 0.2);
+      expect(cover).toBeGreaterThan(0);
+      expect(cover).toBeLessThan(1);
+    }
+    const half = 2;
+    expect(highlightCoverage(0, half, 0)).toEqual({ all: 1, lit: 1 });
+    expect(highlightCoverage(half, half, 0)).toEqual({ all: 1, lit: 0.5 });
+    expect(highlightCoverage(half + OUTLINE_RIM_PIXELS, half, 0).all).toBe(0.5);
+    expect(highlightCoverage(half + OUTLINE_RIM_PIXELS + 0.5, half, 0).all).toBe(0);
+    // The hollow middle of a Link band is empty, its rim inside drawn from coverage too.
+    expect(highlightCoverage(0, 10, LINK_HOLLOW_SHARE).all).toBe(0);
+    expect(highlightCoverage(8, 10, LINK_HOLLOW_SHARE)).toEqual({ all: 1, lit: 1 });
+    // Every line, and each rail of a band, at least 1.5 pixels wide, however far.
+    expect(2 * highlightHalfPixels(0.002, 0.01, 0.75, 0)).toBeGreaterThanOrEqual(
+      HIGHLIGHT_MIN_LINE_PIXELS,
+    );
+    const halfBand = highlightHalfPixels(0.014, 0.01, 3, LINK_HOLLOW_SHARE);
+    expect(halfBand * (1 - LINK_HOLLOW_SHARE)).toBeGreaterThanOrEqual(
+      HIGHLIGHT_MIN_LINE_PIXELS - 1e-9,
+    );
+    for (const s of [SELECTED_STYLE, HOVER_STYLE, SUMMARY_STYLE, associationStyle(0)]) {
+      expect(seeThroughStyle(s).lineMinPixels).toBeGreaterThanOrEqual(HIGHLIGHT_MIN_LINE_PIXELS);
+    }
+  });
+
+  it("finds where the line from the eye enters the own Rack (design choice 47)", () => {
+    const box = { min: vec3(0, 0, 0), max: vec3(1, 2, 1) };
+    expect(ownRackEntry(box, vec3(0.5, 1, -1), vec3(0.5, 1, 0.5))).toBeCloseTo(2 / 3, 9);
+    expect(ownRackEntry(box, vec3(0.5, 1, 0.5), vec3(0.5, 1, 0.9))).toBe(0);
+    expect(ownRackEntry(box, vec3(5, 1, -1), vec3(5, 1, 0.5))).toBe(1);
   });
 });

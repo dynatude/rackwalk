@@ -96,7 +96,7 @@ describe("the Compute_Extension module", () => {
     ]);
   });
 
-  it("declares Host_Rack with 20 and VM_Rack with 40 Rack_Slots, both in the middle of a Row (Req 3.36)", () => {
+  it("declares Host_Rack with 20 and VM_Rack with 30 Rack_Slots, both in the middle of a Row (Req 3.36)", () => {
     expect(declaration.rackKinds).toEqual([
       expect.objectContaining({
         name: COMPUTE_KINDS.hostRack,
@@ -106,7 +106,7 @@ describe("the Compute_Extension module", () => {
       }),
       expect.objectContaining({
         name: COMPUTE_KINDS.vmRack,
-        declaredSlotCount: 40,
+        declaredSlotCount: 30,
         equipmentKinds: [COMPUTE_KINDS.vmServer],
         position: "middle",
       }),

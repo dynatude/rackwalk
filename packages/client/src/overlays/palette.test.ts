@@ -1,7 +1,8 @@
 import { SEVERITY_ORDER } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
+import { ciede2000, labOf } from "../a11y/colour.js";
 import { contrastRatio, parseHexColour, relativeLuminance } from "../a11y/contrast.js";
-import { onScreenContrast } from "../render-model/shading.js";
+import { onScreenColour, onScreenContrast } from "../render-model/shading.js";
 import {
   HALL_COLOURS,
   HALL_TEXT_COLOURS,
@@ -12,6 +13,8 @@ import {
   OVERLAY_TEXT_STYLES,
   OVERLAY_TEXT_STYLES_HIGH_CONTRAST,
   overlayTextStyle,
+  TEXT_WINDOW_BACKLIGHT,
+  TEXT_WINDOW_BACKLIGHT_DARK,
 } from "./palette.js";
 
 const OPAQUE_HEX = /^#[0-9a-f]{6}$/;
@@ -88,8 +91,11 @@ describe("hall palette", () => {
       unitFaceAlternate: "#555d68",
       unitFacePlain: "#5c6570",
       unitFacePlainAlternate: "#626b77",
+      patternLight: "#5c6066",
       blankingPanel: "#24272c",
+      rackCore: "#15171a",
       floorTile: "#2a2d31",
+      freeRackOutline: "#33363a",
       cableTray: "#1c1f23",
       powerStrip: "#26282b",
       cableManager: "#2c2e31",
@@ -106,6 +112,71 @@ describe("hall palette", () => {
     });
     for (const colour of Object.values(HALL_COLOURS)) {
       expect(colour).toMatch(OPAQUE_HEX);
+    }
+  });
+
+  it("keeps the new hall colours at the figures that the design states for them", () => {
+    const health = Object.values(HEALTH_COLOURS);
+    // The Rack_Core, the drive-bay and link light, and the Free_Rack_Position outline each stand
+    // at least 20 in CIEDE2000 from every Health_State colour (Req 1.8, 29.11, 44.6).
+    for (const colour of [HALL_COLOURS.rackCore, HALL_COLOURS.patternLight]) {
+      for (const state of health) {
+        expect(
+          ciede2000(labOf(colour), labOf(state)),
+          `${colour} vs ${state}`,
+        ).toBeGreaterThanOrEqual(20);
+      }
+    }
+    for (const state of health) {
+      const drawn = onScreenColour(HALL_COLOURS.freeRackOutline, "py");
+      expect(ciede2000(labOf(drawn), labOf(onScreenColour(state, "py")))).toBeGreaterThanOrEqual(
+        20,
+      );
+    }
+    // The Rack_Core is darker than the Blanking_Panel on a face along z (Req 38.3).
+    expect(relativeLuminance(HALL_COLOURS.rackCore)).toBeLessThan(
+      relativeLuminance(HALL_COLOURS.blankingPanel),
+    );
+    // The Free_Rack_Position outline: 1.1 to 1.3 against the floor tile on a top face (Req 44.6).
+    const outline = onScreenContrast(
+      { colour: HALL_COLOURS.freeRackOutline, face: "py" },
+      { colour: HALL_COLOURS.floorTile, face: "py" },
+    );
+    expect(outline).toBeGreaterThanOrEqual(1.1);
+    expect(outline).toBeLessThanOrEqual(1.3);
+  });
+
+  it("gives the Text_Window backlights the figures of Requirement 31, criteria 12 and 13", () => {
+    const cases = [
+      {
+        backlight: TEXT_WINDOW_BACKLIGHT,
+        unlit: [HALL_COLOURS.unitFace, HALL_COLOURS.unitFaceAlternate],
+      },
+      {
+        backlight: TEXT_WINDOW_BACKLIGHT_DARK,
+        unlit: [HALL_COLOURS.unitFacePlain, HALL_COLOURS.unitFacePlainAlternate],
+      },
+    ];
+    for (const { backlight, unlit } of cases) {
+      expect(backlight).toMatch(OPAQUE_HEX);
+      const lab = labOf(backlight);
+      expect(Math.hypot(lab.a, lab.b)).toBeLessThanOrEqual(4);
+      for (const state of Object.values(HEALTH_COLOURS)) {
+        expect(ciede2000(lab, labOf(state)), `${backlight} vs ${state}`).toBeGreaterThanOrEqual(15);
+        expect(relativeLuminance(backlight)).toBeLessThan(relativeLuminance(state));
+      }
+      for (const face of unlit) {
+        const ratio = onScreenContrast(
+          { colour: backlight, face: "pz" },
+          { colour: face, face: "pz" },
+        );
+        expect(ratio, `${backlight} vs ${face}`).toBeGreaterThanOrEqual(1.3);
+      }
+      const text = onScreenContrast(
+        { colour: HALL_TEXT_COLOURS.faceLabel, face: "pz" },
+        { colour: backlight, face: "pz" },
+      );
+      expect(text).toBeGreaterThanOrEqual(4.5);
     }
   });
 

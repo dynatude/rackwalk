@@ -48,6 +48,8 @@ export interface PermissionsDeps {
   refreshMs?: number;
   /** Called when a request fails. Default: nothing. */
   onError?: (error: unknown) => void;
+  /** The clock of `determinedAt`, epoch milliseconds. Default `Date.now`. */
+  now?: () => number;
 }
 
 /** One open panel or details view. */
@@ -63,6 +65,12 @@ export interface PermissionsStore {
   open(targets: readonly PermissionTarget[]): PermissionView;
   /** The current Operation_Permission, or `undefined` while it is not determined. */
   permission(target: PermissionTarget, operation: OperationName): OperationPermission | undefined;
+  /**
+   * When the current Operation_Permission was determined (the arrival of the response that gave
+   * it), epoch milliseconds, or `undefined` while it is not determined. The Power_Button acts only
+   * on a permission determined within the last 5 minutes (hall-polish Req 36.3 to 36.5).
+   */
+  determinedAt(target: PermissionTarget, operation: OperationName): number | undefined;
   /** Registers a listener for changes of any permission; returns the unsubscribe function. */
   subscribe(listener: () => void): () => void;
   /** Closes every view, forgets every permission, and ignores responses still on the way. */
@@ -79,9 +87,12 @@ export function createPermissionsStore(deps: PermissionsDeps): PermissionsStore 
   const timers = deps.timers ?? globalTimers;
   const refreshMs = deps.refreshMs ?? PERMISSION_REFRESH_MS;
   const hasCloudIdentity = deps.hasCloudIdentity ?? (() => true);
+  const now = deps.now ?? Date.now;
 
   /** Per target: Operation to permission. */
   const known = new Map<PermissionTarget, Map<OperationName, OperationPermission>>();
+  /** Per target: when the response that gave its known permissions arrived. */
+  const determined = new Map<PermissionTarget, number>();
   /** Per target: the number of the latest request that carried it. */
   const latestRequest = new Map<PermissionTarget, number>();
   const listeners = new Set<() => void>();
@@ -107,10 +118,16 @@ export function createPermissionsStore(deps: PermissionsDeps): PermissionsStore 
       next.get(entry.target)?.set(entry.operation, entry.permission);
     }
     let changed = false;
+    const at = now();
     for (const [target, operations] of next) {
       if (!sameOperations(known.get(target), operations)) changed = true;
-      if (operations.size === 0) known.delete(target);
-      else known.set(target, operations);
+      if (operations.size === 0) {
+        known.delete(target);
+        determined.delete(target);
+      } else {
+        known.set(target, operations);
+        determined.set(target, at);
+      }
     }
     if (changed) notify();
   };
@@ -167,6 +184,9 @@ export function createPermissionsStore(deps: PermissionsDeps): PermissionsStore 
     permission(target, operation) {
       return known.get(target)?.get(operation);
     },
+    determinedAt(target, operation) {
+      return known.get(target)?.has(operation) === true ? determined.get(target) : undefined;
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => {
@@ -179,6 +199,7 @@ export function createPermissionsStore(deps: PermissionsDeps): PermissionsStore 
       disposed = true;
       const hadAny = known.size > 0;
       known.clear();
+      determined.clear();
       latestRequest.clear();
       if (hadAny) notify();
       listeners.clear();

@@ -748,7 +748,7 @@ describe("StateSync.applyDefinitions (administration Req 3.13, 3.17)", () => {
         .flatMap(({ rows }) => rows.flatMap(({ racks }) => racks))
         .filter(({ rackKind }) => rackKind === COMPUTE_KINDS.vmRack)
         .map(({ slotCount }) => slotCount);
-    expect(vmRacks("region-1")).toEqual([40]);
+    expect(vmRacks("region-1")).toEqual([30]);
 
     definitions.set(C1, [
       {
@@ -768,7 +768,7 @@ describe("StateSync.applyDefinitions (administration Req 3.13, 3.17)", () => {
     expect(sync.state(C1)?.settings.layoutDefinitions).toEqual(definitions.get(C1));
     // v1 and v2 now take one VM_Rack each; the Data_Hall of region-2 keeps the options as given.
     expect(vmRacks("region-1")).toEqual([1, 1]);
-    expect(vmRacks("region-2")).toEqual([40]);
+    expect(vmRacks("region-2")).toEqual([30]);
     const halls = update?.parts.flatMap((part) => (part.kind === "hall" ? [part.dataHall] : []));
     expect(halls).toContain(hallOf(C1, "region-1"));
     expect(adapter.requested).toEqual([]);

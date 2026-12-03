@@ -8,21 +8,35 @@
 // `loadThreeRenderer`, which loads the bundled font before any glyph atlas is built (hall-polish
 // tasks.md, task 12.1).
 import type { BufferGeometry } from "three";
+import { COMPUTE_CLIENT_PART } from "../extensions/compute/appearances.js";
 import { COMPUTE_THREE_PART } from "../extensions/compute/three-appearances.js";
+import { GENERIC_CLIENT_PART } from "../extensions/generic/appearances.js";
 import { GENERIC_THREE_PART } from "../extensions/generic/three-appearances.js";
+import { NETWORK_CLIENT_PART } from "../extensions/network/appearances.js";
 import { NETWORK_THREE_PART } from "../extensions/network/three-appearances.js";
+import type { ClientExtensionPart } from "../render-model/appearances.js";
+import { litItemsOf } from "../render-model/text-window.js";
 import { BlockMarkLayer } from "../renderer/block-mark-layer.js";
 import { ComponentLayer, type HallDrawSource } from "../renderer/component-layer.js";
 import { DecorationLayer } from "../renderer/decoration-layer.js";
 import { EquipmentLayer, type ThreeAppearancePart } from "../renderer/equipment-layer.js";
+import { buildFacePaint, faceDesignsOf } from "../renderer/face-paint.js";
 import { FloorGuideLayer } from "../renderer/floor-guide-layer.js";
-import { type FontFaceLike, type FontLoadEnv, loadBundledFonts } from "../renderer/fonts.js";
+import { type FontFaceLike, type FontLoadEnv, loadAllBundledFonts } from "../renderer/fonts.js";
 import { atlasTextMeasure } from "../renderer/glyph-layout.js";
 import { HallRenderer } from "../renderer/hall-renderer.js";
 import { HighlightLayer, storeHighlightSource } from "../renderer/highlight-layer.js";
+import { LandingMarkLayer } from "../renderer/landing-mark-layer.js";
 import { LinkLayer } from "../renderer/link-layer.js";
 import { StaticHallLayer } from "../renderer/static-hall.js";
 import type { HallRendererHandle, RendererContext, RendererFactory } from "./bootstrap.js";
+
+/** The registered client parts, whose Equipment appearances give the Face_Designs. */
+const CLIENT_PARTS: readonly ClientExtensionPart[] = [
+  COMPUTE_CLIENT_PART,
+  GENERIC_CLIENT_PART,
+  NETWORK_CLIENT_PART,
+];
 
 /** The three.js parts of the registered client parts, in the order of their registration. */
 const THREE_PARTS: readonly ThreeAppearancePart[] = [
@@ -39,22 +53,30 @@ function componentMarkerGeometry(markerStyle: string): BufferGeometry | undefine
 }
 
 /**
- * Loads the bundled font and then gives the renderer factory whose glyph atlas uses it, or the
+ * Loads the bundled fonts (Plex Sans and Plex Mono) and then gives the renderer factory whose glyph atlas uses it, or the
  * fallback stack where a weight failed to load (hall-polish design choice 10; Error Handling).
  * Never rejects, so the hall opens either way.
  */
 export async function loadThreeRenderer<F extends FontFaceLike>(
   env: FontLoadEnv<F>,
 ): Promise<RendererFactory> {
-  return threeRenderer(await loadBundledFonts(env));
+  const families = await loadAllBundledFonts(env);
+  return threeRenderer(families.sans, families.mono);
 }
 
-/** The Hall_Renderer and its layers, with the glyph atlas in `fontFamily`; see the file header. */
-export function threeRenderer(fontFamily: string): RendererFactory {
-  return (context) => createThreeRenderer(context, fontFamily);
+/**
+ * The Hall_Renderer and its layers, with the Plex Sans atlases in `fontFamily` and the Mono atlas
+ * in `monoFontFamily` (absent: the fallback stack); see the file header.
+ */
+export function threeRenderer(fontFamily: string, monoFontFamily?: string): RendererFactory {
+  return (context) => createThreeRenderer(context, fontFamily, monoFontFamily);
 }
 
-function createThreeRenderer(context: RendererContext, fontFamily: string): HallRendererHandle {
+function createThreeRenderer(
+  context: RendererContext,
+  fontFamily: string,
+  monoFontFamily: string | undefined,
+): HallRendererHandle {
   const { store, registry } = context;
   const renderer = new HallRenderer({
     canvas: context.canvas,
@@ -64,6 +86,7 @@ function createThreeRenderer(context: RendererContext, fontFamily: string): Hall
     onLowFrameRate: context.onLowFrameRate,
     reducedDetail: context.settings.get().reducedDetailMode,
     fontFamily,
+    ...(monoFontFamily === undefined ? {} : { monoFontFamily }),
   });
 
   // The Dimmed_Items of the Filter (hall-polish task 20.6), which each layer reads every frame.
@@ -106,15 +129,40 @@ function createThreeRenderer(context: RendererContext, fontFamily: string): Hall
     // The Rack-top texts are drawn only in the Overhead_View (hall-polish task 42.3).
     overheadView: () => context.overheadView?.() === true,
   });
+  // Each Face_Design of the registered appearances is painted once into the shared texture
+  // (hall-polish task 60.2); a design that does not paint draws the plain unit face.
+  const facePaint = buildFacePaint(faceDesignsOf(CLIENT_PARTS, registry), {
+    logger: context.logger ?? { warn: () => undefined },
+  });
+  renderer.uploadFacePaint(facePaint);
   const equipment = new EquipmentLayer({
     scene: renderer.scene,
     glyphs: renderer.glyphs,
+    monoGlyphs: renderer.atlases.mono,
+    facePaint,
     registry,
     threeParts: THREE_PARTS,
     reducedMotion: context.reducedMotion,
     cullSettings: context.renderSettings,
     dimming,
     activityStale,
+    // The Power_Button's displayed Power_State and press form (hall-polish task 62.4).
+    pending: () => context.pendingOverlay?.(),
+    powerPress: () => context.powerPress?.() ?? null,
+    // The lit Text_Windows (hall-polish task 60.5): the Equipment items of the hovered, the
+    // focused, and the selected Hall_Item, whose changes mark the frame dirty in `bootstrap.ts`.
+    litItems: () => {
+      const state = store.displayed.peek();
+      if (state === null) return [];
+      const { hover, focus } = context.outlines();
+      const selection = store.selection.peek();
+      return litItemsOf(
+        state,
+        hover?.key ?? null,
+        focus?.key ?? null,
+        selection.kind === "item" ? selection.key : null,
+      );
+    },
   });
   const components = new ComponentLayer({
     parent: renderer.scene,
@@ -151,6 +199,12 @@ function createThreeRenderer(context: RendererContext, fontFamily: string): Hall
         : { state: frame.state, geometry: frame.geometry, selection: store.selection.peek() };
     },
   });
+  // The Landing_Mark where a click would end (hall-polish task 54.4). Its input, the point that the
+  // input controller reports, marks the frame dirty in `bootstrap.ts`.
+  const landingMark = new LandingMarkLayer({
+    scene: renderer.scene,
+    point: () => (drawSource() === null ? null : (context.landingMark?.() ?? null)),
+  });
   const highlights = new HighlightLayer({
     parent: renderer.scene,
     source: highlightSource,
@@ -165,6 +219,7 @@ function createThreeRenderer(context: RendererContext, fontFamily: string): Hall
     components,
     links,
     floorGuide,
+    landingMark,
     highlights,
   ]) {
     renderer.addLayer(layer);

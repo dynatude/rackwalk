@@ -8,8 +8,8 @@
 // The notification body (hall-polish tasks.md, task 32.4; Requirement 11, criteria 8 to 10;
 // decisions item 14): each per-item Critical notification shows the Health_State badge, the kind
 // and name of the entity on one line, the name cut with an ellipsis where that line would exceed
-// its width budget (`cutToOneLine`, `NAME_LINE_BUDGET`), the Short_Row_Name, the Short_Rack_Name,
-// and the Rack_Slot, the plain reason of `health/reasons.ts`, and the time since the notification
+// its width budget (`cutToOneLine`, `NAME_LINE_BUDGET`), the Short_Row_Name with the Zone_Label of
+// its Row beside it (hall-polish Requirement 41, criterion 6), the Short_Rack_Name, and the Rack_Slot, the plain reason of `health/reasons.ts`, and the time since the notification
 // arrived. Its details hold the Health_Rule identifier and the input Health_Signal values. The
 // Notification_Center and the toasts render the same body. The Row and the Rack_Slot come from the
 // displayed state of the open Data_Hall: the `critical-equipment` part carries the Rack only.
@@ -29,6 +29,7 @@ import {
 } from "../health/notifications.js";
 import { type NameOf, plainReason, type ReasonSignal } from "../health/reasons.js";
 import { shortRackName, shortRowName } from "../render-model/short-names.js";
+import { rowNameWithZone } from "../render-model/zone-label.js";
 import type { SlotLocation } from "../selection/association-panel.js";
 
 /** The label of a kind name. */
@@ -121,6 +122,11 @@ export interface NotificationTextInput {
   rule?: HealthRuleId;
   /** The Row, Rack, and Rack_Slots of the Equipment item, where the open Data_Hall holds it. */
   location?: SlotLocation;
+  /**
+   * The Zone_Label of the Row of `location` (hall-polish Requirement 41, criterion 6), shown beside
+   * the Short_Row_Name.
+   */
+  zoneLabel?: string;
   /** Names the items of the reason's inputs; each item is named by its key where absent. */
   nameOf?: NameOf;
   /** When the notification arrived and the time now, in epoch milliseconds. */
@@ -145,6 +151,8 @@ export interface NotificationBody {
   dataHall: string;
   /** The Short_Row_Name, where the open Data_Hall places the Equipment item. */
   row: string | undefined;
+  /** The Zone_Label of the Row, where the open Data_Hall places the Equipment item. */
+  zone: string | undefined;
   /** The Short_Rack_Name. */
   rack: string;
   /** The Rack_Slots, such as "slot 4" or "slots 4–5", where the open Data_Hall places the item. */
@@ -187,6 +195,7 @@ export function notificationBody(
     fullName: notification.entityName,
     dataHall: dataHallLabel(notification.dataHall),
     row: location === undefined ? undefined : shortRowName(location.row, hall),
+    zone: location === undefined ? undefined : input.zoneLabel,
     rack: shortRackName(location?.rack ?? notification.rack, hall),
     slot: location === undefined ? undefined : slotText(location),
     reason: plainReason(notification.reason, input.declarations, input.rule),
@@ -194,10 +203,19 @@ export function notificationBody(
   };
 }
 
-/** The line that places the Equipment item: "Row r, Rack k, slot n, Region (Connection)". */
+/**
+ * The line that places the Equipment item: "Row r (Zone_Label), Rack k, slot n, Region
+ * (Connection)" (Req 11.8; hall-polish Requirement 41, criterion 6).
+ */
 export function notificationPlaceText(body: NotificationBody): string {
+  const row =
+    body.row === undefined
+      ? undefined
+      : body.zone === undefined
+        ? body.row
+        : rowNameWithZone(body.row, body.zone);
   const parts = [
-    ...(body.row === undefined ? [] : [`Row ${body.row}`]),
+    ...(row === undefined ? [] : [`Row ${row}`]),
     `Rack ${body.rack}`,
     ...(body.slot === undefined ? [] : [body.slot]),
     body.dataHall,

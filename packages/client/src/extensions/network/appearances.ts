@@ -12,10 +12,14 @@
 // names of the Network_Extension's declaration, which the client does not import. The state values
 // come from the contract's `NETWORK_STATE`, which the declaration, the provider readers, and the
 // simulation also use, so the cues match the values that the backend sends.
-// - `network-switch`: a switch face (face style `switch`, top and bottom edge lines) with the
-//   Switch marker, a bold band of square port outlines and the letters "SW" on the front and the
-//   rear, a shape-and-text cue that differs from the VM_Marker (diagonal hatch, "VM") and the
-//   Generic marker (dot grid, "RES") without colour (Requirement 10, criterion 2).
+// - `network-switch`: a switch face (face style `switch`, top and bottom edge lines) in one of
+//   three Face_Designs keyed on the `represents` field (hall-polish design choice 43;
+//   Requirement 34): the physical Switch, two rows of sixteen ports with link lights and two
+//   uplink slots, Kind_Tag SW; the subnet variant, the two rows as dashed outlines without lights
+//   and one uplink slot, Kind_Tag VSW with SUBNET; the virtual-network variant, eight wide dashed
+//   uplink slots, Kind_Tag VSW with VNET. The Switch marker is the port Pattern_Zone with its
+//   Kind_Tag, which differs from the VM_Marker's vent slits and VM without colour
+//   (Requirement 10, criterion 2; hall-polish Requirement 32, criterion 2). No Power_Button.
 // - `network-port`: a notched-square marker (style `port`) with a state cue over `linkState`
 //   (Requirement 10, criterion 4).
 // - `virtual-interface`: a chamfered-square marker (style `interface`) with a state cue over
@@ -44,7 +48,8 @@
 // `Unknown` reads the same on both kinds. A Component that reports no value of the field, or a
 // value without a symbol, shows the `Unknown` symbol (`cueSymbolOf` in
 // `render-model/component-instances.ts`).
-import { NETWORK_STATE } from "@rackwalk/contract";
+import { type FieldValue, NETWORK_STATE } from "@rackwalk/contract";
+import { HALL_COLOURS } from "../../overlays/palette.js";
 import {
   BOTH_FACES,
   type ClientExtensionPart,
@@ -58,9 +63,12 @@ import {
   type OverviewAppearance,
   type QuantityScale,
   type ShapeFeature,
+  type ShapeVariant,
   type StateCue,
+  shapeVariantOf,
   type TrafficMark,
 } from "../../render-model/appearances.js";
+import { FACE_WIDTH, type FaceDesignKey, faceDesignKey } from "../../render-model/face-design.js";
 import type { CueSymbol } from "../../render-model/state-cues.js";
 
 /** The name of the Network_Extension (`NETWORK_EXTENSION_NAME` in `@rackwalk/extension-network`). */
@@ -95,11 +103,27 @@ export const INTERFACE_MARKER_STYLE = "interface";
 /** The line style of `network-cable`. */
 export const CABLE_LINE_STYLE = "cable";
 
-/** The Switch marker: a bold band of square port outlines and the letters "SW" on both faces. */
+/**
+ * The Switch marker (hall-polish Requirement 32, criterion 2; design choice 43): the port
+ * Pattern_Zone of the Face_Design with the Kind_Tag SW on the front, and the Kind_Tag plate with
+ * SW on the rear. The pattern names the look of the Kind_Tag plate; the 80 mm band is gone.
+ */
 export const SWITCH_MARKER: FaceMarker = {
   pattern: "port-row-band",
   weight: "bold",
   text: "SW",
+  faces: BOTH_FACES,
+};
+
+/**
+ * The Kind_Tag of a Virtual_Switch, a Switch whose `represents` field names a subnet or a virtual
+ * network: the letters VSW of the Virtual_Switch marker on both faces (network-topology design
+ * choice 21; hall-polish Requirement 34, criteria 2 and 3).
+ */
+export const VIRTUAL_SWITCH_MARKER: FaceMarker = {
+  pattern: "dashed-port-row-band",
+  weight: "bold",
+  text: "VSW",
   faces: BOTH_FACES,
 };
 
@@ -133,41 +157,203 @@ export const CONNECTION_STATE_CUE: StateCue = {
   symbols: CONNECTION_STATE_SYMBOLS,
 };
 
+// ---- The Switch Face_Designs (hall-polish design choice 43; Requirement 29, criterion 10;
+// Requirement 34) ------------------------------------------------------------------------------
+//
+// Every part lies in the Pattern_Zone of `face-design.ts`, from x = -0.080 m to 0.130 m on the
+// 0.480 m face, right of the Kind_Tag plate, whose right edge reaches at most -0.026 m (the plate
+// at the largest Kind_Tag letters em of 20 mm). The parts start 4 mm right of that, at -0.022 m,
+// and end 2 mm inside the Pattern_Zone, at 0.128 m, so no part meets the Kind_Tag at any face
+// height. The rows in v follow the stack of the size table on a 41 mm face (one Rack_Slot of a
+// Network_Rack of 40): from the top, a 2 mm gap, a 2.5 mm light, a gap, a 7 mm port, a gap, a
+// light, a gap, a port, and a gap. Every part is on the front only: the rear face holds no
+// Pattern_Zone (Requirement 29, criterion 12). No Switch Face_Design has a Power_Button or a
+// Type_Accent (Requirement 34, criterion 5; Requirement 35, criterion 6).
+
+/** The u share of the face width at `x` metres from the face centre on the 0.480 m face. */
+function u(x: number): number {
+  return x / FACE_WIDTH;
+}
+
+/** Where the Switch parts start and end in x, in metres from the face centre. */
+const SWITCH_PARTS_X0 = -0.022;
+const SWITCH_PARTS_X1 = 0.128;
+
+/** The v shares of the two rows of the port Pattern_Zone, upper first. */
+const SWITCH_ROWS = [
+  { light: { v0: 0.245, v1: 0.305 }, port: { v0: 0.025, v1: 0.195 } },
+  { light: { v0: -0.085, v1: -0.025 }, port: { v0: -0.305, v1: -0.135 } },
+] as const;
+
+/** The colour of the port and uplink outlines: 2.1:1 against `unitFace`. */
+export const SWITCH_OUTLINE_COLOUR = "#22262b";
+
+/** The text of the subnet and virtual-network captions beside the Kind_Tag (Req 34.2, 34.3). */
+export const SWITCH_CAPTIONS = { subnet: "SUBNET", virtualNetwork: "VNET" } as const;
+
 /**
- * Two rows of sixteen square port outlines across the front, from 0 to 0.221 m on the 0.480 m
- * face, right of the Switch marker (hall-polish design choice 5; Requirement 3, criterion 3). The
- * front only: the rear holds the Network_Ports. 2.1:1 against `unitFace`.
+ * The physical Switch (Requirement 29, criterion 10; Requirement 34, criterion 1): two rows of
+ * sixteen solid-edged ports from -0.022 m to 0.096 m, 7.4 mm apart.
  */
-export const SWITCH_PORT_OUTLINES: ShapeFeature = {
-  name: "port-outlines",
-  rects: [{ u0: 0, u1: 0.46, v0: -0.34, v1: 0.34 }],
-  colour: "#22262b",
+export const SWITCH_PORTS: ShapeFeature = {
+  name: "switch-ports",
+  rects: SWITCH_ROWS.map((row) => ({ u0: u(SWITCH_PARTS_X0), u1: u(0.096), ...row.port })),
+  colour: SWITCH_OUTLINE_COLOUR,
   fill: "outline",
-  cells: { columns: 16, rows: 2 },
+  cells: { columns: 16, rows: 1 },
+  faces: ["front"],
+  fineDetail: true,
+};
+
+/** A link light above each port of `SWITCH_PORTS`, one slot per port in the same columns. */
+export const SWITCH_LINK_LIGHTS: ShapeFeature = {
+  name: "switch-link-lights",
+  rects: SWITCH_ROWS.map((row) => ({ u0: u(SWITCH_PARTS_X0), u1: u(0.096), ...row.light })),
+  /** The one neutral light colour that the drive bays share (Requirement 29, criterion 11). */
+  colour: HALL_COLOURS.patternLight,
+  fill: "solid",
+  cells: { columns: 16, rows: 1 },
+  faces: ["front"],
+  fineDetail: true,
+};
+
+/** The two uplink slots at the right end of the Pattern_Zone, from 0.100 m to 0.128 m. */
+export const SWITCH_UPLINKS: ShapeFeature = {
+  name: "switch-uplinks",
+  rects: [{ u0: u(0.1), u1: u(SWITCH_PARTS_X1), v0: -0.305, v1: 0.195 }],
+  colour: SWITCH_OUTLINE_COLOUR,
+  fill: "outline",
+  cells: { columns: 2, rows: 1 },
   faces: ["front"],
   fineDetail: true,
 };
 
 /**
- * The Virtual_Switch marker: a Switch whose `represents` field names a subnet or a virtual network
- * draws a bold dashed band of port outlines and the letters "VSW" on both faces in place of the
- * Switch marker (network-topology design choice 21; Requirement 10, criterion 12).
+ * The subnet variant (Requirement 34, criterion 2): SUBNET in a 34 mm Text_Window right of the
+ * Kind_Tag, the two rows of sixteen ports as dashed outlines without link lights from 0.014 m to
+ * 0.106 m, and one dashed uplink slot from 0.110 m to 0.128 m.
  */
-export const VIRTUAL_SWITCH_MARKER_VARIANT: MarkerVariant = {
-  name: "virtual-switch",
+export const SUBNET_SWITCH_VARIANT: ShapeVariant = {
+  name: "subnet",
   field: NETWORK_CUE_FIELDS.represents,
-  values: ["subnet", "virtual network"],
-  marker: { pattern: "dashed-port-row-band", weight: "bold", text: "VSW", faces: BOTH_FACES },
+  values: ["subnet"],
+  features: [
+    {
+      name: "subnet-ports",
+      rects: SWITCH_ROWS.map((row) => ({ u0: u(0.014), u1: u(0.106), ...row.port })),
+      colour: SWITCH_OUTLINE_COLOUR,
+      fill: "outline",
+      dashed: true,
+      cells: { columns: 16, rows: 1 },
+      faces: ["front"],
+      fineDetail: true,
+    },
+    {
+      name: "subnet-uplink",
+      rects: [{ u0: u(0.11), u1: u(SWITCH_PARTS_X1), v0: -0.305, v1: 0.195 }],
+      colour: SWITCH_OUTLINE_COLOUR,
+      fill: "outline",
+      dashed: true,
+      faces: ["front"],
+      fineDetail: true,
+    },
+  ],
+  caption: {
+    text: SWITCH_CAPTIONS.subnet,
+    rect: { u0: u(SWITCH_PARTS_X0), u1: u(0.012), v0: -0.22, v1: 0.22 },
+    faces: ["front"],
+  },
 };
+
+/**
+ * The virtual-network variant (Requirement 34, criterion 3): VNET in a 24 mm Text_Window right of
+ * the Kind_Tag and one row of eight wide dashed uplink slots from 0.006 m to 0.128 m, 15 mm apart,
+ * with no other ports.
+ */
+export const VIRTUAL_NETWORK_SWITCH_VARIANT: ShapeVariant = {
+  name: "virtual-network",
+  field: NETWORK_CUE_FIELDS.represents,
+  values: ["virtual network"],
+  features: [
+    {
+      name: "virtual-network-uplinks",
+      rects: [{ u0: u(0.006), u1: u(SWITCH_PARTS_X1), v0: -0.25, v1: 0.25 }],
+      colour: SWITCH_OUTLINE_COLOUR,
+      fill: "outline",
+      dashed: true,
+      cells: { columns: 8, rows: 1 },
+      faces: ["front"],
+      fineDetail: true,
+    },
+  ],
+  caption: {
+    text: SWITCH_CAPTIONS.virtualNetwork,
+    rect: { u0: u(SWITCH_PARTS_X0), u1: u(0.002), v0: -0.22, v1: 0.22 },
+    faces: ["front"],
+  },
+};
+
+/** The Kind_Tag VSW of the subnet variant (network-topology design choice 21). */
+export const SUBNET_SWITCH_MARKER_VARIANT: MarkerVariant = {
+  name: SUBNET_SWITCH_VARIANT.name,
+  field: NETWORK_CUE_FIELDS.represents,
+  values: SUBNET_SWITCH_VARIANT.values,
+  marker: VIRTUAL_SWITCH_MARKER,
+};
+
+/** The Kind_Tag VSW of the virtual-network variant (network-topology design choice 21). */
+export const VIRTUAL_NETWORK_SWITCH_MARKER_VARIANT: MarkerVariant = {
+  name: VIRTUAL_NETWORK_SWITCH_VARIANT.name,
+  field: NETWORK_CUE_FIELDS.represents,
+  values: VIRTUAL_NETWORK_SWITCH_VARIANT.values,
+  marker: VIRTUAL_SWITCH_MARKER,
+};
+
+/**
+ * The Pattern_Zone tone of the three Switch Face_Designs, relative luminance 0.090 in the hue of
+ * `unitFace`, so the port outlines keep about 2:1 against the background that the painter derives
+ * (hall-polish Requirement 32, criterion 4; decisions item 98; task 60.1).
+ */
+export const SWITCH_PATTERN_TONE = "#4e555f";
 
 export const SWITCH_APPEARANCE: EquipmentAppearance = {
   id: NETWORK_APPEARANCE_IDS.switchEquipment,
   faceStyle: SWITCH_FACE_STYLE,
   statusLed: true,
+  patternTone: SWITCH_PATTERN_TONE,
   marker: SWITCH_MARKER,
-  markerVariants: [VIRTUAL_SWITCH_MARKER_VARIANT],
-  features: [SWITCH_PORT_OUTLINES],
+  markerVariants: [SUBNET_SWITCH_MARKER_VARIANT, VIRTUAL_NETWORK_SWITCH_MARKER_VARIANT],
+  features: [SWITCH_PORTS, SWITCH_LINK_LIGHTS, SWITCH_UPLINKS],
+  shapeVariants: [SUBNET_SWITCH_VARIANT, VIRTUAL_NETWORK_SWITCH_VARIANT],
 };
+
+/**
+ * The Face_Design variant of the Switch_Equipment of a Switch with `fields`: `subnet`,
+ * `virtual-network`, or undefined for the physical Switch, by the `represents` field without
+ * regard to letter case (Requirement 34, criteria 1 to 3). The three part's `faceVariant` reads it.
+ */
+export function switchFaceVariant(
+  fields: Readonly<Record<string, FieldValue>> | undefined,
+): string | undefined {
+  return shapeVariantOf(SWITCH_APPEARANCE, fields)?.name;
+}
+
+/** The Face_Design key of each of the three Switch Face_Designs (design choice 43). */
+export const SWITCH_FACE_DESIGN_KEYS = {
+  physical: faceDesignKey(NETWORK_APPEARANCE_IDS.switchEquipment),
+  subnet: faceDesignKey(NETWORK_APPEARANCE_IDS.switchEquipment, SUBNET_SWITCH_VARIANT.name),
+  virtualNetwork: faceDesignKey(
+    NETWORK_APPEARANCE_IDS.switchEquipment,
+    VIRTUAL_NETWORK_SWITCH_VARIANT.name,
+  ),
+} as const;
+
+/** The Face_Design key of the Switch_Equipment of a Switch with `fields`. */
+export function switchFaceDesignKey(
+  fields: Readonly<Record<string, FieldValue>> | undefined,
+): FaceDesignKey {
+  return faceDesignKey(NETWORK_APPEARANCE_IDS.switchEquipment, switchFaceVariant(fields));
+}
 
 /** The traffic Activity_Value fields of Network_Ports and Virtual_Interfaces (Req 26.17). */
 export const NETWORK_TRAFFIC_FIELDS = {

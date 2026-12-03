@@ -14,20 +14,23 @@ import {
 } from "./appearances.js";
 import {
   COMPUTE_THREE_PART,
-  createHatchBandMaterial,
+  createKindTagPlateMaterial,
   createPowerSymbolGeometry,
   createServerFaceMaterial,
 } from "./three-appearances.js";
 
 describe("COMPUTE_THREE_PART", () => {
-  it("provides the server face style and the VM_Marker's hatch band", () => {
+  it("provides the server face style and the VM_Marker's plain Kind_Tag plate (Req 32.1)", () => {
+    expect(VM_MARKER.pattern).toBe("plain-tag");
     const server = COMPUTE_THREE_PART.faceStyles?.[SERVER_FACE_STYLE]?.();
-    const hatch = COMPUTE_THREE_PART.markerPatterns?.[VM_MARKER.pattern]?.();
+    const tag = COMPUTE_THREE_PART.markerPatterns?.[VM_MARKER.pattern]?.();
     expect(server).toBeInstanceOf(ShaderMaterial);
-    expect(hatch).toBeInstanceOf(ShaderMaterial);
-    expect((hatch as ShaderMaterial).fragmentShader).toContain("discard");
+    expect(tag).toBeInstanceOf(ShaderMaterial);
+    // The Kind_Tag plate is an opaque plate without a hatch: nothing is cut out of it.
+    expect((tag as ShaderMaterial).fragmentShader).not.toContain("discard");
+    expect((tag as ShaderMaterial).transparent).toBe(false);
     server?.dispose();
-    hatch?.dispose();
+    tag?.dispose();
   });
 
   it("draws the host and VM features, the fine ones behind the Reduced_Detail branch (Req 3.1, 3.2, 3.11)", () => {
@@ -49,19 +52,17 @@ describe("COMPUTE_THREE_PART", () => {
     bare.dispose();
   });
 
-  it("evaluates the bevel and the hatch from their coverage of each pixel (Req 9.9)", () => {
+  it("evaluates the bevel and the Kind_Tag edge from their coverage of each pixel (Req 9.9)", () => {
     const server = createServerFaceMaterial() as ShaderMaterial;
-    const hatch = createHatchBandMaterial() as ShaderMaterial;
-    for (const material of [server, hatch]) {
+    const tag = createKindTagPlateMaterial() as ShaderMaterial;
+    for (const material of [server, tag]) {
       expect(material.fragmentShader).toContain("fwidth");
       // No hard comparison of a pattern distance against a width.
-      expect(material.fragmentShader).not.toMatch(/<\s*(bevel|outline|duty)\b/);
+      expect(material.fragmentShader).not.toMatch(/<\s*(bevel|outline|duty|edgeWidth)\b/);
       expect(material.fragmentShader).not.toMatch(/fract\([^)]*\)\s*</);
     }
-    // The hatch band blends by its coverage into the plate behind it.
-    expect(hatch.transparent).toBe(true);
     server.dispose();
-    hatch.dispose();
+    tag.dispose();
   });
 });
 

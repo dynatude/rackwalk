@@ -214,7 +214,38 @@ const BASELINE_ABOUT =
   "Row ends (task 8.2, decisions item 28), which move every Rack along x on purpose. Hall-view " +
   "task 28.7 re-recorded it once for the zone blocks of Requirement 11 (design choices 29 to " +
   "31; decisions items 43 to 53), which move the Rows along the hall, fix the side widths, and " +
-  "set each Row's facing from its order within its block on purpose.";
+  "set each Row's facing from its order within its block on purpose. Hall-polish task 51.2 " +
+  "re-recorded it once with RACKWALK_RECORD_BASELINE=1 for the 1.0 m Rack depth (RACK_DEPTH " +
+  "1.2 to 1.0 m in geometry/place-hall.ts, Requirement 39, design choice 39, decisions item " +
+  "93), which moves the Rows and the Equipment faces along the hall (z only) on purpose. " +
+  "Hall-polish task 53.4 re-recorded it once with RACKWALK_RECORD_BASELINE=1 for the side " +
+  "width W of task 53.1 (the longest Row rounded up to a multiple of 5, at least 5; Requirement " +
+  "44, design choice 48, decisions item 88), which moves every Row and its Equipment faces " +
+  "across the hall (x only) on purpose; with the earlier width, every recorded digest was " +
+  "unchanged. Hall-polish task 57.2 re-recorded it once with RACKWALK_RECORD_BASELINE=1 for " +
+  "the Kind_Tag in place of the 80 mm marker band (Requirement 32; design choice 46; decisions " +
+  "item 90), which replaces each face marker's band and letters by the Kind_Tag plate and its " +
+  "letters on purpose, and for the marker patterns plain-tag and single-border-tag of the " +
+  "generated appearances in place of diagonal-hatch-band and dot-grid-band; with the former " +
+  "band and pattern names, every recorded digest was unchanged. Hall-polish task 60.2 " +
+  "re-recorded it once with RACKWALK_RECORD_BASELINE=1 for the front faces drawn in the zones of " +
+  "their Face_Designs (Requirements 29 to 31 and 35; design choices 36 and 37): the entity's " +
+  "name in the Name_Zone, the Status_LED, its icon, and the Power_Indicator in the Control_Zone, " +
+  "the texts in their Text_Windows, the Kind_Tag plate in the Pattern_Zone tone, the plate's " +
+  "Face_Design layer, and the Type_Accent, which change the Equipment instances on purpose; " +
+  "every Component-look digest was unchanged. Hall-polish task 60.5 re-recorded it once with " +
+  "RACKWALK_RECORD_BASELINE=1 for the data that the lit Text_Windows read (Requirement 31, " +
+  "criteria 6 to 13): each plate's Text_Window rectangles (PlateInstance.windows) and each " +
+  "face's and Kind_Tag's cut texts (scrolling), which are added on purpose; with those fields " +
+  "left out, every recorded digest was unchanged. Hall-polish task 62.4 re-recorded it once with " +
+  "RACKWALK_RECORD_BASELINE=1 for the Power_Button's cap and ring and the Ring_Form on each " +
+  "VM_Server's Power_Indicator (PowerIndicatorInstance.cap, ring, and ringForm; Requirements 36 " +
+  "and 37), which are added on purpose; with those fields left out, every recorded digest was " +
+  "unchanged. Hall-polish task 70.5 re-recorded it once with RACKWALK_RECORD_BASELINE=1 for the " +
+  "2.0 m default aisle (DEFAULT_AISLE_WIDTH 3.0 to 2.0 m in geometry/place-hall.ts, " +
+  "Requirement 39, criterion 2, design choice 51, decisions item 111), which moves the Rows and " +
+  "their Equipment along the hall (z only) on purpose and changes only equipment digests; with " +
+  "the earlier width, every recorded digest was unchanged.";
 
 interface BaselineFs {
   readFile(path: URL, encoding: "utf8"): Promise<string>;

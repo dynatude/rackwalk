@@ -39,6 +39,7 @@ import {
   type Vec3,
   vec3,
 } from "../geometry/vec.js";
+import { FACE_WIDTH, faceDesignLayout } from "../render-model/face-design.js";
 import type { DisplayedState } from "../state/displayed-state.js";
 import {
   type DrawnItems,
@@ -215,7 +216,7 @@ function mainHall() {
     components: [fixedComponent(q1, h1, "rear"), fixedComponent(q2, h1, "rear")],
     links: [fixedLink(cable1, q1, q2), fixedLink(cable2, q2, q1)],
     // The camera and ray positions below are computed for 1.2 m aisles, the minimum width
-    // (the default became 3.0 m in bugfix `low-equipment-not-visible`).
+    // (the default is 2.0 m, hall-polish design choice 51).
     options: { aisleWidth: 1.2 },
   });
 }
@@ -417,10 +418,11 @@ describe("pickRay: Equipment on the facing face", () => {
   it("picks nothing through a Rack's side or top, and hides what lies behind", () => {
     // From the outer end of Row 1, through its Cooling_Unit (the 0.6 m before Rack B, which a
     // pick passes), into the side of Rack B, on a line that goes on to cs1 in Rack C. The line
-    // meets the side of Rack B at z = 2.1 and the rear plane of Rack C at its centre line, 0.9 m
-    // along x from Rack B's outer side, inside the opening between the posts.
+    // meets the side of Rack B (z 1.2..2.2 with the 1.0 m Rack depth) at z = 1.9 and the rear
+    // plane of Rack C, at z = 3.4, at its centre line, 0.9 m along x from Rack B's outer side,
+    // inside the opening between the posts.
     const x0 = rackB.box.min.x;
-    const side = vec3(x0 - 0.6, slotY(1), 1.1);
+    const side = vec3(x0 - 0.6, slotY(1), 0.9);
     const direction = vec3(0.6, 0, 1);
     expect(rackC.rearFace.center.x - x0).toBeCloseTo(0.9, 9);
     expect(pick(hall, { camera: side, ray: { origin: side, direction } })).toBeUndefined();
@@ -678,6 +680,26 @@ describe("pickRay: Links in front of and behind surfaces", () => {
     }
   });
 
+  it("ends a ray through the slot gap at the Rack_Core, 16 mm behind the outer plane", () => {
+    // hall-polish Requirement 38, criteria 1, 2, and 4; design choice 41. The 4 mm gap at the top
+    // of slot 1 of Rack B: the ray crosses the outer plane at 0.6 m and meets the Rack_Core's
+    // front at 0.616 m, so a Link up to LINK_DEPTH_SLACK behind the Rack_Core is still picked and
+    // one further behind is hidden.
+    const rackB = rackOf(geometry, "B");
+    const aimed = level(rackB.frontFace, slotTop(1));
+    const setBack = RACK_FRAME.equipmentSetBack;
+    const at = (depth: number): readonly Vec3[] => {
+      const point = rayAt(aimed.ray, 0.6 + depth);
+      return [add3(point, vec3(0, -0.001, 0)), add3(point, vec3(0, 0.001, 0))];
+    };
+    for (const [depth, kind] of [
+      [setBack + LINK_DEPTH_SLACK - 0.002, "link"],
+      [setBack + LINK_DEPTH_SLACK + 0.01, undefined],
+    ] as const) {
+      expect(pick(hall, aimed, { links: new Map([[cable1, at(depth)]]) })?.kind).toBe(kind);
+    }
+  });
+
   it("picks a drawn Component unless a Link lies nearer by more than the depth slack", () => {
     const position = componentPosition(geometry, state, q1);
     if (position === undefined) throw new Error("q1 has no position");
@@ -742,7 +764,9 @@ describe("pickPointer: Decoration and the floor (hall-polish Requirement 1, crit
     expect(hit?.distance).toBeCloseTo(length3(vec3(0, EYE_HEIGHT, 0.3)), 9);
   });
 
-  it("passes through a Cooling_Unit to the floor point behind it", () => {
+  // hall-polish Requirement 45, criteria 3 and 4: the floor counts only where it is the first
+  // surface on the ray, so a Cooling_Unit or a Light_Fixture before it stops the floor test.
+  it("returns no floor point behind a Cooling_Unit, and the floor point beside it", () => {
     const unit = rowOneCoolingUnit();
     const x = (unit.box.min.x + unit.box.max.x) / 2;
     const camera = vec3(x, EYE_HEIGHT, 0.6);
@@ -750,11 +774,19 @@ describe("pickPointer: Decoration and the floor (hall-polish Requirement 1, crit
     const ray = rayThrough(camera, vec3(x, 0, 2.9));
     expect(rayBoxInterval(ray, unit.box)).not.toBeNull();
     expect(pick(hall, { camera, ray })).toBeUndefined();
-    expect(pointer({ camera, ray })).toMatchObject({ kind: "floor", point: { y: 0 } });
-    expect(pointer({ camera, ray })?.point.z).toBeCloseTo(2.9, 9);
+    expect(pointer({ camera, ray })).toBeUndefined();
+    // The same floor point from a camera beyond the unit's end, so the ray misses the unit.
+    const beside = vec3(unit.box.min.x - 0.6, EYE_HEIGHT, 2.9);
+    const besideRay = rayThrough(beside, vec3(x, 0, 2.9));
+    expect(rayBoxInterval(besideRay, unit.box)).toBeNull();
+    expect(pointer({ camera: beside, ray: besideRay })).toMatchObject({
+      kind: "floor",
+      point: { y: 0 },
+    });
+    expect(pointer({ camera: beside, ray: besideRay })?.point.z).toBeCloseTo(2.9, 9);
   });
 
-  it("passes through a Light_Fixture to the floor point below it", () => {
+  it("returns no floor point below a Light_Fixture that the ray meets first", () => {
     const fixture = geometry.decoration.lightFixtures.find((f) =>
       isWalkable(geometry, { x: f.from.x, z: f.from.z }),
     );
@@ -762,7 +794,12 @@ describe("pickPointer: Decoration and the floor (hall-polish Requirement 1, crit
     const camera = vec3(fixture.from.x, fixture.box.max.y + 0.1, fixture.from.z);
     const ray: Ray = { origin: camera, direction: vec3(0, -1, 0) };
     expect(rayBoxInterval(ray, fixture.box)).not.toBeNull();
-    expect(pointer({ camera, ray })).toMatchObject({
+    expect(pointer({ camera, ray })).toBeUndefined();
+    // From the eye height under the fixture, the floor below is the first surface.
+    const under = vec3(fixture.from.x, EYE_HEIGHT, fixture.from.z);
+    expect(
+      pointer({ camera: under, ray: { origin: under, direction: vec3(0, -1, 0) } }),
+    ).toMatchObject({
       kind: "floor",
       point: { x: fixture.from.x, y: 0, z: fixture.from.z },
     });
@@ -789,5 +826,78 @@ describe("pickPointer: Decoration and the floor (hall-polish Requirement 1, crit
     expect(
       pointer({ camera, ray: { origin: camera, direction: vec3(0, 1, -0.2) } }),
     ).toBeUndefined();
+  });
+});
+
+describe("pickRay: the Power_Button pick target (hall-polish Requirement 36, criterion 2)", () => {
+  // One Row with 4 m aisles, so a camera beyond Interaction_Distance still stands in the aisle.
+  const hall = fixedHall(
+    [{ id: "row-1", racks: [{ id: "B", position: 1, slotCount: 16, placements: [[h2, 1, 1]] }] }],
+    { options: { aisleWidth: 4 } },
+  );
+  const placed = equipmentOf(hall.geometry, h2);
+  const face = placed.frontFace;
+  const ring = faceDesignLayout(face.height, {
+    lowerLine: { kind: "none" },
+    kindTag: false,
+    powerButton: true,
+    typeAccent: false,
+    patternDetails: [],
+  }).powerButton?.ring;
+  if (ring === undefined) throw new Error("no Power_Button");
+  const ringU = (((ring.x0 + ring.x1) / 2) * face.width) / FACE_WIDTH;
+
+  /** A ray straight at the face-local (u, v) of `rect`, from `standoff` in front of it. */
+  function at(rect: PlaneRect, u: number, v: number, standoff = 0.6) {
+    const point = add3(add3(rect.center, scale3(rect.right, u)), scale3(rect.up, v));
+    const camera = add3(point, scale3(rect.normal, standoff));
+    return { camera, ray: { origin: camera, direction: scale3(rect.normal, -1) } };
+  }
+  function pickWith(aimed: { camera: Vec3; ray: Ray }, hasPowerButton?: (k: EntityKey) => boolean) {
+    const drawn: DrawnItems = {
+      components: new Set(),
+      links: new Map(),
+      ...(hasPowerButton === undefined ? {} : { hasPowerButton }),
+    };
+    return pickRay(
+      hall.geometry,
+      hall.state,
+      aimed.ray,
+      aimed.camera,
+      drawn,
+      screenFor(aimed.camera, aimed.ray.direction),
+    );
+  }
+  const onlyH2 = (key: EntityKey) => key === h2;
+
+  it("hits the Power_Button on its ring, within and beyond Interaction_Distance", () => {
+    expect(pickWith(at(face, ringU, 0), onlyH2)).toMatchObject({
+      kind: "equipment",
+      entityKey: h2,
+      face: "front",
+      powerButton: true,
+      withinInteractionDistance: true,
+    });
+    expect(pickWith(at(face, ringU, face.height * 0.45), onlyH2)).toMatchObject({
+      powerButton: true,
+    });
+    expect(pickWith(at(face, ringU, 0, 3.5), onlyH2)).toMatchObject({
+      powerButton: true,
+      withinInteractionDistance: false,
+    });
+  });
+
+  it("is a press on the face elsewhere, without a Power_Button, and on the rear", () => {
+    const centre = pickWith(at(face, 0, 0), onlyH2);
+    expect(centre).toMatchObject({ kind: "equipment", entityKey: h2 });
+    expect(centre && "powerButton" in centre).toBe(false);
+    for (const hit of [
+      pickWith(at(face, ringU, 0)),
+      pickWith(at(face, ringU, 0), () => false),
+      pickWith(at(placed.rearFace, -ringU, 0), onlyH2),
+    ]) {
+      expect(hit).toMatchObject({ kind: "equipment", entityKey: h2 });
+      expect(hit && "powerButton" in hit).toBe(false);
+    }
   });
 });

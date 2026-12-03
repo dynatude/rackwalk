@@ -56,7 +56,8 @@ import {
   PORT_MARKER_STYLE,
   SWITCH_FACE_STYLE,
   SWITCH_MARKER,
-  VIRTUAL_SWITCH_MARKER_VARIANT,
+  switchFaceVariant,
+  VIRTUAL_SWITCH_MARKER,
 } from "./appearances.js";
 
 /** The width of the light lines along the top and bottom edges of the switch face, in metres. */
@@ -279,9 +280,11 @@ export const NETWORK_CUE_GLYPHS: Readonly<Partial<Record<CueSymbol, CueGlyph>>> 
 export const NETWORK_THREE_PART: ThreeAppearancePart = {
   extension: NETWORK_EXTENSION_NAME,
   faceStyles: { [SWITCH_FACE_STYLE]: createSwitchFaceMaterial },
+  // The Face_Design variant of a Switch by its `represents` field (hall-polish design choice 43).
+  faceVariant: (_style, fields) => switchFaceVariant(fields) ?? "",
   markerPatterns: {
     [SWITCH_MARKER.pattern]: createPortRowBandMaterial,
-    [VIRTUAL_SWITCH_MARKER_VARIANT.marker.pattern]: createDashedPortRowBandMaterial,
+    [VIRTUAL_SWITCH_MARKER.pattern]: createDashedPortRowBandMaterial,
   },
   componentMarkers: {
     [PORT_MARKER_STYLE]: createPortMarkerGeometry,

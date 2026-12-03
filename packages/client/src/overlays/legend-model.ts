@@ -38,10 +38,26 @@
 //   (`gaugesDrawn`, the rule of `equipment-instances.ts`) lists none, and every gauge on the
 //   mode's field is listed. The first takes `gauge:<appearance>:<field>`, the n-th from the second
 //   on takes `gauge:<appearance>:<field>:<n>`, so each keeps a sample identifier of its own.
+//
+// The additions of 2026-12-03 (task 65.1; design choice 50; Requirement 46, criteria 1 and 2):
+// - each face marker carries its Pattern_Zone tone (`patternTone`, else `KIND_TAG_PLATE_COLOUR`),
+//   in which the Kind_Tag plate is painted, and its name places the Kind_Tag at the left of the
+//   Pattern_Zone; a marker with `typeCode` states the Type_Code rule, not each provider type. The
+//   Switch variants and the single and double Kind_Tag borders are these marker entries;
+// - one `type-accent` entry with `TYPE_ACCENT_PALETTE` where a declared kind carries a Type_Accent;
+// - the `pattern` group: each shape feature with a `legendName`, such as the ten flat patterns of
+//   the Sealed_Units named by their Resource_Categories, once, with the kinds that draw it;
+// - the `power` group: each Power_State symbol on the Power_Button cap with its Ring_Form from
+//   `ringForm` and `ringColour`, Running once for each of the three Activity_Steps, the Pending
+//   pulse with `PENDING_PULSE_LEVELS`;
+// - the heavier Selected_Item highlight `SELECTED_HEAVY_STYLE`;
+// - the `floor` group: the Free_Rack_Position outline and the Landing_Mark, from `floor-marks.ts`,
+//   always listed, as the aisles are.
 import {
   type ExtensionDeclarationPublic,
   type HealthState,
   type KindName,
+  type PowerState,
   SEVERITY_ORDER,
 } from "@rackwalk/contract";
 import type { BlockPlacement } from "../geometry/place-hall.js";
@@ -60,6 +76,7 @@ import {
   type RackLook,
   resolveAppearance,
   resolveRackLook,
+  type ShapeFeature,
 } from "../render-model/appearances.js";
 import { BLOCK_OUTLINE_WIDTH } from "../render-model/block-marks.js";
 import { type BlockTint, blockTintOf } from "../render-model/block-tint.js";
@@ -70,7 +87,15 @@ import {
   STEP_PALETTE_MAX,
   stepPalette,
 } from "../render-model/color-by.js";
+import { KIND_TAG_PLATE_COLOUR } from "../render-model/equipment-instances.js";
 import { faceContentOf } from "../render-model/face-furniture.js";
+import {
+  FREE_RACK_OUTLINE_INSET,
+  FREE_RACK_OUTLINE_WIDTH,
+  LANDING_MARK_COLOUR,
+  LANDING_MARK_INNER_RADIUS,
+  LANDING_MARK_OUTER_RADIUS,
+} from "../render-model/floor-marks.js";
 import {
   HEALTH_ICON,
   HEALTH_ICON_SHAPE,
@@ -82,6 +107,7 @@ import {
   FOCUS_STYLE,
   type HighlightStyle,
   HOVER_STYLE,
+  SELECTED_HEAVY_STYLE,
   SELECTED_STYLE,
   SUMMARY_STYLE,
   seeThroughStyle,
@@ -95,6 +121,14 @@ import {
   type LinkPatternName,
   PLAIN_LINE_PIXEL_WIDTH,
 } from "../render-model/link-instances.js";
+import {
+  type ActivityStep,
+  PENDING_PULSE_LEVELS,
+  POWER_CAP_COLOURS,
+  type RingForm,
+  ringColour,
+  ringForm,
+} from "../render-model/power-button.js";
 import { gaugesDrawn, stepsOf } from "../render-model/quantity.js";
 import {
   CUE_GLYPHS,
@@ -103,6 +137,8 @@ import {
   isCueSymbol,
 } from "../render-model/state-cues.js";
 import { GAUGE_OUTLINE_MIN_PIXELS } from "../render-model/text-size.js";
+import { TYPE_ACCENT_PALETTE } from "../render-model/type-code.js";
+import { zoneLabelText } from "../render-model/zone-label.js";
 import { kindLabel } from "./overlay-text.js";
 import { HALL_COLOURS, HEALTH_COLOURS } from "./palette.js";
 import { blockText } from "./position-readout-model.js";
@@ -111,12 +147,14 @@ import { blockText } from "./position-readout-model.js";
 export const LEGEND_GROUPS = [
   "health",
   "equipment",
+  "pattern",
   "power",
   "component",
   "link",
   "rack",
   "aisle",
   "block",
+  "floor",
   "highlight",
   "gauge",
   "palette",
@@ -137,9 +175,39 @@ export type LegendSample =
       readonly linkPattern?: LinkPattern;
     }
   | { readonly kind: "down-dash"; readonly dash: typeof LINK_DOWN_DASH }
-  | { readonly kind: "face-marker"; readonly marker: FaceMarker; readonly plate: string }
+  | {
+      /** A face marker: its Kind_Tag at the left end of its Pattern_Zone (hall-polish Req 32). */
+      readonly kind: "face-marker";
+      readonly marker: FaceMarker;
+      readonly plate: string;
+      /** The Pattern_Zone tone, in which the Kind_Tag plate is painted (Req 32.4, 32.7). */
+      readonly tone: string;
+    }
+  | {
+      /** A flat pattern of the Pattern_Zone, such as one Resource_Category's (Req 33.2). */
+      readonly kind: "flat-pattern";
+      readonly feature: ShapeFeature;
+      readonly plate: string;
+      readonly tone: string;
+    }
+  | {
+      /** The Type_Accent palette (Req 35.6, 35.7), without each provider type (Req 46.2). */
+      readonly kind: "type-accent";
+      readonly palette: readonly string[];
+    }
   | { readonly kind: "plain-unit"; readonly plain: PlainUnit; readonly plate: string }
-  | { readonly kind: "power"; readonly indicator: PowerIndicator }
+  | {
+      /**
+       * A Power_State symbol on the cap of the Power_Button with its Ring_Form (Req 36, 37): the
+       * ring's colour, and for the Pending pulse its four levels.
+       */
+      readonly kind: "power";
+      readonly indicator: PowerIndicator;
+      readonly ring: RingForm;
+      readonly ringColour: string;
+      readonly pulse?: readonly string[];
+      readonly cap: string;
+    }
   | { readonly kind: "state-cue"; readonly symbol: CueSymbol; readonly glyph: CueGlyph }
   | { readonly kind: "plain-marker"; readonly plain: PlainMarker }
   | { readonly kind: "plain-line"; readonly plain: PlainLine; readonly pixelWidth: number }
@@ -167,6 +235,23 @@ export type LegendSample =
       /** The plain floor tile colour that the outline and the name lie on. */
       readonly floor: string;
     }
+  | {
+      /** The outline of a Free_Rack_Position on the floor (Req 44.5, 44.6). */
+      readonly kind: "free-rack";
+      readonly outline: string;
+      readonly floor: string;
+      /** The band's width and its inset from the footprint edge, in metres. */
+      readonly width: number;
+      readonly inset: number;
+    }
+  | {
+      /** The Landing_Mark ring on the floor (Req 45.7). */
+      readonly kind: "landing-mark";
+      readonly colour: string;
+      readonly floor: string;
+      readonly innerRadius: number;
+      readonly outerRadius: number;
+    }
   | { readonly kind: "highlight"; readonly style: HighlightStyle }
   | {
       readonly kind: "gauge";
@@ -185,11 +270,14 @@ export interface LegendEntry {
   readonly sample: LegendSample;
 }
 
-/** A Row as the Availability_Zone palette reads it. */
-export type LegendRow = { readonly availabilityZone: string | null };
+/**
+ * A Row as the Availability_Zone palette reads it: its zone, which picks the tint, and its
+ * Zone_Label, which names the zone (hall-polish Requirement 41, criterion 7).
+ */
+export type LegendRow = { readonly availabilityZone: string | null; readonly zoneLabel: string };
 
 /** A block of the open Data_Hall as the `block` group reads it. */
-export type LegendBlock = Pick<BlockPlacement, "id" | "kind" | "availabilityZone">;
+export type LegendBlock = Pick<BlockPlacement, "id" | "kind" | "availabilityZone" | "zoneLabel">;
 
 // ---- Kinds -------------------------------------------------------------------------------------
 
@@ -244,11 +332,11 @@ function overviewLookText(outline: OverviewOutline, pattern: OverviewPattern): s
 }
 
 const MARKER_WORDS: Readonly<Record<FaceMarker["pattern"], string>> = {
-  "diagonal-hatch-band": "diagonal hatch band",
-  "dot-grid-band": "dot grid band",
+  "plain-tag": "plain tag plate",
+  "single-border-tag": "tag plate with a single border",
+  "double-border-tag": "tag plate with a double border",
   "port-row-band": "band of port outlines",
   "dashed-port-row-band": "band of port outlines with dashed edges",
-  "stacked-bar-band": "band of stacked bars",
 };
 
 function ordinal(n: number): string {
@@ -361,15 +449,80 @@ function healthEntries(decls: readonly ExtensionDeclarationPublic[]): LegendEntr
   });
 }
 
+/** The CPU utilization of each Activity_Step (hall-polish Requirement 37, criterion 7). */
+const ACTIVITY_STEP_WORDS: Readonly<Record<ActivityStep, string>> = {
+  1: "0 to 30%",
+  2: "40 to 60%",
+  3: "70 to 100%",
+};
+
+function ringWords(ring: RingForm): string {
+  switch (ring.form) {
+    case "Lit":
+      return `ring lit at activity step ${ring.step} of 3, CPU ${ACTIVITY_STEP_WORDS[ring.step]}`;
+    case "Dim":
+      return "dim ring";
+    case "Pending":
+      return "ring that pulses";
+  }
+}
+
+/** The Power_Button entries: each Power_State symbol on the cap with its Ring_Form (Req 46.1). */
+function powerEntries(): LegendEntry[] {
+  const entry = (sampleId: string, state: PowerState, step: ActivityStep): LegendEntry => {
+    const indicator = POWER_INDICATORS[state];
+    const ring = ringForm(state, step);
+    return {
+      group: "power",
+      sampleId,
+      name: `Power button, ${indicator.label}: "${indicator.symbol}" on the cap, ${ringWords(ring)}`,
+      sample: {
+        kind: "power",
+        indicator,
+        ring,
+        ringColour: ringColour(ring),
+        ...(ring.form === "Pending" ? { pulse: PENDING_PULSE_LEVELS } : {}),
+        cap: POWER_CAP_COLOURS.cap,
+      },
+    };
+  };
+  return POWER_STATES.flatMap((state) =>
+    state === "Running"
+      ? ([1, 2, 3] as const).map((step) => entry(`power:${state}:${step}`, state, step))
+      : [entry(`power:${state}`, state, 1)],
+  );
+}
+
+/** The Pattern_Zone tone of an Equipment appearance, the colour of its Kind_Tag plates. */
+function patternToneOf(content: ReturnType<typeof faceContentOf>): string {
+  const appearance =
+    content.appearance.source === "appearance" ? content.appearance.appearance : undefined;
+  return appearance?.patternTone ?? KIND_TAG_PLATE_COLOUR;
+}
+
+/** The words that name a marker and its place: the Kind_Tag at the left of the Pattern_Zone. */
+function markerWords(decls: readonly ExtensionDeclarationPublic[], marker: FaceMarker): string {
+  const words = `"${marker.text}" with a ${MARKER_WORDS[marker.pattern]} at the left of the pattern zone`;
+  if (marker.typeCode === undefined) return words;
+  // The Type_Code rule, without each provider type (Requirement 46, criterion 2).
+  return `${words}; where it reports a ${fieldLabel(decls, marker.typeCode.field)}, the letters are its type code, one to four letters and digits for each type`;
+}
+
 function equipmentEntries(
   decls: readonly ExtensionDeclarationPublic[],
   registry: AppearanceRegistry,
-): { equipment: LegendEntry[]; power: LegendEntry[] } {
+): { equipment: LegendEntry[]; pattern: LegendEntry[]; power: LegendEntry[] } {
   const equipment: LegendEntry[] = [];
   let powerShown = false;
+  const accentKinds: string[] = [];
+  const patterns = new Map<
+    string,
+    { feature: ShapeFeature; legendName: string; plate: string; tone: string; kinds: string[] }
+  >();
   for (const kind of declared(decls, (d) => d.equipmentKinds)) {
     const content = faceContentOf(kind.name, decls, registry);
     const label = kindLabel(kind.name);
+    const tone = patternToneOf(content);
     if (content.appearance.source === "plain") {
       equipment.push({
         group: "equipment",
@@ -386,8 +539,8 @@ function equipmentEntries(
       equipment.push({
         group: "equipment",
         sampleId: `marker:${kind.name}`,
-        name: `${label}: "${content.marker.text}" with a ${MARKER_WORDS[content.marker.pattern]}`,
-        sample: { kind: "face-marker", marker: content.marker, plate: content.plateColour },
+        name: `${label}: ${markerWords(decls, content.marker)}`,
+        sample: { kind: "face-marker", marker: content.marker, plate: content.plateColour, tone },
       });
     }
     // Each marker variant is its own entry with its field condition (network-topology design
@@ -398,21 +551,53 @@ function equipmentEntries(
       equipment.push({
         group: "equipment",
         sampleId: `marker:${kind.name}:${variant.name}`,
-        name: `${label} whose ${variant.field} is ${values}: "${marker.text}" with a ${MARKER_WORDS[marker.pattern]}`,
-        sample: { kind: "face-marker", marker, plate: content.plateColour },
+        name: `${label} whose ${variant.field} is ${values}: ${markerWords(decls, marker)}`,
+        sample: { kind: "face-marker", marker, plate: content.plateColour, tone },
       });
     }
     if (content.powerFaces.length > 0) powerShown = true;
+    if (content.typeAccent) accentKinds.push(label);
+    // The flat patterns that the appearance names for the Legend: those of its shape variants,
+    // then its own, each pattern once (Requirement 46, criterion 1).
+    if (content.appearance.source === "appearance") {
+      const appearance = content.appearance.appearance;
+      const features = [
+        ...(appearance.shapeVariants ?? []).flatMap((v) => v.features),
+        ...(appearance.features ?? []),
+      ];
+      for (const feature of features) {
+        if (feature.legendName === undefined) continue;
+        const known = patterns.get(feature.name);
+        if (known === undefined) {
+          patterns.set(feature.name, {
+            feature,
+            legendName: feature.legendName,
+            plate: content.plateColour,
+            tone,
+            kinds: [label],
+          });
+        } else if (!known.kinds.includes(label)) {
+          known.kinds.push(label);
+        }
+      }
+    }
   }
-  const power: LegendEntry[] = powerShown
-    ? POWER_STATES.map((state) => ({
-        group: "power",
-        sampleId: `power:${state}`,
-        name: `Power: ${POWER_INDICATORS[state].label}`,
-        sample: { kind: "power", indicator: POWER_INDICATORS[state] },
-      }))
-    : [];
-  return { equipment, power };
+  // The Type_Accent palette with one line, not each provider type (Requirement 46, criteria 1, 2).
+  if (accentKinds.length > 0) {
+    equipment.push({
+      group: "equipment",
+      sampleId: "type-accent",
+      name: `Type accent on the left rack ear of ${accentKinds.join(" and ")}: one colour means one provider type or one name stem`,
+      sample: { kind: "type-accent", palette: TYPE_ACCENT_PALETTE },
+    });
+  }
+  const pattern: LegendEntry[] = [...patterns.values()].map((p) => ({
+    group: "pattern",
+    sampleId: `pattern:${p.feature.name}`,
+    name: `${p.legendName}: flat pattern in the pattern zone of ${p.kinds.join(" and ")}`,
+    sample: { kind: "flat-pattern", feature: p.feature, plate: p.plate, tone: p.tone },
+  }));
+  return { equipment, pattern, power: powerShown ? powerEntries() : [] };
 }
 
 function componentEntries(
@@ -560,6 +745,34 @@ const AISLE_ENTRIES: readonly LegendEntry[] = Object.freeze([
   },
 ]);
 
+/** The floor marks of Requirements 44 and 45, which depend on no declaration. */
+const FLOOR_ENTRIES: readonly LegendEntry[] = Object.freeze([
+  {
+    group: "floor",
+    sampleId: "floor:free-rack-position",
+    name: "Free rack position: thin outline on the floor where a rack can still be placed",
+    sample: {
+      kind: "free-rack",
+      outline: HALL_COLOURS.freeRackOutline,
+      floor: HALL_COLOURS.floorTile,
+      width: FREE_RACK_OUTLINE_WIDTH,
+      inset: FREE_RACK_OUTLINE_INSET,
+    },
+  },
+  {
+    group: "floor",
+    sampleId: "floor:landing-mark",
+    name: "Landing mark: ring on the floor where a click ends the walk",
+    sample: {
+      kind: "landing-mark",
+      colour: LANDING_MARK_COLOUR,
+      floor: HALL_COLOURS.floorTile,
+      innerRadius: LANDING_MARK_INNER_RADIUS,
+      outerRadius: LANDING_MARK_OUTER_RADIUS,
+    },
+  },
+]);
+
 /**
  * One Block_Mark entry per block, in hall order, with the Block_Tint that the floor, the Rack
  * tops, and the Overview_Map draw from (design choice 34). The zone tints come from the Rows, as
@@ -599,6 +812,11 @@ function highlightEntries(decls: readonly ExtensionDeclarationPublic[]): LegendE
   });
   const entries: LegendEntry[] = [
     entry("selected", "Selected item: solid outline", SELECTED_STYLE),
+    entry(
+      "selected-heavy",
+      "Selected item with keyboard focus: heavier solid outline",
+      SELECTED_HEAVY_STYLE,
+    ),
     entry("hover", "Under the pointer: thin solid outline", HOVER_STYLE),
     entry("focus", "Keyboard focus: wide solid outline", FOCUS_STYLE),
     entry(
@@ -690,10 +908,18 @@ function paletteEntries(
       return [];
     case "availability-zone": {
       const tints = availabilityZoneTints(rows ?? []);
+      const labels = new Map<string, string>();
+      for (const row of rows ?? []) {
+        if (row.availabilityZone !== null) labels.set(row.availabilityZone, row.zoneLabel);
+      }
       const entries =
         tints.size > 0
           ? [...tints].map(([zone, tint]) =>
-              step(`zone:${zone}`, `Availability zone ${zone}`, tint),
+              step(
+                `zone:${zone}`,
+                zoneLabelText(labels.get(zone) ?? zone, "Availability zone"),
+                tint,
+              ),
             )
           : AVAILABILITY_ZONE_TINTS.map((tint, i) =>
               step(
@@ -739,16 +965,18 @@ export function legendModel(
   blocks?: readonly LegendBlock[],
 ): LegendEntry[] {
   const rowList = rows === undefined ? undefined : [...rows];
-  const { equipment, power } = equipmentEntries(decls, registry);
+  const { equipment, pattern, power } = equipmentEntries(decls, registry);
   return [
     ...healthEntries(decls),
     ...equipment,
+    ...pattern,
     ...power,
     ...componentEntries(decls, registry),
     ...linkEntries(decls, registry),
     ...rackEntries(decls, registry),
     ...AISLE_ENTRIES,
     ...blockEntries(blocks, rowList ?? []),
+    ...FLOOR_ENTRIES,
     ...highlightEntries(decls),
     ...gaugeEntries(decls, registry, colorBy),
     ...paletteEntries(colorBy, rowList),

@@ -144,6 +144,8 @@ interface KeptRackInfo {
   readonly prunable: boolean;
   /** In the order of their previous first Rack_Slots. */
   readonly keepers: readonly EquipmentPlacement[];
+  /** The number of Rack_Slots in effect for the Rack's Rack_Kind. */
+  readonly slotCount: number;
 }
 
 /** The Racks of the stored Data_Hall that the mapping keeps, and the keepers in each. */
@@ -230,7 +232,7 @@ function keptRacksOf(c: LayoutInputCase, hall: DataHall): KeptRackInfo[] {
           );
         })
         .sort((a, b) => a.firstSlot - b.firstSlot || compareCodeUnits(a.entityKey, b.entityKey));
-      kept.push({ row, rack, prunable: listsRows && standing === undefined, keepers });
+      kept.push({ row, rack, prunable: listsRows && standing === undefined, keepers, slotCount });
     }
   }
   return kept;
@@ -449,8 +451,13 @@ function violationsOf(c: LayoutInputCase, counts: Counts): string[] {
       ),
     );
     let hallMoved = 0;
+    // A Rack whose Rack_Slot count changed is re-placed in a marked Data_Hall too, and its
+    // Data_Hall gets a record (hall-polish Req 24.5, 40.3).
+    let countChanged = false;
 
-    for (const { row, rack, prunable, keepers } of keptRacksOf(c, hall)) {
+    for (const { row, rack, prunable, keepers, slotCount } of keptRacksOf(c, hall)) {
+      const rackRePlaced = rePlaced || rack.slotCount !== slotCount;
+      countChanged ||= rack.slotCount !== slotCount;
       const was = `${hall.id} Row ${row.position} (${row.id}) Rack ${rack.position} (${rack.rackKind})`;
       // The Rack keeps its identifier, Row, and position (Req 24.5), unless step 5 may prune it.
       const now = racksById.get(rack.id);
@@ -491,7 +498,7 @@ function violationsOf(c: LayoutInputCase, counts: Counts): string[] {
       const previousSlots = keepers.map(({ firstSlot }) => firstSlot);
       const keys = keepers.map(({ entityKey }) => entityKey).join(", ");
 
-      if (!rePlaced) {
+      if (!rackRePlaced) {
         // A marked Data_Hall keeps every keeper's Rack_Slots (Req 24.6, hall-model Req 3.12).
         if (slotsNow.some((slot, index) => slot !== previousSlots[index])) {
           violations.push(
@@ -527,7 +534,7 @@ function violationsOf(c: LayoutInputCase, counts: Counts): string[] {
       }
       hallMoved += expected.filter((slot, index) => slot !== previousSlots[index]).length;
     }
-    if (rePlaced) {
+    if (rePlaced || countChanged) {
       expectedRecords.push({ dataHall: hall.id, moved: hallMoved });
       counts.moved += hallMoved;
     }

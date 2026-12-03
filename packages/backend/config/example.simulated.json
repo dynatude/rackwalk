@@ -82,9 +82,11 @@
   "refreshIntervalSeconds": 30,
 
   // Host_Slots_Per_Rack (1 to 48), VM_Slots_Per_Rack (1 to 48), and Racks_Per_Row (1 to 50).
-  // These are the defaults, written out so they are easy to change.
+  // Host_Slots_Per_Rack and Racks_Per_Row are the defaults, written out so they are easy to
+  // change. VM_Slots_Per_Rack is pinned at 40, so that this example keeps its Racks when the
+  // default changes: the default is now 30, and removing the line gives VM_Racks of 30 Rack_Slots.
   "hostSlotsPerRack": 20,
-  "vmSlotsPerRack": 40,
+  "vmSlotsPerRack": 30,
   "racksPerRow": 20,
 
   // The Extensions, by name. The Compute_Extension (Hosts and VMs) is the only Extension module

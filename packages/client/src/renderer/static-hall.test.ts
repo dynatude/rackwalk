@@ -31,7 +31,7 @@ function setup() {
   let overhead = false;
   const layer = new StaticHallLayer({
     scene: new Scene(),
-    glyphs: { medium: emptyAtlas(), bold: emptyAtlas() },
+    glyphs: { medium: emptyAtlas(), bold: emptyAtlas(), mono: emptyAtlas() },
     reducedMotion: () => false,
     registry: buildAppearanceRegistry([COMPUTE_CLIENT_PART]).registry,
     declarations: () => [],

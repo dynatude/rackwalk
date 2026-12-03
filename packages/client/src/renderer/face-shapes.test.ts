@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { HOST_SERVER_APPEARANCE } from "../extensions/compute/appearances.js";
+import {
+  HOST_DRIVE_BAY_HANDLES,
+  HOST_DRIVE_BAY_LIGHTS,
+  HOST_DRIVE_BAYS,
+  HOST_SERVER_APPEARANCE,
+} from "../extensions/compute/appearances.js";
+import { HALL_COLOURS } from "../overlays/palette.js";
 import type { ShapeFeature } from "../render-model/appearances.js";
 import {
   FACE_DETAIL_UNIFORMS,
@@ -18,16 +24,29 @@ describe("faceFeatureEntries", () => {
     expect(entries.map((e) => e.rect)).toEqual(
       features.flatMap((f) => f.rects.map((r) => [r.u0, r.v0, r.u1, r.v1])),
     );
-    const bays = features.find((f) => f.name === "drive-bays");
-    expect(entries.at(-1)).toEqual({
-      rect: [-0.3, -0.3, 0.1, 0.3],
-      colour: srgbHexToLinear(bays?.colour ?? ""),
-      columns: 8,
-      rows: 1,
-      outline: true,
-      fineDetail: true,
-    });
-    expect(entries.slice(0, -1).every((e) => !e.fineDetail && !e.outline)).toBe(true);
+    // The Host_Server ends with its eight drive bays: the bay outlines, then a handle bar and a
+    // corner light in each bay, the lights in the one neutral light colour (hall-polish task 59.1;
+    // Requirement 29, criteria 8 and 11).
+    const bayParts = [
+      { feature: HOST_DRIVE_BAYS, outline: true },
+      { feature: HOST_DRIVE_BAY_HANDLES, outline: false },
+      { feature: HOST_DRIVE_BAY_LIGHTS, outline: false },
+    ];
+    expect(HOST_DRIVE_BAY_LIGHTS.colour).toBe(HALL_COLOURS.patternLight);
+    expect(entries.slice(-3)).toEqual(
+      bayParts.map(({ feature, outline }) => {
+        const r = feature.rects[0];
+        return {
+          rect: [r?.u0, r?.v0, r?.u1, r?.v1],
+          colour: srgbHexToLinear(feature.colour),
+          columns: 8,
+          rows: 1,
+          outline,
+          fineDetail: true,
+        };
+      }),
+    );
+    expect(entries.slice(0, -3).every((e) => !e.fineDetail && !e.outline)).toBe(true);
   });
 
   it("keeps at most the rectangles that the shader holds", () => {

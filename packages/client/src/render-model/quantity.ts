@@ -172,27 +172,52 @@ export function gaugesDrawn(
 }
 
 /**
- * Lays out the Quantity_Gauges of `appearance` within the gauge area `face`, one row each in
- * drawing order from the top (`v1`) down, each row spanning the area's width. A gauge whose value
- * in `fields` is absent, not a number, or 0 where the gauge counts 0 as no value, and an activity
- * gauge while `activityStale` holds, is an empty outline with a question mark.
+ * How `layoutGauges` arranges the gauges in their area: one row each from the top down (the
+ * default, as in a traffic mark), or side by side from the left with `gap` metres between
+ * neighbours, each as tall as the area, as on the lower line of the Name_Zone of a Face_Design
+ * (hall-polish Requirement 29, criterion 5; `FaceDesignLayout.quantityGauges`).
+ */
+export type GaugeArrangement =
+  | { readonly kind: "rows" }
+  | { readonly kind: "side-by-side"; readonly gap: number };
+
+const ROWS: GaugeArrangement = { kind: "rows" };
+
+/**
+ * Lays out the Quantity_Gauges of `appearance` within the gauge area `face`, by `arrangement`: one
+ * row each in drawing order from the top (`v1`) down, each row spanning the area's width, or side
+ * by side in drawing order from the left (`u0`), each spanning the area's height. A gauge whose
+ * value in `fields` is absent, not a number, or 0 where the gauge counts 0 as no value, and an
+ * activity gauge while `activityStale` holds, is an empty outline with a question mark.
  */
 export function layoutGauges(
   appearance: Pick<EquipmentAppearance, "gauges">,
   fields: FieldValues | undefined,
   face: GaugeRect,
   activityStale: boolean,
+  arrangement: GaugeArrangement = ROWS,
 ): GaugeLayout[] {
   const gauges = appearance.gauges ?? [];
   const width = face.u1 - face.u0;
   const height = face.v1 - face.v0;
   if (gauges.length === 0 || !(width > 0) || !(height > 0)) return [];
   const n = gauges.length;
-  // n rows of height `row` and n − 1 gaps of `row * GAUGE_ROW_GAP` fill the height.
+  // Rows: n rows of height `row` and n − 1 gaps of `row * GAUGE_ROW_GAP` fill the height.
+  // Side by side: n columns and n − 1 gaps of `gap` fill the width.
   const row = height / (n + (n - 1) * GAUGE_ROW_GAP);
+  const gap = arrangement.kind === "side-by-side" ? Math.max(0, arrangement.gap) : 0;
+  const column = (width - (n - 1) * gap) / n;
+  if (arrangement.kind === "side-by-side" && !(column > 0)) return [];
   return gauges.map((gauge, i) => {
-    const v1 = face.v1 - i * row * (1 + GAUGE_ROW_GAP);
-    const outline: GaugeRect = { u0: face.u0, u1: face.u1, v0: v1 - row, v1 };
+    let outline: GaugeRect;
+    if (arrangement.kind === "side-by-side") {
+      const u0 = face.u0 + i * (column + gap);
+      outline = { u0, u1: u0 + column, v0: face.v0, v1: face.v1 };
+    } else {
+      const v1 = face.v1 - i * row * (1 + GAUGE_ROW_GAP);
+      outline = { u0: face.u0, u1: face.u1, v0: v1 - row, v1 };
+    }
+    const outlineWidth = outline.u1 - outline.u0;
     const stale = activityStale && gauge.activity === true;
     const step = stale
       ? NO_VALUE
@@ -205,7 +230,9 @@ export function layoutGauges(
       return { gauge, outline, step, fills: cells.slice(0, step.step), cells, questionMark: false };
     }
     const fills =
-      step.step === 0 ? [] : [{ ...outline, u1: outline.u0 + (width * step.step) / step.steps }];
+      step.step === 0
+        ? []
+        : [{ ...outline, u1: outline.u0 + (outlineWidth * step.step) / step.steps }];
     return { gauge, outline, step, fills, cells: [], questionMark: false };
   });
 }

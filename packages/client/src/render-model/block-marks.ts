@@ -8,8 +8,8 @@
 // `outline.maxX + 0.05`, so that the corners close; the two along the hall run between them.
 //
 // The names: three per block, each a Bold `TextLabel` lying on the floor (frame normal +y) at
-// `BLOCK_NAME_EM`, in the block's `name` tone, with the text of the Availability_Zone or
-// `NO_AVAILABILITY_ZONE_TEXT`:
+// `BLOCK_NAME_EM`, in the block's `name` tone, with the block's Zone_Label, which is the
+// statement `NO_AVAILABILITY_ZONE_TEXT` for the Regional_Block (Requirement 41, criteria 7 and 8):
 // - cross: centred on the spine at the first of the `crossEntries`, the near edge of its em box at
 //   `outline.minZ + a`, up +z and right −x; its place is the cross aisle's width;
 // - near-wall: centred along the hall on the outline, the wall side of its em box 0.15 m inside
@@ -20,13 +20,12 @@
 import type { RackId, RowId } from "@rackwalk/contract";
 import type { BlockId } from "../geometry/blocks.js";
 import type { TextMeasure } from "../geometry/face-layout.js";
-import { type HallGeometry, RACK_HEIGHT } from "../geometry/place-hall.js";
+import { type HallGeometry, RACK_DEPTH, RACK_HEIGHT, TRAY_WIDTH } from "../geometry/place-hall.js";
 import type { Rect, Vec3 } from "../geometry/vec.js";
 import { rect, vec3 } from "../geometry/vec.js";
 import type { TextLabel } from "../renderer/glyph-layout.js";
 import type { BlockTint } from "./block-tint.js";
 import { shortRowName } from "./short-names.js";
-import { NO_AVAILABILITY_ZONE_TEXT } from "./static-hall.js";
 
 /** The width of each outline strip, in metres (Requirement 28, criterion 2). */
 export const BLOCK_OUTLINE_WIDTH = 0.1;
@@ -118,7 +117,7 @@ export function blockMarkLayout(
       },
     );
 
-    const text = block.availabilityZone ?? NO_AVAILABILITY_ZONE_TEXT;
+    const text = block.zoneLabel;
     const extent = measure.extent(text, BLOCK_NAME_EM, "center");
     const width = extent.right - extent.left;
     const fitted = (place: number) => fitName(width, place - 2 * NAME_END_MARGIN, BLOCK_NAME_EM);
@@ -180,8 +179,18 @@ export function blockMarkLayout(
 
 // ---- The Rack tops of the Overhead_View (design choice 30; Requirement 28, criteria 11 to 14) ----
 
-/** The distance from a Row's centre line to the centre of each Rack-top text, in metres. */
-export const RACK_TOP_TEXT_OFFSET = 0.4;
+/**
+ * The width of each Rack-top text strip, in metres: from the Cable_Tray's edge, `TRAY_WIDTH` / 2
+ * from the Row's centre line, to the Rack's front or rear edge, `RACK_DEPTH` / 2 from it. With the
+ * 1.0 m Rack this is 0.3 m, so a text at `RACK_TOP_NAME_EM` (0.28 m) leaves 10 mm at each edge
+ * (Requirement 39, criterion 6; design choice 39).
+ */
+export const RACK_TOP_STRIP_WIDTH = RACK_DEPTH / 2 - TRAY_WIDTH / 2;
+/**
+ * The distance from a Row's centre line to the centre of each Rack-top text, in metres: the middle
+ * of its strip, 0.35 m with the 1.0 m Rack.
+ */
+export const RACK_TOP_TEXT_OFFSET = TRAY_WIDTH / 2 + RACK_TOP_STRIP_WIDTH / 2;
 
 /**
  * One Rack-top text of a Row; its label lies on the Rack tops (frame normal +y, centre at
@@ -211,7 +220,7 @@ export function rackTopColours(
 
 /**
  * The two Rack-top texts of each Row that holds Racks and whose block has a tint: the Short_Row_Name
- * and the zone text, centred along the Row on the footprint, `RACK_TOP_TEXT_OFFSET` from the Row's
+ * and the Zone_Label of the Row, centred along the Row on the footprint, `RACK_TOP_TEXT_OFFSET` from the Row's
  * centre line on each side, fitted by `fitName` to the footprint's length less `NAME_END_MARGIN`
  * at each end. A Row without Racks gets none.
  */
@@ -227,9 +236,7 @@ export function rackTopLayout(
     const tint = tints.get(row.block);
     if (tint === undefined) continue;
     const f = row.footprint;
-    const text = `${shortRowName(row.id, geometry.dataHallId)} · ${
-      row.availabilityZone ?? NO_AVAILABILITY_ZONE_TEXT
-    }`;
+    const text = `${shortRowName(row.id, geometry.dataHallId)} · ${row.zoneLabel}`;
     const extent = measure.extent(text, RACK_TOP_NAME_EM, "center");
     const fit = fitName(
       extent.right - extent.left,

@@ -9,6 +9,13 @@
 // built with `FALLBACK_FONT_STACK`, the failure is recorded once in the client log, and the hall
 // still opens (design.md, Error Handling). `overlays/styles.ts` names the same family through
 // `@font-face` rules on the same URLs. Importing this module touches no DOM.
+//
+// The names on Equipment faces are drawn in IBM Plex Mono Medium 500, the Latin woff2 of
+// `@fontsource/ibm-plex-mono` (hall-polish design choice 36; tasks.md, task 56.1), loaded with the
+// three Plex Sans weights before the atlases; where it fails, the Mono atlas uses
+// `FALLBACK_FONT_STACK` with one client-log entry of its own. Both packages state in their
+// `LICENSE` file the SIL Open Font License 1.1, which allows bundling the fonts with the build.
+import monoMediumUrl from "@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2";
 import regularUrl from "@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2";
 import mediumUrl from "@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2";
 import boldUrl from "@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-700-normal.woff2";
@@ -83,4 +90,51 @@ export async function loadBundledFonts<F extends FontFaceLike>(
     failedWeights,
   });
   return FALLBACK_FONT_STACK;
+}
+
+/** The family name under which the bundled IBM Plex Mono is registered. */
+export const MONO_FONT_FAMILY = "IBM Plex Mono";
+
+/** The bundled Mono family followed by the fallback stack, for the canvas `font` property. */
+export const MONO_FONT_STACK = `"${MONO_FONT_FAMILY}", ${FALLBACK_FONT_STACK}`;
+
+/** IBM Plex Mono Medium 500, the font of the names on Equipment faces (design choice 36). */
+export const MONO_FONT_FILE: BundledFontFile = { weight: "500", url: monoMediumUrl };
+
+/**
+ * Creates the `FontFace` of IBM Plex Mono Medium, adds it to `fonts`, and awaits `load()`. Resolves
+ * to the font family for the Mono atlas: `MONO_FONT_STACK` when it loaded, otherwise
+ * `FALLBACK_FONT_STACK` after one client-log entry. Never rejects.
+ */
+export async function loadMonoFont<F extends FontFaceLike>(env: FontLoadEnv<F>): Promise<string> {
+  try {
+    const face = new env.FontFace(MONO_FONT_FAMILY, fontFaceSource(MONO_FONT_FILE), {
+      weight: MONO_FONT_FILE.weight,
+      style: "normal",
+      display: "swap",
+    });
+    env.fonts.add(face);
+    await face.load();
+    return MONO_FONT_STACK;
+  } catch {
+    env.logger.warn("The bundled font did not load; the face names use the system font.", {
+      family: MONO_FONT_FAMILY,
+      failedWeights: [MONO_FONT_FILE.weight],
+    });
+    return FALLBACK_FONT_STACK;
+  }
+}
+
+/** The font family of the Plex Sans atlases and of the Mono atlas, as loaded. */
+export interface BundledFontFamilies {
+  readonly sans: string;
+  readonly mono: string;
+}
+
+/** Loads the three Plex Sans weights and Plex Mono Medium together. Never rejects. */
+export async function loadAllBundledFonts<F extends FontFaceLike>(
+  env: FontLoadEnv<F>,
+): Promise<BundledFontFamilies> {
+  const [sans, mono] = await Promise.all([loadBundledFonts(env), loadMonoFont(env)]);
+  return { sans, mono };
 }

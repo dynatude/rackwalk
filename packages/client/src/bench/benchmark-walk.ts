@@ -7,7 +7,8 @@
 //    along the cross aisle to the front aisle of the walked Row, in whichever block it stands.
 //    The leg has no length when that front aisle is the near outer aisle, on the entrance's line.
 // 2. Along the front aisle of that Row, at the middle of the aisle, its full length, to the end
-//    aisle beyond the Row's outer end: the smaller x on the near side, the larger x on the far
+//    aisle beyond the Row's outer end, a / 2 beyond its Cooling_Unit so that the walk keeps the
+//    Camera_Body (hall-polish Requirement 45, criterion 1): the smaller x on the near side, the larger x on the far
 //    side (`row.side`).
 // 3. Round the outer end of the Row to its rear aisle.
 // 4. Along the rear aisle at 0.6 m from the rear faces, well within the Interaction_Distance of the
@@ -26,7 +27,7 @@
 // facing that face. Otherwise the walked Row is the first Row with Racks, and there is no stop.
 //
 // Every point lies in the Walkable_Area of `placeHall`, whatever the aisle width a (at least
-// 1.2 m): the front-aisle line keeps a / 2 from every Row footprint (1.5 m at the 3.0 m default),
+// 1.2 m): the front-aisle line keeps a / 2 from every Row footprint (1.0 m at the 2.0 m default),
 // the rear-aisle line keeps BENCH_REAR_STANDOFF (0.6 m, at most a / 2) from the walked Row's rear
 // faces and at least a − 0.6 from the Row across the aisle (a Block_Aisle is wider, 1.5 a), the
 // end aisle at x = a / 2 lies between the side wall and the outer ends of the near side's Rows of
@@ -41,11 +42,12 @@
 //
 // The Guided_Walk (hall-polish Requirement 20, criteria 5 to 8; task 22.7) walks the same loop
 // and shows a caption for each leg (`walkLegs`, `legCaption`): the kind of aisle, the Row by its
-// Short_Row_Name, and what the leg shows. The captions leave the bench's walk itself unchanged.
+// Short_Row_Name with the Zone_Label of its Row beside it, and what the leg shows. The captions leave the bench's walk itself unchanged.
 // The legs split where the walk crosses an edge of a Block_Aisle, and each caption starts with the
 // block part of the Position_Readout (hall-polish task 45.2, design choice 34).
 import type { DataHallId, EntityKey, PanelFace, RackId, RowId } from "@rackwalk/contract";
 import {
+  COOLING_UNIT_LENGTH,
   EYE_HEIGHT,
   type HallGeometry,
   type Pose,
@@ -54,6 +56,7 @@ import {
 import { headingOf, type Vec2, vec2, vec3 } from "../geometry/vec.js";
 import { positionReadout } from "../overlays/position-readout-model.js";
 import { shortRowName } from "../render-model/short-names.js";
+import { rowNameWithZone } from "../render-model/zone-label.js";
 import { type DisplayedState, isComponentResolved } from "../state/displayed-state.js";
 
 /** The default walking speed, in metres per second (Requirement 2, criterion 1). */
@@ -220,7 +223,11 @@ export function benchmarkWalk(
   if (row !== undefined) {
     const zFront = aisleLineZ(row, "front", a / 2);
     const zRear = aisleLineZ(row, "rear", rearStandoff);
-    const xOut = row.side === "near" ? row.footprint.minX - a / 2 : row.footprint.maxX + a / 2;
+    // The middle of the end aisle beyond the Row's Cooling_Unit, at least a / 2 ≥ 0.6 m from it
+    // and from the wall, so the walk keeps the Camera_Body (hall-polish Requirement 45, criterion 1).
+    const outerEnd = COOLING_UNIT_LENGTH + a / 2;
+    const xOut =
+      row.side === "near" ? row.footprint.minX - outerEnd : row.footprint.maxX + outerEnd;
     const zFar = geometry.bounds.maxZ - a / 2;
     const xSide = geometry.bounds.minX + a / 2;
     walkTo("cross-aisle", vec2(spineX, zFront));
@@ -277,7 +284,8 @@ export interface WalkLegCaption {
   /** The pose at the start of the leg, where the reduced-motion Guided_Walk puts the camera. */
   pose: Pose;
   /**
-   * The Position_Readout's block part along the leg (`Zone <name>`, `No Availability Zone`, or
+   * The Position_Readout's block part along the leg (`blockText`: `Zone <Zone_Label>`, a
+   * Zone_Label that holds "zone", or `No Availability Zone`, or
    * `Block aisle between …`); "" where the hall has no Rows.
    */
   block: string;
@@ -285,7 +293,10 @@ export interface WalkLegCaption {
   caption: string;
 }
 
-/** The caption of a leg of the walk along the Row named `row` (its Short_Row_Name). */
+/**
+ * The caption of a leg of the walk along the Row named `row` (its Short_Row_Name with the
+ * Zone_Label beside it, as `walkLegs` passes it).
+ */
 export function legCaption(segment: BenchSegment, row: string | null): string {
   if (segment.kind === "stop") {
     if (segment.target === undefined || row === null) {
@@ -358,12 +369,23 @@ function legPieces(geometry: HallGeometry, segment: BenchSegment): LegPiece[] {
 }
 
 /**
- * The legs of one lap with their captions, in order; the Row is named by its Short_Row_Name. A leg
+ * The Short_Row_Name of `row` with the Zone_Label of its Row beside it, as the captions name the
+ * Row (hall-polish Requirement 41, criterion 7).
+ */
+function captionRowName(row: RowId, dataHallId: DataHallId, geometry: HallGeometry): string {
+  const name = shortRowName(row, dataHallId);
+  const placed = geometry.rows.get(row);
+  return placed === undefined ? name : rowNameWithZone(name, placed.zoneLabel);
+}
+
+/**
+ * The legs of one lap with their captions, in order; the Row is named by its Short_Row_Name with
+ * the Zone_Label of its Row beside it (`captionRowName`). A leg
  * is a run of walk pieces of one `WalkLeg` within one block or one Block_Aisle, or one stop, and
  * its caption starts with the block part of the Position_Readout (hall-polish design choice 34).
  */
 export function walkLegs(walk: BenchmarkWalk, geometry: HallGeometry): WalkLegCaption[] {
-  const row = walk.row === null ? null : shortRowName(walk.row, walk.dataHallId);
+  const row = walk.row === null ? null : captionRowName(walk.row, walk.dataHallId, geometry);
   const legs: WalkLegCaption[] = [];
   let previous: LegPiece | undefined;
   for (const segment of walk.segments) {

@@ -132,14 +132,16 @@ function aislesOf(g: HallGeometry): NamedAisle[] {
   const a = g.options.aisleWidth;
   const b = g.bounds;
   const rows = [...g.rows.values()];
-  // R: the larger of Racks_Per_Row and the longest Row (design choice 31).
-  const R = Math.max(g.options.racksPerRow, ...rows.map((r) => r.racks.length));
+  // W: the longest Row rounded up to a multiple of 5, and at least 5 (hall-polish design choice
+  // 48; Requirement 44, criterion 3).
+  const longest = Math.max(0, ...rows.map((r) => r.racks.length));
+  const W = Math.max(5, Math.ceil(longest / 5) * 5);
   // The end aisle of each Row with Racks: from the side wall to its Cooling_Unit, over the Row's
-  // band, a + 0.6 (R - r) wide.
+  // band, a + 0.6 (W - r) wide.
   const endAisles: NamedAisle[] = rows
     .filter((r) => r.racks.length > 0)
     .map((r) => {
-      const width = a + 0.6 * (R - r.racks.length);
+      const width = a + 0.6 * (W - r.racks.length);
       const f = r.footprint;
       return {
         label: `end aisle of ${r.id}`,

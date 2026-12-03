@@ -1,11 +1,13 @@
 import type { HallHealth, HealthState, RackId } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { fixedHall, fixedHallResponse } from "../../test/support/fixed-hall.js";
+import { relativeLuminance } from "../a11y/contrast.js";
 import {
   placeHall,
   RACK_FRAME,
   RACK_HEIGHT,
   RACK_WIDTH,
+  ROW_SIGN_WIDTH,
   type TraySegment,
 } from "../geometry/place-hall.js";
 import { transformPoint, vec3 } from "../geometry/vec.js";
@@ -27,11 +29,14 @@ import {
   fitTextHeight,
   floorBoxes,
   NO_AVAILABILITY_ZONE_TEXT,
+  plexBoldMeasure,
   RACK_BAND_BOTTOM,
   RACK_KIND_EM_HEIGHT,
   RACK_LABEL_MARGIN,
   RACK_NAME_EM_HEIGHT,
+  ROW_SIGN_SIDE_MARGIN,
   rackBoxes,
+  rackCoreBox,
   rackLabelLines,
   STATIC_HALL_COLOURS,
   type TextMeasure,
@@ -39,6 +44,7 @@ import {
   trayBoxes,
   updateBeaconHealth,
 } from "./static-hall.js";
+import { breakZoneLabel } from "./zone-label.js";
 
 /** A monospaced measure: every character is 0.6 em wide. */
 const measure: TextMeasure = (text, height) => text.length * 0.6 * height;
@@ -99,6 +105,25 @@ describe("buildStaticHall", () => {
       expect(Math.min(...mins.map((p) => p.y))).toBeCloseTo(0);
       expect(Math.max(...maxs.map((p) => p.y))).toBeCloseTo(RACK_HEIGHT);
     }
+  });
+
+  it("draws one Rack_Core per Rack among the Rack boxes, at RackPlacement.core, darker than the Blanking_Panels", () => {
+    const { state, geometry } = hall();
+    const model = buildStaticHall(geometry, state, measure);
+    const cores = model.boxes.filter((b) => b.color === STATIC_HALL_COLOURS.rackCore);
+    expect(cores).toHaveLength(geometry.racks.size);
+    for (const placed of geometry.racks.values()) {
+      const core = rackCoreBox(placed);
+      expect(model.boxes).toContainEqual(core);
+      expect(boxMin(core).x).toBeCloseTo(placed.core.min.x, 9);
+      expect(boxMax(core).y).toBeCloseTo(placed.core.max.y, 9);
+      expect(boxMin(core).z).toBeCloseTo(placed.core.min.z, 9);
+      expect(boxMax(core).z).toBeCloseTo(placed.core.max.z, 9);
+    }
+    expect(model.rearFittings.some((b) => b.color === STATIC_HALL_COLOURS.rackCore)).toBe(false);
+    expect(relativeLuminance(STATIC_HALL_COLOURS.rackCore)).toBeLessThan(
+      relativeLuminance(STATIC_HALL_COLOURS.blankingPanel),
+    );
   });
 
   it("labels each Rack on the front and rear of its top cap with its identifier and Rack_Kind, fitted to the cap", () => {
@@ -165,10 +190,18 @@ describe("buildStaticHall", () => {
     expect(texts.filter((t) => t === "row-1")).toHaveLength(2);
     expect(texts.filter((t) => t === "az-1")).toHaveLength(2);
     expect(texts.filter((t) => t === "row-2")).toHaveLength(2);
-    expect(texts.filter((t) => t === NO_AVAILABILITY_ZONE_TEXT)).toHaveLength(2);
+    // The statement takes the place of the Zone_Label, so it breaks as a long Zone_Label does
+    // (hall-polish Requirement 41, criteria 2 and 8).
+    const statement = breakZoneLabel(
+      NO_AVAILABILITY_ZONE_TEXT,
+      plexBoldMeasure,
+      ROW_SIGN_WIDTH - 2 * ROW_SIGN_SIDE_MARGIN,
+    ).map((l) => l.text);
+    expect(statement).toEqual(["No Availability", "Zone"]);
+    for (const line of statement) expect(texts.filter((t) => t === line)).toHaveLength(2);
     const row2 = geometry.rows.get(state.layout.rows[1]?.id ?? ("" as never));
     const signNormals = model.labels
-      .filter((l) => l.text === NO_AVAILABILITY_ZONE_TEXT)
+      .filter((l) => l.text === statement[0])
       .map((l) => l.frame.normal);
     expect(signNormals).toEqual(row2?.signs.map((s) => s.face.normal));
   });

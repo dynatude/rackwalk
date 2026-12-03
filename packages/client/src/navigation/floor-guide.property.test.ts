@@ -14,6 +14,11 @@
 // shortest path is at most the grid length, and the Floor_Guide, which must be walkable, must also
 // be no longer than the grid length (plus a rounding tolerance). Walkability is checked by
 // sampling every segment of the Floor_Guide every 2 cm with `isWalkable`.
+//
+// The camera walks the Floor_Guide, so it keeps the Camera_Body (hall-polish Requirement 45,
+// criterion 1; task 54.1): the ends are clamped, the samples checked, and the reference searched in
+// the part of the Walkable_Area that keeps CAMERA_BODY from the walls and every Row obstacle
+// (`bodyArea`), which lies inside the Walkable_Area.
 import type { EntityKey, PanelFace } from "@rackwalk/contract";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
@@ -23,6 +28,8 @@ import {
   arbGeometryOptions,
 } from "../../test/support/arb/geometry.js";
 import {
+  bodyArea,
+  CAMERA_BODY,
   clampToWalkable,
   type HallGeometry,
   isWalkable,
@@ -85,7 +92,7 @@ function meetsInterior(r: Rect, a: Vec2, b: Vec2): boolean {
 }
 
 function clear(geometry: HallGeometry, a: Vec2, b: Vec2): boolean {
-  return geometry.obstacles.every((o) => !meetsInterior(o, a, b));
+  return bodyArea(geometry, CAMERA_BODY).obstacles.every((o) => !meetsInterior(o, a, b));
 }
 
 /** A binary min-heap of node indices by priority. */
@@ -153,7 +160,8 @@ function gridLength(geometry: HallGeometry, start: Vec2, end: Vec2): number {
     };
   };
   const walkable = new Uint8Array(gridCount);
-  for (let n = 0; n < gridCount; n++) walkable[n] = isWalkable(geometry, pointOf(n)) ? 1 : 0;
+  for (let n = 0; n < gridCount; n++)
+    walkable[n] = isWalkable(geometry, pointOf(n), CAMERA_BODY) ? 1 : 0;
 
   /** The walkable grid nodes within `REACH` steps of `p` on each axis. */
   const nodesNear = (p: Vec2): number[] => {
@@ -249,25 +257,27 @@ describe("Feature: hall-polish, Property 22: The Floor_Guide is the shortest wal
           expect(pose).toBeDefined();
           if (pose === undefined) return;
           const path = floorGuide(geometry, from, pose);
-          const start = clampToWalkable(geometry, from);
-          const end = clampToWalkable(geometry, toFloor(pose.position));
+          const start = clampToWalkable(geometry, from, CAMERA_BODY);
+          const end = clampToWalkable(geometry, toFloor(pose.position), CAMERA_BODY);
 
           // The ends.
           expect(path.length).toBeGreaterThanOrEqual(1);
           expect(path[0]).toEqual(start);
           expect(path[path.length - 1]).toEqual(end);
 
-          // Every sampled point is walkable.
+          // Every sampled point is walkable and keeps the Camera_Body.
           for (let i = 0; i < path.length; i++) {
             const a = path[i] as Vec2;
-            expect(isWalkable(geometry, a)).toBe(true);
+            expect(isWalkable(geometry, a, CAMERA_BODY)).toBe(true);
             const b = path[i + 1];
             if (b === undefined) continue;
             const steps = Math.ceil(distance2(a, b) / SAMPLE_STEP);
             for (let s = 1; s < steps; s++) {
               const t = s / steps;
               const q = { x: a.x + t * (b.x - a.x), z: a.z + t * (b.z - a.z) };
-              expect(isWalkable(geometry, q), `(${q.x}, ${q.z}) on segment ${i}`).toBe(true);
+              expect(isWalkable(geometry, q, CAMERA_BODY), `(${q.x}, ${q.z}) on segment ${i}`).toBe(
+                true,
+              );
             }
           }
 

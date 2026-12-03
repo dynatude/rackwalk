@@ -9,6 +9,13 @@
 // because `FpsMonitor` ignores a second `hide` while hidden. It calls `monitor.frame(t)` only for a
 // frame drawn at a continuous refresh in a visible tab. `FpsMonitor` itself is unchanged.
 //
+// The steps of a stepped animation (`SteppedAnimation` of `frame-need.ts`), the Text_Window scroll
+// (hall-polish task 60.5) and the Power_Button's Pending pulse and press form (`power-pulse`, task
+// 62.4), are frames drawn at refreshes that are not continuous: a span whose
+// only frames are such steps, like one whose only frames are blink phase changes, reaches the
+// monitor as hidden time, so it never counts toward the low-frame-rate offer (Requirement 46,
+// criterion 6).
+//
 // Before the first refresh no cause of idle time is recorded with the monitor: the monitor's
 // windows start at its first counted frame, so time before it needs no hiding.
 

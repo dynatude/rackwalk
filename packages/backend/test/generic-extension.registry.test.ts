@@ -133,7 +133,7 @@ describe("Generic_Slots_Per_Rack (Req 2.3)", () => {
     expect(registry.kind(GENERIC_KINDS.rack)).toMatchObject({ slotCount: slots });
     // The Compute_Extension's Rack_Kinds keep their defaults.
     expect(registry.rackKindSlots(COMPUTE_KINDS.hostRack)).toBe(20);
-    expect(registry.rackKindSlots(COMPUTE_KINDS.vmRack)).toBe(40);
+    expect(registry.rackKindSlots(COMPUTE_KINDS.vmRack)).toBe(30);
   });
 
   it("aborts startup on a Generic_Slots_Per_Rack outside 1 to 48", () => {

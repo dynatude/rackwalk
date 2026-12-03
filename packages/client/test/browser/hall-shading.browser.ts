@@ -54,6 +54,11 @@ import {
 } from "../../src/geometry/vec.js";
 import { HALL_COLOURS, HEALTH_COLOURS } from "../../src/overlays/palette.js";
 import { buildAppearanceRegistry } from "../../src/render-model/appearances.js";
+import { FACE_WIDTH, faceDesignLayout } from "../../src/render-model/face-design.js";
+import {
+  FREE_RACK_OUTLINE_INSET,
+  FREE_RACK_OUTLINE_WIDTH,
+} from "../../src/render-model/floor-marks.js";
 import { onScreenColour, type ShadedFace } from "../../src/render-model/shading.js";
 import { blankingPanels, trayBoxes } from "../../src/render-model/static-hall.js";
 import { hallCamera, threeCameraParams } from "../../src/renderer/camera.js";
@@ -202,6 +207,22 @@ function jointDistance(v: number, origin: number): number {
   return Math.abs(t - Math.round(t)) * geometry.decoration.floor.tileSize;
 }
 
+/**
+ * Whether `p` lies within 5 mm of the outline band of a Free_Rack_Position, the band
+ * `FREE_RACK_OUTLINE_WIDTH` wide at `FREE_RACK_OUTLINE_INSET` inside its footprint edge.
+ */
+function onFreeRackOutline(p: { x: number; z: number }): boolean {
+  const margin = 0.005;
+  return geometry.decoration.freeRackPositions.some(({ footprint: f }) => {
+    if (!inside(f, p.x, p.z, margin)) return false;
+    const toEdge = Math.min(p.x - f.minX, f.maxX - p.x, p.z - f.minZ, f.maxZ - p.z);
+    return (
+      toEdge > FREE_RACK_OUTLINE_INSET - margin &&
+      toEdge < FREE_RACK_OUTLINE_INSET + FREE_RACK_OUTLINE_WIDTH + margin
+    );
+  });
+}
+
 function tileCentre(v: number, origin: number): number {
   const s = geometry.decoration.floor.tileSize;
   return origin + (Math.floor((v - origin) / s) + 0.5) * s;
@@ -226,22 +247,29 @@ beforeAll(() => {
   if (context === null) throw new Error("This browser gives no WebGL 2 context.");
   gl = context;
 
-  const hall = fixedHall([
-    {
-      id: "row-1",
-      racks: [
-        {
-          id: RACK,
-          position: 1,
-          slotCount: 20,
-          placements: [
-            [UNIT_A, 9, 4],
-            [UNIT_B, 13, 4],
-          ],
-        },
-      ],
-    },
-  ]);
+  // The lighting does not depend on the aisle, but the sample places do: the far Status_LED eye
+  // stands 2.5 m out from the Rack front, and the sheen eye 3.0 to 3.6 m from the front
+  // Light_Fixture line, clear of the next line. At the default 2.0-metre aisle (task 70.1) the
+  // first is behind the wall and the second under the next line, so the hall keeps 3.0 metres.
+  const hall = fixedHall(
+    [
+      {
+        id: "row-1",
+        racks: [
+          {
+            id: RACK,
+            position: 1,
+            slotCount: 20,
+            placements: [
+              [UNIT_A, 9, 4],
+              [UNIT_B, 13, 4],
+            ],
+          },
+        ],
+      },
+    ],
+    { options: { aisleWidth: 3 } },
+  );
   geometry = hall.geometry;
   const placed = geometry.racks.get(RACK);
   if (placed === undefined) throw new Error("The Rack was not placed.");
@@ -306,6 +334,23 @@ function rackCentreX(): number {
 
 function rowCentreZ(): number {
   return (rack.footprint.minZ + rack.footprint.maxZ) / 2;
+}
+
+/**
+ * The Status_LED of a plain unit's front face: its centre u and its height, in metres. Since the
+ * Face_Designs (hall-polish task 60.2) the front Status_LED stands in the Control_Zone of
+ * `faceDesignLayout`, not at `furniturePositions().ledU`, which the rear face keeps.
+ */
+function statusLedOf(face: PlaneRect): { ledU: number; size: number } {
+  const { statusLed } = faceDesignLayout(face.height, {
+    lowerLine: { kind: "none" },
+    kindTag: false,
+    powerButton: false,
+    typeAccent: false,
+    patternDetails: [],
+  });
+  const k = face.width / FACE_WIDTH;
+  return { ledU: ((statusLed.x0 + statusLed.x1) / 2) * k, size: statusLed.y1 - statusLed.y0 };
 }
 
 function faceOf(key: EntityKey): PlaneRect {
@@ -424,7 +469,7 @@ describe("the fragment shaders give onScreenColour under Base_Lighting", () => {
     });
 
     const faceA = faceOf(UNIT_A);
-    const { ledU } = furniturePositions(faceA.width, faceA.height);
+    const { ledU } = statusLedOf(faceA);
     const ledPoint = onFace(faceA, ledU, 0, INDICATOR_OFFSET);
     samples.push({
       name: "Status_LED (Healthy)",
@@ -518,6 +563,9 @@ describe("the light and grounding of Requirement 6", () => {
         ) {
           if (sd > 0.02) continue;
         }
+        // The outline band of a Free_Rack_Position (Requirement 44) has its own tone, as a tile
+        // joint does, so a sample on it does not measure the contact shadow.
+        if (onFreeRackOutline(p)) continue;
         const L = await floorLuminance(p, edge.axis);
         shadow.push({ sd, c: L / poolLight(fixtureDistance(p)) });
       }
@@ -567,7 +615,7 @@ describe("the light and grounding of Requirement 6", () => {
 
   it("glows around a lit Status_LED to 1.5 times its size and ≥ 2 px, falling to 0 (6.5)", async () => {
     const face = faceOf(UNIT_A);
-    const { ledU, size } = furniturePositions(face.width, face.height);
+    const { ledU, size } = statusLedOf(face);
     const centre = onFace(face, ledU, 0, INDICATOR_OFFSET);
     const above = (d: number) => add3(centre, scale3(face.up, size / 2 + d));
 

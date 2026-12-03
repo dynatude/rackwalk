@@ -21,7 +21,9 @@
 //   The exceptions: the Layout_Definition lists, at the Rack's position, a Rack of another
 //   Rack_Kind (administration Req 3.27), or an applied entry places the entity or takes one of its
 //   Rack_Slots (Req 3.21). A former Generic_Equipment item changes its Equipment_Kind, so it is not
-//   required to stay (Req 11.6).
+//   required to stay (Req 11.6). In a Rack whose Rack_Slot count differs from the count in
+//   effect, a kept placement keeps its Rack but not always its Rack_Slots (hall-polish Req 24.5,
+//   40.3).
 // - A Rack within the Racks_Per_Row in effect and not replaced keeps its identifier, Row, and
 //   position, unless a Layout_Definition that lists Rows does not list it (administration
 //   Req 3.28). A Generic_Rack that the re-placement leaves without Equipment is one of these.
@@ -328,19 +330,22 @@ function expectReplacement(c: FormerGenericLayoutCase): Counts {
           }
           const now = placed.get(placement.entityKey);
           expect(now, `the Equipment of ${placement.entityKey}`).toBeDefined();
+          // A Rack whose Rack_Slot count changed is re-placed within itself once (hall-polish
+          // Req 24.5, 40.3), so its Equipment keeps the Rack but not always its Rack_Slots.
+          const countChanged = rack.slotCount !== slotCount;
           expect({
             dataHall: now?.dataHall.id,
             row: now?.row.id,
             rack: now?.rack.id,
             rackPosition: now?.rack.position,
-            firstSlot: now?.placement.firstSlot,
+            firstSlot: countChanged ? undefined : now?.placement.firstSlot,
             slotSpan: now?.placement.slotSpan,
           }).toEqual({
             dataHall: hall.id,
             row: row.id,
             rack: rack.id,
             rackPosition: rack.position,
-            firstSlot: placement.firstSlot,
+            firstSlot: countChanged ? undefined : placement.firstSlot,
             slotSpan: placement.slotSpan,
           });
           kept += 1;

@@ -45,6 +45,7 @@ import type {
 } from "@rackwalk/contract";
 import type { BlockId } from "../geometry/blocks.js";
 import {
+  CAMERA_BODY,
   clampToWalkable,
   type HallGeometry,
   isWalkable,
@@ -145,11 +146,12 @@ export function clientToFloor(
 }
 
 /**
- * The camera target of a selected map point: the point when it lies in the Walkable_Area
- * (Req 2.5), and otherwise the nearest point of the Walkable_Area.
+ * The camera target of a selected map point: the point when it lies in the Walkable_Area and keeps
+ * the Camera_Body (Req 2.5; hall-polish Requirement 45, criterion 1), and otherwise the nearest
+ * point that does.
  */
 export function mapMoveTarget(geometry: HallGeometry, p: Vec2): Vec2 {
-  return isWalkable(geometry, p) ? p : clampToWalkable(geometry, p);
+  return isWalkable(geometry, p, CAMERA_BODY) ? p : clampToWalkable(geometry, p, CAMERA_BODY);
 }
 
 /**

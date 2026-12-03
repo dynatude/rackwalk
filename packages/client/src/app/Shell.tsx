@@ -158,6 +158,8 @@ export interface ShellActions {
   acceptReducedDetail(): void;
   /** The Rear_Panel control of the details (Req 4.16, 4.17). */
   goToRearPanel(entityKey: EntityKey): void;
+  /** The Power_Button control of a VM_Server's Front_Panel (hall-polish Req 36.10). */
+  pressPowerButton?(entityKey: EntityKey): void;
   /** `InteractivePanel.onFocusTarget`. */
   panelFocused(target: PanelEntryFocus): void;
   /** `InteractivePanel.onTabOrder`. */
@@ -290,6 +292,9 @@ export function HallLayer({ model }: ShellProps): JSX.Element {
         onTabOrder={actions.panelTabOrder}
         onGoToRearPanel={actions.goToRearPanel}
         {...operationProps(model)}
+        {...(actions.pressPowerButton === undefined
+          ? {}
+          : { onPowerButton: actions.pressPowerButton })}
         {...(model.copyIdentifier === undefined ? {} : { copy: model.copyIdentifier })}
         {...(model.consoleLink === undefined ? {} : { consoleLink: model.consoleLink })}
       />

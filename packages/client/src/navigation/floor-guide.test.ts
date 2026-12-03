@@ -3,6 +3,7 @@ import type { EntityKey } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { fixedHall } from "../../test/support/fixed-hall.js";
 import {
+  CAMERA_BODY,
   EYE_HEIGHT,
   type HallGeometry,
   isWalkable,
@@ -31,7 +32,7 @@ function poseAt(p: Vec2): Pose {
   return { position: vec3(p.x, EYE_HEIGHT, p.z), heading: 0, pitch: 0 };
 }
 
-/** Every point along every segment, sampled every 5 cm, is walkable. */
+/** Every point along every segment, sampled every 5 cm, is walkable and keeps the Camera_Body. */
 function allWalkable(geometry: HallGeometry, path: readonly Vec2[]): boolean {
   for (let i = 1; i < path.length; i++) {
     const a = path[i - 1] as Vec2;
@@ -39,7 +40,8 @@ function allWalkable(geometry: HallGeometry, path: readonly Vec2[]): boolean {
     const steps = Math.max(1, Math.ceil(distance2(a, b) / 0.05));
     for (let s = 0; s <= steps; s++) {
       const t = s / steps;
-      if (!isWalkable(geometry, vec2(a.x + t * (b.x - a.x), a.z + t * (b.z - a.z)))) return false;
+      const p = vec2(a.x + t * (b.x - a.x), a.z + t * (b.z - a.z));
+      if (!isWalkable(geometry, p, CAMERA_BODY)) return false;
     }
   }
   return true;
@@ -70,14 +72,16 @@ describe("floorGuide", () => {
     expect(path[0]).toEqual(from);
     expect(path[path.length - 1]).toEqual(to);
     expect(allWalkable(geometry, path)).toBe(true);
+    // The path keeps the Camera_Body: it turns at the corners of the obstacle grown by 0.3 m.
+    const b = CAMERA_BODY;
     const viaEnd = (endX: number) =>
-      Math.hypot(x - endX, 1) + (o.maxZ - o.minZ) + Math.hypot(x - endX, 0.5);
-    expect(pathLength(path)).toBeCloseTo(Math.min(viaEnd(o.minX), viaEnd(o.maxX)), 9);
+      Math.hypot(x - endX, 1 - b) + (o.maxZ - o.minZ + 2 * b) + Math.hypot(x - endX, 0.5 - b);
+    expect(pathLength(path)).toBeCloseTo(Math.min(viaEnd(o.minX - b), viaEnd(o.maxX + b)), 9);
     // The path turns at the obstacle corners, not at the Rack footprint's corners.
-    expect(path.slice(1, -1).every((p) => p.x === o.minX)).toBe(true);
+    expect(path.slice(1, -1).every((p) => p.x === o.minX - b)).toBe(true);
   });
 
-  it("clamps an unwalkable start and a panel pose outside the walls onto the Walkable_Area", () => {
+  it("clamps an unwalkable start and a panel pose outside the walls onto the Walkable_Area, keeping the Camera_Body", () => {
     const geometry = oneRowHall();
     const o = geometry.obstacles[0];
     if (o === undefined) throw new Error("no obstacle");
@@ -86,7 +90,9 @@ describe("floorGuide", () => {
     const path = floorGuide(geometry, inside, poseAt(outside));
     expect(path.length).toBeGreaterThanOrEqual(2);
     expect(allWalkable(geometry, path)).toBe(true);
-    expect(path[path.length - 1]).toEqual(vec2(geometry.bounds.maxX, geometry.bounds.maxZ));
+    expect(path[path.length - 1]).toEqual(
+      vec2(geometry.bounds.maxX - CAMERA_BODY, geometry.bounds.maxZ - CAMERA_BODY),
+    );
   });
 
   it("is a single point when both ends are the same", () => {

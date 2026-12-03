@@ -9,14 +9,15 @@
 // stands at the middle of the aisle, and never farther from the face than PANEL_STANDOFF_MAX, so
 // the distance from the eye to the centre of the face stays within Interaction_Distance whatever
 // the aisle width and the height of the Equipment item. Every face of a Rack borders an aisle at
-// least the aisle width deep (place-hall.ts), so the pose lies in the Walkable_Area;
+// least the aisle width deep (place-hall.ts), and the standoff is at least half of the narrowest
+// aisle, 0.6 m, so the pose lies in the Walkable_Area and keeps the Camera_Body (0.3 m);
 // `clampToWalkable` guards it all the same.
 //
 // The pose is pitched to aim at the centre of the panel (user decision, bugfix
 // `low-equipment-not-visible`), so a panel in a low or a high Rack_Slot lies in the view. With
-// the default 3.0 m aisles the standoff is 1.5 m and the aim runs from about −46.5° (Rack_Slot 1
-// of 48) to about +14° (Rack_Slot 48 of 48), within ±PITCH_LIMIT, so the panel centre lies on the
-// view axis. In a 1.2 m aisle the standoff is 0.6 m, and the aim at the lowest panels (down to
+// the default 2.0 m aisles the standoff is a / 2 = 1.0 m and the aim runs from about −56°
+// (Rack_Slot 1 of 48) to about +15° (Rack_Slot 48 of 48), within ±PITCH_LIMIT, so the panel
+// centre lies on the view axis; the eye is then about 1.8 m from the panel of Rack_Slot 1. In a 1.2 m aisle the standoff is 0.6 m, and the aim at the lowest panels (down to
 // about −69°) is clamped to −60°, where the lower edge of the 60° view is straight down and the
 // panel still lies in the view. Every panel-facing move (Go_To_Control, search results, the
 // Next_Issue_Control, the Rear_Panel control, the face-the-other-panel key, Tab) takes this pose.
@@ -31,6 +32,7 @@ import type {
   PanelFace,
 } from "@rackwalk/contract";
 import {
+  CAMERA_BODY,
   clampPitch,
   clampToWalkable,
   EYE_HEIGHT,
@@ -48,9 +50,9 @@ import {
 export const INTERACTION_DISTANCE = 3;
 
 /**
- * The farthest that a panel pose stands from the face; with the default 3.0 m aisles the pose
- * stands at this distance. With the eye at 1.6 m and the face centre between 0 m and 2 m, the eye
- * is then at most hypot(1.5, 1.6) ≈ 2.19 m from the face centre, within Interaction_Distance, and
+ * The farthest that a panel pose stands from the face; in aisles of 3.0 m or wider the pose
+ * stands at this distance, and in the default 2.0 m aisles at a / 2 = 1.0 m. With the eye at
+ * 1.6 m and the face centre between 0 m and 2 m, the eye is then at most hypot(1.5, 1.6) ≈ 2.19 m from the face centre, within Interaction_Distance, and
  * the aim at the face centre is at most atan(1.6 / 1.5) ≈ 46.8° down, within ±PITCH_LIMIT.
  */
 export const PANEL_STANDOFF_MAX = 1.5;
@@ -71,6 +73,7 @@ export function facePanel(
   const floor = clampToWalkable(
     geometry,
     vec2(panel.center.x + panel.normal.x * standoff, panel.center.z + panel.normal.z * standoff),
+    CAMERA_BODY,
   );
   const horizontal = Math.hypot(panel.center.x - floor.x, panel.center.z - floor.z);
   return {

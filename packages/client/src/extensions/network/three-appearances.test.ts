@@ -24,9 +24,11 @@ import {
   NETWORK_EXTENSION_NAME,
   PORT_MARKER_STYLE,
   SWITCH_FACE_STYLE,
+  SWITCH_LINK_LIGHTS,
   SWITCH_MARKER,
-  SWITCH_PORT_OUTLINES,
-  VIRTUAL_SWITCH_MARKER_VARIANT,
+  SWITCH_PORTS,
+  SWITCH_UPLINKS,
+  VIRTUAL_SWITCH_MARKER,
 } from "./appearances.js";
 import {
   createDashedPortRowBandMaterial,
@@ -37,7 +39,7 @@ import {
 } from "./three-appearances.js";
 
 describe("NETWORK_THREE_PART", () => {
-  it("provides the switch face style and the port-row-band marker as materials (Req 10.2)", () => {
+  it("provides the switch face style and the Kind_Tag SW plate as materials (Req 10.2; hall-polish Req 32.2)", () => {
     expect(NETWORK_THREE_PART.extension).toBe(NETWORK_EXTENSION_NAME);
     const face = NETWORK_THREE_PART.faceStyles?.[SWITCH_FACE_STYLE]?.();
     const band = NETWORK_THREE_PART.markerPatterns?.[SWITCH_MARKER.pattern]?.();
@@ -50,8 +52,8 @@ describe("NETWORK_THREE_PART", () => {
     band?.dispose();
   });
 
-  it("resolves the Virtual_Switch marker's dashed-port-row-band to a dashed band material (Req 10.12)", () => {
-    const pattern = VIRTUAL_SWITCH_MARKER_VARIANT.marker.pattern;
+  it("resolves the Kind_Tag VSW plate of the Virtual_Switch marker to a dashed material (Req 10.12; hall-polish Req 34.2, 34.3)", () => {
+    const pattern = VIRTUAL_SWITCH_MARKER.pattern;
     expect(pattern).toBe("dashed-port-row-band");
     const factory = NETWORK_THREE_PART.markerPatterns?.[pattern];
     expect(factory).toBe(createDashedPortRowBandMaterial);
@@ -64,14 +66,24 @@ describe("NETWORK_THREE_PART", () => {
     solid.dispose();
   });
 
-  it("draws the switch's port outlines behind the Reduced_Detail branch, from coverage (Req 3.3, 3.11, 9.9)", () => {
-    const features = [SWITCH_PORT_OUTLINES];
+  it("keys the face material variant of a Switch on its represents field (hall-polish Req 34.1 to 34.3)", () => {
+    const variantOf = NETWORK_THREE_PART.faceVariant;
+    expect(variantOf?.(SWITCH_FACE_STYLE, {})).toBe("");
+    expect(variantOf?.(SWITCH_FACE_STYLE, { represents: "subnet" })).toBe("subnet");
+    expect(variantOf?.(SWITCH_FACE_STYLE, { represents: "virtual network" })).toBe(
+      "virtual-network",
+    );
+  });
+
+  it("draws the switch's ports, link lights, and uplinks behind the Reduced_Detail branch, from coverage (Req 3.3, 3.11, 9.9; hall-polish Req 29.10)", () => {
+    const features = [SWITCH_PORTS, SWITCH_LINK_LIGHTS, SWITCH_UPLINKS];
     const face = createSwitchFaceMaterial({ features, variant: "" }) as ShaderMaterial;
     const band = createPortRowBandMaterial() as ShaderMaterial;
-    // One rectangle of 16 × 2 outline cells, marked fine detail.
-    expect(face.uniforms.rwFeatureCount?.value).toBe(1);
-    expect((face.uniforms.rwFeatureCells?.value as number[] | undefined)?.slice(0, 4)).toEqual([
-      16, 2, 1, 1,
+    // Two port rows of 16 outline cells, two light rows of 16 solid slots, and one rectangle of
+    // two uplink outlines, each marked fine detail.
+    expect(face.uniforms.rwFeatureCount?.value).toBe(5);
+    expect((face.uniforms.rwFeatureCells?.value as number[] | undefined)?.slice(0, 20)).toEqual([
+      16, 1, 1, 1, 16, 1, 1, 1, 16, 1, 0, 1, 16, 1, 0, 1, 2, 1, 1, 1,
     ]);
     expect(face.uniforms.rwReducedDetail).toBe(FACE_DETAIL_UNIFORMS.rwReducedDetail);
     for (const material of [face, band]) {

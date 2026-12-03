@@ -140,8 +140,8 @@ export interface RenderSettings {
    */
   colorBy?: ResolvedColorBy;
   /**
-   * For the benchmark only (hall-polish tasks.md, task 34.2): the rows of the Reduced_Detail_Mode
-   * table of Requirement 27 whose treatment applies while the mode is off, so that each row's cost
+   * For the benchmark only (hall-polish tasks.md, tasks 34.2 and 66.1): the rows of the
+   * Reduced_Detail_Mode tables of Requirements 27 and 46 whose treatment applies while the mode is off, so that each row's cost
    * is measured on its own. Absent: none. While the mode is on, every row applies.
    */
   reducedRows?: ReadonlySet<ReducedDetailRow>;
@@ -158,9 +158,18 @@ export interface RenderSettings {
  * - `lightFixtures`: the Light_Fixtures are drawn as unlit strips that cast no pool of light and
  *   no sheen (`setFixtureLight`, `lighting.ts`, from `decoration-layer.ts`).
  * - `lighting`: the `LIGHTING` block at 0, which leaves out the pools of light, the floor sheen,
- *   the contact shadows, the shadows between units, and the glow (`setLightingStrength`).
+ *   the contact shadows, the shadows between units, the glow, and the Relief_Highlight
+ *   (`setLightingStrength`).
  * - `rearFittings`: the power strips and cable managers are left out (`static-hall.ts`).
  * - `linkStyle`: the Links are drawn as simple lines (`link-layer.ts`, `link-instances.ts`).
+ *
+ * And the rows of the table of hall-polish Requirement 46 (task 66.1) that change what is drawn;
+ * every other effect of Requirements 29 to 45 is kept and reads no `reducedDetail` flag:
+ * - `patternZoneTone`: the lights and details of the server and Switch Pattern_Zones, with the
+ *   dashed details of the Switch variants, are drawn as the Pattern_Zone's average tone
+ *   (`setFacePatternTone`, `face-material.ts`, from `equipment-layer.ts`).
+ * - `reliefHighlight`: the Relief_Highlight is left out (`setReliefHighlight`, `lighting.ts`, from
+ *   `equipment-layer.ts`); the `lighting` row also leaves it out, with the other lighting terms.
  */
 export const REDUCED_DETAIL_ROWS = [
   "slotNumbers",
@@ -170,6 +179,8 @@ export const REDUCED_DETAIL_ROWS = [
   "lighting",
   "rearFittings",
   "linkStyle",
+  "patternZoneTone",
+  "reliefHighlight",
 ] as const;
 
 export type ReducedDetailRow = (typeof REDUCED_DETAIL_ROWS)[number];

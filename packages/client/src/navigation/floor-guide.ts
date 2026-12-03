@@ -2,7 +2,10 @@
 // shortest path in the Walkable_Area from a floor point to the floor point of a panel pose.
 //
 // The Walkable_Area of `place-hall.ts` is the rectangle `bounds` minus the axis-aligned Row
-// footprints in `obstacles` (each with its Cooling_Unit), edges included. The shortest path in
+// footprints in `obstacles` (each with its Cooling_Unit), edges included. The camera walks the
+// path, so the path keeps the Camera_Body (hall-polish Requirement 45, criterion 1): it runs in the
+// `bodyArea` of CAMERA_BODY, the bounds inset and every obstacle grown by 0.3 m, which is again a
+// rectangle minus axis-aligned rectangles and lies inside the Walkable_Area. The shortest path in
 // such an area is a polyline whose inner vertices are obstacle corners, so the search runs
 // Dijkstra over the visibility graph of the two ends and the obstacle corners: two points see
 // each other when the segment between them passes through no obstacle's interior. `bounds` is
@@ -11,6 +14,8 @@
 //
 // Pure: the result depends only on the arguments.
 import {
+  bodyArea,
+  CAMERA_BODY,
   clampToWalkable,
   type HallGeometry,
   isWalkable,
@@ -31,14 +36,15 @@ const cornerGraphs = new WeakMap<HallGeometry, CornerGraph>();
 
 /**
  * The shortest path in the Walkable_Area from `from` to the floor point of `panelPose`, as the
- * list of its vertices from start to end. Each end is first clamped onto the Walkable_Area
- * (`clampToWalkable`). The path has at least one point; it has one when both ends are the same.
+ * list of its vertices from start to end, keeping the Camera_Body. Each end is first clamped onto
+ * the area that keeps it (`clampToWalkable` with CAMERA_BODY). The path has at least one point;
+ * it has one when both ends are the same.
  */
 export function floorGuide(geometry: HallGeometry, from: Vec2, panelPose: Pose): Vec2[] {
-  const start = clampToWalkable(geometry, from);
-  const end = clampToWalkable(geometry, toFloor(panelPose.position));
+  const start = clampToWalkable(geometry, from, CAMERA_BODY);
+  const end = clampToWalkable(geometry, toFloor(panelPose.position), CAMERA_BODY);
   if (start.x === end.x && start.z === end.z) return [start];
-  const obstacles = geometry.obstacles;
+  const obstacles = bodyArea(geometry, CAMERA_BODY).obstacles;
   if (segmentClear(obstacles, start, end)) return [start, end];
 
   const graph = cornerGraphOf(geometry);
@@ -114,14 +120,15 @@ function cornerGraphOf(geometry: HallGeometry): CornerGraph {
   const cached = cornerGraphs.get(geometry);
   if (cached !== undefined) return cached;
   const corners: Vec2[] = [];
-  for (const o of geometry.obstacles) {
+  const { obstacles } = bodyArea(geometry, CAMERA_BODY);
+  for (const o of obstacles) {
     for (const c of [
       { x: o.minX, z: o.minZ },
       { x: o.maxX, z: o.minZ },
       { x: o.maxX, z: o.maxZ },
       { x: o.minX, z: o.maxZ },
     ]) {
-      if (isWalkable(geometry, c)) corners.push(c);
+      if (isWalkable(geometry, c, CAMERA_BODY)) corners.push(c);
     }
   }
   const edges: { to: number; length: number }[][] = corners.map(() => []);
@@ -129,7 +136,7 @@ function cornerGraphOf(geometry: HallGeometry): CornerGraph {
     const a = corners[i] as Vec2;
     for (let j = i + 1; j < corners.length; j++) {
       const b = corners[j] as Vec2;
-      if (!segmentClear(geometry.obstacles, a, b)) continue;
+      if (!segmentClear(obstacles, a, b)) continue;
       const length = distance2(a, b);
       edges[i]?.push({ to: j, length });
       edges[j]?.push({ to: i, length });

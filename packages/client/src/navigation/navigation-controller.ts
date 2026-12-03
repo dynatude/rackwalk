@@ -2,7 +2,10 @@
 // mixed)" and design choice 12; tasks.md, task 16.1). It moves and orients the camera of the
 // Hall_View:
 // - walking at the Rackwalk_Settings walking speed while movement keys are held, kept inside the
-//   Walkable_Area by `clampToWalkable` (Requirement 2, criteria 1 and 3), or running at 3 times
+//   Walkable_Area by `clampToWalkable` with the Camera_Body (`CAMERA_BODY`, 0.3 m from every Rack
+//   footprint, Cooling_Unit, and wall in every walk, turn, move, clamp, Guided_Walk, View_Link
+//   pose, and the pose after leaving the Overhead_View; hall-polish Requirement 45, criterion 1)
+//   (Requirement 2, criteria 1 and 3), or running at 3 times
 //   that speed, at most 8 metres per second, while Shift is held too (`setRunning`, `walkSpeed`;
 //   hall-polish Requirement 15, criterion 9);
 // - the hold-to-look Pointer_Look_Mode: between `beginLook` and `endLook` horizontal pointer
@@ -11,7 +14,9 @@
 // - the held look keys (`pressLook`, `releaseLook`), which tilt the view at
 //   LOOK_KEY_RADIANS_PER_SECOND, and `levelView`, a camera move back to pitch 0 (user decision,
 //   bugfix `low-equipment-not-visible`, Requirement 2.3). Walking, the Overview_Map move, and the
-//   clamp keep the pitch; the Hall_Entrance and the initial pose are level;
+//   clamp keep the pitch; the Hall_Entrance looks down by ENTRANCE_PITCH (hall-polish design
+//   choice 51), and the initial pose, the Benchmark_Walk, and the pose after leaving the
+//   Overhead_View are level;
 // - the held Turn_Keys (`pressTurn`, `releaseTurn`), which turn the heading at
 //   TURN_KEY_RADIANS_PER_SECOND, 90° per second, left raising it and right lowering it, with both
 //   held together cancelling out. A press ends a running animated move where it stands, and the
@@ -85,6 +90,7 @@ import {
   walkPoseAt,
 } from "../bench/benchmark-walk.js";
 import {
+  CAMERA_BODY,
   CEILING_HEIGHT,
   clampPitch,
   clampToWalkable,
@@ -109,6 +115,7 @@ import type { Settings } from "../settings/settings.js";
 import type { DisplayedState } from "../state/displayed-state.js";
 import { facePanel } from "./face-panel.js";
 import { floorGuide, pathLength } from "./floor-guide.js";
+import { landingPose } from "./landing.js";
 import type { NextIssueTarget } from "./next-issue.js";
 import { type Viewpoint, ViewpointHistory, type ViewpointMove } from "./viewpoint-history.js";
 
@@ -303,7 +310,7 @@ export function overheadViewCentre(pose: Pose): Vec2 {
  * of the Walkable_Area nearest to the floor point below the centre of the view, heading kept.
  */
 export function leaveOverheadPose(geometry: HallGeometry, pose: Pose): Pose {
-  const floor = clampToWalkable(geometry, overheadViewCentre(pose));
+  const floor = clampToWalkable(geometry, overheadViewCentre(pose), CAMERA_BODY);
   return { position: vec3(floor.x, EYE_HEIGHT, floor.z), heading: pose.heading, pitch: 0 };
 }
 
@@ -387,7 +394,9 @@ export function walkDirection(heading: number, held: ReadonlySet<Movement>): Vec
 }
 
 /**
- * The pose with its floor point clamped into the Walkable_Area; `pose` itself when inside. An
+ * The pose with its floor point clamped to the nearest point of the Walkable_Area that keeps the
+ * Camera_Body (`CAMERA_BODY`; hall-polish Requirement 45, criterion 1); `pose` itself when it
+ * already does. An
  * Overhead_View pose (`isOverheadPose`) is only held inside the walls, keeping its height (Req
  * 15.3), because the raised camera may stand above the Racks.
  */
@@ -395,7 +404,7 @@ export function clampPose(geometry: HallGeometry, pose: Pose): Pose {
   const floor = vec2(pose.position.x, pose.position.z);
   const clamped = isOverheadPose(pose)
     ? clampToWalls(geometry, floor)
-    : clampToWalkable(geometry, floor);
+    : clampToWalkable(geometry, floor, CAMERA_BODY);
   if (clamped.x === floor.x && clamped.z === floor.z) return pose;
   return {
     position: vec3(clamped.x, pose.position.y, clamped.z),
@@ -427,6 +436,7 @@ export function walkStep(
     floor = clampToWalkable(
       geometry,
       vec2(floor.x + direction.x * step, floor.z + direction.z * step),
+      CAMERA_BODY,
     );
   }
   if (floor.x === pose.position.x && floor.z === pose.position.z) return pose;
@@ -784,6 +794,11 @@ export class NavigationController {
   readonly #lookHeld = new Set<LookDirection>();
   readonly #turnHeld = new Set<TurnDirection>();
   #geometry: HallGeometry | null = null;
+  /**
+   * W and the cross aisle of the last geometry given, kept while the geometry is briefly absent, so
+   * that a change of W moves the camera with the Racks (`#followSideWidth`).
+   */
+  #lastFrame: { dataHall: DataHallId; sideRacks: number; crossAisleX: number } | null = null;
   /** The Data_Hall that the camera stands in; kept while its geometry is briefly absent. */
   #hallId: DataHallId | null = null;
   #pose: Pose = { position: vec3(0, EYE_HEIGHT, 0), heading: 0, pitch: 0 };
@@ -997,6 +1012,7 @@ export class NavigationController {
    */
   setGeometry(geometry: HallGeometry | null): void {
     this.#geometry = geometry;
+    if (geometry !== null) this.#followSideWidth(geometry);
     if (geometry === null) {
       this.#move = null;
       this.#cancelArrival();
@@ -1040,6 +1056,45 @@ export class NavigationController {
     this.#setPose(clampPose(geometry, this.#pose));
     // A running move continues from the clamped pose along a path of the new Walkable_Area.
     if (move !== null) this.#moveTo(move.to);
+  }
+
+  /**
+   * Keeps the camera's place among the Racks when a new geometry of the same Data_Hall changes W
+   * (hall-polish Requirement 44, criterion 8; design choice 48): W moves every Row and the cross
+   * aisle across the hall (x) by 0.6 m per Rack of change, the near wall fixed, so the camera, the
+   * target of a running move, and each Viewpoint_History pose of this Data_Hall move by the
+   * distance that the cross aisle moved. `setGeometry` then clamps the camera with `clampPose`, as
+   * for any new geometry, which keeps the Camera_Body (`CAMERA_BODY`; task 54.1). Another
+   * Data_Hall, or the first geometry, moves nothing.
+   */
+  #followSideWidth(geometry: HallGeometry): void {
+    const last = this.#lastFrame;
+    this.#lastFrame = {
+      dataHall: geometry.dataHallId,
+      sideRacks: geometry.sideRacks,
+      crossAisleX: geometry.crossAisle.minX,
+    };
+    if (
+      last === null ||
+      last.dataHall !== geometry.dataHallId ||
+      this.#hallId !== geometry.dataHallId ||
+      last.sideRacks === geometry.sideRacks
+    ) {
+      return;
+    }
+    const dx = geometry.crossAisle.minX - last.crossAisleX;
+    if (dx === 0) return;
+    const shift = (pose: Pose): Pose => ({
+      ...pose,
+      position: vec3(pose.position.x + dx, pose.position.y, pose.position.z),
+    });
+    const hall = geometry.dataHallId;
+    this.#history.update((entry) =>
+      entry.dataHall === hall ? { ...entry, pose: shift(entry.pose) } : entry,
+    );
+    if (this.#arrival !== null) return;
+    if (this.#move !== null) this.#move = { ...this.#move, to: shift(this.#move.to) };
+    this.#setPose(shift(this.#pose));
   }
 
   /**
@@ -1425,7 +1480,7 @@ export class NavigationController {
       );
       return true;
     }
-    const floor = clampToWalkable(geometry, point);
+    const floor = clampToWalkable(geometry, point, CAMERA_BODY);
     this.#moveTo({
       position: vec3(floor.x, EYE_HEIGHT, floor.z),
       heading: this.#pose.heading,
@@ -1457,13 +1512,22 @@ export class NavigationController {
 
   /**
    * A primary click on a floor point of the Walkable_Area under which no Hall_Item lies
-   * (hall-polish Requirement 15, criterion 10): moves the camera there along the shortest walkable
-   * path of `floorGuide` (`planMove`), keeping the heading, or at once under reduced motion, and
-   * records the pose from before the move in the Viewpoint_History as `floor-click` (criterion
-   * 11). The keyboard form is the Overview_Map's keyboard cursor. False while no geometry is drawn.
+   * (hall-polish Requirement 15, criterion 10): moves the camera to the landing pose of the point
+   * (`landingPose`: the nearest point that keeps the landing clearance, level, with the heading
+   * kept; Requirement 45, criteria 5 and 6) along the shortest walkable path of `floorGuide`
+   * (`planMove`), which keeps the Camera_Body, or at once under reduced motion, and records the
+   * pose from before the move in the Viewpoint_History as `floor-click` (criterion 11). The caller
+   * checks the floor pick and the reach first (`clickLandingPoint`; Requirement 45, criteria 2 to
+   * 4). In the Overhead_View the click centres the view on the point, as `moveToPoint` does
+   * (Requirement 15, criterion 3). False while no geometry is drawn.
    */
   walkToFloorPoint(point: Vec2): boolean {
-    return this.recordedMove("floor-click", () => this.moveToPoint(point));
+    return this.recordedMove("floor-click", () => {
+      const geometry = this.#geometry;
+      if (geometry === null || this.overheadView) return this.moveToPoint(point);
+      this.#moveTo(landingPose(geometry, point, this.#pose.heading));
+      return true;
+    });
   }
 
   /**

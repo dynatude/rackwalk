@@ -2,6 +2,7 @@
   "name": "@rackwalk/extension-generic",
   "version": "0.0.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "Rackwalk Generic_Extension: Generic_Resources, Generic_Equipment, and Generic_Racks for every resource that nothing else shows.",
   "type": "module",
   "main": "./dist/index.js",

@@ -52,6 +52,7 @@ describe("blockMarkLayout", () => {
         id,
         kind: "zone",
         availabilityZone: "az1",
+        zoneLabel: "az1",
         rows: [],
         index: 0,
         near: [],
@@ -68,6 +69,7 @@ describe("blockMarkLayout", () => {
         id: "regional" as BlockId,
         kind: "regional",
         availabilityZone: null,
+        zoneLabel: "No Availability Zone",
         rows: [],
         index: 1,
         near: [],
@@ -136,9 +138,11 @@ describe("rackTopLayout and rackTopColours", () => {
       {
         id: `${hall}/${id}`,
         availabilityZone: null,
+        zoneLabel: NO_AVAILABILITY_ZONE_TEXT,
         block,
         racks,
-        footprint: rect(minX, 4, maxX, 5.2),
+        // One Row band, the 1.0 m Rack depth deep (hall-polish design choice 39).
+        footprint: rect(minX, 4, maxX, 5),
       },
     ] as const;
   const rows = new Map([
@@ -160,9 +164,10 @@ describe("rackTopLayout and rackTopColours", () => {
     const [low, high] = row7;
     expect(low?.label.frame.center.x).toBeCloseTo(3.2);
     expect(low?.label.frame.center.y).toBe(2);
-    expect(low?.label.frame.center.z).toBeCloseTo(4.2);
+    // Each text centres in its 0.3 m strip, 0.35 m from the centre line at z = 4.5.
+    expect(low?.label.frame.center.z).toBeCloseTo(4.15);
     expect(low?.label.frame.up).toEqual({ x: 0, y: 0, z: 1 });
-    expect(high?.label.frame.center.z).toBeCloseTo(5);
+    expect(high?.label.frame.center.z).toBeCloseTo(4.85);
     expect(high?.label.frame.up).toEqual({ x: 0, y: 0, z: -1 });
     expect(low?.label.color).toBe(REGIONAL_BLOCK_TINT.name);
     expect(low?.label.weight).toBe("bold");

@@ -8,7 +8,7 @@
 // The moves are planned with `planMove` between two walkable poses of one generated Data_Hall and
 // played with `movePose` on a fake clock that advances one 16 ms animation frame at a time. The
 // path is checked by sampling every segment every 2 cm and every frame's floor point with
-// `isWalkable`. The easing is checked at the ends: at a fraction ε of the duration, the camera is
+// `isWalkable` and the Camera_Body (hall-polish task 54.1), from camera poses that keep it. The easing is checked at the ends: at a fraction ε of the duration, the camera is
 // at most 3ε² of the path length from the start (and from the end at 1 - ε), and the heading and
 // pitch have turned at most 3ε² of their whole turn. A move at constant speed would be ε of the
 // way along, which is more than 3ε² for every ε below 1/3. The duration is checked against the
@@ -23,6 +23,7 @@ import {
   arbPitch,
 } from "../../test/support/arb/geometry.js";
 import {
+  CAMERA_BODY,
   clampToWalkable,
   EYE_HEIGHT,
   type HallGeometry,
@@ -63,10 +64,11 @@ interface Case {
   start: number;
 }
 
+/** A camera floor point: in the Walkable_Area, keeping the Camera_Body (task 54.1). */
 function arbWalkablePoint(geometry: HallGeometry): fc.Arbitrary<Vec2> {
   return arbFloorSample(geometry)
-    .map((s) => clampToWalkable(geometry, s.point))
-    .filter((p) => isWalkable(geometry, p));
+    .map((s) => clampToWalkable(geometry, s.point, CAMERA_BODY))
+    .filter((p) => isWalkable(geometry, p, CAMERA_BODY));
 }
 
 function arbPoseAt(point: fc.Arbitrary<Vec2>): fc.Arbitrary<Pose> {
@@ -122,17 +124,19 @@ describe("Feature: hall-polish, Property 19: Animated camera moves ease within t
             TOLERANCE,
           );
 
-          // The path lies in the Walkable_Area.
+          // The path lies in the Walkable_Area and keeps the Camera_Body.
           for (let i = 0; i < path.length; i++) {
             const a = path[i] as Vec2;
-            expect(isWalkable(geometry, a), `vertex ${i} (${a.x}, ${a.z})`).toBe(true);
+            expect(isWalkable(geometry, a, CAMERA_BODY), `vertex ${i} (${a.x}, ${a.z})`).toBe(true);
             const b = path[i + 1];
             if (b === undefined) continue;
             const steps = Math.ceil(distance2(a, b) / SAMPLE_STEP);
             for (let s = 1; s < steps; s++) {
               const t = s / steps;
               const q = { x: a.x + t * (b.x - a.x), z: a.z + t * (b.z - a.z) };
-              expect(isWalkable(geometry, q), `(${q.x}, ${q.z}) on segment ${i}`).toBe(true);
+              expect(isWalkable(geometry, q, CAMERA_BODY), `(${q.x}, ${q.z}) on segment ${i}`).toBe(
+                true,
+              );
             }
           }
           if (path.length > 2) detours += 1;
@@ -154,7 +158,9 @@ describe("Feature: hall-polish, Property 19: Animated camera moves ease within t
           for (;;) {
             const step = movePose(move, now);
             const floor = toFloor(step.pose.position);
-            expect(isWalkable(geometry, floor), `frame at ${now - start} ms`).toBe(true);
+            expect(isWalkable(geometry, floor, CAMERA_BODY), `frame at ${now - start} ms`).toBe(
+              true,
+            );
             expect(Math.abs(step.pose.pitch)).toBeLessThanOrEqual(PITCH_LIMIT + TOLERANCE);
             if (step.done) {
               expect(now - start).toBeGreaterThanOrEqual(move.duration);

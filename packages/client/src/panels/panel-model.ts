@@ -82,6 +82,8 @@ import {
 
 /** The control identifiers of the panel. */
 export const PANEL_CONTROLS = {
+  /** The Power_Button of a VM_Server's Front_Panel, first of its Operation controls (hall-polish Req 36.10). */
+  powerButton: "power-button",
   viewDetails: "view-details",
   rearPanel: "rear-panel",
   /** The Cloud_Sign_In control (vm-operations Req 2.7, 7.8). */
@@ -134,6 +136,11 @@ export interface InteractivePanelModel {
   detailsTabComponents: ReadonlySet<ComponentKey>;
   /** The Operations of the panel; undefined without an `OperationContext`. */
   operations: PanelOperations | undefined;
+  /**
+   * Whether the panel shows the Power_Button control: on a VM_Server's Front_Panel with an
+   * `OperationContext`, first of its Operation controls (hall-polish Req 36.10, 36.16).
+   */
+  powerButton: boolean;
   /** The active Operations on the entity, for the details (vm-operations Req 5.2). */
   entityActive: readonly ActiveOperation[];
   /** The active Operations on each Component of the face and on `selectedComponent` (Req 5.2). */
@@ -194,6 +201,8 @@ export function interactivePanelModel(
   }
 
   let ops: PanelOperations | undefined;
+  const powerButton =
+    operations !== undefined && faceContent.face === "front" && faceContent.content.type === "vm";
   if (operations !== undefined) {
     const faceTargets: OperationTargetKey[] = [...onFace];
     const entityTargets: OperationTargetKey[] = face === "front" ? [equipment] : [];
@@ -214,6 +223,7 @@ export function interactivePanelModel(
       access: operationAccess(state, operations, [...lists.values()]),
       targets: [...lists.keys()],
     };
+    if (powerButton) entries.push({ kind: "control", id: PANEL_CONTROLS.powerButton });
     for (const entry of ops.entity) entries.push({ kind: "control", id: entry.controlId });
     if (ops.access.signIn !== undefined) {
       entries.push({ kind: "control", id: PANEL_CONTROLS.cloudSignIn });
@@ -277,6 +287,7 @@ export function interactivePanelModel(
     componentDetails: selectedDetails,
     detailsTabComponents,
     operations: ops,
+    powerButton,
     entityActive: activeOperationsOn(state, equipment),
     componentActive,
     tabSource,
@@ -522,9 +533,10 @@ function kindFeatures(
 /**
  * The state with the pending overlay applied to the fields of the entities and Components that it
  * names, so the Power_Indicator and the Component fields show the pending value (Req 5.1). The
- * same state where the overlay names no target in it. Pure: the hall data is not changed.
+ * same state where the overlay names no target in it. Pure: the hall data is not changed. The
+ * Power_Button reads its displayed Power_State through this too (hall-polish Req 36.12).
  */
-function withPendingOverlay(
+export function withPendingOverlay(
   state: DisplayedState,
   pending: PendingOverlay | undefined,
 ): DisplayedState {

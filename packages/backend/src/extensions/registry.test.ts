@@ -418,7 +418,7 @@ describe("buildExtensionRegistry", () => {
       features: [COMPUTE_FEATURES.hosts],
     });
     expect(registry.rackKindSlots(COMPUTE_KINDS.hostRack)).toBe(20);
-    expect(registry.rackKindSlots(COMPUTE_KINDS.vmRack)).toBe(40);
+    expect(registry.rackKindSlots(COMPUTE_KINDS.vmRack)).toBe(30);
     expect(registry.feature(COMPUTE_FEATURES.hosts)?.kinds).toEqual([
       COMPUTE_KINDS.host,
       COMPUTE_KINDS.hostingAssociation,

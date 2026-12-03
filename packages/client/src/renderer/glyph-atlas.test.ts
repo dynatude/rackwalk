@@ -148,7 +148,7 @@ describe("WeightedTextQuads", () => {
   it("draws each weight with its own atlas and mesh, Medium unless stated", () => {
     const medium = glyphAtlasOf(syntheticAtlas(shape));
     const bold = glyphAtlasOf(syntheticAtlas(shape));
-    const text = new WeightedTextQuads({ medium, bold });
+    const text = new WeightedTextQuads({ medium, bold, mono: medium });
     const label = (t: string, weight?: TextLabel["weight"]): TextLabel => ({
       text: t,
       frame: {

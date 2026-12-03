@@ -32,11 +32,26 @@ export const FEATURE_SLOT_DUTY = 0.5;
  * The Reduced_Detail switch of every face material: one uniform object that all of them share,
  * as the `LIGHTING` block's uniforms are shared, so one assignment turns the branch on or off.
  */
-export const FACE_DETAIL_UNIFORMS = { rwReducedDetail: { value: 0 } };
+export const FACE_DETAIL_UNIFORMS = {
+  rwReducedDetail: { value: 0 },
+  /**
+   * 1 while the Pattern_Zones of the server and Switch Face_Designs are drawn as their average
+   * tone (`face-material.ts`; the `patternZoneTone` row of hall-polish Requirement 46's table).
+   */
+  rwPatternTone: { value: 0 },
+};
 
 /** Turns the Reduced_Detail branch of the face shaders on or off (Requirement 3, criterion 11). */
 export function setFaceReducedDetail(on: boolean): void {
   FACE_DETAIL_UNIFORMS.rwReducedDetail.value = on ? 1 : 0;
+}
+
+/**
+ * Turns the average tone of the server and Switch Pattern_Zones on or off (hall-polish
+ * Requirement 46, criterion 3; Requirement 32, criterion 6).
+ */
+export function setFacePatternTone(on: boolean): void {
+  FACE_DETAIL_UNIFORMS.rwPatternTone.value = on ? 1 : 0;
 }
 
 /** One rectangle of a shape feature, as the face shader reads it. */

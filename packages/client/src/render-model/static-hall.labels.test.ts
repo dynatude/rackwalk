@@ -13,6 +13,7 @@ import {
 import { GENERIC_CLIENT_PART } from "../extensions/generic/appearances.js";
 import {
   BETWEEN_POSTS_WIDTH,
+  COOLING_UNIT_HEIGHT,
   type HallGeometry,
   placeHall,
   RACK_FRAME,
@@ -33,13 +34,15 @@ import {
   RACK_LABEL_WIDTH,
   RACK_NAME_EM_HEIGHT,
   ROW_SIGN_MARGIN,
+  ROW_SIGN_ROW_NAME_EM_HEIGHT,
+  ROW_SIGN_SIDE_MARGIN,
   ROW_SIGN_TITLE_EM_HEIGHT,
-  ROW_SIGN_ZONE_EM_HEIGHT,
   rackLabelLines,
   type StaticHallModel,
   type TextMeasure,
 } from "./static-hall.js";
 import { SLOT_NUMBER_FRACTION, SLOT_NUMBER_MAX_METRES } from "./text-size.js";
+import { breakZoneLabel, zoneLabel } from "./zone-label.js";
 
 /**
  * The Medium lines measured with the IBM Plex Sans Bold metrics, which are at least as wide as the
@@ -52,7 +55,11 @@ const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
 const minus = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
 
 /** Row 1 in zone az-1 with a 20-slot and a 48-slot Rack; row 2 in no zone with one Rack. */
-function hall(): { geometry: HallGeometry; build: (zoneMode?: boolean) => StaticHallModel } {
+function hall(): {
+  geometry: HallGeometry;
+  regionName: string;
+  build: (zoneMode?: boolean) => StaticHallModel;
+} {
   const response = fixedHallResponse([
     {
       id: "row-1",
@@ -69,6 +76,7 @@ function hall(): { geometry: HallGeometry; build: (zoneMode?: boolean) => Static
   const geometry = placeHall(state.layout);
   return {
     geometry,
+    regionName: response.dataHall.regionName,
     build: (zoneMode = false) =>
       buildStaticHall(geometry, state, measure, undefined, { availabilityZoneMode: zoneMode }),
   };
@@ -194,9 +202,9 @@ describe("Storage_Rack labels (generic-resources Requirement 12, criterion 4)", 
   });
 });
 
-describe("Row sign (hall-polish Requirement 9, criterion 4)", () => {
-  it("shows the Short_Row_Name in Bold at 150 mm above the zone line at 80 mm on a plate at least 1.0 m wide", () => {
-    const { geometry, build } = hall();
+describe("Row sign (hall-polish Requirement 9, criterion 4; Requirement 41)", () => {
+  it("shows the Zone_Label in Bold at 150 mm, or broken over two lines, above the Short_Row_Name at 80 mm on a plate at least 1.0 m wide", () => {
+    const { geometry, build, regionName } = hall();
     const model = build();
     const signLabels = model.labels.slice(4 * geometry.racks.size);
     let k = 0;
@@ -205,29 +213,57 @@ describe("Row sign (hall-polish Requirement 9, criterion 4)", () => {
       for (const sign of row.signs) {
         const { face } = sign;
         expect(face.width).toBeGreaterThanOrEqual(1.0);
-        const [title, zone] = [signLabels[k], signLabels[k + 1]];
-        k += 2;
-        if (title === undefined || zone === undefined) throw new Error("missing sign label");
-        expect(title.text).toBe(shortRowName(row.id, geometry.dataHallId));
-        expect(zone.text).toBe(row.availabilityZone ?? NO_AVAILABILITY_ZONE_TEXT);
-        expect(title.height).toBe(ROW_SIGN_TITLE_EM_HEIGHT);
-        expect(title.height).toBeGreaterThanOrEqual(0.15);
-        expect(title.weight).toBe("bold");
-        expect(zone.height).toBe(ROW_SIGN_ZONE_EM_HEIGHT);
-        expect(zone.height).toBeGreaterThanOrEqual(0.08);
-        for (const label of [title, zone]) {
+        // The plate stays below the 1.9 m top of the Cooling_Unit that carries it.
+        expect(face.center.y + face.height / 2).toBeLessThan(COOLING_UNIT_HEIGHT);
+        expect(sign.zoneLabel).toBe(zoneLabel(regionName, row.availabilityZone));
+        const expected = breakZoneLabel(
+          sign.zoneLabel,
+          plexBoldMeasure,
+          face.width - 2 * ROW_SIGN_SIDE_MARGIN,
+        );
+        const lines = signLabels.slice(k, k + expected.length + 1);
+        k += expected.length + 1;
+        const name = lines[expected.length];
+        if (lines.length !== expected.length + 1 || name === undefined) {
+          throw new Error("missing sign label");
+        }
+        const zoneLines = lines.slice(0, expected.length);
+        expect(zoneLines.map((l) => ({ text: l.text, height: l.height }))).toEqual(expected);
+        for (const line of zoneLines) expect(line.weight).toBe("bold");
+        if (row.availabilityZone === null) {
+          // The statement of hall-view Requirement 1, criterion 3 takes the Zone_Label's place.
+          expect(zoneLines.map((l) => l.text).join(" ")).toBe(NO_AVAILABILITY_ZONE_TEXT);
+        } else {
+          expect(zoneLines.map((l) => l.text)).toEqual([row.availabilityZone]);
+          expect(zoneLines[0]?.height).toBe(ROW_SIGN_TITLE_EM_HEIGHT);
+          expect(zoneLines[0]?.height).toBeGreaterThanOrEqual(0.15);
+        }
+        for (const line of zoneLines) {
+          if (expected.length === 2) {
+            expect(line.height).toBeLessThanOrEqual(0.12);
+            expect(line.height).toBeGreaterThanOrEqual(0.09);
+          }
+        }
+        expect(name.text).toBe(shortRowName(row.id, geometry.dataHallId));
+        expect(name.height).toBe(ROW_SIGN_ROW_NAME_EM_HEIGHT);
+        expect(name.height).toBeGreaterThanOrEqual(0.08);
+        const rises = lines.map((l) => dot(minus(l.frame.center, face.center), face.up));
+        lines.forEach((label, i) => {
           expectOnFaceCentre(label, face);
-          const rise = dot(minus(label.frame.center, face.center), face.up);
+          const rise = rises[i] ?? 0;
           expect(rise + label.height / 2).toBeLessThanOrEqual(
             face.height / 2 - ROW_SIGN_MARGIN + EPS,
           );
           expect(rise - label.height / 2).toBeGreaterThanOrEqual(
             -face.height / 2 + ROW_SIGN_MARGIN - EPS,
           );
-        }
-        const titleRise = dot(minus(title.frame.center, face.center), face.up);
-        const zoneRise = dot(minus(zone.frame.center, face.center), face.up);
-        expect(titleRise - title.height / 2).toBeGreaterThanOrEqual(zoneRise + zone.height / 2);
+          const below = lines[i + 1];
+          if (below !== undefined) {
+            expect(rise - label.height / 2).toBeGreaterThanOrEqual(
+              (rises[i + 1] ?? 0) + below.height / 2,
+            );
+          }
+        });
       }
     }
     expect(k).toBe(signLabels.length);

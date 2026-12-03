@@ -569,8 +569,11 @@ export class StaticHallLayer implements RenderLayer {
     };
     this.#dimming = this.#options.dimming?.() ?? NO_DIMMING;
     this.#model = model;
+    // The Rack boxes hold every Rack_Frame part, Blanking_Panel, and Rack_Core (Req 38.3).
     this.#boxes = this.#createBoxes(model.boxes);
+    this.#boxes.name = "rack-boxes";
     this.#fittings = this.#createBoxes(model.rearFittings);
+    this.#fittings.name = "rack-fittings";
     this.#bands = this.#createBands(model);
     this.object.add(this.#boxes, this.#fittings, this.#bands);
     this.#beacons = this.#createBeacons(model);

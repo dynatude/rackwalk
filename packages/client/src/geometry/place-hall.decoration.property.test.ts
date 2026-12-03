@@ -1,6 +1,7 @@
 // Feature: hall-polish, Property 2: Decoration pick-through, clearance, and difference.
 // For all Data_Hall geometries and pointer rays, a pick never returns a Decoration surface, and a
-// ray that meets only Decoration returns the Hall_Item or floor point behind it; every Decoration
+// ray through Decoration returns the Hall_Item behind it and no floor point behind it (Requirement
+// 1, criterion 6 as amended on 2026-12-03; Requirement 45, criterion 4); every Decoration
 // box keeps at least 1.5 metres from every Equipment face into the aisle in front of it; and every
 // Decoration colour has a CIEDE2000 colour difference of at least 20 from each Health_State colour.
 //
@@ -17,11 +18,16 @@
 // Decoration solid; from beyond a Decoration point through it to the centre of an Equipment face;
 // from beyond a Decoration point above the floor through it to a floor point of the aisles; and in
 // a random direction from a floor point. For each ray, `pickPointer`:
-// - returns the same as for the same geometry without Decoration, so Decoration changes no pick;
+// - returns the same Hall_Item as for the same geometry without Decoration, so Decoration changes
+//   no Hall_Item pick; where that geometry gives a floor point, returns it only when no raised
+//   Decoration solid (any but the floor, the aisle floors, and the ceiling, which lies above every
+//   eye that looks down at the floor) meets the ray before it, and nothing otherwise;
 // - returns no point strictly inside a Decoration solid, and a floor point only on the floor of the
 //   Walkable_Area;
-// - where no Rack box meets the ray, returns the walkable floor point that the ray meets, or
-//   nothing when it meets none (a ray that meets only Decoration returns the floor point behind);
+// - where no Rack box meets the ray, returns the walkable floor point that the ray meets when the
+//   floor is the first surface on the ray, and nothing otherwise: a raised Decoration solid, a
+//   Cable_Tray, a Rack_Beacon mast, or a Row sign before the floor stops the floor test
+//   (Requirement 45, criteria 3 and 4);
 // - for a ray through Decoration to an Equipment face centre whose Rack it enters first through
 //   the opening of that face, returns that Equipment item on that face (the Hall_Item behind).
 //
@@ -75,6 +81,8 @@ import { CUBE_FACES, onScreenColour, type ShadedFace } from "../render-model/sha
 import { atlasTextMeasure, type TextLabel } from "../renderer/glyph-layout.js";
 import { type DisplayedState, fromLayoutAndState } from "../state/displayed-state.js";
 import {
+  BEACON_RADIUS,
+  BEACON_TOP_HEIGHT,
   BETWEEN_POSTS_WIDTH,
   DECORATION_CLEARANCE,
   type Decoration,
@@ -293,6 +301,7 @@ function withoutDecoration(g: HallGeometry): HallGeometry {
       coolingUnits: [],
       temperatureAisles: [],
       aisleSigns: [],
+      freeRackPositions: [],
     },
   };
 }
@@ -514,6 +523,54 @@ function walkableFloorPoint(g: HallGeometry, ray: Ray): Vec3 | undefined {
   return isWalkable(g, { x: p.x, z: p.z }) ? vec3(p.x, 0, p.z) : undefined;
 }
 
+/** The ray parameter at the floor point `floor` of the ray. */
+function floorParameter(ray: Ray, floor: Vec3): number {
+  return (floor.y - ray.origin.y) / ray.direction.y;
+}
+
+/** Whether the ray meets any of the boxes at a parameter before `t`. */
+function meetsBefore(ray: Ray, boxes: readonly Box3[], t: number): boolean {
+  return boxes.some((box) => {
+    const interval = rayBoxInterval(ray, box);
+    return interval !== null && interval.tNear < t;
+  });
+}
+
+/**
+ * The raised Decoration solids: every solid but the floor and the aisle floors, which lie on the
+ * floor, and the ceiling, which lies above every eye that looks down at the floor.
+ */
+function raisedSolids(hall: Hall): Box3[] {
+  return hall.solids.filter((s) => s.box.max.y > EPS && s.label !== "ceiling").map((s) => s.box);
+}
+
+/** Whether a raised Decoration solid meets the ray before its floor point `floor`. */
+function raisedSolidBefore(hall: Hall, ray: Ray, floor: Vec3): boolean {
+  return meetsBefore(ray, raisedSolids(hall), floorParameter(ray, floor));
+}
+
+/**
+ * Whether a surface other than the floor and its marks meets the ray before its floor point
+ * `floor`: a raised Decoration solid, a Cable_Tray, a Rack_Beacon mast, or a Row sign plate.
+ */
+function surfaceBeforeFloor(hall: Hall, ray: Ray, floor: Vec3): boolean {
+  const g = hall.geometry;
+  const boxes = [
+    ...raisedSolids(hall),
+    ...g.cableTrays.map((tray) => tray.box),
+    ...[...g.racks.values()].map((rack) =>
+      box3(
+        vec3(rack.beacon.x - BEACON_RADIUS, rack.beacon.y, rack.beacon.z - BEACON_RADIUS),
+        vec3(rack.beacon.x + BEACON_RADIUS, BEACON_TOP_HEIGHT, rack.beacon.z + BEACON_RADIUS),
+      ),
+    ),
+    ...[...g.rows.values()].flatMap((row) =>
+      row.signs.map((sign) => boxOfPoints(corners(sign.face))),
+    ),
+  ];
+  return meetsBefore(ray, boxes, floorParameter(ray, floor));
+}
+
 /** The Rack whose box the ray enters first, with the entry parameter; ties to the smaller id. */
 function firstRack(g: HallGeometry, ray: Ray): { rack: RackPlacement; t: number } | undefined {
   let best: { rack: RackPlacement; t: number } | undefined;
@@ -561,7 +618,10 @@ function entersTargetOpening(g: HallGeometry, ray: Ray, target: FaceTarget): boo
 
 interface Coverage {
   behindEquipment: number;
-  behindFloor: number;
+  /** Rays through Decoration whose walkable floor point the Decoration hides. */
+  stoppedFloor: number;
+  /** Rays that meet no Rack and reach a walkable floor point first. */
+  reachedFloor: number;
   onlyDecoration: number;
   /** Rays through a `block` Light_Fixture. */
   blockFixtures: number;
@@ -575,10 +635,13 @@ function checkRay(hall: Hall, rc: RayCase, coverage: Coverage): void {
   const label = `${rc.kind} ray from ${JSON.stringify(ray.origin)} along ${JSON.stringify(ray.direction)}${rc.solid ? ` through ${rc.solid.label}` : ""}`;
   const result = pick(g, state, ray);
 
-  // Decoration changes no pick.
-  expect(result, `${label}: same as without Decoration`).toEqual(
-    pick(withoutDecoration(g), state, ray),
-  );
+  // Decoration changes no Hall_Item pick, and stops the floor test where it comes first.
+  const bare = pick(withoutDecoration(g), state, ray);
+  if (bare?.kind === "floor" && raisedSolidBefore(hall, ray, bare.point)) {
+    expect(result, `${label}: no floor point behind Decoration`).toBeUndefined();
+  } else {
+    expect(result, `${label}: same as without Decoration`).toEqual(bare);
+  }
   if (rc.solid?.label.startsWith("Light_Fixture") && rc.solid.label.endsWith("(block)")) {
     coverage.blockFixtures += 1;
   }
@@ -611,17 +674,21 @@ function checkRay(hall: Hall, rc: RayCase, coverage: Coverage): void {
     }
   }
 
-  // A ray that meets no Rack meets only Decoration: the floor point behind it, or nothing.
+  // A ray that meets no Rack: the walkable floor point where the floor is the first surface on the
+  // ray, else nothing.
   if (firstRack(g, ray) === undefined) {
     const floor = walkableFloorPoint(g, ray);
     if (floor === undefined) {
       expect(result, `${label}: meets no Hall_Item and no walkable floor`).toBeUndefined();
+    } else if (surfaceBeforeFloor(hall, ray, floor)) {
+      expect(result, `${label}: a surface before the floor stops the floor test`).toBeUndefined();
+      if (rc.solid !== undefined) coverage.stoppedFloor += 1;
     } else {
-      expect(result?.kind, `${label}: the floor point behind the Decoration`).toBe("floor");
+      expect(result?.kind, `${label}: the floor point that the ray meets first`).toBe("floor");
       if (result !== undefined) {
         expect(distance3(result.point, floor), `${label}: floor point`).toBeLessThan(1e-9);
       }
-      if (rc.solid !== undefined) coverage.behindFloor += 1;
+      coverage.reachedFloor += 1;
     }
     if (rc.solid !== undefined) coverage.onlyDecoration += 1;
   }
@@ -713,7 +780,8 @@ describe("Property 2: Decoration pick-through, clearance, and difference", () =>
   it("passes every pointer pick through Decoration to the Hall_Item or the floor point behind", () => {
     const coverage: Coverage = {
       behindEquipment: 0,
-      behindFloor: 0,
+      stoppedFloor: 0,
+      reachedFloor: 0,
       onlyDecoration: 0,
       blockFixtures: 0,
       marks: new Map(),
@@ -737,7 +805,8 @@ describe("Property 2: Decoration pick-through, clearance, and difference", () =>
     );
     // The clauses about what lies behind Decoration were exercised.
     expect(coverage.behindEquipment).toBeGreaterThan(0);
-    expect(coverage.behindFloor).toBeGreaterThan(0);
+    expect(coverage.stoppedFloor).toBeGreaterThan(0);
+    expect(coverage.reachedFloor).toBeGreaterThan(0);
     expect(coverage.onlyDecoration).toBeGreaterThan(0);
     expect(coverage.blockFixtures, "rays through block Light_Fixtures").toBeGreaterThan(0);
     for (const kind of ["strip", "floor name", "Rack-top text"] satisfies MarkKind[]) {

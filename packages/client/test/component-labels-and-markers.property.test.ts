@@ -19,8 +19,10 @@
 //
 // For every face of every Equipment item, every marker footprint and every label footprint lies
 // inside the face rectangle and at least COMPONENT_CLEARANCE (less 1e-9 m) from every furniture
-// footprint that `equipmentInstance` draws on that face, the VM_Marker's band and "VM" text
-// included; the marker and label of each Component lie inside that Component's grid cell.
+// footprint that `equipmentInstance` draws on that face, the VM_Marker's Kind_Tag plate and its
+// "VM" letters included (in place of the former marker band and its text, hall-polish
+// Requirement 32, criterion 8); the marker and label of each Component lie inside that
+// Component's grid cell.
 //
 // These are bug condition exploration tests: on the unfixed code they fail, which confirms Bug 1
 // and Bug 2 (design.md, Hypothesized Root Causes). The cases are the measured fixed examples of

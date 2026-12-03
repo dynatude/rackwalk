@@ -57,7 +57,11 @@ vi.mock("./glyph-atlas.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./glyph-atlas.js")>();
   return {
     ...actual,
-    buildGlyphAtlases: (): GlyphAtlases => ({ medium: emptyAtlas(), bold: emptyAtlas() }),
+    buildGlyphAtlases: (): GlyphAtlases => ({
+      medium: emptyAtlas(),
+      bold: emptyAtlas(),
+      mono: emptyAtlas(),
+    }),
   };
 });
 

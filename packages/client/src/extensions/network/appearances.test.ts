@@ -5,12 +5,14 @@ import {
   type WireComponent,
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
+import { HALL_COLOURS } from "../../overlays/palette.js";
 import {
   buildAppearanceRegistry,
   markerOf,
   PLAIN_OVERVIEW_LOOK,
   PLAIN_RACK_LOOK,
   resolveRackLook,
+  type ShapeFeature,
   shapeFeaturesOf,
 } from "../../render-model/appearances.js";
 import { cueSymbolOf } from "../../render-model/component-instances.js";
@@ -26,13 +28,15 @@ import {
   COMPUTE_APPEARANCE_IDS,
   COMPUTE_CLIENT_PART,
   COMPUTE_EXTENSION_NAME,
+  HOST_DRIVE_BAY_LIGHTS,
   VM_MARKER,
 } from "../compute/appearances.js";
 import {
   GENERIC_APPEARANCE_IDS,
   GENERIC_CLIENT_PART,
   GENERIC_EXTENSION_NAME,
-  GENERIC_MARKER,
+  GENERIC_KIND_TAG,
+  STORAGE_KIND_TAG,
 } from "../generic/appearances.js";
 import {
   CABLE_LINE_STYLE,
@@ -42,9 +46,20 @@ import {
   NETWORK_CUE_FIELDS,
   NETWORK_EXTENSION_NAME,
   PORT_MARKER_STYLE,
+  SUBNET_SWITCH_MARKER_VARIANT,
+  SUBNET_SWITCH_VARIANT,
+  SWITCH_CAPTIONS,
+  SWITCH_FACE_DESIGN_KEYS,
   SWITCH_FACE_STYLE,
+  SWITCH_LINK_LIGHTS,
   SWITCH_MARKER,
-  VIRTUAL_SWITCH_MARKER_VARIANT,
+  SWITCH_PORTS,
+  SWITCH_UPLINKS,
+  switchFaceDesignKey,
+  switchFaceVariant,
+  VIRTUAL_NETWORK_SWITCH_MARKER_VARIANT,
+  VIRTUAL_NETWORK_SWITCH_VARIANT,
+  VIRTUAL_SWITCH_MARKER,
 } from "./appearances.js";
 
 const LINK = NETWORK_STATE.linkState;
@@ -197,7 +212,7 @@ describe("the Network client part", () => {
     }
   });
 
-  it("draws a Switch marker whose shape and text differ from the VM_Marker and the Generic marker on both faces (Req 10.2)", () => {
+  it("draws the Kind_Tag SW, whose plate and text differ from the VM_Marker and the Sealed_Unit Kind_Tags on both faces (Req 10.2; hall-polish Req 32.2)", () => {
     const marker = switchEquipment().marker;
     expect(marker).toEqual({
       pattern: "port-row-band",
@@ -205,7 +220,7 @@ describe("the Network client part", () => {
       text: "SW",
       faces: ["front", "rear"],
     });
-    for (const other of [VM_MARKER, GENERIC_MARKER]) {
+    for (const other of [VM_MARKER, GENERIC_KIND_TAG, STORAGE_KIND_TAG]) {
       expect(marker?.pattern).not.toBe(other.pattern);
       expect(marker?.text).not.toBe(other.text);
       expect(other.faces).toEqual(marker?.faces);
@@ -258,24 +273,30 @@ describe("the Network client part", () => {
   const virtualLink = () =>
     required(registry.link(NETWORK_APPEARANCE_IDS.virtualLink), NETWORK_APPEARANCE_IDS.virtualLink);
 
-  it("draws a Virtual_Switch marker that differs from the Switch marker, the VM_Marker, and the Generic marker on both faces (Req 10.12)", () => {
-    const marker = VIRTUAL_SWITCH_MARKER_VARIANT.marker;
+  it("draws the Kind_Tag VSW of a Virtual_Switch, which differs from SW, the VM_Marker, and the Sealed_Unit Kind_Tags on both faces (Req 10.12; hall-polish Req 34.2, 34.3)", () => {
+    const marker = VIRTUAL_SWITCH_MARKER;
     expect(marker).toEqual({
       pattern: "dashed-port-row-band",
       weight: "bold",
       text: "VSW",
       faces: ["front", "rear"],
     });
-    for (const other of [SWITCH_MARKER, VM_MARKER, GENERIC_MARKER]) {
+    for (const other of [SWITCH_MARKER, VM_MARKER, GENERIC_KIND_TAG, STORAGE_KIND_TAG]) {
       expect(marker.pattern).not.toBe(other.pattern);
       expect(marker.text).not.toBe(other.text);
       expect(other.faces).toEqual(marker.faces);
     }
+    for (const variant of [SUBNET_SWITCH_MARKER_VARIANT, VIRTUAL_NETWORK_SWITCH_MARKER_VARIANT]) {
+      expect(variant.marker).toBe(VIRTUAL_SWITCH_MARKER);
+    }
   });
 
-  it("resolves a Switch reporting represents to the VSW marker and one without to SW (Req 10.12)", () => {
+  it("resolves a Switch reporting represents to the VSW Kind_Tag and one without to SW (Req 10.12; hall-polish Req 34.1 to 34.3)", () => {
     const appearance = switchEquipment();
-    expect(appearance.markerVariants).toEqual([VIRTUAL_SWITCH_MARKER_VARIANT]);
+    expect(appearance.markerVariants).toEqual([
+      SUBNET_SWITCH_MARKER_VARIANT,
+      VIRTUAL_NETWORK_SWITCH_MARKER_VARIANT,
+    ]);
     expect(markerOf(appearance, { represents: "subnet" })?.text).toBe("VSW");
     expect(markerOf(appearance, { represents: "virtual network" })?.text).toBe("VSW");
     expect(markerOf(appearance, {})?.text).toBe("SW");
@@ -342,26 +363,108 @@ describe("the Switch shape features (hall-polish Req 3.3)", () => {
     return appearance;
   };
 
-  it("draws rows of square port outlines across the front, with the Switch marker", () => {
+  /** The Pattern_Zone right of the widest Kind_Tag plate, -0.026 m to 0.130 m, as shares. */
+  const FREE_PATTERN_ZONE = { u0: -0.026 / 0.48, u1: 0.13 / 0.48 } as const;
+  const expectRightOfKindTag = (features: readonly ShapeFeature[]) => {
+    for (const f of features) {
+      expect(f.faces).toEqual(["front"]);
+      for (const r of f.rects) {
+        expect(r.u0).toBeGreaterThan(FREE_PATTERN_ZONE.u0);
+        expect(r.u1).toBeLessThanOrEqual(FREE_PATTERN_ZONE.u1);
+        expect(r.v0).toBeGreaterThanOrEqual(-0.5);
+        expect(r.v1).toBeLessThanOrEqual(0.5);
+      }
+    }
+  };
+  const rowsOf = (f: ShapeFeature) => f.rects.length * (f.cells?.rows ?? 1);
+
+  it("draws two rows of sixteen ports, each with a link light above it, and two uplink slots, with the Kind_Tag SW (Req 29.10, 34.1)", () => {
     const appearance = switchAppearance();
     expect(appearance.marker).toBe(SWITCH_MARKER);
     const features = shapeFeaturesOf(appearance, {});
-    expect(features.map((f) => f.name)).toEqual(["port-outlines"]);
-    const ports = features[0];
-    expect(ports?.fill).toBe("outline");
-    expect(ports?.faces).toContain("front");
-    expect(ports?.cells?.rows).toBeGreaterThan(1);
-    // Across the front: the outlines span at least a third of the face width.
-    for (const r of ports?.rects ?? []) {
-      expect(r.u1 - r.u0).toBeGreaterThanOrEqual(1 / 3);
-      expect(r.u0).toBeGreaterThanOrEqual(-0.5);
-      expect(r.u1).toBeLessThanOrEqual(0.5);
-      expect(r.v0).toBeGreaterThanOrEqual(-0.5);
-      expect(r.v1).toBeLessThanOrEqual(0.5);
+    expect(features).toEqual([SWITCH_PORTS, SWITCH_LINK_LIGHTS, SWITCH_UPLINKS]);
+    expect(SWITCH_PORTS.fill).toBe("outline");
+    expect(SWITCH_PORTS.dashed).toBeUndefined();
+    expect(SWITCH_PORTS.cells?.columns).toBe(16);
+    expect(rowsOf(SWITCH_PORTS)).toBe(2);
+    // One light per port, in the same columns, above each port row.
+    expect(SWITCH_LINK_LIGHTS.cells?.columns).toBe(16);
+    expect(rowsOf(SWITCH_LINK_LIGHTS)).toBe(2);
+    SWITCH_PORTS.rects.forEach((port, i) => {
+      const light = SWITCH_LINK_LIGHTS.rects[i];
+      expect(light?.u0).toBe(port.u0);
+      expect(light?.u1).toBe(port.u1);
+      expect(light?.v0).toBeGreaterThanOrEqual(port.v1);
+    });
+    expect(SWITCH_UPLINKS.cells?.columns).toBe(2);
+    // The uplinks at the right end, right of the ports.
+    for (const port of SWITCH_PORTS.rects) {
+      expect(SWITCH_UPLINKS.rects[0]?.u0).toBeGreaterThan(port.u1);
     }
+    expectRightOfKindTag(features);
     // No bezel, handles, vents, or drive bays of a Server.
-    for (const name of ["bezel", "handles", "vent-slots", "drive-bays"]) {
+    for (const name of ["bezel", "handles", "vent-slits", "drive-bays"]) {
       expect(features.some((f) => f.name === name)).toBe(false);
+    }
+  });
+
+  it("draws the link lights in the one neutral light colour of the drive bays (Req 29.11)", () => {
+    expect(SWITCH_LINK_LIGHTS.colour).toBe(HALL_COLOURS.patternLight);
+    expect(SWITCH_LINK_LIGHTS.colour).toBe(HOST_DRIVE_BAY_LIGHTS.colour);
+  });
+
+  it("draws the subnet variant as dashed ports without lights and one uplink, with VSW and SUBNET (Req 34.2)", () => {
+    const appearance = switchAppearance();
+    const features = shapeFeaturesOf(appearance, { represents: "subnet" });
+    expect(features).toEqual(SUBNET_SWITCH_VARIANT.features);
+    const [ports, uplink] = features;
+    expect(ports?.dashed).toBe(true);
+    expect(ports?.cells?.columns).toBe(16);
+    expect(ports === undefined ? 0 : rowsOf(ports)).toBe(2);
+    expect(uplink?.dashed).toBe(true);
+    expect(uplink?.rects).toHaveLength(1);
+    expect(uplink?.cells).toBeUndefined();
+    expect(features.some((f) => f.fill === "solid")).toBe(false);
+    expect(SUBNET_SWITCH_VARIANT.caption?.text).toBe(SWITCH_CAPTIONS.subnet);
+    expect(SWITCH_CAPTIONS.subnet).toBe("SUBNET");
+    expect(markerOf(appearance, { represents: "subnet" })).toBe(VIRTUAL_SWITCH_MARKER);
+    expectRightOfKindTag(features);
+  });
+
+  it("draws the virtual-network variant as eight wide dashed uplink slots and no other ports, with VSW and VNET (Req 34.3)", () => {
+    const appearance = switchAppearance();
+    const features = shapeFeaturesOf(appearance, { represents: "virtual network" });
+    expect(features).toEqual(VIRTUAL_NETWORK_SWITCH_VARIANT.features);
+    expect(features).toHaveLength(1);
+    const [uplinks] = features;
+    expect(uplinks?.dashed).toBe(true);
+    expect(uplinks?.cells).toEqual({ columns: 8, rows: 1 });
+    expect(uplinks?.rects).toHaveLength(1);
+    expect(VIRTUAL_NETWORK_SWITCH_VARIANT.caption?.text).toBe("VNET");
+    expect(markerOf(appearance, { represents: "virtual network" })).toBe(VIRTUAL_SWITCH_MARKER);
+    expectRightOfKindTag(features);
+  });
+
+  it("keys the three variants on represents, each with its own Face_Design key (Req 34.1 to 34.3)", () => {
+    expect(switchFaceVariant(undefined)).toBeUndefined();
+    expect(switchFaceVariant({})).toBeUndefined();
+    expect(switchFaceVariant({ represents: "subnet" })).toBe("subnet");
+    expect(switchFaceVariant({ represents: "Virtual Network" })).toBe("virtual-network");
+    expect(switchFaceDesignKey({})).toBe(SWITCH_FACE_DESIGN_KEYS.physical);
+    expect(switchFaceDesignKey({ represents: "SUBNET" })).toBe(SWITCH_FACE_DESIGN_KEYS.subnet);
+    expect(switchFaceDesignKey({ represents: "virtual network" })).toBe(
+      SWITCH_FACE_DESIGN_KEYS.virtualNetwork,
+    );
+    expect(new Set(Object.values(SWITCH_FACE_DESIGN_KEYS)).size).toBe(3);
+  });
+
+  it("gives no Switch Face_Design a Power_Button or a Type_Accent (Req 34.5)", () => {
+    const appearance = switchAppearance();
+    expect(appearance.typeAccent).toBeUndefined();
+    for (const fields of [{}, { represents: "subnet" }, { represents: "virtual network" }]) {
+      for (const f of shapeFeaturesOf(appearance, fields)) {
+        expect(f.name).not.toMatch(/power/);
+      }
     }
   });
 });

@@ -17,6 +17,7 @@ import { h } from "preact";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   DISCONNECT,
+  HOST,
   labIdentity,
   operationsHallResponse,
   operationsListResponse,
@@ -42,7 +43,12 @@ import { connectLabel } from "../overlays/account-panel-model.js";
 import type { OperationTargetKey } from "../state/displayed-state.js";
 import { InteractivePanel } from "./InteractivePanel.js";
 import type { OperationPick } from "./OperationControls.js";
-import { OPERATION_TEXTS, type OperationContext, runsAsText } from "./panel-model.js";
+import {
+  OPERATION_TEXTS,
+  type OperationContext,
+  PANEL_CONTROLS,
+  runsAsText,
+} from "./panel-model.js";
 
 afterEach(cleanUpOverlays);
 
@@ -60,7 +66,11 @@ function context(
 function setup(
   ctx: OperationContext,
   face: PanelFace,
-  options: { now?: () => number; hall?: ReturnType<typeof operationsHallResponse> } = {},
+  options: {
+    now?: () => number;
+    hall?: ReturnType<typeof operationsHallResponse>;
+    onPowerButton?: (key: EntityKey) => void;
+  } = {},
 ) {
   const { store } = storeHarness();
   receiveList(store, operationsListResponse());
@@ -85,6 +95,7 @@ function setup(
         return undefined;
       },
       ...(options.now === undefined ? {} : { now: options.now }),
+      ...(options.onPowerButton === undefined ? {} : { onPowerButton: options.onPowerButton }),
     }),
   );
   return { store, root, picks, signIns, targets };
@@ -101,6 +112,32 @@ function expectKeyboardControl(button: HTMLElement): void {
   button.focus();
   expect(document.activeElement).toBe(button);
 }
+
+describe("the Power_Button control of the Front_Panel (hall-polish Req 36.10, 36.16)", () => {
+  it("comes first among the Operation controls of a VM_Server, and Enter presses it", () => {
+    const pressed: EntityKey[] = [];
+    const { store, root } = setup(context("connected"), "front", {
+      onPowerButton: (key) => pressed.push(key),
+    });
+    const section = query(root, `section[aria-label="${OPERATION_TEXTS.heading}"]`);
+    const buttons = [...section.querySelectorAll<HTMLButtonElement>("button")];
+    expect(buttons[0]?.getAttribute("data-focus-id")).toContain(PANEL_CONTROLS.powerButton);
+    expect(textOf(buttons[0] as HTMLButtonElement)).toBe("Power_Button (Running)");
+    expect(buttons[1]?.classList.contains("rw-operation")).toBe(true);
+    const button = buttons[0] as HTMLButtonElement;
+    expectKeyboardControl(button);
+    update(() => button.click());
+    expect(pressed).toEqual([VM_RUN]);
+
+    // No Power_Button on a Host_Server's Front_Panel.
+    update(() => store.enterInteractive(HOST, "front"));
+    expect(
+      [...root.querySelectorAll("button")].some((b) =>
+        (b.getAttribute("data-focus-id") ?? "").includes(PANEL_CONTROLS.powerButton),
+      ),
+    ).toBe(false);
+  });
+});
 
 describe("Operation entries on the Front_Panel (Req 2.1, 2.2, 2.8, 2.9)", () => {
   it("lists the offered and not-permitted Operations with the Cloud_Identity name", () => {

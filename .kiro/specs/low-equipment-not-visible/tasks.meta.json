@@ -1,0 +1,296 @@
+{
+  "pbtResults": {
+    "1. Write bug condition exploration test": {
+      "status": "passed",
+      "failingExample": "Fails at step 1 (view), before any draw-path step. Reported case, every update order (first-response, entities-later, everything-later): \"step 1 (view): the box and Front_Panel of aws-demo:arn:aws:ec2:us-east-1:123456789012:instance/i-0abc1234def567890 in Rack_Slot 1 (0.000 m to 0.050 m above the floor) lies in the view of the camera at 0.600 m, 1.6 m high, heading 0.000: expected false to be true\". Same at the wall (1.2 m from the face). Property (1-40 VMs, from Rack_Slot 1 as the Layout_Mapper places them), shrunk: [{\"vms\":[{\"instanceId\":\"i-00000000000000000\",\"powerState\":\"Running\",\"health\":\"Healthy\",\"ipAddresses\":[]}],\"zone\":\"us-east-1a\",\"firstSlot\":1},\"first-response\",0.1]: Rack_Slot 1 is not in the view of the camera 1.1 m in front of the Rack. Steps 2-4 (instances, faceIndicators, equipmentFrameBatches, meshes) pass for every VM_Server whose Front_Panel is in the view, in every update order, with ARN keys and no vcpuCount/memoryBytes.",
+      "lastRunTimestamp": 1795955847003
+    },
+    "2. Rewrite the exploration test for both parts of Property 1": {
+      "status": "passed",
+      "failingExample": "(a) reported case: dMax of the front face of rack-1 is 1.200 m (1.1999999999999997), below 2.8 m; from it c1:vm-web-1 in Rack_Slot 1 (0.000-0.050 m) is out of view (lowest height in view 0.907 m), front and rear. (b) reported case: facePanel for c1:vm-web-1 (front, Rack_Slot 1, panel 0.000-0.050 m) stands 0.600 m from the face with pitch 0 (lowest height in view 1.254 m; aisle width 1.2 m): the panel is not in view; same for c1:vm-web-2 and both rear faces. Property (a), low-equipment halls, shrunk: one Host_Rack of 1 Rack_Slot with one Host_Server in slot 1, dMax 1.200 m. Property (b), low-equipment halls, shrunk: the same hall; facePanel stands 0.600 m from the face, level, and the panel centre at 1.0 m is below the view. Property (a), generated halls, shrunk: one VM_Rack of 1 slot, dMax 1.200 m. Property (b), generated halls with any aisle width, shrunk: one Rack with a Host_Server in Rack_Slot 1 and options {} (aisle 1.2 m), facePanel 0.600 m level, panel not in view.",
+      "lastRunTimestamp": 1795959958851
+    },
+    "3. Write preservation property tests (BEFORE implementing fix)": {
+      "status": "passed",
+      "lastRunTimestamp": 1795960833667
+    },
+    "4.8 Verify bug condition exploration test now passes": {
+      "status": "passed",
+      "lastRunTimestamp": 1795964642238
+    },
+    "4.9 Verify preservation tests still pass": {
+      "status": "passed",
+      "lastRunTimestamp": 1795964700383
+    }
+  },
+  "executionHistory": {
+    "1. Write bug condition exploration test": [
+      {
+        "executionId": "2e965e49-bfe9-4d6d-bac2-63bc9c0303f6",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795955026254
+      },
+      {
+        "executionId": "2e965e49-bfe9-4d6d-bac2-63bc9c0303f6",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795955035076
+      },
+      {
+        "executionId": "2e965e49-bfe9-4d6d-bac2-63bc9c0303f6",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795955892490
+      },
+      {
+        "executionId": "13a4c98d-0a65-4e50-8c6e-aadb5328e70c",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795958364794
+      }
+    ],
+    "2. Write preservation property tests (BEFORE implementing fix)": [
+      {
+        "executionId": "2e965e49-bfe9-4d6d-bac2-63bc9c0303f6",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795955026404
+      }
+    ],
+    "3.1 Implement the fix at the step that task 1 confirmed": [
+      {
+        "executionId": "2e965e49-bfe9-4d6d-bac2-63bc9c0303f6",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795955026674
+      }
+    ],
+    "3.2 Verify bug condition exploration test now passes": [
+      {
+        "executionId": "2e965e49-bfe9-4d6d-bac2-63bc9c0303f6",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795955026787
+      }
+    ],
+    "3.3 Verify preservation tests still pass": [
+      {
+        "executionId": "2e965e49-bfe9-4d6d-bac2-63bc9c0303f6",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795955026900
+      }
+    ],
+    "4. Checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "2e965e49-bfe9-4d6d-bac2-63bc9c0303f6",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795955027038
+      }
+    ],
+    "2. Rewrite the exploration test for both parts of Property 1": [
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795959321536
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795959333428
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795960008185
+      }
+    ],
+    "3. Write preservation property tests (BEFORE implementing fix)": [
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795959321667
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795960012751
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795960878343
+      }
+    ],
+    "4.1 Set the default aisle width in `placeHall`": [
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795959321793
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795960883267
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795961082737
+      }
+    ],
+    "4.2 Check every place derived from the aisle width or the Row pitch": [
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795959321899
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795961087550
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795961395385
+      }
+    ],
+    "4.3 Add the pitch to `Pose` and to the view math": [
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795959322011
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795961400483
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795961907968
+      }
+    ],
+    "4.4 Give the Navigation_Controller the pitch, by pointer and by keys": [
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795959322175
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795961913857
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795962205461
+      }
+    ],
+    "4.5 Add the look keys to the key map, the input controller, and the Keyboard_Help": [
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795959322417
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795962210345
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795962609852
+      }
+    ],
+    "4.6 Aim `facePanel` at the panel centre": [
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795959322524
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795962620560
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795962862580
+      }
+    ],
+    "4.7 Update existing tests that encode the old default width or a level camera": [
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795959322631
+      },
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795962868653
+      },
+      {
+        "executionId": "a13fa37f-11e4-47c8-9be2-26498bda98e3",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795964602396
+      }
+    ],
+    "4.8 Verify bug condition exploration test now passes": [
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795959322747
+      },
+      {
+        "executionId": "a13fa37f-11e4-47c8-9be2-26498bda98e3",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795964607022
+      },
+      {
+        "executionId": "a13fa37f-11e4-47c8-9be2-26498bda98e3",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795964656647
+      }
+    ],
+    "4.9 Verify preservation tests still pass": [
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795959322873
+      },
+      {
+        "executionId": "a13fa37f-11e4-47c8-9be2-26498bda98e3",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795964661529
+      },
+      {
+        "executionId": "a13fa37f-11e4-47c8-9be2-26498bda98e3",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795964715176
+      }
+    ],
+    "5. Checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "d77599b0-150a-4ac9-8666-7f42ec213688",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795959322990
+      },
+      {
+        "executionId": "a13fa37f-11e4-47c8-9be2-26498bda98e3",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795964719893
+      },
+      {
+        "executionId": "a13fa37f-11e4-47c8-9be2-26498bda98e3",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795964965394
+      }
+    ],
+    "4. Fix: 3.0 m aisles and camera pitch": [
+      {
+        "executionId": "a13fa37f-11e4-47c8-9be2-26498bda98e3",
+        "chatSessionId": "sess_a67394bc-bb2f-4c30-92e9-350db6dfa18b",
+        "timestamp": 1795964715342
+      }
+    ]
+  }
+}

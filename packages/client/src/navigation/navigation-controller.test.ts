@@ -6,7 +6,9 @@ import { describe, expect, it } from "vitest";
 import { fixedHall } from "../../test/support/fixed-hall.js";
 import { benchmarkWalk, walkLegs, walkPoseAt } from "../bench/benchmark-walk.js";
 import {
+  CAMERA_BODY,
   clampToWalkable,
+  ENTRANCE_PITCH,
   EYE_HEIGHT,
   isWalkable,
   PITCH_LIMIT,
@@ -17,6 +19,7 @@ import { HALL_FOV_Y_DEGREES, ZOOM_MIN_FACTOR, zoomedFovY } from "../renderer/cam
 import { defaultSettings, type RackwalkSettings } from "../settings/settings.js";
 import { facePanel } from "./face-panel.js";
 import { floorGuide, pathLength } from "./floor-guide.js";
+import { landingPoint } from "./landing.js";
 import {
   ARRIVAL_DURATION_MS,
   arrivalStartPose,
@@ -112,6 +115,18 @@ function setup(
   return { nav, clock, geometry };
 }
 
+/**
+ * `setup`, with the camera placed level at the Hall_Entrance's place and heading, for the tests of
+ * the pitch: the Hall_Entrance itself looks down by ENTRANCE_PITCH (hall-polish design choice 51).
+ */
+function levelSetup(...args: Parameters<typeof setup>) {
+  const context = setup(...args);
+  const level: Pose = { ...context.geometry.entrance, pitch: 0 };
+  context.nav.placeAt(level);
+  expect(context.nav.pose).toEqual(level);
+  return { ...context, level };
+}
+
 describe("NavigationController", () => {
   it("starts at the Hall_Entrance and walks inside the Walkable_Area", () => {
     const { nav, clock, geometry } = setup();
@@ -132,7 +147,8 @@ describe("NavigationController", () => {
     // Forward along the cross aisle to the far wall, then held against it.
     nav.press("forward");
     clock.advance(30_000);
-    expect(nav.pose.position.z).toBe(geometry.bounds.maxZ);
+    // The camera keeps the Camera_Body of 0.3 m from the wall (hall-polish task 54.1).
+    expect(nav.pose.position.z).toBe(geometry.bounds.maxZ - CAMERA_BODY);
     expect(nav.pose.position.x).toBe(start.x);
     const atWall = nav.pose;
     clock.advance(2_000);
@@ -143,7 +159,7 @@ describe("NavigationController", () => {
     nav.press("backward");
     clock.advance(30_000);
     nav.release("backward");
-    expect(nav.pose.position.z).toBe(geometry.bounds.minZ);
+    expect(nav.pose.position.z).toBe(geometry.bounds.minZ + CAMERA_BODY);
 
     // In the aisle in front of the Row, walking forward stops at the Row's footprint.
     const row = geometry.obstacles[0];
@@ -154,16 +170,22 @@ describe("NavigationController", () => {
     nav.press("forward");
     clock.advance(5_000);
     nav.release("forward");
-    expect(nav.pose.position.z).toBe(row.minZ);
+    expect(nav.pose.position.z).toBe(row.minZ - CAMERA_BODY);
     expect(nav.pose.position.x).toBe(midX);
 
     expect(frames.length).toBeGreaterThan(100);
-    for (const pose of frames) expect(isWalkable(geometry, toFloor(pose.position))).toBe(true);
+    for (const pose of frames) {
+      expect(isWalkable(geometry, toFloor(pose.position), CAMERA_BODY)).toBe(true);
+    }
   });
 
   it("moves to an Overview_Map point within 1 second, keeping the heading", () => {
     const { nav, clock, geometry } = setup();
-    const point = clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ));
+    const point = clampToWalkable(
+      geometry,
+      vec2(geometry.bounds.maxX, geometry.bounds.maxZ),
+      CAMERA_BODY,
+    );
     let arrivedAt: number | undefined;
     nav.onPoseChange((pose) => {
       if (arrivedAt === undefined && pose.position.x === point.x && pose.position.z === point.z) {
@@ -181,14 +203,19 @@ describe("NavigationController", () => {
     expect(nav.pose).toEqual({
       position: vec3(point.x, EYE_HEIGHT, point.z),
       heading: geometry.entrance.heading,
-      pitch: 0,
+      // The move keeps the pitch too: the Hall_Entrance's ENTRANCE_PITCH (design choice 51).
+      pitch: geometry.entrance.pitch,
     });
   });
 
   it("jumps to an Overview_Map point under reduced motion from the settings or the system", () => {
     for (const instant of [setup({ reducedMotion: true }), setup({}, true)]) {
       const { nav, geometry } = instant;
-      const point = clampToWalkable(geometry, vec2(geometry.bounds.minX, geometry.bounds.maxZ));
+      const point = clampToWalkable(
+        geometry,
+        vec2(geometry.bounds.minX, geometry.bounds.maxZ),
+        CAMERA_BODY,
+      );
       nav.moveToPoint(point);
       expect(nav.moving).toBe(false);
       expect(nav.pose.position).toEqual(vec3(point.x, EYE_HEIGHT, point.z));
@@ -278,7 +305,7 @@ describe("NavigationController eased moves along the walkable path", () => {
 describe("NavigationController pitch", () => {
   /** The controller with its view tilted by a Pointer_Look_Mode movement of `dy` pixels. */
   function tilted(dy: number, settings: Partial<RackwalkSettings> = {}) {
-    const context = setup(settings);
+    const context = levelSetup(settings);
     context.nav.beginLook();
     context.nav.look(0, dy);
     context.nav.endLook();
@@ -286,21 +313,21 @@ describe("NavigationController pitch", () => {
   }
 
   it("tilts up when the pointer moves up in Pointer_Look_Mode, and only there", () => {
-    const { nav, geometry } = setup();
+    const { nav, level } = levelSetup();
     nav.look(0, -100);
-    expect(nav.pose).toEqual(geometry.entrance);
+    expect(nav.pose).toEqual(level);
 
     nav.beginLook();
     nav.look(0, -100);
     expect(nav.pose.pitch).toBeCloseTo(100 * LOOK_RADIANS_PER_PIXEL, 12);
-    expect(nav.pose.heading).toBe(geometry.entrance.heading);
-    expect(nav.pose.position).toEqual(geometry.entrance.position);
+    expect(nav.pose.heading).toBe(level.heading);
+    expect(nav.pose.position).toEqual(level.position);
     nav.look(0, 200);
     expect(nav.pose.pitch).toBeCloseTo(-100 * LOOK_RADIANS_PER_PIXEL, 12);
   });
 
   it("holds the pitch within ±60 degrees", () => {
-    const level = setup().geometry.entrance;
+    const { level } = levelSetup();
     expect(lookStep(level, 0, -1e6).pitch).toBe(PITCH_LIMIT);
     expect(lookStep(level, 0, 1e6).pitch).toBe(-PITCH_LIMIT);
     expect(lookStep(level, 0, 0)).toBe(level);
@@ -316,8 +343,7 @@ describe("NavigationController pitch", () => {
   // hall-polish task 32.2: Requirement 17, criteria 8 and 9.
   it("multiplies the Pointer_Look_Mode turn by the look sensitivity, read at each movement", () => {
     const settings: Partial<RackwalkSettings> = { lookSensitivity: 2 };
-    const { nav, geometry } = setup(settings);
-    const start = geometry.entrance;
+    const { nav, level: start } = levelSetup(settings);
     nav.beginLook();
     nav.look(10, -10);
     expect(wrapAngle(nav.pose.heading - start.heading + 20 * LOOK_RADIANS_PER_PIXEL)).toBeCloseTo(
@@ -369,7 +395,7 @@ describe("NavigationController pitch", () => {
   });
 
   it("tilts at 45 degrees per second while a look key is held, and stops at the limit", () => {
-    const { nav, clock } = setup();
+    const { nav, clock } = levelSetup();
     nav.pressLook("up");
     clock.advance(1_000);
     expect(LOOK_KEY_RADIANS_PER_SECOND).toBe(Math.PI / 4);
@@ -388,7 +414,7 @@ describe("NavigationController pitch", () => {
   });
 
   it("caps one stalled frame of a held look key at MAX_WALK_SECONDS", () => {
-    const { nav, clock } = setup();
+    const { nav, clock } = levelSetup();
     nav.pressLook("down");
     clock.stall(2_000);
     expect(nav.pose.pitch).toBeCloseTo(-LOOK_KEY_RADIANS_PER_SECOND * MAX_WALK_SECONDS, 12);
@@ -415,7 +441,9 @@ describe("NavigationController pitch", () => {
 
   it("ends an animated move when a look key is pressed", () => {
     const { nav, geometry } = setup();
-    nav.moveToPoint(clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ)));
+    nav.moveToPoint(
+      clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ), CAMERA_BODY),
+    );
     expect(nav.moving).toBe(true);
     nav.pressLook("up");
     expect(nav.moving).toBe(false);
@@ -464,7 +492,9 @@ describe("NavigationController pitch", () => {
     expect(nav.pose.position.z).toBeGreaterThan(geometry.entrance.position.z);
     expect(nav.pose.pitch).toBe(pitch);
 
-    nav.moveToPoint(clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ)));
+    nav.moveToPoint(
+      clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ), CAMERA_BODY),
+    );
     clock.advance(MAX_MOVE_DURATION_MS + 16);
     expect(nav.pose.pitch).toBe(pitch);
 
@@ -475,12 +505,12 @@ describe("NavigationController pitch", () => {
     expect(clamped.pitch).toBe(pitch);
   });
 
-  it("opens a Data_Hall level at its Hall_Entrance", () => {
+  it("opens a Data_Hall at its Hall_Entrance, looking down by ENTRANCE_PITCH", () => {
     const { nav, geometry } = tilted(-150);
-    expect(nav.pose.pitch).not.toBe(0);
+    expect(nav.pose.pitch).not.toBe(ENTRANCE_PITCH);
     expect(nav.openDataHall(geometry.dataHallId)).toBe(true);
     expect(nav.pose).toEqual(geometry.entrance);
-    expect(nav.pose.pitch).toBe(0);
+    expect(nav.pose.pitch).toBe(ENTRANCE_PITCH);
   });
 });
 
@@ -531,8 +561,7 @@ describe("NavigationController turning", () => {
   });
 
   it("turns, walks, and tilts in the same frames", () => {
-    const { nav, clock, geometry } = setup();
-    const start = geometry.entrance;
+    const { nav, clock, geometry, level: start } = levelSetup();
     nav.press("forward");
     nav.pressLook("up");
     nav.pressTurn("left");
@@ -564,7 +593,9 @@ describe("NavigationController turning", () => {
 
   it("ends an animated move where it stands when a Turn_Key is pressed, and turns from there", () => {
     const { nav, clock, geometry } = setup();
-    nav.moveToPoint(clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ)));
+    nav.moveToPoint(
+      clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ), CAMERA_BODY),
+    );
     clock.advance(MIN_MOVE_DURATION_MS / 2);
     expect(nav.moving).toBe(true);
     const mid = nav.pose;
@@ -603,7 +634,9 @@ describe("NavigationController turning", () => {
 
   it("ends a running move at its current pose with turnBy", () => {
     const { nav, clock, geometry } = setup();
-    nav.moveToPoint(clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ)));
+    nav.moveToPoint(
+      clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ), CAMERA_BODY),
+    );
     clock.advance(MIN_MOVE_DURATION_MS / 2);
     const mid = nav.pose;
     nav.turnBy(-0.5);
@@ -614,12 +647,12 @@ describe("NavigationController turning", () => {
   });
 
   it("still turns and tilts with look only inside Pointer_Look_Mode", () => {
-    const { nav, geometry } = setup();
+    const { nav, level } = levelSetup();
     nav.look(40, -40);
-    expect(nav.pose).toEqual(geometry.entrance);
+    expect(nav.pose).toEqual(level);
     nav.beginLook();
     nav.look(40, -40);
-    expectHeading(nav.pose.heading, geometry.entrance.heading - 40 * LOOK_RADIANS_PER_PIXEL);
+    expectHeading(nav.pose.heading, level.heading - 40 * LOOK_RADIANS_PER_PIXEL);
     expect(nav.pose.pitch).toBeCloseTo(40 * LOOK_RADIANS_PER_PIXEL, 12);
     nav.look(0, -1e6);
     expect(nav.pose.pitch).toBe(PITCH_LIMIT);
@@ -682,7 +715,9 @@ describe("NavigationController Viewpoint_History", () => {
     const { nav, clock, geometry } = setup();
     const start = nav.pose;
     nav.recordedMove("overview-map", () =>
-      nav.moveToPoint(clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ))),
+      nav.moveToPoint(
+        clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ), CAMERA_BODY),
+      ),
     );
     clock.advance(MAX_MOVE_DURATION_MS + 16);
     expect(nav.back()).toBe(true);
@@ -772,21 +807,30 @@ describe("NavigationController movement additions", () => {
   it("walks to a clicked floor point along the walkable path, and Back returns", () => {
     const { nav, clock, geometry } = setup();
     const start = nav.pose;
-    const point = clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ));
+    const point = clampToWalkable(
+      geometry,
+      vec2(geometry.bounds.maxX, geometry.bounds.maxZ),
+      CAMERA_BODY,
+    );
     const frames: Pose[] = [];
     nav.onPoseChange((pose) => frames.push(pose));
+    // The walk ends at the landing pose of the point, level, with the heading kept (hall-polish
+    // Requirement 45, criteria 5 and 6).
+    const landing = landingPoint(geometry, point);
 
     expect(nav.walkToFloorPoint(point)).toBe(true);
     expect(nav.moving).toBe(true);
     clock.advance(MAX_MOVE_DURATION_MS + 16);
     expect(nav.moving).toBe(false);
     expect(nav.pose).toEqual({
-      position: vec3(point.x, EYE_HEIGHT, point.z),
+      position: vec3(landing.x, EYE_HEIGHT, landing.z),
       heading: start.heading,
-      pitch: start.pitch,
+      pitch: 0,
     });
     expect(frames.length).toBeGreaterThan(10);
-    for (const pose of frames) expect(isWalkable(geometry, toFloor(pose.position))).toBe(true);
+    for (const pose of frames) {
+      expect(isWalkable(geometry, toFloor(pose.position), CAMERA_BODY)).toBe(true);
+    }
     expect(nav.historyEntries()).toEqual([
       { dataHall: geometry.dataHallId, pose: start, move: "floor-click" },
     ]);
@@ -799,10 +843,15 @@ describe("NavigationController movement additions", () => {
 
   it("walks to a clicked floor point at once under reduced motion", () => {
     const { nav, geometry } = setup({ reducedMotion: true });
-    const point = clampToWalkable(geometry, vec2(geometry.bounds.maxX, geometry.bounds.maxZ));
+    const point = clampToWalkable(
+      geometry,
+      vec2(geometry.bounds.maxX, geometry.bounds.maxZ),
+      CAMERA_BODY,
+    );
     nav.walkToFloorPoint(point);
     expect(nav.moving).toBe(false);
-    expect(nav.pose.position).toEqual(vec3(point.x, EYE_HEIGHT, point.z));
+    const landing = landingPoint(geometry, point);
+    expect(nav.pose.position).toEqual(vec3(landing.x, EYE_HEIGHT, landing.z));
   });
 
   it("raises the camera into the Overhead_View, sets its height from 6 to 30 m, and pans within the walls", () => {
@@ -872,13 +921,14 @@ describe("NavigationController movement additions", () => {
     expect(above.position.y).toBe(OVERHEAD_HEIGHT);
 
     expect(nav.toggleOverheadView()).toBe(true);
-    const floor = clampToWalkable(geometry, overheadViewCentre(above));
+    // The nearest point that keeps the Camera_Body (hall-polish task 54.1).
+    const floor = clampToWalkable(geometry, overheadViewCentre(above), CAMERA_BODY);
     expect(nav.pose).toEqual({
       position: vec3(floor.x, EYE_HEIGHT, floor.z),
       heading: above.heading,
       pitch: 0,
     });
-    expect(isWalkable(geometry, floor)).toBe(true);
+    expect(isWalkable(geometry, floor, CAMERA_BODY)).toBe(true);
     expect(nav.overheadView).toBe(false);
 
     // Both moves are in the Viewpoint_History; Back returns to the view from above.

@@ -12,7 +12,8 @@
 // 2. Every other Row is placed again without its Equipment, by `placeHall` over a copy of the
 //    Layout whose unnamed Racks hold no placements; a Row's and its Racks' placements do not
 //    depend on the Equipment, but for the Racks' `blankingSlots`, which are taken again from the
-//    Layout's placements (`withLayoutBlanking`). Such a Row keeps its previous Equipment geometry when its Row and
+//    Layout's placements (`withLayoutBlanking`); the Rack_Core (`core`) is carried with the rest
+//    of the Rack placement, as it does not depend on the Equipment. Such a Row keeps its previous Equipment geometry when its Row and
 //    Rack placements equal the previous ones and every placement of its Racks matches the previous
 //    Equipment geometry (Rack, Equipment_Kind, first Rack_Slot, and height in Rack_Slots), from
 //    which the Equipment geometry follows. A Row that fails the check is placed again with its
@@ -20,8 +21,11 @@
 //    its own for the blocks. A Row added to block b leaves the blocks before b in place, and b
 //    keeps its index; when the Row changes L_b, every later block moves by one translation. A new
 //    Zone_Block that makes ceil(k / 2) grow can also move one Zone_Block from beyond the
-//    Regional_Block to before it (decisions item 45). No Row widens a side: each side is sized by
-//    Racks_Per_Row, which no Row of the Layout exceeds. A change of `options.racksPerRow` moves the frame and every Row.
+//    Regional_Block to before it (decisions item 45). Each side is W Racks wide, the longest
+//    Row rounded up to a multiple of 5 (hall-polish design choice 48): a change that moves W
+//    moves the cross aisle, the far wall, and every Row, which the check finds, and reports
+//    `frameMoved`. A change of `options.racksPerRow` changes where the Free_Rack_Positions stop,
+//    which is Decoration and so also reports `frameMoved`.
 // 3. Each Row, Rack, Equipment, and frame value that equals its previous one by value is the
 //    previous object, so readers that compare identity (the Component instances compare
 //    `geometry.equipment.get(key)` with the one they were built from) keep their work, and a change
@@ -49,8 +53,8 @@ export interface RePlacedHall {
   /** Equals `placeHall(dataHall, options)`; `previous` itself when nothing moved. */
   geometry: HallGeometry;
   /**
-   * Whether the walls, the cross aisle, the cross tray, the Hall_Entrance, the options, or the
-   * Decoration moved.
+   * Whether W, the walls, the cross aisle, the cross tray, the Hall_Entrance, the options, or the
+   * Decoration (with the outlines of the Free_Rack_Positions) moved.
    */
   frameMoved: boolean;
   /** Rows placed, removed, or whose placement differs from `previous`. */
@@ -150,6 +154,8 @@ export function rePlaceHall(
   const geometry: HallGeometry = {
     dataHallId: placed.dataHallId,
     options: reuseOptions(prev?.options, placed.options, frame),
+    // A change of W moves the cross aisle, the far wall, and every Row (design choice 48).
+    sideRacks: reuseFrame(prev?.sideRacks, placed.sideRacks, frame),
     bounds: reuseFrame(prev?.bounds, placed.bounds, frame),
     entrance: reuseFrame(prev?.entrance, placed.entrance, frame),
     aisles,

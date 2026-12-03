@@ -11,7 +11,7 @@ import { type FixedRow, fixedComponent, fixedHall } from "../../test/support/fix
 import { isWalkable } from "../geometry/place-hall.js";
 import { vec2 } from "../geometry/vec.js";
 import type { ArriveOptions } from "../navigation/navigation-controller.js";
-import { type BenchClient, BenchMode, parseBenchOptions } from "./bench-mode.js";
+import { type BenchClient, BenchMode, benchRackCounts, parseBenchOptions } from "./bench-mode.js";
 import { benchmarkWalk, walkPoseAt } from "./benchmark-walk.js";
 import { windowStats } from "./window-stats.js";
 
@@ -134,6 +134,10 @@ describe("bench smoke", () => {
     expect(mode.results.drawCalls).toMatchObject({ min: 100, max: 102 });
     expect(mode.results.drawCalls?.frames).toBeGreaterThan(1000);
     expect(mode.results.stats?.slowestWindow?.fps).toBeCloseTo(62.5, 0);
+    // The Racks of each Rack_Kind with their Rack_Slot counts (hall-polish task 66.2).
+    expect(mode.results.racks).toEqual(benchRackCounts(state));
+    expect(mode.results.racks?.reduce((sum, { racks }) => sum + racks, 0)).toBe(12);
+    expect(mode.results.racks?.every(({ slotCounts }) => slotCounts.join() === "20")).toBe(true);
     expect(mode.hooks.pose()).toEqual(walkPoseAt(benchmarkWalk(geometry, state), Infinity));
   });
 
@@ -157,5 +161,34 @@ describe("bench smoke", () => {
     expect([...mode.hooks.reducedRows]).toEqual(["lighting", "linkStyle"]);
     expect(mode.results.reducedRows).toEqual(["lighting", "linkStyle"]);
     expect(parseBenchOptions("?bench")?.reducedRows).toEqual([]);
+    // The rows of the Requirement 46 table (hall-polish task 66.2).
+    expect(
+      parseBenchOptions("?bench=update&rows=patternZoneTone,reliefHighlight")?.reducedRows,
+    ).toEqual(["patternZoneTone", "reliefHighlight"]);
+  });
+
+  it("counts the Racks of each Rack_Kind with their distinct Rack_Slot counts", () => {
+    const layout = {
+      rows: [
+        {
+          racks: [
+            { rackKind: "VM_Rack", slotCount: 30 },
+            { rackKind: "Host_Rack", slotCount: 20 },
+          ],
+        },
+        {
+          racks: [
+            { rackKind: "VM_Rack", slotCount: 40 },
+            { rackKind: "VM_Rack", slotCount: 30 },
+          ],
+        },
+      ],
+    };
+    expect(benchRackCounts({ layout } as unknown as Parameters<typeof benchRackCounts>[0])).toEqual(
+      [
+        { rackKind: "Host_Rack", racks: 1, slotCounts: [20] },
+        { rackKind: "VM_Rack", racks: 3, slotCounts: [30, 40] },
+      ],
+    );
   });
 });

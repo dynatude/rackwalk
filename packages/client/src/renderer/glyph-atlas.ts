@@ -3,8 +3,9 @@
 // on a 2D canvas and creates three.js objects. The packing, the text layout, and the instance
 // data are the pure functions of `glyph-layout.ts`.
 //
-// Two atlases are built once at load, for `ATLAS_CHARSET`: Medium for the labels and Bold for the
-// Short_Rack_Name and the Row sign titles (hall-polish design choice 10). Each is one texture with
+// Three atlases are built once at load, for `ATLAS_CHARSET`: Medium for the labels and Bold for the
+// Short_Rack_Name and the Row sign titles (hall-polish design choice 10), and Mono, in IBM Plex
+// Mono Medium, for the names on Equipment faces (design choice 36). Each is one texture with
 // mip levels 0 to 3 on the 8-texel cell grid of `glyph-layout.ts`. A label is one line of text on
 // a face, at a given world height; each glyph with ink is one instance of a unit quad, so all
 // labels of one `TextQuads` draw in a single call, and `WeightedTextQuads` draws each weight with
@@ -78,8 +79,15 @@ export interface GlyphAtlas {
   dispose(): void;
 }
 
-/** The atlas of each weight of the Hall_View labels (hall-polish design choice 10). */
-export type GlyphAtlases = Readonly<Record<TextWeight, GlyphAtlas>>;
+/**
+ * The atlas of each weight of the Hall_View labels (hall-polish design choice 10), and the Mono
+ * atlas of the names on Equipment faces in IBM Plex Mono Medium (design choice 36), which a layer
+ * draws with a `TextQuads` mesh of its own, one draw call.
+ */
+export type GlyphAtlases = Readonly<Record<TextWeight, GlyphAtlas> & { mono: GlyphAtlas }>;
+
+/** The CSS font weight of the Mono atlas: IBM Plex Mono Medium 500. */
+export const MONO_ATLAS_FONT_WEIGHT = "500";
 
 /** The CSS font weight that each atlas is drawn in: Medium 500 and Bold 700. */
 export const GLYPH_ATLAS_FONT_WEIGHTS: Readonly<Record<TextWeight, string>> = {
@@ -130,13 +138,22 @@ export function buildGlyphAtlas(options: Partial<GlyphAtlasOptions> = {}): Glyph
   };
 }
 
-/** Builds the Medium and the Bold atlas, each one texture, in the given font family. */
+/**
+ * Builds the Medium and the Bold atlas in `fontFamily` and the Mono atlas in `monoFontFamily`
+ * (absent: the default family), each one texture.
+ */
 export function buildGlyphAtlases(
-  options: Partial<Omit<GlyphAtlasOptions, "fontWeight">> = {},
+  options: Partial<Omit<GlyphAtlasOptions, "fontWeight">> & { monoFontFamily?: string } = {},
 ): GlyphAtlases {
+  const { monoFontFamily, ...rest } = options;
   return {
-    medium: buildGlyphAtlas({ ...options, fontWeight: GLYPH_ATLAS_FONT_WEIGHTS.medium }),
-    bold: buildGlyphAtlas({ ...options, fontWeight: GLYPH_ATLAS_FONT_WEIGHTS.bold }),
+    medium: buildGlyphAtlas({ ...rest, fontWeight: GLYPH_ATLAS_FONT_WEIGHTS.medium }),
+    bold: buildGlyphAtlas({ ...rest, fontWeight: GLYPH_ATLAS_FONT_WEIGHTS.bold }),
+    mono: buildGlyphAtlas({
+      ...rest,
+      fontFamily: monoFontFamily ?? DEFAULT_GLYPH_ATLAS_OPTIONS.fontFamily,
+      fontWeight: MONO_ATLAS_FONT_WEIGHT,
+    }),
   };
 }
 

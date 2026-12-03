@@ -2,6 +2,7 @@
   "name": "@rackwalk/extension-network",
   "version": "0.0.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "Rackwalk Network_Extension: Network_Ports, Virtual_Interfaces, Networks, Switches, Network_Racks, and Network_Cables.",
   "type": "module",
   "main": "./dist/index.js",

@@ -1,0 +1,404 @@
+{
+  "pbtResults": {
+    "1. Write bug condition exploration test for the hidden labels": {
+      "status": "passed",
+      "failingExample": "Fails on unfixed code as expected. Every fixed case: \"label of c1:vif-0 … c1:vif-3 / c1:port-0 … c1:port-7 / c1:swport-0 … c1:swport-2 / c1:sensor-1 stands 0.0010 m off the face, behind the plate at 0.0015 m\". Polygon offset: Component label TextQuads material has polygonOffset = false. Generated (seed 2079497308, shrunk): one Host_Server with one front Component Comp_1_0 (display field f0, no appearance, plain marker): \"label of conn-1:c2 stands 0.0010 m off the face, behind the plate at 0.0015 m\". Label text, plain-marker kind name, \"Label: not reported\", 9 mm em, and fit (k = 1) all pass.",
+      "lastRunTimestamp": 1796034087314
+    },
+    "2. Write bug condition exploration test for markers over the face furniture": {
+      "status": "passed",
+      "failingExample": "VM_Server rear, 2 VIFs: marker of c1:vif-0 (u -0.1430 to -0.1270) overlaps the marker text of c1:vm-1 (u -0.1519 to -0.1172); 3-4 VIFs: marker of c1:vif-0 overlaps the marker band (u -0.2360 to -0.1560); Switch: markers/labels overlap face label \"Switch_Equipment\"; VM front 12 Sensors: labels of c1:vmsensor-10/11 overlap the Power_Indicator; generated (seed -1188517874): label of conn-1:c6 is 0.0060 m (< clearance) from the face label of conn-1:e4.",
+      "lastRunTimestamp": 1796034311173
+    },
+    "4. Write preservation property tests for the Equipment drawing and the Component looks (BEFORE implementing fix)": {
+      "status": "passed",
+      "lastRunTimestamp": 1796034677780
+    },
+    "5. Write preservation property tests for the position readers (BEFORE implementing fix)": {
+      "status": "passed",
+      "lastRunTimestamp": 1796035300343
+    },
+    "6.12 Verify the label exploration test now passes": {
+      "status": "passed",
+      "lastRunTimestamp": 1796037692846
+    },
+    "6.13 Verify the furniture exploration test now passes": {
+      "status": "passed",
+      "lastRunTimestamp": 1796038089370
+    },
+    "6.14 Verify the Equipment and Component looks preservation tests still pass": {
+      "status": "passed",
+      "lastRunTimestamp": 1796038342944
+    },
+    "6.15 Verify the position reader preservation tests still pass": {
+      "status": "passed",
+      "lastRunTimestamp": 1796038391689
+    }
+  },
+  "executionHistory": {
+    "1. Write bug condition exploration test for the hidden labels": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033602254
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033615728
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796034116092
+      }
+    ],
+    "2. Write bug condition exploration test for markers over the face furniture": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033602413
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796034120238
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796034331978
+      }
+    ],
+    "3. Split the Component-dependent digests out of the low-equipment preservation baseline (BEFORE implementing fix)": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033602633
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796034336219
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796034454194
+      }
+    ],
+    "4. Write preservation property tests for the Equipment drawing and the Component looks (BEFORE implementing fix)": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033602710
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796034458297
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796034695561
+      }
+    ],
+    "5. Write preservation property tests for the position readers (BEFORE implementing fix)": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033602827
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796034700177
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796035317232
+      }
+    ],
+    "6.1 Add the shared face layout `src/geometry/face-layout.ts`": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033603010
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796035323292
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796035615800
+      }
+    ],
+    "6.2 Build the face furniture table in `src/render-model/face-furniture.ts`": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033603183
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796035620176
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796035813767
+      }
+    ],
+    "6.3 Carry the table in the geometry options": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033603276
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796035817520
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796035926945
+      }
+    ],
+    "6.4 Read the Component grid from the Component area in `src/geometry/component-position.ts`": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033603374
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796035931026
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796036096604
+      }
+    ],
+    "6.5 Move every position reader to the Component area": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033603457
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796036100734
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796036355708
+      }
+    ],
+    "6.6 Put the labels in front of the plate and fit them to their cell": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033603549
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796036359949
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796036764192
+      }
+    ],
+    "6.7 Have the Hall_Renderer pass the real table": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033603823
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796036768689
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796037066510
+      }
+    ],
+    "6.8 Update existing tests that assert concrete Component coordinates or grid shares": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033603916
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796037071049
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796037227809
+      }
+    ],
+    "6.9 Add the integration tests": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033604019
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796037233004
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796037430253
+      }
+    ],
+    "6.10 Update the hall-view design text": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033604117
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796037433913
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796037511827
+      }
+    ],
+    "6.11 Switch the test seams and re-record the Component-dependent low-equipment digests": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033604356
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796037515851
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796037661380
+      }
+    ],
+    "6.12 Verify the label exploration test now passes": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033604493
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796037667111
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796037702069
+      }
+    ],
+    "6.13 Verify the furniture exploration test now passes": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033604708
+      },
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796037706315
+      },
+      {
+        "executionId": "ca7078e0-722c-4852-8d66-167991a812d9",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796038301580
+      }
+    ],
+    "6.14 Verify the Equipment and Component looks preservation tests still pass": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033605065
+      },
+      {
+        "executionId": "ca7078e0-722c-4852-8d66-167991a812d9",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796038306361
+      },
+      {
+        "executionId": "ca7078e0-722c-4852-8d66-167991a812d9",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796038353457
+      }
+    ],
+    "6.15 Verify the position reader preservation tests still pass": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033605199
+      },
+      {
+        "executionId": "ca7078e0-722c-4852-8d66-167991a812d9",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796038357300
+      },
+      {
+        "executionId": "ca7078e0-722c-4852-8d66-167991a812d9",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796038401648
+      }
+    ],
+    "7. Checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "791d41ac-35c0-44cb-941a-4e124dc615cf",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796033605407
+      },
+      {
+        "executionId": "ca7078e0-722c-4852-8d66-167991a812d9",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796038405682
+      },
+      {
+        "executionId": "ca7078e0-722c-4852-8d66-167991a812d9",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796038689916
+      }
+    ],
+    "6. Fix: one face layout for Components and furniture, and labels in front of the plate": [
+      {
+        "executionId": "ca7078e0-722c-4852-8d66-167991a812d9",
+        "chatSessionId": "sess_477b1105-559b-4df1-bbb2-914bd1958482",
+        "timestamp": 1796038401784
+      }
+    ]
+  }
+}

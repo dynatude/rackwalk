@@ -15,6 +15,12 @@
 // - The glow around each lit Status_LED and Rack_Beacon light band is `rwGlow`, drawn by the glow
 //   materials of this module (`createGlowMaterial`, `createBeaconGlowMaterial`) as additive quads
 //   around the lights. A glow is not drawn in the unlit half of a Critical blink (`glowTerm`).
+// - The Relief_Highlight on the bezels and edges of each Face_Design is `rwRelief`, which the face
+//   shader (`face-material.ts`) adds from the normal-map layer of `face-paint.ts` and the
+//   `RELIEF_FIXTURE_COUNT` Light_Fixture centre lines nearest the camera, chosen each frame by
+//   `updateLightingView` (hall-polish task 60.3; design choice 41; Requirement 38, criteria 6 to
+//   9). It is strongest where the normal bisects the directions to the camera and to a
+//   Light_Fixture, full to 3 m and none from 6 m (`reliefHighlight`, `reliefFade`).
 // - The fog of `render-model/shading.ts` (`applyFog`, with `FOG_DENSITY`, `STATUS_LIGHT_FOG_STRENGTH`,
 //   and `FOG_COLOUR`) is added to every material of the hall scene by `installHallLighting`, at
 //   half strength where `material.userData.rwFogStrength` says so (the Status_LEDs, the light
@@ -86,6 +92,24 @@ export const GLOW_SIZE_FACTOR = 1.5;
 /** And at least this many pixels beyond the light's edge (Requirement 6, criterion 5: ≥ 2). */
 export const GLOW_MIN_PIXELS = 2.5;
 
+/**
+ * The Relief_Highlight (hall-polish task 60.3; design choice 41; Requirement 38, criteria 6 to 9):
+ * the added linear light at full strength, on an edge of full strength whose normal bisects the
+ * directions to the camera and to a Light_Fixture. 0.05 keeps every Status_LED at 3:1 or more
+ * even against its bezel window with the whole highlight added (`lighting.relief.test.ts`): the dimmest
+ * Health_State colour, Critical `#ff5c5c` at relative luminance 0.297, against the bezel `#0e1012`
+ * at 0.005 plus 0.05 gives (0.347) / (0.105) = 3.3.
+ */
+export const RELIEF_GAIN = 0.05;
+/** The exponent of the bisector term: how narrowly the highlight follows the bisecting normal. */
+export const RELIEF_SHININESS = 24;
+/** The highlight is full up to this distance from the camera, in metres (decisions item 104). */
+export const RELIEF_FULL_DISTANCE = 3;
+/** And fades linearly to none at this distance. */
+export const RELIEF_FADE_DISTANCE = 6;
+/** The Light_Fixtures nearest the camera that light the Relief_Highlight, chosen each frame. */
+export const RELIEF_FIXTURE_COUNT = 8;
+
 /** The distance from a Light_Fixture centre line that the light field holds, in metres. */
 export const LIGHT_FIELD_POOL_RANGE = 3;
 /** The signed distance from a footprint that the light field holds, either way, in metres. */
@@ -132,6 +156,76 @@ export function glowTerm(t: number, lit: boolean): number {
 /** The glow's reach beyond each edge of a light of half-size `half`, at `pixel` metres per pixel. */
 export function glowMargin(half: number, pixel: number): number {
   return Math.max((GLOW_SIZE_FACTOR - 1) * half, GLOW_MIN_PIXELS * pixel);
+}
+
+/** The Relief_Highlight's strength at `distance` metres from the camera: 1 to 3 m, 0 from 6 m. */
+export function reliefFade(distance: number): number {
+  const t = (distance - RELIEF_FULL_DISTANCE) / (RELIEF_FADE_DISTANCE - RELIEF_FULL_DISTANCE);
+  return 1 - Math.min(1, Math.max(0, t));
+}
+
+type Vec3Like = { readonly x: number; readonly y: number; readonly z: number };
+
+function unit(v: Vec3Like): Vec3Like {
+  const len = Math.hypot(v.x, v.y, v.z);
+  return len > 0 ? { x: v.x / len, y: v.y / len, z: v.z / len } : { x: 0, y: 0, z: 0 };
+}
+
+/**
+ * The added linear light of the Relief_Highlight at one point of a face (`rwRelief`): `normal` is
+ * the normal map's normal there, `toCamera` and `toLight` the directions from the point to the
+ * camera and to a Light_Fixture (any length), `edge` the normal layer's edge strength from 0 to 1,
+ * `distance` the metres to the camera, and `lighting` the `rwLighting` strength (0 under
+ * Base_Lighting and in the Reduced_Detail_Mode). Strongest where `normal` bisects the two
+ * directions (Requirement 38, criterion 7).
+ */
+export function reliefHighlight(
+  normal: Vec3Like,
+  toCamera: Vec3Like,
+  toLight: Vec3Like,
+  edge: number,
+  distance: number,
+  lighting = 1,
+): number {
+  const v = unit(toCamera);
+  const l = unit(toLight);
+  const h = unit({ x: v.x + l.x, y: v.y + l.y, z: v.z + l.z });
+  const n = unit(normal);
+  const facing = Math.max(0, n.x * h.x + n.y * h.y + n.z * h.z);
+  const e = Math.min(1, Math.max(0, edge));
+  return RELIEF_GAIN * e * facing ** RELIEF_SHININESS * reliefFade(distance) * lighting;
+}
+
+/** A Light_Fixture centre line on the floor plan: its ends (x, z), at `LIGHT_FIXTURE_HEIGHT`. */
+export interface FixtureLine {
+  readonly ax: number;
+  readonly az: number;
+  readonly bx: number;
+  readonly bz: number;
+}
+
+/** The floor-plan distance from (x, z) to `line`. */
+function lineDistance(line: FixtureLine, x: number, z: number): number {
+  const dx = line.bx - line.ax;
+  const dz = line.bz - line.az;
+  const len2 = dx * dx + dz * dz;
+  const s =
+    len2 > 0 ? Math.min(1, Math.max(0, ((x - line.ax) * dx + (z - line.az) * dz) / len2)) : 0;
+  return Math.hypot(x - line.ax - s * dx, z - line.az - s * dz);
+}
+
+/** The at most `count` lines of `lines` nearest to (x, z), nearest first. Pure. */
+export function nearestFixtureLines(
+  lines: readonly FixtureLine[],
+  x: number,
+  z: number,
+  count: number = RELIEF_FIXTURE_COUNT,
+): FixtureLine[] {
+  return lines
+    .map((line) => ({ line, d: lineDistance(line, x, z) }))
+    .sort((a, b) => a.d - b.d)
+    .slice(0, Math.max(0, count))
+    .map(({ line }) => line);
 }
 
 // ---- The light field ----------------------------------------------------------------------------
@@ -278,6 +372,17 @@ export interface LightingUniforms {
   rwLightFieldRect: IUniform<Vector4>;
   /** 1 while a light field of an open Data_Hall is set. */
   rwHasLightField: IUniform<number>;
+  /**
+   * The Light_Fixture centre lines nearest the camera (ax, az, bx, bz), which light the
+   * Relief_Highlight; the first `rwReliefFixtureCount` are set.
+   */
+  rwReliefFixtures: IUniform<Vector4[]>;
+  rwReliefFixtureCount: IUniform<number>;
+  /**
+   * 1 with the Relief_Highlight, 0 without it (the `reliefHighlight` row of hall-polish
+   * Requirement 46's table, in the Reduced_Detail_Mode).
+   */
+  rwReliefStrength: IUniform<number>;
 }
 
 /** The `LIGHTING` uniform block, one for the client. */
@@ -293,8 +398,26 @@ export const LIGHTING: { readonly uniforms: LightingUniforms } = {
     rwLightField: { value: emptyField() },
     rwLightFieldRect: { value: new Vector4(0, 0, 1, 1) },
     rwHasLightField: { value: 0 },
+    rwReliefFixtures: {
+      value: Array.from({ length: RELIEF_FIXTURE_COUNT }, () => new Vector4()),
+    },
+    rwReliefFixtureCount: { value: 0 },
+    rwReliefStrength: { value: 1 },
   },
 };
+
+/** The Light_Fixture centre lines of the open Data_Hall, for the Relief_Highlight. */
+let fixtureLines: readonly FixtureLine[] = [];
+
+/** Writes the lines nearest (x, z) into `rwReliefFixtures`. */
+function updateReliefFixtures(x: number, z: number): void {
+  const u = LIGHTING.uniforms;
+  const nearest = nearestFixtureLines(fixtureLines, x, z);
+  nearest.forEach((line, i) => {
+    u.rwReliefFixtures.value[i]?.set(line.ax, line.az, line.bx, line.bz);
+  });
+  u.rwReliefFixtureCount.value = nearest.length;
+}
 
 /** Sets the light field of the open Data_Hall's geometry, or clears it for `null`. */
 export function setLightField(geometry: HallGeometry | null): void {
@@ -303,8 +426,16 @@ export function setLightField(geometry: HallGeometry | null): void {
   if (geometry === null) {
     u.rwLightField.value = emptyField();
     u.rwHasLightField.value = 0;
+    fixtureLines = [];
+    u.rwReliefFixtureCount.value = 0;
     return;
   }
+  fixtureLines = geometry.decoration.lightFixtures.map(({ from, to }) => ({
+    ax: from.x,
+    az: from.z,
+    bx: to.x,
+    bz: to.z,
+  }));
   const field = lightFieldData(geometry);
   u.rwLightField.value = fieldTexture(field);
   u.rwLightFieldRect.value.set(
@@ -321,6 +452,11 @@ export function setLightingStrength(strength: number): void {
   LIGHTING.uniforms.rwLighting.value = strength;
 }
 
+/** Draws the Relief_Highlight (`true`) or leaves it out (`false`; hall-polish Req 46.3). */
+export function setReliefHighlight(on: boolean): void {
+  LIGHTING.uniforms.rwReliefStrength.value = on ? 1 : 0;
+}
+
 /** Lets the Light_Fixtures light the floor (`true`) or draws them as unlit strips (`false`). */
 export function setFixtureLight(lit: boolean): void {
   LIGHTING.uniforms.rwFixtureLight.value = lit ? 1 : 0;
@@ -332,6 +468,7 @@ export function updateLightingView(camera: PerspectiveCamera, width: number, hei
   u.rwInverseProjection.value.copy(camera.projectionMatrixInverse);
   u.rwViewport.value.set(width, height);
   u.rwPixelScale.value = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(1, height);
+  updateReliefFixtures(camera.position.x, camera.position.z);
 }
 
 // ---- GLSL ---------------------------------------------------------------------------------------
@@ -359,6 +496,9 @@ uniform vec2 rwViewport;
 uniform sampler2D rwLightField;
 uniform vec4 rwLightFieldRect;
 uniform float rwHasLightField;
+uniform vec4 rwReliefFixtures[${RELIEF_FIXTURE_COUNT}];
+uniform float rwReliefFixtureCount;
+uniform float rwReliefStrength;
 
 float rwViewDistance() {
   vec4 ndc = vec4(gl_FragCoord.xy / rwViewport * 2.0 - 1.0, gl_FragCoord.z * 2.0 - 1.0, 1.0);
@@ -418,6 +558,33 @@ float rwUnitShadow(float v, float faceHeight) {
 float rwGlow(float t) {
   if (t < 0.0 || t >= 1.0) return 0.0;
   return ${f(GLOW_GAIN)} * (1.0 - t) * (1.0 - t) * rwLighting;
+}
+
+// The Relief_Highlight (\`reliefHighlight\`): the added linear light at \`world\` on an edge of
+// strength \`edge\` whose normal-map normal is \`normal\` (world space, unit), the strongest over the
+// Light_Fixtures nearest the camera, each lighting from the nearest point of its centre line.
+float rwRelief(vec3 world, vec3 normal, float edge) {
+  if (rwLighting <= 0.0 || rwReliefStrength <= 0.0 || edge <= 0.0) return 0.0;
+  float d = distance(cameraPosition, world);
+  float fade = 1.0 - clamp((d - ${f(RELIEF_FULL_DISTANCE)}) / ${f(RELIEF_FADE_DISTANCE - RELIEF_FULL_DISTANCE)}, 0.0, 1.0);
+  if (fade <= 0.0) return 0.0;
+  vec3 v = normalize(cameraPosition - world);
+  float best = 0.0;
+  for (int i = 0; i < ${RELIEF_FIXTURE_COUNT}; i++) {
+    if (float(i) >= rwReliefFixtureCount) break;
+    vec4 line = rwReliefFixtures[i];
+    vec2 a = line.xy;
+    vec2 ab = line.zw - a;
+    float len2 = dot(ab, ab);
+    float s = len2 > 0.0 ? clamp(dot(world.xz - a, ab) / len2, 0.0, 1.0) : 0.0;
+    vec2 p = a + s * ab;
+    vec3 l = normalize(vec3(p.x, ${f(LIGHT_FIXTURE_HEIGHT)}, p.y) - world);
+    vec3 hv = v + l;
+    if (dot(hv, hv) < 1e-8) continue;
+    vec3 h = normalize(hv);
+    best = max(best, pow(max(dot(normal, h), 0.0), ${f(RELIEF_SHININESS)}));
+  }
+  return ${f(RELIEF_GAIN)} * clamp(edge, 0.0, 1.0) * best * fade * rwLighting * rwReliefStrength;
 }
 #endif
 `;

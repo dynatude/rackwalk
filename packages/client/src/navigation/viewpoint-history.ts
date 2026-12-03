@@ -75,6 +75,16 @@ export class ViewpointHistory<T = Viewpoint> {
     return this.#entries.pop();
   }
 
+  /**
+   * Replaces each entry with `update(entry)`, keeping the order; the Navigation_Controller uses it
+   * to move the poses of a Data_Hall whose side width changed (hall-polish Req 44.8).
+   */
+  update(update: (entry: T) => T): void {
+    for (let i = 0; i < this.#entries.length; i++) {
+      this.#entries[i] = update(this.#entries[i] as T);
+    }
+  }
+
   /** Removes every entry. */
   clear(): void {
     this.#entries.length = 0;

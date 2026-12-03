@@ -23,8 +23,11 @@
 //   lighter palette colours (hall-polish Requirement 9, criterion 11; task 10.7, user decision);
 // - on every VM_Server, the VM_Marker on both faces: a bold diagonal hatch band and the letters
 //   "VM" (design choice 14; Requirement 1, criteria 4, 5). A Host_Server never has it;
-// - on the front of every VM_Server, the Power_Indicator symbol of the VM's Power_State
-//   (`vmPowerIndicator`; Requirement 3, criterion 6).
+// - on the front of every VM_Server, the Power_Button (hall-polish task 62.4; Requirements 36 and
+//   37): the ring in the Ring_Form of the displayed Power_State and Activity_Step (`ringForm`),
+//   the cap, and on the cap the Power_Indicator symbol of the VM's Power_State
+//   (`vmPowerIndicator`; Requirement 3, criterion 6), which fades from 7 to 4 pixels while the cap
+//   and ring keep their size at every distance.
 //
 // Which faces a frame draws comes from `faceIndicators` (`draw-set.ts`): a face's plate, Status_LED,
 // icon, labels, and Power_Indicator are drawn exactly when its Status_LED is, and the VM_Marker of
@@ -34,10 +37,17 @@
 // for the first half of each second, or always while reduced motion is requested
 // (`criticalLedLit`; Requirement 3, criterion 5; Requirement 9, criterion 5).
 //
-// Face layout, in the face frame of `PlaneRect` as a viewer in front of the face sees it, from the
-// left edge: the Status_LED, its Health_State icon, then on a VM_Server the hatch band and the
-// letters "VM"; the label of a plain unit or of an appearance a little right of the centre; and on
-// the right edge of a VM_Server's front the Power_Indicator. The plate stands `PLATE_OFFSET` off
+// Face layout, in the face frame of `PlaneRect` as a viewer in front of the face sees it (hall-polish
+// task 60.2): the front follows the zones of its Face_Design (`faceDesignLayout`): the Type_Accent
+// on the left rack ear; in the Name_Zone the entity's name on the upper line and on the lower line
+// the Quantity_Gauges side by side, or the Resource_Category_Icon and the face label of a
+// Sealed_Unit, or the face label; the Kind_Tag at the left end of the Pattern_Zone with a
+// variant's caption beside it; and in the Control_Zone the Status_LED, its icon, and the
+// Power_Indicator of a VM_Server. Each text lies in its Text_Window, cut by `fitText` with the
+// Mono measure (`EquipmentInstanceInput.textMeasure`). The plate carries its Face_Design layer
+// (`PlateInstance.faceLayer`) and its Type_Accent. The rear, from the left edge: the Type_Accent,
+// the Status_LED, its icon, the Kind_Tag plate, and the face label a little right of the centre.
+// The plate stands `PLATE_OFFSET` off
 // the face, the indicators and the text a little further, and all of them stay closer to the face
 // than the Components (`COMPONENT_FACE_OFFSET`), so a Component is never hidden behind them.
 //
@@ -74,18 +84,23 @@ import type {
   RackId,
 } from "@rackwalk/contract";
 import {
+  type FaceFurniture,
+  type FaceLocalRect,
   faceLabelHeight,
   furniturePositions,
   INDICATOR_OFFSET,
+  type KindTagPlacement,
+  kindTagPlacement,
   LABEL_MAX_HEIGHT,
-  MARKER_BAND_WIDTH,
-  MARKER_TEXT_MAX_HEIGHT,
+  MONO_BOUND_TEXT_MEASURE,
   PLATE_OFFSET,
   PLATE_SIDE_INSET,
   PLATE_VERTICAL_GAP,
+  rearIndicatorShift,
   TEXT_OFFSET,
+  type TextMeasure,
+  typeAccentPlacement,
   UNKNOWN_POWER_TEXT,
-  UNKNOWN_POWER_TEXT_MAX_HEIGHT,
 } from "../geometry/face-layout.js";
 import type { EquipmentGeometry, HallGeometry } from "../geometry/place-hall.js";
 import {
@@ -98,7 +113,15 @@ import {
   type Vec3,
 } from "../geometry/vec.js";
 import { equipmentHealthState } from "../health/displayed-health.js";
-import { HALL_COLOURS, HEALTH_COLOURS, LABEL_BACKING, TEXT_COLOURS } from "../overlays/palette.js";
+import {
+  HALL_COLOURS,
+  HALL_TEXT_COLOURS,
+  HEALTH_COLOURS,
+  LABEL_BACKING,
+  TEXT_COLOURS,
+  TEXT_WINDOW_BACKLIGHT,
+  TEXT_WINDOW_BACKLIGHT_DARK,
+} from "../overlays/palette.js";
 import { declaredFields, vmPowerIndicator } from "../panels/panel-content.js";
 import type { TextLabel } from "../renderer/glyph-layout.js";
 import { type DisplayedState, isEquipmentResolved } from "../state/displayed-state.js";
@@ -108,6 +131,7 @@ import {
   type ColorByModeRegistration,
   DEFAULT_LABEL_MAX_LENGTH,
   type EquipmentAppearance,
+  type FaceCaption,
   type FaceLabel,
   type FaceMarker,
   type MarkerPattern,
@@ -115,14 +139,35 @@ import {
   type ResolvedAppearance,
   type ShapeFeature,
   shapeFeaturesOf,
+  shapeVariantOf,
 } from "./appearances.js";
 import { availabilityZoneTints, faceColourFor, type ResolvedColorBy } from "./color-by.js";
 import { type DimSource, dimColour, dimFactorOf, isDimmed } from "./dim.js";
 import type { Camera, FaceIndicator } from "./draw-set.js";
+import {
+  FACE_WIDTH,
+  type FaceDesignKey,
+  type FaceDesignParts,
+  type FaceDesignRect,
+  faceDesignKey,
+  faceDesignLayout,
+  faceSize,
+  NAME_ZONE_LINE_GAP,
+  NAME_ZONE_SIDE_PAD,
+} from "./face-design.js";
 import { faceContentOf } from "./face-furniture.js";
 import { plexBoldWidthEm } from "./font-metrics.js";
 import { HEALTH_ICON, HEALTH_ICON_SHAPES } from "./health-icons.js";
+import {
+  activityStep,
+  POWER_CAP_COLOURS,
+  POWER_PRESS_SCALE,
+  type RingForm,
+  ringColour,
+  ringForm,
+} from "./power-button.js";
 import { drawnGaugeArea, type GaugeLayout, type GaugeRect, layoutGauges } from "./quantity.js";
+import { onScreenContrast } from "./shading.js";
 import {
   gaugeOutlinePixels,
   healthIconWorldHeight,
@@ -133,6 +178,8 @@ import {
   screenPixels,
   worldMetresForPixels,
 } from "./text-size.js";
+import { fitText, msToNextScrollStep, scrollStep } from "./text-window.js";
+import { sealedUnitAccentKey, typeAccentColour, vmAccentKey } from "./type-code.js";
 
 // ---- Dimensions and colours -------------------------------------------------------------------
 
@@ -146,9 +193,6 @@ export {
   LABEL_CENTRE_SHARE,
   LABEL_FULL_SIZE_LENGTH,
   LABEL_MAX_HEIGHT,
-  MARKER_BAND_WIDTH,
-  MARKER_HEIGHT_SHARE,
-  MARKER_TEXT_MAX_HEIGHT,
   PLATE_OFFSET,
   PLATE_SIDE_INSET,
   PLATE_VERTICAL_GAP,
@@ -163,10 +207,17 @@ export const LABEL_ELLIPSIS = "...";
 // The face style of the plain unit and the plate colours live in `face-furniture.ts`, which
 // resolves the face content of each Equipment_Kind; re-exported so every import is unchanged.
 export { PLAIN_FACE_STYLE, PLATE_COLOURS } from "./face-furniture.js";
-/** The colour of the hatch band of a face marker. */
-export const MARKER_COLOUR = "#e8eaed";
 /** The colour of the face text and of the Power_Indicator. */
 export const FACE_TEXT_COLOUR: string = TEXT_COLOURS.primary;
+/**
+ * The colour of the instanced Kind_Tag plate of a face whose appearance states no Pattern_Zone tone
+ * (`FaceContent.patternTone`), such as a VM_Server without its appearance: the unit face tone, in
+ * which the Face_Design painter paints such a plate. A face with a tone draws its plate in it, on
+ * the front over the painted plate and on the rear (hall-polish Requirement 32, criterion 7).
+ */
+export const KIND_TAG_PLATE_COLOUR: string = HALL_COLOURS.unitFace;
+/** The colour of every Resource_Category_Icon quad; the icon material holds the icon's colour. */
+export const CATEGORY_ICON_QUAD_COLOUR = "#ffffff";
 /**
  * The dark bezel window around each Status_LED: the face around the LED, whatever colour the plate
  * takes in a Color_By_Mode, so the LED keeps its contrast (hall-polish Requirement 7, criterion 3).
@@ -276,10 +327,81 @@ export interface PlateShape {
 }
 
 export interface PlateInstance extends QuadInstance {
-  /** The face style that picks the plate's material: an appearance's, or `PLAIN_FACE_STYLE`. */
+  /** The face style that picks the plate's mesh: an appearance's, or `PLAIN_FACE_STYLE`. */
   style: string;
   /** The shape features of the face; absent for a face without any. */
   shape?: PlateShape;
+  /**
+   * The colour layer of the shared Face_Design texture that the face shader samples (hall-polish
+   * design choice 36): the layer of the front's Face_Design (`EquipmentInstanceInput.faceLayerOf`),
+   * or 0, the plain unit face, for a rear face, the plain unit, and a design without a layer.
+   */
+  faceLayer: number;
+  /** The Face_Design key of a front face with an appearance; absent otherwise. */
+  faceDesign?: FaceDesignKey;
+  /**
+   * The Type_Accent, which the face shader draws from its coverage of each pixel with no smallest
+   * size in pixels, in its palette colour whatever the plate's colour, and dimmed with the plate
+   * (hall-polish Requirement 35, criteria 6, 12, 13); absent for none.
+   */
+  accent?: TypeAccentMark;
+  /**
+   * The Text_Windows on the plate that hold a drawn text, face-local metres from the plate centre,
+   * at most `PLATE_TEXT_WINDOWS`; the face shader draws them in `backlight` while it is set
+   * (hall-polish Requirement 31, criterion 11). Absent for none.
+   */
+  windows?: readonly FaceLocalRect[];
+  /**
+   * The backlight colour of the lit Text_Windows (`textWindowBacklight`), set per frame on the
+   * plates of the lit Equipment items only (`equipmentFrameBatches`); absent: unlit.
+   */
+  backlight?: string;
+}
+
+/** The most Text_Windows on one plate: the name, the lower-line label, and a variant's caption. */
+export const PLATE_TEXT_WINDOWS = 3;
+
+/**
+ * A text cut in its Text_Window, which scrolls while its Equipment item is lit (hall-polish
+ * Requirement 31, criteria 6, 7): the cut label as built, which the scrolled label replaces, and
+ * what `scrollStep` and the placement of its slice need.
+ */
+export interface ScrollingText {
+  label: TextLabel;
+  face: PlaneRect;
+  /** The Text_Window, face-local metres. */
+  window: FaceLocalRect;
+  /** The whole text. */
+  text: string;
+  em: number;
+}
+
+/** The Type_Accent of one face: its palette colour and its face-local rectangle, in metres. */
+export interface TypeAccentMark {
+  /** An opaque `#rrggbb` sRGB colour of the Type_Accent palette. */
+  color: string;
+  /** Face-local metres from the face centre, which is the plate's centre. */
+  rect: FaceLocalRect;
+}
+
+/** The Resource_Category_Icon of a Sealed_Unit front, drawn by the mesh of its `key`. */
+export interface CategoryIconInstance {
+  /** `categoryIconKey(style, variant)`: the face style and the resolved shape variant. */
+  key: string;
+  quad: QuadInstance;
+}
+
+/** The key of the Resource_Category_Icon mesh of a face style and a shape variant ("" for none). */
+export function categoryIconKey(style: string, variant: string): string {
+  return `${style}\u0000${variant}`;
+}
+
+/** The face style and the variant of a `categoryIconKey`. */
+export function parseCategoryIconKey(key: string): { style: string; variant: string } {
+  const at = key.indexOf("\u0000");
+  return at < 0
+    ? { style: key, variant: "" }
+    : { style: key.slice(0, at), variant: key.slice(at + 1) };
 }
 
 export interface LedInstance extends QuadInstance {
@@ -294,18 +416,41 @@ export interface IconInstance extends QuadInstance {
   icon: number;
 }
 
+/**
+ * The face marker of one face: the Kind_Tag plate, at the left end of the Pattern_Zone on the front
+ * and right of the Status_LED and its icon on the rear, with the Kind_Tag letters in their
+ * Text_Window (hall-polish design choice 46). The 80 mm band is gone.
+ */
 export interface MarkerInstance {
   pattern: MarkerPattern;
-  band: QuadInstance;
-  text: TextLabel;
+  /** The Kind_Tag plate. */
+  plate: QuadInstance;
+  /** The Kind_Tag letters, or undefined where they give way (Requirement 30, criterion 4). */
+  text: TextLabel | undefined;
+  /** The Kind_Tag letters where they are cut, which scroll while the item is lit; absent: not cut. */
+  scrolling?: ScrollingText;
 }
 
 export interface PowerIndicatorInstance {
   power: PowerState;
   /** The index into `POWER_SYMBOL_SHAPES`, or undefined for Unknown, which `label` draws. */
   symbol: number | undefined;
+  /** The symbol, in `FACE_TEXT_COLOUR`, on the cap. */
   quad: QuadInstance;
   label: TextLabel | undefined;
+  /**
+   * The Power_Button's cap (hall-polish Requirement 36, criterion 1): the bounding square of the
+   * round cap, in `POWER_CAP_COLOURS.cap`, at the size of Requirement 30 at every distance.
+   */
+  cap: QuadInstance;
+  /**
+   * The bounding square of the round ring around the cap, in the colour of its still Ring_Form
+   * (`ringColour`; `RING_COLOURS.mid` for Pending, whose pulse the layer steps), at the size of
+   * Requirement 30 at every distance (Requirement 37, criteria 3, 4).
+   */
+  ring: QuadInstance;
+  /** The Ring_Form of the displayed Power_State and the Activity_Step (Requirement 37, criterion 3). */
+  ringForm: RingForm;
 }
 
 /** What one face of an Equipment item draws. */
@@ -320,8 +465,14 @@ export interface FaceInstances {
   marker: MarkerInstance | undefined;
   /** The Power_Indicator: on the front of a VM_Server only. */
   power: PowerIndicatorInstance | undefined;
-  /** The face labels: the plain unit's Equipment_Kind name, or the appearance's label. */
+  /**
+   * The face texts: on the front the name, the face label (the plain unit's Equipment_Kind name or
+   * the appearance's label), and a variant's caption, each in its Text_Window in the Mono font
+   * (`TextLabel.font`); on the rear the face label.
+   */
   labels: readonly TextLabel[];
+  /** The texts of `labels` that are cut in their Text_Windows (Req 31.6); absent for none. */
+  scrolling?: readonly ScrollingText[];
   /**
    * The dark plate behind the face label, between the plate and the text: present only while the
    * plate takes a Color_By face colour and the face draws a label (task 10.7).
@@ -329,6 +480,8 @@ export interface FaceInstances {
   labelBacking?: QuadInstance;
   /** The Quantity_Gauges on this face, in drawing order; absent for none (task 14.2). */
   gauges?: readonly GaugeInstance[];
+  /** The Resource_Category_Icon of a Sealed_Unit front (Requirement 33, criterion 3); absent for none. */
+  categoryIcon?: CategoryIconInstance;
 }
 
 /** One Quantity_Gauge as one face draws it. */
@@ -382,6 +535,18 @@ export interface EquipmentInstanceInput {
   colorByQuantity?: Pick<ColorByModeRegistration, "field" | "appearances">;
   /** Whether the Activity_Values are stale, so the activity gauges show no value (Req 26.18). */
   activityStale?: boolean;
+  /**
+   * The measure of the atlas that draws the texts of the Text_Windows, the Mono atlas in the
+   * Hall_Renderer (hall-polish design choice 36); absent: the measure of the geometry's face
+   * furniture table, else `MONO_BOUND_TEXT_MEASURE`.
+   */
+  textMeasure?: TextMeasure;
+  /**
+   * The colour layer of each Face_Design key in the shared Face_Design texture
+   * (`FacePaint.layersOf`, `renderer/face-paint.ts`); absent: every face draws layer 0, the plain
+   * unit face.
+   */
+  faceLayerOf?: (key: FaceDesignKey) => number;
 }
 
 /**
@@ -452,11 +617,15 @@ function faceText(
   text: string,
   height: number,
   align: TextLabel["align"],
+  v = 0,
 ): TextLabel {
   return {
     text,
     frame: {
-      center: add3(add3(face.center, scale3(face.right, u)), scale3(face.normal, TEXT_OFFSET)),
+      center: add3(
+        add3(face.center, scale3(face.right, u)),
+        add3(scale3(face.up, v), scale3(face.normal, TEXT_OFFSET)),
+      ),
       right: face.right,
       up: face.up,
       normal: face.normal,
@@ -515,12 +684,44 @@ export interface FaceContent {
   label: ItemLabel | undefined;
   /** The Power_State shown on this face, or undefined for no Power_Indicator. */
   power: PowerState | undefined;
+  /**
+   * The Ring_Form of the Power_Button on this face (hall-polish Requirement 37, criterion 3);
+   * absent: the Ring_Form of `power` at Activity_Step 1.
+   */
+  ringForm?: RingForm | undefined;
   /** The shape features of the Equipment item on every face (`shapeFeaturesOf`); absent: none. */
   features?: readonly ShapeFeature[] | undefined;
   /** The fields of the represented entity, from which the face shader picks its variant. */
   fields?: Readonly<Record<string, FieldValue>> | undefined;
   /** The Quantity_Gauges of the appearance and what they read; absent for none. */
   gauges?: GaugeSource | undefined;
+  /**
+   * The name of the represented entity, on the upper line of the front Name_Zone (hall-polish
+   * Requirement 29, criterion 4); absent or empty: the front face label takes that line.
+   */
+  name?: string | undefined;
+  /** The Face_Design key of the front face; absent for the plain unit. */
+  faceDesign?: FaceDesignKey | undefined;
+  /** The colour layer of the front's Face_Design (`EquipmentInstanceInput.faceLayerOf`); absent: 0. */
+  faceLayer?: number | undefined;
+  /**
+   * Whether the kind's faces keep the place of a Type_Accent (`KindFaceContent.typeAccent`), as the
+   * face furniture table reserves it, whether or not this unit draws one.
+   */
+  typeAccentSlot?: boolean | undefined;
+  /** The Type_Accent colour of this unit, or undefined where it has none (Requirement 35, crit. 6). */
+  typeAccent?: string | undefined;
+  /**
+   * Whether the lower line of the front Name_Zone holds the Resource_Category_Icon and, right of
+   * it, the face label (Requirement 33, criterion 3).
+   */
+  categoryLine?: boolean | undefined;
+  /** The static caption of the front's Face_Design variant, such as SUBNET (Req 34.2, 34.3). */
+  caption?: FaceCaption | undefined;
+  /** The Pattern_Zone tone of the appearance, the colour of its Kind_Tag plates (Req 32.7). */
+  patternTone?: string | undefined;
+  /** The resolved shape variant's name, or "" for none: the key of the Resource_Category_Icon. */
+  variant?: string | undefined;
 }
 
 /** What the Quantity_Gauges of one Equipment item are laid out from. */
@@ -579,54 +780,70 @@ export function gaugeQuads(face: PlaneRect, layout: GaugeLayout, width: number):
   return quads;
 }
 
-/** The Quantity_Gauges that `face` of `rect` draws from `source`, in drawing order. */
+/**
+ * The Quantity_Gauges that `face` of `rect` draws from `source`, in drawing order: on the front
+ * side by side in `frontLine`, the lower line of the Name_Zone (hall-polish Requirement 29,
+ * criterion 5), with `gap` between neighbours; on the rear in rows in the appearance's gauge area.
+ */
 function gaugeInstances(
   face: PanelFace,
   rect: PlaneRect,
   source: GaugeSource | undefined,
+  frontLine?: { area: GaugeRect; gap: number },
 ): GaugeInstance[] {
   const area = source === undefined ? undefined : drawnGaugeArea(source.appearance, face);
   if (source === undefined || area === undefined) return [];
-  // The gauge area is given in shares of the face from its centre (`FaceRect`).
-  const metres: GaugeRect = {
-    u0: area.rect.u0 * rect.width,
-    u1: area.rect.u1 * rect.width,
-    v0: area.rect.v0 * rect.height,
-    v1: area.rect.v1 * rect.height,
-  };
-  return layoutGauges(source.appearance, source.fields, metres, source.activityStale).map(
-    (layout) => {
-      const o = layout.outline;
-      const questionMark = layout.questionMark
-        ? {
-            ...faceText(
-              rect,
-              (o.u0 + o.u1) / 2,
-              GAUGE_NO_VALUE_TEXT,
-              (o.v1 - o.v0) * GAUGE_NO_VALUE_HEIGHT_SHARE,
-              "center",
+  const layouts =
+    face === "front"
+      ? frontLine === undefined
+        ? []
+        : layoutGauges(source.appearance, source.fields, frontLine.area, source.activityStale, {
+            kind: "side-by-side",
+            gap: frontLine.gap,
+          })
+      : layoutGauges(
+          source.appearance,
+          source.fields,
+          // The gauge area is given in shares of the face from its centre (`FaceRect`).
+          {
+            u0: area.rect.u0 * rect.width,
+            u1: area.rect.u1 * rect.width,
+            v0: area.rect.v0 * rect.height,
+            v1: area.rect.v1 * rect.height,
+          },
+          source.activityStale,
+        );
+  return layouts.map((layout) => {
+    const o = layout.outline;
+    const questionMark = layout.questionMark
+      ? {
+          ...faceText(
+            rect,
+            (o.u0 + o.u1) / 2,
+            GAUGE_NO_VALUE_TEXT,
+            (o.v1 - o.v0) * GAUGE_NO_VALUE_HEIGHT_SHARE,
+            "center",
+          ),
+          frame: {
+            center: add3(
+              add3(rect.center, scale3(rect.right, (o.u0 + o.u1) / 2)),
+              add3(scale3(rect.up, (o.v0 + o.v1) / 2), scale3(rect.normal, TEXT_OFFSET)),
             ),
-            frame: {
-              center: add3(
-                add3(rect.center, scale3(rect.right, (o.u0 + o.u1) / 2)),
-                add3(scale3(rect.up, (o.v0 + o.v1) / 2), scale3(rect.normal, TEXT_OFFSET)),
-              ),
-              right: rect.right,
-              up: rect.up,
-              normal: rect.normal,
-            },
-          }
-        : undefined;
-      return {
-        field: layout.gauge.field,
-        colorBy: layout.gauge.field === source.colorByField,
-        face: rect,
-        layout,
-        quads: gaugeQuads(rect, layout, GAUGE_OUTLINE_WIDTH),
-        questionMark,
-      };
-    },
-  );
+            right: rect.right,
+            up: rect.up,
+            normal: rect.normal,
+          },
+        }
+      : undefined;
+    return {
+      field: layout.gauge.field,
+      colorBy: layout.gauge.field === source.colorByField,
+      face: rect,
+      layout,
+      quads: gaugeQuads(rect, layout, GAUGE_OUTLINE_WIDTH),
+      questionMark,
+    };
+  });
 }
 
 const featuresByFace = new WeakMap<
@@ -668,72 +885,496 @@ export function labelBackingSize(
   };
 }
 
-/** What one face of an Equipment item draws, in the face frame of `rect`. */
-export function faceInstances(
+/** The bezel window, the Status_LED, and its Health_State icon of a face, centred in v. */
+function ledParts(
+  rect: PlaneRect,
+  ledU: number,
+  iconU: number,
+  width: number,
+  height: number,
+  health: HealthState,
+): Pick<FaceInstances, "bezel" | "led" | "icon"> {
+  const healthColour = HEALTH_COLOURS[health];
+  const bezelRim = Math.min(
+    STATUS_LED_BEZEL_RIM,
+    Math.min(width, height) * STATUS_LED_BEZEL_RIM_SHARE,
+  );
+  return {
+    bezel: {
+      matrix: faceQuad(rect, ledU, 0, width + 2 * bezelRim, height + 2 * bezelRim, BEZEL_OFFSET),
+      color: STATUS_LED_BEZEL_COLOUR,
+    },
+    led: {
+      matrix: faceQuad(rect, ledU, 0, width, height, INDICATOR_OFFSET),
+      color: healthColour,
+      health,
+      blinks: health === "Critical",
+    },
+    icon: {
+      matrix: faceQuad(rect, iconU, 0, width, height, INDICATOR_OFFSET),
+      color: healthColour,
+      health,
+      icon: HEALTH_ICON[health],
+    },
+  };
+}
+
+/** A text placed in its Text_Window, with the face-local rectangle of its ink and em box. */
+interface PlacedText {
+  label: TextLabel;
+  box: FaceLocalRect;
+  /** The Text_Window. */
+  window: FaceLocalRect;
+  /** Present where the text is cut, so that it scrolls while the item is lit. */
+  scrolling?: ScrollingText;
+}
+
+/** `shown`, a fitted text or a scroll slice, with its ink at the window's left edge. */
+function placeInWindow(
+  face: PlaneRect,
+  window: FaceLocalRect,
+  shown: string,
+  em: number,
+  measure: TextMeasure,
+): { label: TextLabel; box: FaceLocalRect } {
+  const { left, right } = measure.extent(shown, em, "start");
+  const v = (window.v0 + window.v1) / 2;
+  return {
+    label: { ...faceText(face, window.u0 - left, shown, em, "start", v), font: "mono" },
+    box: { u0: window.u0, u1: window.u0 + (right - left), v0: v - em / 2, v1: v + em / 2 },
+  };
+}
+
+/**
+ * `text` in the Text_Window `window` (face-local metres) at em height `em`, in the Mono font: cut
+ * by `fitText` with `measure`, its ink starting at the window's left edge and its em box centred
+ * in the window's height, so that the drawn text lies in the window (hall-polish Requirement 31,
+ * criteria 2 to 5). Undefined for an empty text or one of which not even the ellipsis fits.
+ */
+function windowText(
+  face: PlaneRect,
+  window: FaceLocalRect,
+  text: string,
+  em: number,
+  measure: TextMeasure,
+): PlacedText | undefined {
+  if (text === "" || !(em > 0)) return undefined;
+  const fitted = fitText(text, window.u1 - window.u0, em, measure);
+  if (fitted === "") return undefined;
+  const placed = placeInWindow(face, window, fitted, em, measure);
+  return {
+    ...placed,
+    window,
+    ...(fitted === text ? {} : { scrolling: { label: placed.label, face, window, text, em } }),
+  };
+}
+
+/**
+ * The label of a cut text `elapsedMs` into the scroll of its lit Equipment item: the slice of
+ * `scrollStep` in whole code points, without an ellipsis, at the window's left edge (hall-polish
+ * Requirement 31, criteria 6, 7). Undefined where no code point fits.
+ */
+export function scrolledLabel(
+  scrolling: ScrollingText,
+  elapsedMs: number,
+  measure: TextMeasure,
+): TextLabel | undefined {
+  const { face, window, text, em } = scrolling;
+  const shown = scrollStep(text, window.u1 - window.u0, em, elapsedMs, measure);
+  if (shown === "") return undefined;
+  return placeInWindow(face, window, shown, em, measure).label;
+}
+
+/** The cut texts of one face, the Kind_Tag letters among them. */
+function scrollingTextsOf(face: FaceInstances): ScrollingText[] {
+  const list = [...(face.scrolling ?? [])];
+  if (face.marker?.scrolling !== undefined) list.push(face.marker.scrolling);
+  return list;
+}
+
+/**
+ * The time from `elapsedMs` into the scroll of a lit Equipment item to the next step of any of its
+ * cut texts, so that the frame loop draws a frame only at a step (Requirement 46, criterion 6);
+ * undefined where no text of the item scrolls.
+ */
+export function msToNextItemScrollStep(
+  instance: EquipmentInstance,
+  elapsedMs: number,
+  measure: TextMeasure,
+): number | undefined {
+  let next: number | undefined;
+  for (const face of [instance.front, instance.rear]) {
+    for (const s of scrollingTextsOf(face)) {
+      const ms = msToNextScrollStep(s.text, s.window.u1 - s.window.u0, s.em, elapsedMs, measure);
+      if (ms !== undefined && (next === undefined || ms < next)) next = ms;
+    }
+  }
+  return next;
+}
+
+/**
+ * The backlight of the lit Text_Windows of a plate in `plateColour` (hall-polish Requirement 31,
+ * criterion 12): `TEXT_WINDOW_BACKLIGHT` where it keeps at least 1.3:1 against the unlit plate,
+ * else `TEXT_WINDOW_BACKLIGHT_DARK` where that does, else the one of the two with the larger
+ * contrast.
+ */
+export function textWindowBacklight(plateColour: string): string {
+  const against = (c: string) =>
+    onScreenContrast({ colour: c, face: "pz" }, { colour: plateColour, face: "pz" });
+  const light = against(TEXT_WINDOW_BACKLIGHT);
+  if (light >= TEXT_WINDOW_BACKLIGHT_CONTRAST) return TEXT_WINDOW_BACKLIGHT;
+  const dark = against(TEXT_WINDOW_BACKLIGHT_DARK);
+  if (dark >= TEXT_WINDOW_BACKLIGHT_CONTRAST) return TEXT_WINDOW_BACKLIGHT_DARK;
+  return dark > light ? TEXT_WINDOW_BACKLIGHT_DARK : TEXT_WINDOW_BACKLIGHT;
+}
+
+/** The least On_Screen_Contrast of a backlight against its unlit window (Req 31.12). */
+export const TEXT_WINDOW_BACKLIGHT_CONTRAST = 1.3;
+
+/** The colour of the texts in a lit Text_Window (`TEXT_WINDOW_BACKLIGHT`; Req 31.13). */
+export const LIT_TEXT_COLOUR: string = HALL_TEXT_COLOURS.faceLabel;
+
+/** The Kind_Tag plate in `plateColour` and its letters in their Text_Window, in the Mono font. */
+function kindTagInstance(
+  rect: PlaneRect,
+  marker: FaceMarker,
+  tag: KindTagPlacement,
+  plateColour: string,
+  measure: TextMeasure,
+): MarkerInstance {
+  const p = tag.plate;
+  const letters =
+    tag.letters === undefined
+      ? undefined
+      : windowText(rect, tag.letters.rect, marker.text, tag.letters.em, measure);
+  return {
+    ...(letters?.scrolling === undefined ? {} : { scrolling: letters.scrolling }),
+    pattern: marker.pattern,
+    plate: {
+      matrix: faceQuad(
+        rect,
+        (p.u0 + p.u1) / 2,
+        (p.v0 + p.v1) / 2,
+        p.u1 - p.u0,
+        p.v1 - p.v0,
+        INDICATOR_OFFSET,
+      ),
+      color: plateColour,
+    },
+    text: letters?.label,
+  };
+}
+
+/**
+ * How far the Power_Button's cap stands off the face: in front of its ring, which stands at the
+ * bezel window's standoff, and behind the symbol at `INDICATOR_OFFSET`.
+ */
+export const POWER_CAP_OFFSET = (BEZEL_OFFSET + INDICATOR_OFFSET) / 2;
+
+/**
+ * The colour of the ring quads of the Pending Ring_Form in the batches: the layer's meshes of the
+ * Pending rings give the colour by their material, the pulse level or `RING_COLOURS.mid` for the
+ * still ring of reduced motion, so a pulse step writes no buffer (Requirement 37, criteria 5, 6).
+ */
+export const PENDING_RING_QUAD_COLOUR = "#ffffff";
+
+/**
+ * The Power_Button of a VM_Server (hall-polish Requirements 36 and 37): the ring of side
+ * `ringSide` in its Ring_Form colour, the cap of side `capSide`, and on the cap the Power_Indicator
+ * symbol of side `side`, or the text "?" for Unknown, all centred at u.
+ */
+function powerIndicator(
+  rect: PlaneRect,
+  power: PowerState,
+  form: RingForm,
+  u: number,
+  side: number,
+  capSide: number,
+  ringSide: number,
+): PowerIndicatorInstance {
+  const symbol = power === "Unknown" ? undefined : POWER_SYMBOL[power];
+  return {
+    power,
+    symbol,
+    quad: { matrix: faceQuad(rect, u, 0, side, side, INDICATOR_OFFSET), color: FACE_TEXT_COLOUR },
+    label: symbol === undefined ? faceText(rect, u, UNKNOWN_POWER_TEXT, side, "center") : undefined,
+    cap: {
+      matrix: faceQuad(rect, u, 0, capSide, capSide, POWER_CAP_OFFSET),
+      color: POWER_CAP_COLOURS.cap,
+    },
+    ring: {
+      matrix: faceQuad(rect, u, 0, ringSide, ringSide, BEZEL_OFFSET),
+      color: ringColour(form),
+    },
+    ringForm: form,
+  };
+}
+
+/** The plate of a face: the colour layer of its Face_Design and its Type_Accent, if any. */
+function plateInstance(
   face: PanelFace,
   rect: PlaneRect,
   content: FaceContent,
+  plateHeight: number,
+  accent: FaceLocalRect | undefined,
+  windows: readonly FaceLocalRect[] = [],
+): PlateInstance {
+  const plateWidth = rect.width - 2 * PLATE_SIDE_INSET;
+  const features = content.features === undefined ? [] : featuresOnFace(content.features, face);
+  const front = face === "front";
+  const plate: PlateInstance = {
+    matrix: faceQuad(rect, 0, 0, plateWidth, plateHeight, PLATE_OFFSET),
+    color: content.plateColour,
+    style: content.style,
+    faceLayer: front ? (content.faceLayer ?? 0) : 0,
+  };
+  if (front && content.faceDesign !== undefined) plate.faceDesign = content.faceDesign;
+  if (features.length > 0) plate.shape = { features, fields: content.fields };
+  if (content.typeAccent !== undefined && accent !== undefined) {
+    plate.accent = { color: content.typeAccent, rect: accent };
+  }
+  if (windows.length > 0) plate.windows = windows.slice(0, PLATE_TEXT_WINDOWS);
+  return plate;
+}
+
+/**
+ * The front face (hall-polish Requirements 29 to 32 and 35; design choice 36): the zones of the
+ * Face_Design layout (`faceDesignLayout`) at the face's height, scaled in u from the 0.480 m face to
+ * the face's width. The Name_Zone holds the name on its upper line and on its lower line the
+ * Quantity_Gauges side by side, or on a Sealed_Unit the Resource_Category_Icon and the face label,
+ * or, on a face without gauges, the face label; the Pattern_Zone the Kind_Tag at its left end and
+ * a variant's caption; the Control_Zone the Status_LED, its icon, and the Power_Indicator; the left
+ * rack ear the Type_Accent. Every text lies in its Text_Window (`windowText`).
+ */
+function frontFaceInstances(
+  rect: PlaneRect,
+  content: FaceContent,
+  measure: TextMeasure,
 ): FaceInstances {
   const w = rect.width;
-  const {
-    size,
-    textHeight,
-    ledU,
-    iconU,
-    plateHeight,
-    bandU,
-    bandHeight,
-    markerTextU,
-    powerU,
-    labelU,
-  } = furniturePositions(w, rect.height);
+  const h = rect.height;
+  const k = w / FACE_WIDTH;
+  const local = (r: FaceDesignRect): FaceLocalRect => ({
+    u0: r.x0 * k,
+    u1: r.x1 * k,
+    v0: r.y0,
+    v1: r.y1,
+  });
+  const centre = (r: FaceLocalRect) => ({ u: (r.u0 + r.u1) / 2, v: (r.v0 + r.v1) / 2 });
+  const marker = content.marker?.faces.includes("front") ? content.marker : undefined;
+  const gaugeAppearance = content.gauges?.appearance;
+  const gaugeCount =
+    gaugeAppearance !== undefined && drawnGaugeArea(gaugeAppearance, "front") !== undefined
+      ? (gaugeAppearance.gauges?.length ?? 0)
+      : 0;
+  const categoryLine = content.categoryLine === true;
+  const parts: FaceDesignParts = {
+    lowerLine: categoryLine
+      ? { kind: "categoryLabel" }
+      : gaugeCount > 0
+        ? { kind: "gauges", count: gaugeCount }
+        : { kind: "none" },
+    kindTag: marker !== undefined,
+    powerButton: content.power !== undefined,
+    typeAccent: content.typeAccentSlot === true || content.typeAccent !== undefined,
+    patternDetails: [],
+  };
+  const design = faceDesignLayout(h, parts);
+  const { plateHeight } = furniturePositions(w, h);
 
-  let marker: MarkerInstance | undefined;
-  if (content.marker?.faces.includes(face)) {
-    marker = {
-      pattern: content.marker.pattern,
-      band: {
-        matrix: faceQuad(rect, bandU, 0, MARKER_BAND_WIDTH, bandHeight, INDICATOR_OFFSET),
-        color: MARKER_COLOUR,
+  // The Control_Zone: the Status_LED with its icon, and the Power_Indicator on the Power_Button.
+  const led = local(design.statusLed);
+  const leds = ledParts(
+    rect,
+    centre(led).u,
+    centre(local(design.healthIcon)).u,
+    led.u1 - led.u0,
+    led.v1 - led.v0,
+    content.health,
+  );
+  let power: PowerIndicatorInstance | undefined;
+  if (content.power !== undefined && design.powerButton !== undefined) {
+    const button = design.powerButton;
+    power = powerIndicator(
+      rect,
+      content.power,
+      content.ringForm ?? ringForm(content.power, 1),
+      centre(local(button.cap)).u,
+      button.symbolHeight,
+      button.cap.x1 - button.cap.x0,
+      button.ring.x1 - button.ring.x0,
+    );
+  }
+
+  // The Kind_Tag at the left end of the Pattern_Zone.
+  let kindTag: MarkerInstance | undefined;
+  if (marker !== undefined && design.kindTagPlate !== undefined) {
+    const letters = design.kindTagLetters;
+    kindTag = kindTagInstance(
+      rect,
+      marker,
+      {
+        plate: local(design.kindTagPlate),
+        letters: letters === undefined ? undefined : { rect: local(letters.rect), em: letters.em },
       },
-      text: faceText(
-        rect,
-        markerTextU,
-        content.marker.text,
-        textHeight(MARKER_TEXT_MAX_HEIGHT),
-        "start",
-      ),
+      content.patternTone ?? KIND_TAG_PLATE_COLOUR,
+      measure,
+    );
+  }
+
+  // The Name_Zone: the name above, the face label below (or above, where there is no name).
+  const name = content.name ?? "";
+  const label = content.label?.faces.includes("front") === true ? content.label.text : undefined;
+  const upper = name !== "" ? name : categoryLine ? undefined : label;
+  const lower = categoryLine || name !== "" ? label : undefined;
+  const nameZoneTexts: PlacedText[] = [];
+  const place = (window: FaceLocalRect, text: string | undefined, em: number) => {
+    if (text === undefined) return;
+    const placed = windowText(rect, window, text, em, measure);
+    if (placed !== undefined) nameZoneTexts.push(placed);
+  };
+  if (design.name !== undefined) place(local(design.name.rect), upper, design.name.em);
+  if (categoryLine && design.providerTypeLabel !== undefined) {
+    place(local(design.providerTypeLabel.rect), lower, design.providerTypeLabel.em);
+  } else if (!categoryLine && gaugeCount === 0 && lower !== undefined) {
+    const zone = design.zones.nameZone;
+    const em = faceSize("providerTypeEm", h);
+    const y0 = -h / 2 + NAME_ZONE_LINE_GAP;
+    place(
+      local({
+        x0: zone.x0 + NAME_ZONE_SIDE_PAD,
+        x1: zone.x1 - NAME_ZONE_SIDE_PAD,
+        y0,
+        y1: y0 + em,
+      }),
+      lower,
+      em,
+    );
+  }
+  const labels: TextLabel[] = nameZoneTexts.map((t) => t.label);
+  // Every text drawn in a Text_Window of the plate, for the backlight and the scroll (Req 31).
+  const windowTexts: PlacedText[] = [...nameZoneTexts];
+  // While the plate takes a Color_By face colour, one dark backing behind the Name_Zone texts.
+  let labelBacking: QuadInstance | undefined;
+  if (content.colorByFace && nameZoneTexts.length > 0) {
+    const zone = local(design.zones.nameZone);
+    const boxes = nameZoneTexts.map(({ box, label: l }) => ({
+      u0: box.u0 - LABEL_BACKING_PAD_EM * l.height,
+      u1: box.u1 + LABEL_BACKING_PAD_EM * l.height,
+      v0: box.v0 - LABEL_BACKING_PAD_V_EM * l.height,
+      v1: box.v1 + LABEL_BACKING_PAD_V_EM * l.height,
+    }));
+    const u0 = Math.max(zone.u0, Math.min(...boxes.map((b) => b.u0)));
+    const u1 = Math.min(zone.u1, Math.max(...boxes.map((b) => b.u1)));
+    const v0 = Math.max(-plateHeight / 2, Math.min(...boxes.map((b) => b.v0)));
+    const v1 = Math.min(plateHeight / 2, Math.max(...boxes.map((b) => b.v1)));
+    labelBacking = {
+      matrix: faceQuad(rect, (u0 + u1) / 2, (v0 + v1) / 2, u1 - u0, v1 - v0, LABEL_BACKING_OFFSET),
+      color: LABEL_BACKING_COLOUR,
+    };
+  }
+  // A variant's static caption beside the Kind_Tag, such as SUBNET (Requirement 34, criteria 2, 3).
+  if (content.caption?.faces.includes("front") === true) {
+    const c = content.caption.rect;
+    const window = { u0: c.u0 * w, u1: c.u1 * w, v0: c.v0 * h, v1: c.v1 * h };
+    const em = Math.min(faceSize("kindTagLettersEm", h), window.v1 - window.v0);
+    const placed = windowText(rect, window, content.caption.text, em, measure);
+    if (placed !== undefined) {
+      labels.push(placed.label);
+      windowTexts.push(placed);
+    }
+  }
+
+  // The Quantity_Gauges side by side on the lower line (Requirement 29, criterion 5).
+  const first = design.quantityGauges[0];
+  const last = design.quantityGauges[design.quantityGauges.length - 1];
+  const gauges = gaugeInstances(
+    "front",
+    rect,
+    content.gauges,
+    first === undefined || last === undefined
+      ? undefined
+      : {
+          area: { u0: first.x0 * k, u1: last.x1 * k, v0: first.y0, v1: first.y1 },
+          gap: NAME_ZONE_SIDE_PAD * k,
+        },
+  );
+
+  // The Resource_Category_Icon left of the face label of a Sealed_Unit (Requirement 33, crit. 3).
+  let categoryIcon: CategoryIconInstance | undefined;
+  if (categoryLine && design.categoryIcon !== undefined) {
+    const r = local(design.categoryIcon);
+    const c = centre(r);
+    categoryIcon = {
+      key: categoryIconKey(content.style, content.variant ?? ""),
+      quad: {
+        matrix: faceQuad(rect, c.u, c.v, r.u1 - r.u0, r.v1 - r.v0, INDICATOR_OFFSET),
+        color: CATEGORY_ICON_QUAD_COLOUR,
+      },
     };
   }
 
-  let power: PowerIndicatorInstance | undefined;
-  if (content.power !== undefined) {
-    const u = powerU;
-    const symbol = content.power === "Unknown" ? undefined : POWER_SYMBOL[content.power];
-    power = {
-      power: content.power,
-      symbol,
-      quad: {
-        matrix: faceQuad(rect, u, 0, size, size, INDICATOR_OFFSET),
-        color: FACE_TEXT_COLOUR,
-      },
-      label:
-        symbol === undefined
-          ? faceText(
-              rect,
-              u,
-              UNKNOWN_POWER_TEXT,
-              textHeight(UNKNOWN_POWER_TEXT_MAX_HEIGHT),
-              "center",
-            )
-          : undefined,
-    };
+  const accent = design.typeAccent === undefined ? undefined : local(design.typeAccent);
+  const windows = windowTexts.map((t) => t.window);
+  const scrolling = windowTexts.flatMap((t) => (t.scrolling === undefined ? [] : [t.scrolling]));
+  return {
+    face: "front",
+    plate: plateInstance("front", rect, content, plateHeight, accent, windows),
+    ...leds,
+    marker: kindTag,
+    power,
+    labels,
+    ...(scrolling.length === 0 ? {} : { scrolling }),
+    ...(labelBacking === undefined ? {} : { labelBacking }),
+    ...(gauges.length === 0 ? {} : { gauges }),
+    ...(categoryIcon === undefined ? {} : { categoryIcon }),
+  };
+}
+
+/**
+ * The rear face (hall-polish Requirement 29, criterion 12): no Pattern_Zone; from the left edge
+ * the Type_Accent, the Status_LED with its icon (`rearIndicatorShift` right of the Type_Accent),
+ * the Kind_Tag plate, and the face label a little right of the centre.
+ */
+function rearFaceInstances(
+  rect: PlaneRect,
+  content: FaceContent,
+  measure: TextMeasure,
+): FaceInstances {
+  const w = rect.width;
+  const h = rect.height;
+  const size2 = { width: w, height: h };
+  const { size, textHeight, ledU, iconU, plateHeight, labelU } = furniturePositions(w, h);
+  const marker = content.marker?.faces.includes("rear") ? content.marker : undefined;
+  const furniture: FaceFurniture = {
+    face: "rear",
+    marker: marker?.text,
+    power: false,
+    label: undefined,
+    typeAccent: content.typeAccentSlot === true || content.typeAccent !== undefined,
+  };
+  const shift = rearIndicatorShift(size2, furniture);
+  const leds = ledParts(rect, ledU + shift, iconU + shift, size, size, content.health);
+
+  let kindTag: MarkerInstance | undefined;
+  if (marker !== undefined) {
+    // The Kind_Tag from the same placement that the Component_Area reserves (`face-layout.ts`).
+    const tag = kindTagPlacement(size2, furniture);
+    if (tag !== undefined) {
+      kindTag = kindTagInstance(
+        rect,
+        marker,
+        tag,
+        content.patternTone ?? KIND_TAG_PLATE_COLOUR,
+        measure,
+      );
+    }
   }
 
   const plateWidth = w - 2 * PLATE_SIDE_INSET;
   const labels: TextLabel[] = [];
   let labelBacking: QuadInstance | undefined;
-  if (content.label?.faces.includes(face)) {
+  if (content.label?.faces.includes("rear")) {
     const em = faceLabelHeight(content.label.text, textHeight(LABEL_MAX_HEIGHT));
     labels.push(faceText(rect, labelU, content.label.text, em, "center"));
     if (content.colorByFace) {
@@ -745,41 +1386,33 @@ export function faceInstances(
     }
   }
 
-  const healthColour = HEALTH_COLOURS[content.health];
-  const bezelRim = Math.min(STATUS_LED_BEZEL_RIM, size * STATUS_LED_BEZEL_RIM_SHARE);
-  const features = content.features === undefined ? [] : featuresOnFace(content.features, face);
-  const plate: PlateInstance = {
-    matrix: faceQuad(rect, 0, 0, plateWidth, plateHeight, PLATE_OFFSET),
-    color: content.plateColour,
-    style: content.style,
-  };
-  if (features.length > 0) plate.shape = { features, fields: content.fields };
-  const gauges = gaugeInstances(face, rect, content.gauges);
+  const gauges = gaugeInstances("rear", rect, content.gauges);
+  const accent = typeAccentPlacement(size2, furniture);
   return {
-    face,
-    plate,
-    bezel: {
-      matrix: faceQuad(rect, ledU, 0, size + 2 * bezelRim, size + 2 * bezelRim, BEZEL_OFFSET),
-      color: STATUS_LED_BEZEL_COLOUR,
-    },
-    led: {
-      matrix: faceQuad(rect, ledU, 0, size, size, INDICATOR_OFFSET),
-      color: healthColour,
-      health: content.health,
-      blinks: content.health === "Critical",
-    },
-    icon: {
-      matrix: faceQuad(rect, iconU, 0, size, size, INDICATOR_OFFSET),
-      color: healthColour,
-      health: content.health,
-      icon: HEALTH_ICON[content.health],
-    },
-    marker,
-    power,
+    face: "rear",
+    plate: plateInstance("rear", rect, content, plateHeight, accent),
+    ...leds,
+    marker: kindTag,
+    power: undefined,
     labels,
     ...(labelBacking === undefined ? {} : { labelBacking }),
     ...(gauges.length === 0 ? {} : { gauges }),
   };
+}
+
+/**
+ * What one face of an Equipment item draws, in the face frame of `rect`, with the texts of its
+ * Text_Windows fitted by `measure` (absent: `MONO_BOUND_TEXT_MEASURE`).
+ */
+export function faceInstances(
+  face: PanelFace,
+  rect: PlaneRect,
+  content: FaceContent,
+  measure: TextMeasure = MONO_BOUND_TEXT_MEASURE,
+): FaceInstances {
+  return face === "front"
+    ? frontFaceInstances(rect, content, measure)
+    : rearFaceInstances(rect, content, measure);
 }
 
 /** The Equipment items of each Rack in the order of their first Rack_Slots, and each one's place. */
@@ -859,6 +1492,7 @@ export function equipmentInstance(
     plateColour: firstShade,
     plateColourAlternate,
     powerFaces,
+    typeAccent: typeAccentSlot,
   } = faceContentOf(kindName, declarations, registry);
   const colorBy = input.faceColour?.(entityKey);
   const plateColour =
@@ -871,7 +1505,23 @@ export function equipmentInstance(
     faceLabel === undefined
       ? undefined
       : { text: faceLabelText(faceLabel, entity?.fields), faces: faceLabel.faces };
+  const fromAppearance = appearance.source === "appearance" ? appearance.appearance : undefined;
+  // The Face_Design of the appearance and of the shape variant that the entity's fields pick,
+  // and its layer of the shared Face_Design texture (hall-polish design choice 36).
+  const variant =
+    fromAppearance === undefined ? undefined : shapeVariantOf(fromAppearance, entity?.fields);
+  const faceDesign =
+    fromAppearance === undefined ? undefined : faceDesignKey(fromAppearance.id, variant?.name);
   const base = {
+    name: entity?.name,
+    faceDesign,
+    faceLayer: faceDesign === undefined ? 0 : (input.faceLayerOf?.(faceDesign) ?? 0),
+    typeAccentSlot,
+    typeAccent: typeAccentSlot ? typeAccentOf(vmServer, marker, entity) : undefined,
+    categoryLine: fromAppearance?.categoryLine === true,
+    caption: variant?.caption,
+    patternTone: fromAppearance?.patternTone,
+    variant: variant?.name ?? "",
     health,
     style,
     plateColour,
@@ -915,15 +1565,56 @@ export function equipmentInstance(
       ? "Unknown"
       : vmPowerIndicator(entity).state
     : undefined;
+  // The Ring_Form of the displayed Power_State: the caller's state carries the accepted-Operation
+  // overlay (`withPendingOverlay`), and a Running ring takes the Activity_Step of the stepped
+  // `cpuUtilization`, step 1 where none is read or the read is stale (Req 36.12, 37.3, 37.7, 37.8).
+  const frontRing: RingForm | undefined =
+    frontPower === undefined
+      ? undefined
+      : ringForm(
+          frontPower,
+          activityStep(entity?.fields.cpuUtilization, input.activityStale === true),
+        );
+  const measure =
+    input.textMeasure ?? geometry.options.faceFurniture?.measure ?? MONO_BOUND_TEXT_MEASURE;
   return {
     entityKey,
     equipmentKind: kindName,
     health,
     vmServer,
     appearance,
-    front: faceInstances("front", placed.frontFace, { ...base, power: frontPower }),
-    rear: faceInstances("rear", placed.rearFace, { ...base, power: undefined }),
+    front: faceInstances(
+      "front",
+      placed.frontFace,
+      { ...base, power: frontPower, ringForm: frontRing },
+      measure,
+    ),
+    rear: faceInstances("rear", placed.rearFace, { ...base, power: undefined }, measure),
   };
+}
+
+/**
+ * The Type_Accent colour of an Equipment item whose kind has one (hall-polish Requirement 35,
+ * criteria 6, 7, 14): on a VM_Server the colour of the Name_Stem of the VM's name; on another unit,
+ * such as a Sealed_Unit, the colour of the provider type that the Kind_Tag's Type_Code reads
+ * (`FaceMarker.typeCode.field`), in lower case. None where the unit reports no such name or type.
+ */
+function typeAccentOf(
+  vmServer: boolean,
+  marker: FaceMarker | undefined,
+  entity: { readonly name: string; readonly fields?: FieldValues | undefined } | undefined,
+): string | undefined {
+  if (entity === undefined) return undefined;
+  if (vmServer) return entity.name === "" ? undefined : typeAccentColour(vmAccentKey(entity.name));
+  const field = marker?.typeCode?.field;
+  const fields = entity.fields;
+  if (field === undefined || fields === undefined || !Object.hasOwn(fields, field)) {
+    return undefined;
+  }
+  const value = fields[field];
+  return typeof value === "string" && value !== ""
+    ? typeAccentColour(sealedUnitAccentKey(value))
+    : undefined;
 }
 
 /** The instance data of every resolved Equipment item of the geometry, in Layout order. */
@@ -979,16 +1670,28 @@ export interface EquipmentFrameBatches {
   blinkingLeds: LedInstance[];
   /** The Health_State icons, by index into `HEALTH_ICON_SHAPES`. */
   icons: IconInstance[][];
-  /** The face markers' bands, by pattern. */
+  /** The face markers' Kind_Tag plates, by pattern. */
   markerBands: Map<MarkerPattern, QuadInstance[]>;
   /** The Power_Indicator shapes, by index into `POWER_SYMBOL_SHAPES`. */
   powerSymbols: QuadInstance[][];
+  /** The Power_Button caps, each up or in its press form (hall-polish Req 36.1, 36.8). */
+  powerCaps: QuadInstance[];
+  /** The rings in the still Ring_Forms Lit and Dim, each in its colour (Req 37.3, 37.9). */
+  powerRings: QuadInstance[];
+  /**
+   * The rings in the Ring_Form Pending, in `PENDING_RING_QUAD_COLOUR` with the dim factor of
+   * `RING_COLOURS.mid`: the layer draws them as the pulse or, under reduced motion, as the still
+   * ring of eight segments (Req 37.5, 37.6).
+   */
+  pendingRings: QuadInstance[];
   /** Every face text: labels, marker text, and the Unknown Power_Indicator. */
   labels: TextLabel[];
   /** The outline bars, pips, and filled lengths of the Quantity_Gauges of the drawn faces. */
   gauges: QuadInstance[];
   /** The question marks of the drawn gauges without a value. */
   gaugeLabels: TextLabel[];
+  /** The Resource_Category_Icons of the drawn faces, by `categoryIconKey`. */
+  categoryIcons: Map<string, QuadInstance[]>;
 }
 
 /** Where a frame is seen from, for the size laws of `text-size.ts` (decisions item 3). */
@@ -1094,29 +1797,139 @@ interface DrawnFace {
   bezel: QuadInstance;
   led: LedInstance;
   icon: IconInstance | undefined;
-  band: QuadInstance | undefined;
+  /** The Kind_Tag plate. */
+  kindTag: QuadInstance | undefined;
   markerText: TextLabel | undefined;
   powerLabel: TextLabel | undefined;
+  /** The Power_Indicator symbol on the cap, faded or left out as a label (Req 37.2). */
+  powerSymbol: QuadInstance | undefined;
+  /** The Power_Button's cap, in its press form while pressed (Req 36.8). */
+  powerCap: QuadInstance | undefined;
   labels: TextLabel[];
   gauges: QuadInstance[];
   gaugeLabels: TextLabel[];
+}
+
+/** The form of the Power_Button's cap in a frame (hall-polish Requirement 36, criterion 8). */
+export type CapForm = "up" | "pressed" | "pressed-still";
+
+/**
+ * The cap in its form: as built while `up`; while pressed, in `POWER_CAP_COLOURS.pressed` at
+ * `POWER_PRESS_SCALE` of its diameter, or at its full diameter under reduced motion
+ * (`pressed-still`).
+ */
+export function capInForm(cap: QuadInstance, form: CapForm): QuadInstance {
+  if (form === "up") return cap;
+  const pressed = { ...cap, color: POWER_CAP_COLOURS.pressed };
+  if (form === "pressed-still") return pressed;
+  const w = axisLength(cap.matrix, 0) * POWER_PRESS_SCALE;
+  const h = axisLength(cap.matrix, 1) * POWER_PRESS_SCALE;
+  return resized(pressed, w, h);
+}
+
+/**
+ * The Power_Indicator symbol as the fade of Requirement 37, criterion 2 draws it over the cap
+ * colour `under`: as built from 7 pixels of height on screen, blended into `under` from 7 to 4
+ * pixels, and undefined under 4 pixels, as `fadedLabel` does for a label.
+ */
+function fadedSymbol(
+  symbol: QuadInstance,
+  under: string,
+  view: SizeLawView,
+): QuadInstance | undefined {
+  const opacity = labelOpacityAt(
+    axisLength(symbol.matrix, 1),
+    distance3(view.eye, centreOf(symbol.matrix)),
+    view.projection,
+  );
+  if (opacity === null) return undefined;
+  return opacity >= 1 ? symbol : { ...symbol, color: overColour(symbol.color, under, opacity) };
 }
 
 function nearlyEqual(a: number, b: number): boolean {
   return Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
 }
 
+/**
+ * The lit Equipment items of a frame (`litItems` of `text-window.ts`; hall-polish Requirement 31,
+ * criteria 6 to 11): each with the time since it became lit, whether the cut texts scroll (not
+ * under reduced motion, criterion 9), and the measure of the Mono atlas that placed them.
+ */
+export interface LitTextWindows {
+  /** The lit Equipment items, each with the milliseconds since it became lit. */
+  elapsed: ReadonlyMap<EntityKey, number>;
+  scroll: boolean;
+  measure: TextMeasure;
+}
+
+/**
+ * `face` with its Text_Windows lit (Requirement 31, criteria 6, 7, 11 to 13): the plate carries its
+ * backlight, which the Kind_Tag plate and a Color_By label backing take too; each text in a
+ * Text_Window is drawn in `LIT_TEXT_COLOUR`, a cut one as its scroll slice at `elapsedMs` where
+ * `scroll` holds and else in its cut form.
+ */
+export function litFace(
+  face: FaceInstances,
+  elapsedMs: number,
+  scroll: boolean,
+  measure: TextMeasure,
+): FaceInstances {
+  const backlight = textWindowBacklight(face.plate.color);
+  const replaced = new Map<TextLabel, TextLabel | undefined>();
+  if (scroll) {
+    for (const s of scrollingTextsOf(face)) {
+      replaced.set(s.label, scrolledLabel(s, elapsedMs, measure));
+    }
+  }
+  const lit = (label: TextLabel | undefined): TextLabel | undefined => {
+    const shown = replaced.has(label as TextLabel) ? replaced.get(label as TextLabel) : label;
+    return shown === undefined || shown.font !== "mono"
+      ? shown
+      : { ...shown, color: LIT_TEXT_COLOUR };
+  };
+  const labels = face.labels.flatMap((label) => {
+    const shown = lit(label);
+    return shown === undefined ? [] : [shown];
+  });
+  const marker =
+    face.marker === undefined
+      ? undefined
+      : {
+          ...face.marker,
+          plate: { ...face.marker.plate, color: backlight },
+          text: lit(face.marker.text),
+        };
+  return {
+    ...face,
+    plate: { ...face.plate, backlight },
+    labels,
+    marker,
+    ...(face.labelBacking === undefined
+      ? {}
+      : { labelBacking: { ...face.labelBacking, color: backlight } }),
+  };
+}
+
 /** The parts of `face` that the batches take, under the size laws of `view` where it is given. */
-function drawnFace(face: FaceInstances, view: SizeLawView | undefined): DrawnFace {
+function drawnFace(
+  face: FaceInstances,
+  view: SizeLawView | undefined,
+  capForm: CapForm = "up",
+): DrawnFace {
   const gauges = face.gauges ?? [];
+  // The cap and the ring keep the size of Requirement 30 at every distance (Req 37.4).
+  const powerCap = face.power === undefined ? undefined : capInForm(face.power.cap, capForm);
+  const builtSymbol = face.power?.symbol === undefined ? undefined : face.power.quad;
   if (view === undefined) {
     return {
       bezel: face.bezel,
       led: face.led,
       icon: face.icon,
-      band: face.marker?.band,
+      kindTag: face.marker?.plate,
       markerText: face.marker?.text,
       powerLabel: face.power?.label,
+      powerSymbol: builtSymbol,
+      powerCap,
       labels: [...face.labels],
       gauges: gauges.flatMap((g) => g.quads),
       gaugeLabels: gauges.flatMap((g) => (g.questionMark === undefined ? [] : [g.questionMark])),
@@ -1156,12 +1969,12 @@ function drawnFace(face: FaceInstances, view: SizeLawView | undefined): DrawnFac
     const shift = Math.max(0, (ledW - ledW0) / 2 + (width - iconW0) / 2);
     icon = resized(face.icon, width, size, shift);
   }
-  // The VM_Marker band: at least 2 pixels each way (criterion 6).
-  let band: QuadInstance | undefined;
+  // The Kind_Tag plate: at least 2 pixels each way (criterion 6; hall-polish Req 32.5).
+  let kindTag: QuadInstance | undefined;
   if (face.marker !== undefined) {
-    const b = face.marker.band;
+    const b = face.marker.plate;
     const far = distance3(eye, centreOf(b.matrix)) + slack;
-    band = resized(
+    kindTag = resized(
       b,
       ledWorldSize(axisLength(b.matrix, 0), far, projection),
       ledWorldSize(axisLength(b.matrix, 1), far, projection),
@@ -1170,9 +1983,11 @@ function drawnFace(face: FaceInstances, view: SizeLawView | undefined): DrawnFac
   // The texts fade and are left out by their em height on screen (criterion 5).
   const plateColour = face.plate.color;
   const labelUnder = face.labelBacking?.color ?? plateColour;
+  // A text of a lit Text_Window fades into the backlight behind it (`litFace`).
+  const windowUnder = face.labelBacking?.color ?? face.plate.backlight ?? plateColour;
   const labels: TextLabel[] = [];
   for (const label of face.labels) {
-    const drawn = fadedLabel(label, labelUnder, view);
+    const drawn = fadedLabel(label, label.font === "mono" ? windowUnder : labelUnder, view);
     if (drawn !== undefined) labels.push(drawn);
   }
   // The gauge outlines of the active quantity Color_By_Mode: at least 2 pixels (Req 4.9).
@@ -1196,9 +2011,15 @@ function drawnFace(face: FaceInstances, view: SizeLawView | undefined): DrawnFac
     bezel,
     led,
     icon,
-    band,
-    markerText: fadedLabel(face.marker?.text, plateColour, view),
-    powerLabel: fadedLabel(face.power?.label, plateColour, view),
+    kindTag,
+    markerText: fadedLabel(face.marker?.text, face.marker?.plate.color ?? plateColour, view),
+    // The symbol and the "?" fade into the cap they stand on (Req 37.2).
+    powerLabel: fadedLabel(face.power?.label, powerCap?.color ?? plateColour, view),
+    powerSymbol:
+      builtSymbol === undefined || powerCap === undefined
+        ? undefined
+        : fadedSymbol(builtSymbol, powerCap.color, view),
+    powerCap,
     labels,
     gauges: gaugeQuadList,
     gaugeLabels,
@@ -1211,19 +2032,33 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   else list.push(value);
 }
 
+/** The Power_Button state of one frame that the batches read (hall-polish Req 36.8). */
+export interface PowerButtonFrame {
+  /** The VMs whose Power_Button cap shows the press form in this frame. */
+  pressed: ReadonlySet<EntityKey>;
+  /** Whether reduced motion is requested: the press form keeps the cap's full diameter. */
+  reducedMotion: boolean;
+}
+
 /**
  * Groups the faces that `indicators` (`faceIndicators`) draws: each face whose Status_LED is drawn
  * draws its plate, Status_LED, icon, labels, and Power_Indicator; its marker is drawn with it, on a
  * VM_Server exactly when `vmMarker` holds, and its Quantity_Gauges with it. A face of an Equipment
  * item without an instance is skipped. In the order of `indicators`. With a `view`, the size laws
  * of decisions item 3 apply (see the file header): the parts they change are copies, every other
- * part is the instance's own object; without one every part is drawn as built.
+ * part is the instance's own object; without one every part is drawn as built. The faces of the
+ * Equipment items of `lit` are drawn by `litFace`, every other face unlit. The Power_Button of a
+ * front face puts its ring into `powerRings` or `pendingRings` by its Ring_Form, its cap into
+ * `powerCaps`, in the press form for the VMs of `power.pressed` (`capInForm`), and its symbol,
+ * faded under the size laws (Req 37.2), into `powerSymbols`.
  */
 export function equipmentFrameBatches(
   instances: ReadonlyMap<EntityKey, EquipmentInstance>,
   indicators: readonly FaceIndicator[],
   view?: SizeLawView,
   dim?: DimSource,
+  lit?: LitTextWindows,
+  power?: PowerButtonFrame,
 ): EquipmentFrameBatches {
   const batches: EquipmentFrameBatches = {
     plates: new Map(),
@@ -1234,16 +2069,31 @@ export function equipmentFrameBatches(
     icons: HEALTH_ICON_SHAPES.map(() => []),
     markerBands: new Map(),
     powerSymbols: POWER_SYMBOL_SHAPES.map(() => []),
+    powerCaps: [],
+    powerRings: [],
+    pendingRings: [],
     labels: [],
     gauges: [],
     gaugeLabels: [],
+    categoryIcons: new Map(),
   };
   for (const indicator of indicators) {
     if (!indicator.statusLed) continue;
     const instance = instances.get(indicator.entityKey);
     if (instance === undefined) continue;
-    const face = indicator.face === "front" ? instance.front : instance.rear;
-    const drawn = drawnFace(face, view);
+    const built = indicator.face === "front" ? instance.front : instance.rear;
+    // The faces of a lit Equipment item draw their Text_Windows lit (Req 31.11).
+    const elapsed = lit?.elapsed.get(indicator.entityKey);
+    const face =
+      lit === undefined || elapsed === undefined
+        ? built
+        : litFace(built, elapsed, lit.scroll, lit.measure);
+    const pressed = indicator.face === "front" && power?.pressed.has(indicator.entityKey) === true;
+    const drawn = drawnFace(
+      face,
+      view,
+      !pressed ? "up" : power?.reducedMotion === true ? "pressed-still" : "pressed",
+    );
     // A Dimmed_Item of the Filter: every part takes its dim factor against the frame of its Rack,
     // the texts their dimmed colour (hall-polish Req 14.2); every other item is drawn unchanged.
     const tint = isDimmed(dim, indicator.entityKey)
@@ -1260,19 +2110,31 @@ export function equipmentFrameBatches(
     for (const label of drawn.labels) batches.labels.push(t(label));
     if (face.labelBacking !== undefined) batches.labelBackings.push(q(face.labelBacking));
     const markerShown = instance.vmServer ? indicator.vmMarker : true;
-    if (face.marker !== undefined && drawn.band !== undefined && markerShown) {
-      push(batches.markerBands, face.marker.pattern, q(drawn.band));
+    if (face.marker !== undefined && drawn.kindTag !== undefined && markerShown) {
+      push(batches.markerBands, face.marker.pattern, q(drawn.kindTag));
       if (drawn.markerText !== undefined) batches.labels.push(t(drawn.markerText));
     }
     if (face.power !== undefined) {
+      // The Power_Button: the ring in its Ring_Form, the cap, and the symbol on the cap.
+      if (face.power.ringForm.form === "Pending") {
+        batches.pendingRings.push({ ...q(face.power.ring), color: PENDING_RING_QUAD_COLOUR });
+      } else {
+        batches.powerRings.push(q(face.power.ring));
+      }
+      if (drawn.powerCap !== undefined) batches.powerCaps.push(q(drawn.powerCap));
       if (face.power.symbol !== undefined) {
-        batches.powerSymbols[face.power.symbol]?.push(q(face.power.quad));
+        if (drawn.powerSymbol !== undefined) {
+          batches.powerSymbols[face.power.symbol]?.push(q(drawn.powerSymbol));
+        }
       } else if (drawn.powerLabel !== undefined) {
         batches.labels.push(t(drawn.powerLabel));
       }
     }
     for (const gauge of drawn.gauges) batches.gauges.push(q(gauge));
     for (const label of drawn.gaugeLabels) batches.gaugeLabels.push(t(label));
+    if (face.categoryIcon !== undefined) {
+      push(batches.categoryIcons, face.categoryIcon.key, q(face.categoryIcon.quad));
+    }
   }
   return batches;
 }

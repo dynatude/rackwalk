@@ -471,11 +471,15 @@ function stabilityViolations(
           }
           kept.count += 1;
           const now = placed.get(placement.entityKey);
-          const was = `${hall.id} Row ${row.position} (${row.id}) Rack ${rack.position} (${rack.id}) Rack_Slots ${placement.firstSlot}+${placement.slotSpan}`;
+          // A Rack whose Rack_Slot count changed is re-placed within itself once (hall-polish
+          // Req 24.5, 40.3), so its Equipment keeps the Rack but not always its Rack_Slots.
+          const slotsOf = (firstSlot: number): string =>
+            rack.slotCount === slotCount ? `${firstSlot}` : "any";
+          const was = `${hall.id} Row ${row.position} (${row.id}) Rack ${rack.position} (${rack.id}) Rack_Slots ${slotsOf(placement.firstSlot)}+${placement.slotSpan}`;
           const is =
             now === undefined
               ? "no placement"
-              : `${now.dataHall.id} Row ${now.row.position} (${now.row.id}) Rack ${now.rack.position} (${now.rack.id}) Rack_Slots ${now.placement.firstSlot}+${now.placement.slotSpan}`;
+              : `${now.dataHall.id} Row ${now.row.position} (${now.row.id}) Rack ${now.rack.position} (${now.rack.id}) Rack_Slots ${slotsOf(now.placement.firstSlot)}+${now.placement.slotSpan}`;
           if (is !== was) {
             violations.push(`Req 3.12: ${placement.entityKey} was in ${was}, is in ${is}`);
           }
@@ -527,8 +531,11 @@ describe("Feature: hall-polish, Property 33: Middle_Out_Order fills from the mid
       fc.property(arbMarkedCase, (c) => {
         const mapped = mapLayout(c.input);
         const { layout } = mapped;
-        // Marked Previous_Layouts are not re-placed (hall-polish Req 24.6).
-        expect(mapped.rePlaced).toEqual([]);
+        // Marked Previous_Layouts are not re-placed (hall-polish Req 24.6), apart from the Racks
+        // whose Rack_Slot count changed (Req 24.5, 40.3), which each record names.
+        expect(
+          mapped.rePlaced.filter(({ slotCountChanges }) => slotCountChanges === undefined),
+        ).toEqual([]);
         expect(placementViolations(c, layout)).toEqual([]);
         expect(stabilityViolations(c, layout, kept)).toEqual([]);
         // Req 3.11: the same input, and a copy of its data, map to an identical Layout.

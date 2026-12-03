@@ -92,6 +92,11 @@ export interface KindFaceContent {
   plateColourAlternate: string;
   /** The faces that show the Power_Indicator: the VM_Server front only. */
   powerFaces: readonly PanelFace[];
+  /**
+   * Whether the faces carry a Type_Accent: every VM_Server, and each appearance that states one,
+   * such as the Sealed_Units (hall-polish Requirement 35).
+   */
+  typeAccent: boolean;
 }
 
 const FRONT_ONLY: readonly PanelFace[] = ["front"];
@@ -130,6 +135,7 @@ export function faceContentOf(
         ? PLATE_COLOURS.plainAlternate
         : PLATE_COLOURS.appearanceAlternate,
     powerFaces: vmServer ? FRONT_ONLY : NO_FACES,
+    typeAccent: vmServer || fromAppearance?.typeAccent === true,
   };
 }
 
@@ -152,6 +158,10 @@ function shapeRects(content: KindFaceContent, face: PanelFace): FaceRect[] {
   const rects: FaceRect[] = [];
   for (const feature of features) {
     if (feature.faces.includes(face)) rects.push(...feature.rects);
+  }
+  // A variant's caption is a Text_Window, which lies outside the Component_Area (Req 29.13).
+  for (const variant of appearance.shapeVariants ?? []) {
+    if (variant.caption?.faces.includes(face) === true) rects.push(variant.caption.rect);
   }
   const area = appearance.gaugeArea;
   if ((appearance.gauges?.length ?? 0) > 0 && area !== undefined && area.faces.includes(face)) {
@@ -189,10 +199,27 @@ function furnitureOf(
 ): FaceFurniture {
   const { faceLabel } = content;
   const shapes = shapeRects(content, face);
+  const appearance =
+    content.appearance.source === "appearance" ? content.appearance.appearance : undefined;
+  const gaugeCount =
+    appearance?.gaugeArea?.faces.includes(face) === true ? (appearance.gauges?.length ?? 0) : 0;
+  // The Kind_Tag plate is sized for its widest letters, the Type_Accent and the Status_LED with its
+  // icon lie where `face-layout.ts` places them, and on the front every zone outside the
+  // Pattern_Zone, with its Text_Windows, the Power_Button, and the Quantity_Gauges, lies outside
+  // the Component_Area; `faceLayout` reserves each of them (hall-polish Requirement 29,
+  // criterion 13; design choice 46).
   return {
+    face,
     marker: reservedMarkerText(content, face, measure),
     power: content.powerFaces.includes(face),
     label: faceLabel?.faces.includes(face) ? furnitureLabel(faceLabel) : undefined,
+    typeAccent: content.typeAccent,
+    lowerLine:
+      face === "front" && appearance?.categoryLine === true
+        ? { kind: "categoryLabel" }
+        : gaugeCount > 0
+          ? { kind: "gauges", count: gaugeCount }
+          : { kind: "none" },
     ...(shapes.length > 0 ? { shapes } : {}),
   };
 }

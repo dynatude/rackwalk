@@ -1,7 +1,9 @@
 // The size of the floor at the scale target (hall-view tasks.md, task 25.13; Requirements 8.1 to
 // 8.3): 55 Rows in three Zone_Blocks and the Regional_Block. Across the hall the floor is
 // 2 S + c with S = a + 0.6 + 0.6 R; along it, Z = (Σ n_b)(D + a) + a + 0.5 a (B − 1), where n_b
-// is the larger side's Row count of block b and B the number of blocks (design choice 30).
+// is the larger side's Row count of block b and B the number of blocks (design choice 30). With
+// the 1.0 m Rack depth D (hall-polish design choice 39) and the default aisle a = 2.0 m (design
+// choice 51), 29 sides of 3.0 m give at most 29 × 3.0 + 2.0 + 3 × 1.0 = 92.0 m.
 import type {
   ConnectionId,
   DataHall,
@@ -75,7 +77,7 @@ describe("placeHall at the scale target (task 25.13)", () => {
   const a = DEFAULT_AISLE_WIDTH;
 
   it.each([[[18, 18, 18, 1]], [[17, 17, 17, 4]], [[20, 20, 14, 1]]])(
-    "55 Rows in blocks %j give a floor 33.6 m wide and at most 129.3 m deep",
+    "55 Rows in blocks %j give a floor 31.6 m wide and at most 92.0 m deep",
     (counts) => {
       const g = placeHall(scaleHall(counts, DEFAULT_GEOMETRY_OPTIONS.racksPerRow));
       expect(g.blocks.map((block) => block.kind).sort()).toEqual([
@@ -85,21 +87,21 @@ describe("placeHall at the scale target (task 25.13)", () => {
         "zone",
       ]);
       expect(g.rows.size).toBe(55);
-      expect(width(g)).toBeCloseTo(33.6, 9);
+      expect(width(g)).toBeCloseTo(31.6, 9);
       expect(depth(g)).toBeCloseTo(expectedDepth(counts, a), 9);
-      expect(depth(g)).toBeLessThanOrEqual(129.3 + EPS);
+      expect(depth(g)).toBeLessThanOrEqual(92.0 + EPS);
     },
   );
 
-  it("reaches the 129.3 m depth when every block holds an odd number of Rows but one", () => {
-    expect(depth(placeHall(scaleHall([17, 17, 17, 4], 20)))).toBeCloseTo(129.3, 9);
+  it("reaches the 92.0 m depth when every block holds an odd number of Rows but one", () => {
+    expect(depth(placeHall(scaleHall([17, 17, 17, 4], 20)))).toBeCloseTo(92.0, 9);
   });
 
-  it("is 69.6 m wide at a Racks_Per_Row of 50, with every Row aisle below the 40 m draw distance", () => {
+  it("is 67.6 m wide at a Racks_Per_Row of 50, with every Row aisle below the 40 m draw distance", () => {
     const g = placeHall(scaleHall([18, 18, 18, 1], 50), { racksPerRow: 50 });
-    expect(width(g)).toBeCloseTo(69.6, 9);
+    expect(width(g)).toBeCloseTo(67.6, 9);
     const side = (width(g) - DEFAULT_GEOMETRY_OPTIONS.crossAisleWidth) / 2;
-    expect(side).toBeCloseTo(33.6, 9);
+    expect(side).toBeCloseTo(32.6, 9);
     const longest = Math.max(...g.aisles.map(({ rect }) => rect.maxX - rect.minX));
     expect(longest).toBeLessThanOrEqual(side + EPS);
     expect(longest).toBeLessThan(MAX_COMPONENT_DRAW_DISTANCE);

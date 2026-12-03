@@ -7,19 +7,23 @@
 //   Availability_Zone and one Regional_Block for the Rows without one. The blocks follow one
 //   another along +z in hall order from the wall behind the Hall_Entrance, starting at z = a,
 //   with a Block_Aisle of 1.5 a (`BLOCK_AISLE_FACTOR`) between each two. a is the aisle width
-//   (DEFAULT_AISLE_WIDTH, 3.0 m, unless the options set another width; options below the 1.2 m
-//   minimum are raised to 1.2 m). An outer aisle of width a lies before the first block and after
-//   the last, at the walls.
+//   (DEFAULT_AISLE_WIDTH, 2.0 m, unless the options set another width; options below the 1.2 m
+//   minimum are raised to 1.2 m), so each Block_Aisle is 3.0 m wide at the default (hall-view
+//   Requirement 11, criterion 8, in the proposed wording of hall-polish decisions item 114). An
+//   outer aisle of width a lies before the first block and after the last, at the walls.
 // - One cross aisle of width c runs along z through every block, from wall to wall. Each side of
-//   it is S = a + 0.6 + 0.6 R wide, where R is the larger of Racks_Per_Row and the longest Row's
-//   Rack count, so the cross aisle and the side walls stand where R, a, and c put them.
+//   it is S = a + 0.6 + 0.6 W wide, where W is the longest Row's Rack count rounded up to a
+//   multiple of 5 and at least 5 (hall-polish design choice 48), so the cross aisle and the side
+//   walls stand where W, a, and c put them.
 // - Row i of a block (from 0, in position order) stands on the near side (smaller x) when i is
 //   even and on the far side when i is odd, at index j = floor(i / 2) on its side, in the z band
-//   from z_b + j (1.2 + a) to that plus 1.2. It faces -z when j is even and +z when j is odd, so
+//   from z_b + j (1.0 + a) to that plus 1.0. It faces -z when j is even and +z when j is odd, so
 //   neighbouring Rows on one side of one block share a front-to-front or a back-to-back aisle.
-// - Racks stand side by side along +x in `position` order, 0.6 m wide, 1.2 m deep, 2.0 m tall.
+// - Racks stand side by side along +x in `position` order, 0.6 m wide, 1.0 m deep, 2.0 m tall.
 //   Every Row's inner end is at the cross aisle; its Cooling_Unit stands at its outer end, and an
-//   end aisle of a + 0.6 (R - r) lies between it and the side wall.
+//   end aisle of a + 0.6 (W - r) lies between it and the side wall. The Free_Rack_Positions of
+//   a Row with Racks lie in that end aisle, from the Cooling_Unit's outer face outward, up to the
+//   lesser of W and Racks_Per_Row (`Decoration.freeRackPositions`).
 // - Each Rack is a Rack_Frame (hall-polish design.md, design choices 3 and 11; `RACK_FRAME`):
 //   side panels, a fitting channel and a post at each side of the front and the rear, a plinth of
 //   0.08 m, and a top cap from 1.88 m to 2.0 m. The Rack's `frontFace` and `rearFace` stay on the
@@ -30,6 +34,9 @@
 //   behind the outer plane at the front and the rear, with 2 mm off each end of its Rack_Slots,
 //   so 4 mm lie between neighbouring boxes. Its `frontFace` and `rearFace` lie on its own box
 //   planes, as wide as the box.
+// - The Rack_Core (`RackPlacement.core`; design choice 41) fills the space between the posts'
+//   inner edges, the plinth top, the top-cap bottom, and the front and rear planes of the
+//   Equipment boxes, so the gaps around the units show it and nothing behind the Rack.
 // - The rear fitting channels hold a cable manager (at the rear opening) and a power strip (in
 //   front of it); `cableManagerLanes` gives the riser lanes of the front and rear channels.
 // - Nothing of a Rack but the Rack_Beacon rises above 2.0 m (decisions item 16).
@@ -53,7 +60,9 @@
 // Walkable_Area: the floor inside `bounds` (the walls) and outside the footprints of the Rows
 // (`obstacles`), edges included. placeHall keeps every footprint at least the aisle width away
 // from every wall and from every other footprint, which is what makes `clampToWalkable` exact and
-// keeps the Walkable_Area connected, so every aisle is reachable from the Hall_Entrance.
+// keeps the Walkable_Area connected, so every aisle is reachable from the Hall_Entrance. The
+// camera keeps the Camera_Body (`CAMERA_BODY`, 0.3 m) inside it: `isWalkable` and
+// `clampToWalkable` take the body as an inset from the walls and the obstacles.
 import {
   CORE_SETTING_RANGES,
   type DataHall,
@@ -67,6 +76,7 @@ import {
   type RowId,
 } from "@rackwalk/contract";
 import { shortRowName } from "../render-model/short-names.js";
+import { zoneLabel } from "../render-model/zone-label.js";
 import { assignBlocks, type BlockAssignment, type BlockId, byPositionThenId } from "./blocks.js";
 import type { FaceFurnitureTable } from "./face-layout.js";
 import {
@@ -88,7 +98,12 @@ import {
 // ---- Dimensions (design choice 11) -----------------------------------------------------------
 
 export const RACK_WIDTH = 0.6;
-export const RACK_DEPTH = 1.2;
+/**
+ * The Rack depth, front outer plane to rear outer plane (hall-polish Requirement 39, criterion 1;
+ * design choice 39; decisions item 93). Each Equipment box is RACK_DEPTH − 2 × 0.016 = 0.968 m
+ * deep, and the Row pitch on one side of one block is RACK_DEPTH + a.
+ */
+export const RACK_DEPTH = 1.0;
 export const RACK_HEIGHT = 2.0;
 
 /**
@@ -136,18 +151,29 @@ export const SLOTS_HEIGHT = 1.8;
 /** The narrowest aisle that Requirement 1, criterion 9 allows. */
 export const MIN_AISLE_WIDTH = 1.2;
 /**
- * The default width of every front, rear, outer, and end aisle, in metres. With the eye height
- * of 1.6 m and the 60° vertical field of view, a level camera sees the floor at the foot of a
- * Rack face from 1.6 / tan 30° ≈ 2.77 m away, so a 3.0 m aisle lets the User step back far
- * enough to see the whole face, Rack_Slot 1 included, while staying within the 3 m
- * Interaction_Distance. The end aisles take the same width (user decision, bugfix
- * `low-equipment-not-visible`).
+ * The default width of every front, rear, outer, and end aisle, in metres: 2.0 m (user decision,
+ * 2026-12-03; hall-polish Requirement 39, criterion 2, decisions item 111), so the hall is smaller
+ * and the Row pitch on one side of one block is 1.0 + 2.0 = 3.0 m. A level view no longer reaches
+ * the foot of a Rack face from within the aisle, so the whole face, Rack_Slot 1 included, is seen
+ * with the view tilted down by 15°: from every point 1.6 to 2.0 m from a face, a view pitched
+ * −15° shows the face from 0 to 2.0 m, within the 3 m Interaction_Distance (hall-polish
+ * decisions item 112, bugfix `low-equipment-not-visible`, criterion 2.2). The end aisles take
+ * the same width; the cross aisle stays 2.4 m and the Block_Aisle 1.5 a, 3.0 m at the default.
  */
-export const DEFAULT_AISLE_WIDTH = 3.0;
+export const DEFAULT_AISLE_WIDTH = 2.0;
+/** The step, and the least value, of W, the width of each side in Racks (design choice 48). */
+export const SIDE_WIDTH_STEP = 5;
 /** The width of each Block_Aisle as a multiple of the aisle width: g = 1.5 a (design choice 30). */
 export const BLOCK_AISLE_FACTOR = 1.5;
 /** The camera height of the Hall_Entrance and of the beacon viewpoints. */
 export const EYE_HEIGHT = 1.6;
+/**
+ * The pitch of the Hall_Entrance pose: −12 degrees (−π / 15), so that the cross-aisle name of the
+ * nearest block lies inside the view from the Hall_Entrance at the default aisle width of 2.0 m
+ * (hall-polish Requirement 28, criterion 7; design choice 51; decisions item 113, option A). The
+ * Benchmark_Walk and the pose after leaving the Overhead_View stay level.
+ */
+export const ENTRANCE_PITCH = -Math.PI / 15;
 export const BEACON_RADIUS = 0.075;
 export const BEACON_BASE_HEIGHT = RACK_HEIGHT;
 export const BEACON_TOP_HEIGHT = 2.6;
@@ -157,12 +183,14 @@ export const TRAY_THICKNESS = 0.1;
 export const TRAY_WIDTH = 0.4;
 /**
  * The Row sign plate: at least 1.0 m wide (hall-polish Requirement 9, criterion 4), within the
- * 1.2 m depth of a Row, and tall enough for the 150 mm Short_Row_Name above the 80 mm
- * Availability_Zone line with 40 mm margins; centred at eye height, it stays below the 1.9 m top of
- * the Cooling_Unit whose end face carries it.
+ * 1.0 m depth of a Row (it fills the Cooling_Unit's end face, Requirement 39, criterion 4), and
+ * tall enough for a Zone_Label broken over two lines of up to 120 mm above the 80 mm
+ * Short_Row_Name with 40 mm margins (hall-polish Requirement 41, criterion 2; design choice 45);
+ * centred at eye height, its top at 1.83 m stays below the 1.9 m top of the Cooling_Unit whose end
+ * face carries it.
  */
 export const ROW_SIGN_WIDTH = 1.0;
-export const ROW_SIGN_HEIGHT = 0.36;
+export const ROW_SIGN_HEIGHT = 0.46;
 /** How far a Row sign stands off the Row's end face. */
 export const ROW_SIGN_OFFSET = 0.01;
 
@@ -200,7 +228,11 @@ export const COOLING_UNIT_HEIGHT = 1.9;
 /** The lower edge of each aisle sign (Requirement 5, criterion 4: at least 2.7 m). */
 export const AISLE_SIGN_BOTTOM_HEIGHT = 2.7;
 export const AISLE_SIGN_WIDTH = 1.0;
-export const AISLE_SIGN_HEIGHT = 0.3;
+/**
+ * Tall enough for the title, the Zone_Label line, and the Short_Row_Names line (hall-polish
+ * Requirement 41, criterion 4); its top at 3.1 m stays below the 3.4 m ceiling.
+ */
+export const AISLE_SIGN_HEIGHT = 0.4;
 /**
  * The depth of the space in front of each Equipment face, into the aisle in front of that face,
  * in which no Decoration stands (hall-polish Requirement 1, criterion 7). That space is the face
@@ -285,6 +317,11 @@ export interface AisleSegment {
 
 /** One block in the geometry, in hall order (design choice 30). */
 export interface BlockPlacement extends BlockAssignment {
+  /**
+   * The Zone_Label of the block's Availability_Zone, or the statement of hall-view Requirement 1,
+   * criterion 3 for the Regional_Block (hall-polish Requirement 41, criteria 1, 7, and 8).
+   */
+  zoneLabel: string;
   /** 0 at the wall behind the Hall_Entrance. */
   index: number;
   /** The Rows on the near side, in position order (indexOnSide 0, 1, ...). */
@@ -329,6 +366,11 @@ export interface RowSign {
   /** `start` is the end at the smaller x, `end` the end at the larger x. */
   end: "start" | "end";
   face: PlaneRect;
+  /**
+   * The Zone_Label of the Row, or the statement for a Row without an Availability_Zone
+   * (hall-polish Requirement 41, criteria 1 and 8).
+   */
+  zoneLabel: string;
 }
 
 /**
@@ -416,6 +458,13 @@ export interface RackPlacement {
   rearFittings: RearFittings;
   /** The Rack_Slots, ascending, that no Equipment item occupies: each holds a Blanking_Panel. */
   blankingSlots: readonly number[];
+  /**
+   * The Rack_Core (hall-polish design choice 41; Requirement 38, criterion 1): the dark
+   * Decoration box that closes the Rack, across the 0.484 m between the posts' inner edges and
+   * the 1.80 m of the Rack_Slots, from the front plane to the rear plane of the Rack's Equipment
+   * boxes, 16 mm behind each outer plane. It does not depend on the Equipment.
+   */
+  core: Box3;
   cableManagerLanes: CableManagerLanes;
   facing: Facing;
   footprint: Rect;
@@ -434,6 +483,11 @@ export interface RowPlacement {
   id: RowId;
   position: number;
   availabilityZone: string | null;
+  /**
+   * The Zone_Label of the Row's Availability_Zone, or the statement of hall-view Requirement 1,
+   * criterion 3 for a Row without one (hall-polish Requirement 41, criteria 1, 6, and 8).
+   */
+  zoneLabel: string;
   block: BlockId;
   /** Near when `indexInBlock` is even (Requirement 11, criterion 6). */
   side: HallSide;
@@ -529,6 +583,11 @@ export interface AisleSign {
   /** Facing out of the aisle, toward a User who enters it at that end. */
   face: PlaneRect;
   title: "Cold aisle" | "Hot aisle";
+  /**
+   * The Zone_Label of the Rows on both sides, once: both lie in one block (hall-polish
+   * Requirement 41, criterion 4).
+   */
+  zoneLabel: string;
   /** The Short_Row_Names of the Rows on both sides, in the order of `TemperatureAisle.rows`. */
   rowNames: readonly [string, string];
 }
@@ -550,11 +609,35 @@ export interface Decoration {
   coolingUnits: CoolingUnit[];
   temperatureAisles: TemperatureAisle[];
   aisleSigns: AisleSign[];
+  /**
+   * The floor outlines of the Free_Rack_Positions of each Row that holds Racks (hall-polish
+   * Requirement 44, criterion 5), in Row order and, within a Row, by position.
+   */
+  freeRackPositions: FreeRackPosition[];
+}
+
+/**
+ * One Free_Rack_Position of a Row (hall-polish Requirement 44, criterion 5; decisions item 108):
+ * a Rack position beyond the Row's last Rack, up to the lesser of W and the Racks_Per_Row in
+ * effect. The k-th one beyond the last Rack lies k Rack widths beyond the outer face of the Row's
+ * Cooling_Unit, as the Cooling_Unit moves out by one Rack width for each added Rack.
+ */
+export interface FreeRackPosition {
+  row: RowId;
+  /** The Rack position in the Row, from 0 at the inner end: the Row's Rack count and above. */
+  position: number;
+  /** One Rack footprint on the floor, 0.6 m along the Row and as deep as the Row. */
+  footprint: Rect;
 }
 
 export interface HallGeometry {
   dataHallId: DataHallId;
   options: GeometryOptions;
+  /**
+   * W, the width of each side of the cross aisle in Racks (`sideWidthRacks`; hall-polish
+   * Requirement 44, criterion 1): S = a + 0.6 + 0.6 W.
+   */
+  sideRacks: number;
   /** The floor inside the walls: x from 0 to 2 S + c, z from 0 to Z (design choice 30). */
   bounds: Rect;
   /** The Hall_Entrance (design choice 12). */
@@ -599,11 +682,14 @@ export function placeHall(
   const D = RACK_DEPTH;
   const g = BLOCK_AISLE_FACTOR * a;
 
-  // Across the hall (design choices 30 and 31): R widens defensively for a Row longer than
-  // Racks_Per_Row, so no Row crosses the cross aisle.
+  // Across the hall (hall-polish design choice 48; Requirement 44, criterion 1): each side is W
+  // Racks wide, the longest Row rounded up to a multiple of 5 and at least 5, so no Row crosses
+  // the cross aisle.
   const longest = Math.max(0, ...rows.map((row) => racksOf.get(row.id)?.length ?? 0));
-  const R = Math.max(opts.racksPerRow, longest);
-  const S = a + COOLING_UNIT_LENGTH + R * RACK_WIDTH;
+  const W = sideWidthRacks(longest);
+  const S = a + COOLING_UNIT_LENGTH + W * RACK_WIDTH;
+  const freeUpTo = Math.min(W, opts.racksPerRow);
+  const freeRackPositions: FreeRackPosition[] = [];
   const crossEnd = S + opts.crossAisleWidth;
   const maxX = 2 * S + opts.crossAisleWidth;
   const spineX = S + opts.crossAisleWidth / 2;
@@ -671,6 +757,20 @@ export function placeHall(
         obstacles.push(
           rect(Math.min(startX, cooling.box.min.x), minZ, Math.max(endX, cooling.box.max.x), maxZ),
         );
+        // The Free_Rack_Positions, from the Cooling_Unit's outer face outward (Requirement 44,
+        // criterion 5; decisions item 108): position r .. min(W, Racks_Per_Row) - 1.
+        for (let position = rowRacks.length; position < freeUpTo; position++) {
+          const k = position - rowRacks.length;
+          const minX =
+            side === "near"
+              ? cooling.box.min.x - (k + 1) * RACK_WIDTH
+              : cooling.box.max.x + k * RACK_WIDTH;
+          freeRackPositions.push({
+            row: row.id,
+            position,
+            footprint: rect(minX, minZ, minX + RACK_WIDTH, maxZ),
+          });
+        }
       }
 
       // The aisles run from the side wall to the cross aisle, so they join it (design choice 30,
@@ -745,6 +845,7 @@ export function placeHall(
       // criterion 7); the other on the Row's end face.
       const signStartX = cooling?.end === "start" ? cooling.box.min.x : startX;
       const signEndX = cooling?.end === "end" ? cooling.box.max.x : endX;
+      const signZone = zoneLabel(dataHall.regionName, row.availabilityZone);
       const signs: readonly [RowSign, RowSign] = [
         {
           end: "start",
@@ -754,6 +855,7 @@ export function placeHall(
             ROW_SIGN_WIDTH,
             ROW_SIGN_HEIGHT,
           ),
+          zoneLabel: signZone,
         },
         {
           end: "end",
@@ -763,6 +865,7 @@ export function placeHall(
             ROW_SIGN_WIDTH,
             ROW_SIGN_HEIGHT,
           ),
+          zoneLabel: signZone,
         },
       ];
 
@@ -770,6 +873,7 @@ export function placeHall(
         id: row.id,
         position: row.position,
         availabilityZone: row.availabilityZone,
+        zoneLabel: signZone,
         block: block.id,
         side,
         indexInBlock,
@@ -793,6 +897,7 @@ export function placeHall(
     const outline = rect(a / 2, zb - a / 2, maxX - a / 2, spanEnd + a / 2);
     blocks.push({
       ...block,
+      zoneLabel: zoneLabel(dataHall.regionName, block.availabilityZone),
       rows: [...block.rows],
       index: b,
       near: nearList.map((r) => r.id),
@@ -839,12 +944,17 @@ export function placeHall(
     });
   }
 
-  // On the cross aisle at the near end, facing along it toward the far wall, level
-  // (design choice 12).
-  const entrance: Pose = { position: vec3(spineX, EYE_HEIGHT, a / 2), heading: 0, pitch: 0 };
+  // On the cross aisle at the near end, facing along it toward the far wall, looking down by
+  // ENTRANCE_PITCH (design choices 12 and 51).
+  const entrance: Pose = {
+    position: vec3(spineX, EYE_HEIGHT, a / 2),
+    heading: 0,
+    pitch: ENTRANCE_PITCH,
+  };
   return {
     dataHallId: dataHall.id,
     options: opts,
+    sideRacks: W,
     bounds,
     entrance,
     aisles,
@@ -858,14 +968,24 @@ export function placeHall(
     cableTrays,
     decoration: placeDecoration(
       dataHall.id,
+      dataHall.regionName,
       bounds,
       crossAisle,
       entrance,
       sideLists,
       blockAisles,
       coolingUnits,
+      freeRackPositions,
     ),
   };
+}
+
+/**
+ * W, the width of each side of the cross aisle in Racks (hall-polish Requirement 44, criterion 1;
+ * design choice 48): the longest Row's Rack count rounded up to a multiple of 5, and at least 5.
+ */
+export function sideWidthRacks(longestRow: number): number {
+  return Math.max(SIDE_WIDTH_STEP, Math.ceil(longestRow / SIDE_WIDTH_STEP) * SIDE_WIDTH_STEP);
 }
 
 /** The block that holds `row`, or undefined for a Row that the geometry does not hold. */
@@ -923,12 +1043,14 @@ function rowExtentX(
  */
 function placeDecoration(
   dataHallId: DataHallId,
+  regionName: string,
   bounds: Rect,
   crossAisle: Rect,
   entrance: Pose,
   sides: readonly { side: HallSide; rows: readonly RowPlacement[] }[],
   blockAisles: readonly BlockAisle[],
   coolingUnits: CoolingUnit[],
+  freeRackPositions: FreeRackPosition[],
 ): Decoration {
   const t = WALL_THICKNESS;
   const h = CEILING_HEIGHT;
@@ -1041,6 +1163,7 @@ function placeDecoration(
               AISLE_SIGN_HEIGHT,
             ),
             title: kind === "cold" ? "Cold aisle" : "Hot aisle",
+            zoneLabel: zoneLabel(regionName, row.availabilityZone),
             rowNames,
           });
         }
@@ -1072,28 +1195,77 @@ function placeDecoration(
     coolingUnits,
     temperatureAisles,
     aisleSigns,
+    freeRackPositions,
   };
 }
 
 // ---- The Walkable_Area -------------------------------------------------------------------------
 
-/** Whether the floor point `p` lies in the Walkable_Area, edges included. */
-export function isWalkable(geometry: HallGeometry, p: Vec2): boolean {
-  return (
-    rectContains(geometry.bounds, p) && !geometry.obstacles.some((o) => rectContainsStrict(o, p))
-  );
+/**
+ * The Camera_Body (hall-polish Requirement 45, criterion 1; design choice 49; decisions items 85
+ * and 89, the latter open and built as proposed): the least distance, in metres, that the
+ * Navigation_Controller keeps between the camera's floor position and every Rack footprint, every
+ * Cooling_Unit, and every wall, outside the Overhead_View and the Arrival_Transition. Every aisle
+ * is at least MIN_AISLE_WIDTH = 1.2 m wide, so a corridor of at least 0.6 m stays open, and the
+ * camera sees from 0.05 m (`CAMERA_NEAR`), so a Rack face stays beyond the near plane.
+ */
+export const CAMERA_BODY = 0.3;
+
+/**
+ * The floor area that keeps `body` metres from the walls and from every Row obstacle (the Row's
+ * Rack footprints with its Cooling_Unit): `bounds` inset by `body` and each obstacle grown by
+ * `body` on every side. Growing the rectangles square keeps at least `body` from every footprint,
+ * and `body` × √2 at its corners, and keeps the area a rectangle minus axis-aligned rectangles, so
+ * `clampToWalkable` stays exact and `floorGuide` keeps its corner graph. With `body` 0 it is the
+ * Walkable_Area itself.
+ */
+export interface BodyArea {
+  bounds: Rect;
+  obstacles: readonly Rect[];
+}
+
+const cameraBodyAreas = new WeakMap<HallGeometry, BodyArea>();
+
+/** The `BodyArea` of `body` metres; memoized per geometry for the Camera_Body. */
+export function bodyArea(geometry: HallGeometry, body = 0): BodyArea {
+  if (!(body > 0)) return { bounds: geometry.bounds, obstacles: geometry.obstacles };
+  const memo = body === CAMERA_BODY;
+  const cached = memo ? cameraBodyAreas.get(geometry) : undefined;
+  if (cached !== undefined) return cached;
+  const b = geometry.bounds;
+  const area: BodyArea = {
+    bounds: rect(b.minX + body, b.minZ + body, b.maxX - body, b.maxZ - body),
+    obstacles: geometry.obstacles.map((o) =>
+      rect(o.minX - body, o.minZ - body, o.maxX + body, o.maxZ + body),
+    ),
+  };
+  if (memo) cameraBodyAreas.set(geometry, area);
+  return area;
 }
 
 /**
- * Returns `p` when it lies in the Walkable_Area, and otherwise the nearest point of the
- * Walkable_Area to `p` (Requirement 2, criterion 3; Requirement 6, criterion 9). Exact because
- * every Row footprint keeps at least the aisle width from the walls and from every other
- * footprint: a point outside the walls is nearest to its clamp onto the walls, which no footprint
- * touches, and a point inside a footprint is nearest to that footprint's boundary.
+ * Whether the floor point `p` lies in the Walkable_Area, edges included, and, with `body`, keeps
+ * `body` metres from the walls and from every Row obstacle (`bodyArea`). Camera positions pass
+ * CAMERA_BODY; the floor test of a pick passes nothing.
  */
-export function clampToWalkable(geometry: HallGeometry, p: Vec2): Vec2 {
-  const inBounds = clampToRect(geometry.bounds, p);
-  for (const obstacle of geometry.obstacles) {
+export function isWalkable(geometry: HallGeometry, p: Vec2, body = 0): boolean {
+  const area = bodyArea(geometry, body);
+  return rectContains(area.bounds, p) && !area.obstacles.some((o) => rectContainsStrict(o, p));
+}
+
+/**
+ * Returns `p` when it lies in the Walkable_Area (with `body`, in its `bodyArea`), and otherwise
+ * the nearest point of that area to `p` (Requirement 2, criterion 3; Requirement 6, criterion 9;
+ * hall-polish Requirement 45, criterion 1). Exact because every Row footprint keeps at least the
+ * aisle width (at least 1.2 m) from the walls and from every other footprint, so with a body of up
+ * to 0.3 m every grown obstacle still keeps at least 0.6 m from the inset walls and from every
+ * other grown obstacle: a point outside the inset walls is nearest to its clamp onto them, which
+ * no grown obstacle touches, and a point inside a grown obstacle is nearest to its boundary.
+ */
+export function clampToWalkable(geometry: HallGeometry, p: Vec2, body = 0): Vec2 {
+  const area = bodyArea(geometry, body);
+  const inBounds = clampToRect(area.bounds, p);
+  for (const obstacle of area.obstacles) {
     if (rectContainsStrict(obstacle, inBounds)) return nearestOnRectBoundary(obstacle, inBounds);
   }
   return inBounds;
@@ -1217,6 +1389,14 @@ function placeRack(
     frame,
     rearFittings,
     blankingSlots,
+    core: local(
+      -postIn,
+      postIn,
+      bottom,
+      top,
+      -halfD + F.equipmentSetBack,
+      halfD - F.equipmentSetBack,
+    ),
     cableManagerLanes: {
       across: F.cableManagerLanesAcross,
       deep: F.cableManagerLanesDeep,

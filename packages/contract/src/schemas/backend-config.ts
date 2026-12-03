@@ -65,7 +65,7 @@ export const CORE_SETTING_RANGES = {
     default: 30,
   },
   hostSlotsPerRack: { setting: "Host_Slots_Per_Rack", min: 1, max: 48, whole: true, default: 20 },
-  vmSlotsPerRack: { setting: "VM_Slots_Per_Rack", min: 1, max: 48, whole: true, default: 40 },
+  vmSlotsPerRack: { setting: "VM_Slots_Per_Rack", min: 1, max: 48, whole: true, default: 30 },
   racksPerRow: { setting: "Racks_Per_Row", min: 1, max: 50, whole: true, default: 20 },
   /** vm-operations Req 5.21; whole seconds. */
   operationTimeout: {

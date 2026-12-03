@@ -4,7 +4,7 @@
 // (`npm run test:browser --workspace=@rackwalk/client`).
 //
 // Each check draws the real material of the item, the Link layer's ribbon (`LinkLayer`), the
-// VM_Marker's hatch band (`createHatchBandMaterial`), the floor of the Decoration layer
+// VM_Server's vent slits on the `server` face (`createServerFaceMaterial`), the floor of the Decoration layer
 // (`DecorationLayer`), and the label quads (`TextQuads`), into a render target like the
 // Hall_Renderer's: 4× multisampled, sRGB, so blending happens on linear colour. An orthographic
 // camera looking straight at the item maps each pixel to a known patch of the item, so the
@@ -14,10 +14,10 @@
 // The checks:
 // - The edge pixels of a Link 3 and 9 pixels wide have 55 to 80 percent of the centre's luminance
 //   (Req 8.6; `linkShade`, `LINK_SHADE`).
-// - A hatch band whose stripes are narrower than a pixel shows the average of its two colours, and
+// - Vent slits narrower than a pixel show the average of their two colours, and
 //   each pixel at a floor tile joint narrower than a pixel shows the tile colour mixed with the
 //   joint colour by the joint's share of the pixel (Req 9.9).
-// - Camera moves of 1/16 pixel, eight in a row, change no pixel of a label, of the hatch band, of a
+// - Camera moves of 1/16 pixel, eight in a row, change no pixel of a label, of the vent slits, of a
 //   dashed Link, or of the floor tile joints by more than 10 percent of the difference in relative
 //   luminance between the item's two colours (Req 9.10). The pixels checked are those of the item's
 //   pattern: for the band and the Link, pixels at least 2 pixels inside the item's outline, whose
@@ -44,10 +44,9 @@ import {
   WebGLRenderTarget,
 } from "three";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  createHatchBandMaterial,
-  HATCH_DUTY,
-} from "../../src/extensions/compute/three-appearances.js";
+import { VM_VENT_SLITS } from "../../src/extensions/compute/appearances.js";
+import { createServerFaceMaterial } from "../../src/extensions/compute/three-appearances.js";
+import { PLATE_SIDE_INSET, PLATE_VERTICAL_GAP } from "../../src/geometry/face-layout.js";
 import { FLOOR_JOINT_WIDTH, FLOOR_TILE_SIZE, placeHall } from "../../src/geometry/place-hall.js";
 import {
   LINK_HEALTH_PATTERNS,
@@ -60,6 +59,7 @@ import {
   FLOOR_JOINT_SHADE,
   floorTileInstances,
 } from "../../src/renderer/decoration-layer.js";
+import { FEATURE_SLOT_DUTY } from "../../src/renderer/face-shapes.js";
 import { buildGlyphAtlas, buildGlyphAtlases, TextQuads } from "../../src/renderer/glyph-atlas.js";
 import { srgbHexToLinear } from "../../src/renderer/glyph-layout.js";
 import { LIGHTING, setLightingStrength } from "../../src/renderer/lighting.js";
@@ -290,22 +290,51 @@ describe("steadiness of a Link pattern (Req 9.10)", () => {
   });
 });
 
-// ---- The hatch band (a face pattern) ------------------------------------------------------------
+// ---- The vent slits (a face pattern) -------------------------------------------------------------
+//
+// The VM_Server's vent slits (`VM_VENT_SLITS`) drawn by the real `server` face material, on a
+// rectangle of 0.8 of the face in each direction with slits at a pitch of 7 mm, so the scale of
+// each check sets how many pixels a slit spans. The hatch band that this section checked before
+// is gone (hall-polish Requirement 32); the vent slits are the repeated pattern of its Face_Design.
 
 const PLATE: Rgb = [0.04, 0.05, 0.06];
-const BAND: Rgb = [0.7, 0.72, 0.75];
+const SLIT_HEX = "#d9dce0";
+const SLIT = srgbHexToLinear(SLIT_HEX) as unknown as Rgb;
+/** The pitch of the slits, in metres. */
+const SLIT_PITCH = 0.007;
+/** The share of the face, from its centre, that the slit rectangle spans in u and in v. */
+const SLIT_RECT_HALF = 0.4;
 
-/** The plate, and a hatch band of `width` × `height` metres in front of it, centred on the origin. */
-function hatchScene(width: number, height: number): Scene {
+/** The face size of a plate of `width` × `height` metres, as the face shader takes it. */
+const faceSizeOf = (width: number, height: number) => ({
+  x: width + 2 * PLATE_SIDE_INSET,
+  y: height + PLATE_VERTICAL_GAP,
+});
+
+/** A server face plate of `width` × `height` metres holding the vent slits, centred on the origin. */
+function ventScene(width: number, height: number): Scene {
   const scene = new Scene();
-  scene.add(plate(PLATE, 4 * width, 4 * height));
-  const material = createHatchBandMaterial();
-  const band = new InstancedMesh(new PlaneGeometry(1, 1), material, 1);
-  band.setMatrixAt(0, new Matrix4().makeScale(width, height, 1).setPosition(0, 0, 0.0005));
-  band.instanceColor = new InstancedBufferAttribute(new Float32Array(BAND), 3);
-  band.frustumCulled = false;
-  scene.add(band);
+  const face = faceSizeOf(width, height);
+  const columns = Math.round((2 * SLIT_RECT_HALF * face.x) / SLIT_PITCH);
+  const slits = {
+    ...VM_VENT_SLITS,
+    rects: [{ u0: -SLIT_RECT_HALF, u1: SLIT_RECT_HALF, v0: -SLIT_RECT_HALF, v1: SLIT_RECT_HALF }],
+    colour: SLIT_HEX,
+    cells: { columns, rows: 1 },
+  };
+  const material = createServerFaceMaterial({ features: [slits], variant: "" });
+  const mesh = new InstancedMesh(new PlaneGeometry(1, 1), material, 1);
+  mesh.setMatrixAt(0, new Matrix4().makeScale(width, height, 1));
+  mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(PLATE), 3);
+  mesh.frustumCulled = false;
+  scene.add(mesh);
   return scene;
+}
+
+/** The pixel size of the slit rectangle on a plate of `width` × `height` metres at `q` m/px. */
+function slitBoxPixels(width: number, height: number, q: number) {
+  const face = faceSizeOf(width, height);
+  return { w: (2 * SLIT_RECT_HALF * face.x) / q, h: (2 * SLIT_RECT_HALF * face.y) / q };
 }
 
 /** Whether pixel (i, j) lies at least `margin` pixels inside a centred box of `w` × `h` pixels. */
@@ -315,33 +344,40 @@ function insideBox(i: number, j: number, w: number, h: number, margin: number): 
   return Math.abs(x) <= w / 2 - margin && Math.abs(y) <= h / 2 - margin;
 }
 
-describe("the hatch band, a face pattern (Req 9.9, 9.10)", () => {
-  it("shows the average of its two colours where its stripes are narrower than a pixel", () => {
-    const q = 0.05; // the stripes are 7 mm, the pixel 50 mm
-    const scene = hatchScene(160 * q, 80 * q);
+describe("the vent slits, a face pattern (Req 9.9, 9.10)", () => {
+  it("shows the average of its two colours where its slits are narrower than a pixel", () => {
+    const q = 0.05; // the slits are 3.5 mm at a pitch of 7 mm, the pixel 50 mm
+    const [width, height] = [200 * q, 100 * q];
+    const scene = ventScene(width, height);
     const frame = draw(scene, frontCamera(q, new Vector3(0.0137, 0.0071, 0)));
     const plateY = luminance(PLATE);
-    const bandY = luminance(BAND);
-    const average = plateY + HATCH_DUTY * (bandY - plateY);
+    const slitY = luminance(SLIT);
+    const average = plateY + FEATURE_SLOT_DUTY * (slitY - plateY);
+    const box = slitBoxPixels(width, height, q);
     let worst = 0;
+    let checked = 0;
     for (let j = 0; j < H; j++) {
       for (let i = 0; i < W; i++) {
-        if (!insideBox(i, j, 160, 80, 2)) continue;
+        if (!insideBox(i, j, box.w, box.h, 2)) continue;
         worst = Math.max(worst, Math.abs(at(frame, i, j) - average));
+        checked += 1;
       }
     }
-    expect(worst / (bandY - plateY)).toBeLessThanOrEqual(0.05);
+    expect(checked).toBeGreaterThan(1000);
+    expect(worst / (slitY - plateY)).toBeLessThanOrEqual(0.05);
     disposeTree(scene);
   });
 
-  it("changes no pixel of the band by more than 10 % on moves of 1/16 px", () => {
-    const q = 0.0005; // the stripes are 14 px
-    const scene = hatchScene(200 * q, 80 * q);
+  it("changes no pixel of the slits by more than 10 % on moves of 1/16 px", () => {
+    const q = 0.0005; // the pitch is 14 px
+    const [width, height] = [200 * q, 100 * q];
+    const scene = ventScene(width, height);
     const centre = new Vector3(0.00031, 0.00017, 0);
     const frames = SHIFTS.map((s) => draw(scene, frontCamera(q, centre, [s, 0])));
-    const worst = largestChange(frames, (i, j) => insideBox(i, j, 200, 80, 2));
+    const box = slitBoxPixels(width, height, q);
+    const worst = largestChange(frames, (i, j) => insideBox(i, j, box.w, box.h, 2));
     expect(
-      worst.change / (luminance(BAND) - luminance(PLATE)),
+      worst.change / (luminance(SLIT) - luminance(PLATE)),
       `pixel ${worst.i},${worst.j} at move ${worst.step}`,
     ).toBeLessThanOrEqual(0.1);
     disposeTree(scene);
@@ -383,7 +419,10 @@ interface FloorStand {
 }
 
 function floorStand(viewHalf: number): FloorStand {
-  const geometry = placeHall(HALL);
+  // The joints are a property of the floor tiles, not of the aisle. The default 2.0-metre aisle
+  // (task 70.1) leaves this hall 5 m deep, with no plain patch as wide as the 5.12-metre view, so
+  // the hall keeps the 3.0-metre aisle that gives it one.
+  const geometry = placeHall(HALL, { aisleWidth: 3 });
   const glyphs = buildGlyphAtlases();
   const layer = new DecorationLayer({ scene: new Group(), glyphs });
   layer.setHall(geometry);

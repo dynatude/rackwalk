@@ -43,30 +43,32 @@ describe("positionReadout", () => {
     if (aisle === undefined) throw new Error("no temperature aisle");
     const readout = positionReadout(geometry, centre(aisle.rect), "region-1");
     expect(readout.place).toBe(aisle.kind);
-    expect(readout.rows).toEqual(["row-1", "row-3"]);
+    expect(readout.rows).toEqual(["row-1 (az-1)", "row-3 (az-1)"]);
     expect(positionReadoutText(readout)).toBe(
-      `region-1 · Zone az-1 · ${aisle.kind === "cold" ? "Cold" : "Hot"} aisle between row-1 and row-3`,
+      `region-1 · Zone az-1 · ${aisle.kind === "cold" ? "Cold" : "Hot"} aisle between row-1 (az-1) and row-3 (az-1)`,
     );
   });
 
   it("names the cross aisle with the Row ends beside it", () => {
     const row1 = rowOf(1);
     const p = { x: centre(geometry.crossAisle).x, z: centre(row1.footprint).z };
-    expect(text(p)).toBe("region-1 · Zone az-1 · Cross aisle between row-1 and row-2");
+    expect(text(p)).toBe(
+      "region-1 · Zone az-1 · Cross aisle between row-1 (az-1) and row-2 (az-1)",
+    );
   });
 
   it("names the outer aisle along a Row and the end aisle past its end", () => {
     const row1 = rowOf(1);
     const outer = row1.facing === -1 ? row1.frontAisle : row1.rearAisle;
     const along = { x: centre(row1.footprint).x, z: centre(outer.rect).z };
-    expect(text(along)).toBe("region-1 · Zone az-1 · Outer aisle beside row-1");
+    expect(text(along)).toBe("region-1 · Zone az-1 · Outer aisle beside row-1 (az-1)");
     // Between the side wall and the Row's Cooling_Unit.
     const byEnd = { x: geometry.bounds.minX + 0.1, z: centre(row1.footprint).z };
-    expect(text(byEnd)).toBe("region-1 · Zone az-1 · End aisle by row-1");
+    expect(text(byEnd)).toBe("region-1 · Zone az-1 · End aisle by row-1 (az-1)");
   });
 
   it("names the Row below the camera, and the Region alone outside the bounds", () => {
-    expect(text(centre(rowOf(4).footprint))).toBe("region-1 · Zone az-1 · Above row-4");
+    expect(text(centre(rowOf(4).footprint))).toBe("region-1 · Zone az-1 · Above row-4 (az-1)");
     const outside = positionReadout(geometry, { x: -5, z: -5 }, "region-1");
     expect(positionReadoutText(outside)).toBe("region-1");
     expect(positionAnnouncement(outside)).toBe("Position: region-1.");
@@ -76,7 +78,7 @@ describe("positionReadout", () => {
     const row1 = rowOf(1);
     const p = { x: centre(geometry.crossAisle).x, z: centre(row1.footprint).z };
     expect(positionAnnouncement(positionReadout(geometry, p, "region-1"))).toBe(
-      "Position: region-1, Zone az-1, Cross aisle between row-1 and row-2.",
+      "Position: region-1, Zone az-1, Cross aisle between row-1 (az-1) and row-2 (az-1).",
     );
   });
 });
@@ -97,9 +99,12 @@ describe("blockAt and the block part (hall-polish task 45.1, design choice 34)",
   };
   const between = `Block aisle between ${nameOf(blockAisle.between[0])} and ${nameOf(blockAisle.between[1])}`;
 
-  it("names the blocks by zone or as No Availability Zone", () => {
-    expect(blockText({ availabilityZone: "az-a" })).toBe("Zone az-a");
-    expect(blockText({ availabilityZone: null })).toBe("No Availability Zone");
+  it("names the blocks by their Zone_Label or as No Availability Zone", () => {
+    expect(blockText({ zoneLabel: "az-a" })).toBe("Zone az-a");
+    expect(blockText({ zoneLabel: "No Availability Zone" })).toBe("No Availability Zone");
+    // A Zone_Label that already holds the word "zone" stands alone (decisions item 105).
+    expect(blockText({ zoneLabel: "westeurope zone 2" })).toBe("westeurope zone 2");
+    expect(zoned.blocks.map(blockText)).toEqual(["Zone az-a", "No Availability Zone"]);
   });
 
   it("gives the block of the nearest Row, and null outside the bounds", () => {
@@ -138,7 +143,7 @@ describe("blockAt and the block part (hall-polish task 45.1, design choice 34)",
     const row3 = [...zoned.rows.values()].find((r) => r.id === `${HALL}/row-3`);
     if (row3 === undefined) throw new Error("no row-3");
     expect(positionReadoutText(positionReadout(zoned, centre(row3.footprint), "us-east-1"))).toBe(
-      "us-east-1 · No Availability Zone · Above row-3",
+      "us-east-1 · No Availability Zone · Above row-3 (No Availability Zone)",
     );
   });
 });

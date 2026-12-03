@@ -35,6 +35,7 @@ import {
 import type { FaceRect } from "../geometry/face-layout.js";
 import { HALL_COLOURS } from "../overlays/palette.js";
 import { isCueSymbol } from "./state-cues.js";
+import { type TypeCodeFallback, typeCode } from "./type-code.js";
 
 // ---------------------------------------------------------------------------------------------
 // Appearances
@@ -64,20 +65,28 @@ export interface FaceLabel {
 }
 
 /**
- * The pattern of a face marker: the VM_Marker's diagonal hatch band, a band filled with a square
- * grid of round dots inside a thin outline (generic-resources design choice 12), or the
- * Switch_Equipment cue, a band holding a row of small square port outlines (network-topology
- * Requirement 10, criterion 2), or the Virtual_Switch cue, the same row of port outlines with
- * dashed edges (network-topology design choice 21; Requirement 10, criterion 12), or the
- * Storage_Equipment cue, a band of three horizontal bars inside a thin outline, like a stack of
- * drive shelves (generic-resources design choice 27; Requirement 12, criterion 2).
+ * The pattern of a face marker: the VM_Marker's plain Kind_Tag plate, or the Switch_Equipment
+ * cue, a band holding a row of small square port outlines (network-topology Requirement 10,
+ * criterion 2), or the Virtual_Switch cue, the same row of port outlines with dashed edges
+ * (network-topology design choice 21; Requirement 10, criterion 12), or the Kind_Tag plate of a
+ * Sealed_Unit with a single border (Generic_Equipment) or a double border (Storage_Equipment;
+ * generic-resources Requirement 12, criterion 2).
  */
 export type MarkerPattern =
-  | "diagonal-hatch-band"
-  | "dot-grid-band"
+  /**
+   * The plain Kind_Tag plate of the VM_Marker, without a border pattern, on the front and the rear
+   * (hall-polish Requirement 32, criterion 1; design choice 46).
+   */
+  | "plain-tag"
   | "port-row-band"
   | "dashed-port-row-band"
-  | "stacked-bar-band";
+  /**
+   * The Kind_Tag plate of a Sealed_Unit with a single border (Generic_Equipment) or a double
+   * border (Storage_Equipment), on the front and the rear (hall-polish Requirement 33,
+   * criterion 5; design choice 42).
+   */
+  | "single-border-tag"
+  | "double-border-tag";
 
 /**
  * A shape-and-text cue drawn across the named faces of each Equipment item, readable without
@@ -86,8 +95,15 @@ export type MarkerPattern =
 export interface FaceMarker {
   readonly pattern: MarkerPattern;
   readonly weight: "bold" | "regular";
+  /** The letters; with `typeCode`, the letters where the field gives no Type_Code. */
   readonly text: string;
   readonly faces: readonly PanelFace[];
+  /**
+   * The letters are the Type_Code (`type-code.ts`) of this field of the represented entity, and
+   * `text`, the fallback RES or STO, where the entity reports no value of it (hall-polish
+   * Requirement 35, criterion 1).
+   */
+  readonly typeCode?: { readonly field: string; readonly fallback: TypeCodeFallback };
 }
 
 /**
@@ -162,9 +178,39 @@ export interface ShapeFeature {
   readonly fill: "solid" | "outline";
   /** Repeated outlines or slots: each rectangle split into `columns` × `rows` cells. */
   readonly cells?: { readonly columns: number; readonly rows: number };
+  /**
+   * The mark that each cell holds, filled or outlined as `fill` says: a rectangle (the default),
+   * a disc, a chevron pointing right, or a diamond, such as the flat patterns of the Sealed_Units
+   * (hall-polish Requirement 33). The Face_Design painter draws the shape; a face shader without
+   * it draws the cell's rectangle.
+   */
+  readonly cellShape?: "rect" | "disc" | "chevron" | "diamond";
+  /**
+   * An outline drawn in dashes, such as the ports of a Virtual_Switch (hall-polish Requirement 34,
+   * criteria 2 and 3); false when absent. Only an `outline` feature is dashed.
+   */
+  readonly dashed?: boolean;
+  /**
+   * Where the slot of a repeated solid feature lies in its cell: centred, `FEATURE_SLOT_DUTY` of
+   * the cell wide (the default), or `corner`, a square as tall as the rectangle at the right end of
+   * the cell, inside the outline of a feature in the same cells, such as the light in an upper
+   * corner of a drive bay (hall-polish Requirement 29, criterion 8). The Face_Design painter
+   * (`renderer/face-paint.ts`) reads it; a face shader without it draws the centred slot.
+   */
+  readonly slot?: "centre" | "corner";
   readonly faces: readonly PanelFace[];
-  /** Fine detail that the Reduced_Detail_Mode leaves out (Requirement 3, criterion 11). */
+  /**
+   * Fine detail that the Reduced_Detail_Mode leaves out (Requirement 3, criterion 11). The
+   * Face_Design painter gives fine detail a painted relief and draws every other feature as flat
+   * print.
+   */
   readonly fineDetail?: boolean;
+  /**
+   * The name under which the Legend lists the feature as a pattern of its own, such as the
+   * Resource_Category of a Sealed_Unit's flat pattern (hall-polish Requirement 46, criterion 1);
+   * absent for a feature that is only part of its face and has no entry.
+   */
+  readonly legendName?: string;
 }
 
 /**
@@ -178,6 +224,19 @@ export interface ShapeVariant {
   readonly field: string;
   readonly values: readonly string[];
   readonly features: readonly ShapeFeature[];
+  /**
+   * Static text that the variant's Face_Design prints in the Pattern_Zone beside the Kind_Tag,
+   * such as SUBNET on the subnet Switch (hall-polish Requirement 34, criteria 2 and 3); absent for
+   * none. Its rectangle is the Text_Window that the text is fitted to.
+   */
+  readonly caption?: FaceCaption;
+}
+
+/** A static text of a Face_Design and the face-relative Text_Window that it is fitted to. */
+export interface FaceCaption {
+  readonly text: string;
+  readonly rect: FaceRect;
+  readonly faces: readonly PanelFace[];
 }
 
 /** Where the Quantity_Gauges of an appearance are laid out (`quantity.ts`, `layoutGauges`). */
@@ -213,6 +272,25 @@ export interface EquipmentAppearance {
   readonly shapeVariants?: readonly ShapeVariant[];
   /** Variants of `marker` chosen by a field value; the first that matches applies. */
   readonly markerVariants?: readonly MarkerVariant[];
+  /**
+   * Whether the faces carry a Type_Accent (hall-polish Requirement 35), such as each Sealed_Unit;
+   * false when absent. Every VM_Server carries one whatever its appearance states.
+   */
+  readonly typeAccent?: boolean;
+  /**
+   * Whether the lower line of the front Name_Zone holds the Resource_Category_Icon and, right of
+   * it, the Text_Window of the face label, as on each Sealed_Unit (hall-polish Requirement 33,
+   * criterion 3); false when absent.
+   */
+  readonly categoryLine?: boolean;
+  /**
+   * The average tone of the front Pattern_Zone with its Kind_Tag, an opaque `#rrggbb` sRGB colour
+   * (hall-polish Requirement 32, criterion 4; decisions item 98). The Face_Design painter paints the
+   * Kind_Tag plate in it and chooses the Pattern_Zone's background, in its hue, so that the painted
+   * Pattern_Zone averages to its relative luminance; every variant of the appearance shares it.
+   * `HALL_COLOURS.unitFace` when absent.
+   */
+  readonly patternTone?: string;
 }
 
 /** The first of `variants` whose field holds one of its values, letter case aside, if any. */
@@ -240,7 +318,9 @@ export function shapeVariantOf(
 
 /**
  * The face marker of the Equipment item of an entity with `fields`: that of the first marker
- * variant that matches, else the appearance's (network-topology design choice 21).
+ * variant that matches, else the appearance's (network-topology design choice 21). A marker with
+ * `typeCode` takes as its letters the Type_Code of the entity's value of that field, or its
+ * fallback where the entity reports no text value (hall-polish Requirement 35, criterion 1).
  */
 export function markerOf(
   appearance: {
@@ -249,7 +329,12 @@ export function markerOf(
   },
   fields: Readonly<Record<string, FieldValue>> | undefined,
 ): FaceMarker | undefined {
-  return firstMatching(appearance.markerVariants, fields)?.marker ?? appearance.marker;
+  const marker = firstMatching(appearance.markerVariants, fields)?.marker ?? appearance.marker;
+  if (marker?.typeCode === undefined) return marker;
+  const { field, fallback } = marker.typeCode;
+  const value = fields !== undefined && Object.hasOwn(fields, field) ? fields[field] : undefined;
+  const text = typeCode(typeof value === "string" && value !== "" ? value : undefined, fallback);
+  return text === marker.text ? marker : { ...marker, text };
 }
 
 /**

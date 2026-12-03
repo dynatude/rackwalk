@@ -712,13 +712,16 @@ function expectStableLayout(c: LayoutInputCase): StabilityCounts {
           }
           const now = placed.get(placement.entityKey);
           expect(now, `the Equipment of ${placement.entityKey}`).toBeDefined();
+          // A Rack whose Rack_Slot count changed is re-placed within itself once (hall-polish
+          // Req 24.5, 40.3), so its Equipment keeps the Rack but not always its Rack_Slots.
+          const countChanged = rack.slotCount !== slotCount;
           expect({
             dataHall: now?.dataHall.id,
             row: now?.row.id,
             rowPosition: now?.row.position,
             rack: now?.rack.id,
             rackPosition: now?.rack.position,
-            firstSlot: now?.placement.firstSlot,
+            firstSlot: countChanged ? undefined : now?.placement.firstSlot,
             slotSpan: now?.placement.slotSpan,
           }).toEqual({
             dataHall: hall.id,
@@ -726,7 +729,7 @@ function expectStableLayout(c: LayoutInputCase): StabilityCounts {
             rowPosition: row.position,
             rack: rack.id,
             rackPosition: rack.position,
-            firstSlot: placement.firstSlot,
+            firstSlot: countChanged ? undefined : placement.firstSlot,
             slotSpan: placement.slotSpan,
           });
           placements += 1;

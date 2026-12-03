@@ -12,6 +12,8 @@ import {
 import { describe, expect, it } from "vitest";
 import { cameraAt } from "../../test/support/arb/geometry.js";
 import { fixedHallResponse } from "../../test/support/fixed-hall.js";
+import { ciede2000, labOf } from "../a11y/colour.js";
+import { relativeLuminance } from "../a11y/contrast.js";
 import {
   COMPUTE_CLIENT_PART,
   COMPUTE_COLOR_BY_MODES,
@@ -22,17 +24,23 @@ import {
   VM_SERVER_APPEARANCE,
 } from "../extensions/compute/appearances.js";
 import {
-  DISK_SHELF_VARIANT,
-  GENERIC_BADGE,
   GENERIC_UNIT_APPEARANCE,
+  SEALED_UNIT_PATTERNS,
 } from "../extensions/generic/appearances.js";
+import { MONO_BOUND_TEXT_MEASURE } from "../geometry/face-layout.js";
 import { placeHall, RACK_FRAME } from "../geometry/place-hall.js";
 import { dot3, type PlaneRect, sub3, vec3 } from "../geometry/vec.js";
-import { HALL_COLOURS, HEALTH_COLOURS, LABEL_BACKING } from "../overlays/palette.js";
+import {
+  HALL_COLOURS,
+  HEALTH_COLOURS,
+  LABEL_BACKING,
+  TEXT_WINDOW_BACKLIGHT,
+} from "../overlays/palette.js";
 import { setFaceReducedDetail } from "../renderer/face-shapes.js";
 import {
   ATLAS_CHARSET,
   assembleAtlas,
+  atlasTextMeasure,
   FALLBACK_GLYPH,
   layoutText,
   type SdfGlyph,
@@ -52,6 +60,7 @@ import { type FaceIndicator, faceIndicators } from "./draw-set.js";
 import {
   buildEquipmentInstances,
   CRITICAL_BLINK_PERIOD_MS,
+  capInForm,
   colorByFaces,
   criticalLedLit,
   type EquipmentInstanceInput,
@@ -68,21 +77,28 @@ import {
   LABEL_ELLIPSIS,
   LABEL_FULL_SIZE_LENGTH,
   LABEL_MAX_HEIGHT,
+  LIT_TEXT_COLOUR,
   labelBackingSize,
+  msToNextItemScrollStep,
   overColour,
+  PENDING_RING_QUAD_COLOUR,
   PLAIN_FACE_STYLE,
-  PLATE_SIDE_INSET,
   POWER_SYMBOL,
   type QuadInstance,
   rebuildEquipmentInstances,
   type SizeLawView,
   STATUS_LED_BEZEL_RIM,
   sameFaceIndicators,
+  textWindowBacklight,
   UNKNOWN_POWER_TEXT,
 } from "./equipment-instances.js";
+import { FACE_WIDTH, faceDesignLayout, NAME_ZONE_SIDE_PAD } from "./face-design.js";
 import { plexBoldWidthEm } from "./font-metrics.js";
 import { HEALTH_ICON, HEALTH_ICON_SHAPE, HEALTH_ICON_SHAPES } from "./health-icons.js";
+import { POWER_CAP_COLOURS, POWER_PRESS_SCALE, RING_COLOURS } from "./power-button.js";
+import { onScreenContrast } from "./shading.js";
 import { labelOpacityAt, REFERENCE_PROJECTION, screenPixels } from "./text-size.js";
+import { TEXT_WINDOW_ELLIPSIS } from "./text-window.js";
 
 const host = "c1:host-1" as EntityKey;
 const vm = "c1:vm-1" as EntityKey;
@@ -163,6 +179,18 @@ function hall(
   return { state, geometry: placeHall(state.layout), registry, declarations: DECLARATIONS };
 }
 
+/**
+ * That `drawn` is `full` as a Text_Window draws it: the whole text, or its end behind the leading
+ * ellipsis of `fitText` (hall-polish Requirement 31, criteria 3 and 4).
+ */
+function expectWindowText(drawn: string | undefined, full: string): void {
+  if (drawn === full) return;
+  expect(drawn?.startsWith(TEXT_WINDOW_ELLIPSIS)).toBe(true);
+  const end = drawn?.slice(TEXT_WINDOW_ELLIPSIS.length) ?? "";
+  expect(end.length).toBeGreaterThan(0);
+  expect(full.endsWith(end)).toBe(true);
+}
+
 /** In the front aisle, 1.8 m to the -x side of the Rack, facing its front faces. */
 const FRONT_OF_RACK = (() => {
   const rack = hall().geometry.racks.get("rack-1" as RackId);
@@ -231,15 +259,23 @@ describe("buildEquipmentInstances", () => {
   });
 
   it("draws a kind in its appearance, or as the plain unit labelled with its name on both faces", () => {
-    const instances = buildEquipmentInstances(hall());
+    const input = hall();
+    const instances = buildEquipmentInstances(input);
     expect(instances.get(host)?.appearance.source).toBe("appearance");
     expect(instances.get(host)?.front.plate.style).toBe("server");
-    expect(instances.get(host)?.front.labels).toEqual([]);
+    // The front names the entity in the Name_Zone (hall-polish Req 29.4); no other text.
+    const hostName = input.state.entities.get(host)?.name ?? "";
+    expect(instances.get(host)?.front.labels.map((l) => l.text)).toEqual([hostName]);
+    expect(instances.get(host)?.rear.labels).toEqual([]);
 
     const plain = instances.get(sw);
     expect(plain?.appearance.source).toBe("plain");
     expect(plain?.front.plate.style).toBe(PLAIN_FACE_STYLE);
-    expect(plain?.front.labels.map((l) => l.text)).toEqual([SWITCH]);
+    // The plain unit's Equipment_Kind name on the lower Name_Zone line, cut to its Text_Window.
+    const [name, kind] = plain?.front.labels.map((l) => l.text) ?? [];
+    expectWindowText(name, input.state.entities.get(sw)?.name ?? "");
+    expectWindowText(kind, SWITCH);
+    expect(plain?.front.labels).toHaveLength(2);
     expect(plain?.rear.labels.map((l) => l.text)).toEqual([SWITCH]);
   });
 
@@ -247,8 +283,8 @@ describe("buildEquipmentInstances", () => {
     const instances = buildEquipmentInstances(hall({}, "Running", EMPTY_APPEARANCE_REGISTRY));
     const vmInstance = instances.get(vm);
     expect(vmInstance?.appearance.source).toBe("plain");
-    expect(vmInstance?.front.marker?.text.text).toBe("VM");
-    expect(vmInstance?.rear.marker?.text.text).toBe("VM");
+    expect(vmInstance?.front.marker?.text?.text).toBe("VM");
+    expect(vmInstance?.rear.marker?.text?.text).toBe("VM");
     expect(instances.get(host)?.front.marker).toBeUndefined();
   });
 
@@ -309,16 +345,22 @@ describe("buildEquipmentInstances", () => {
     // An item without a Color_By colour keeps its unit shade and has no backing.
     expect(coloured.get(host)?.front.plate.color).toBe(plain.get(host)?.front.plate.color);
     expect(coloured.get(host)?.front.labelBacking).toBeUndefined();
-    // A coloured face without a label gets the colour and no backing.
+    // A coloured face without a text gets the colour and no backing: the VM_Server rear.
+    expect(coloured.get(vm)?.rear.plate.color).toBe(tint);
+    expect(coloured.get(vm)?.rear.labels).toEqual([]);
+    expect(coloured.get(vm)?.rear.labelBacking).toBeUndefined();
+    // Its front names the VM in the Name_Zone, so the backing lies behind the name.
     expect(coloured.get(vm)?.front.plate.color).toBe(tint);
-    expect(coloured.get(vm)?.front.labelBacking).toBeUndefined();
+    expect(coloured.get(vm)?.front.labelBacking?.color).toBe(LABEL_BACKING_COLOUR);
 
     const face = input.geometry.equipment.get(sw)?.frontFace;
     const along = (m: readonly number[]) => (m[14] ?? 0) - (face?.center.z ?? 0);
     const width = (m: readonly number[]) => Math.hypot(m[0] ?? 0, m[1] ?? 0, m[2] ?? 0);
     const height = (m: readonly number[]) => Math.hypot(m[4] ?? 0, m[5] ?? 0, m[6] ?? 0);
     const sw1 = coloured.get(sw);
-    for (const f of [sw1?.front, sw1?.rear]) {
+    // The rear: one backing centred on the label, covering its Bold width and em box.
+    {
+      const f = sw1?.rear;
       if (f === undefined) throw new Error("no Switch instance");
       expect(f.plate.color).toBe(tint);
       const label = f.labels[0];
@@ -326,7 +368,6 @@ describe("buildEquipmentInstances", () => {
       if (label === undefined || backing === undefined) throw new Error("no label or backing");
       expect(backing.color).toBe(LABEL_BACKING_COLOUR);
       expect(backing.color).toBe(LABEL_BACKING);
-      // Centred on the label, and covering its Bold width and em box.
       for (const [i, axis] of [
         [12, "x"],
         [13, "y"],
@@ -337,6 +378,37 @@ describe("buildEquipmentInstances", () => {
       expect(height(backing.matrix)).toBeGreaterThan(label.height);
       expect(width(backing.matrix)).toBeLessThanOrEqual(width(f.plate.matrix));
       expect(height(backing.matrix)).toBeLessThanOrEqual(height(f.plate.matrix));
+    }
+    // The front: one backing behind every Name_Zone text, the name and the Equipment_Kind name,
+    // covering each text's em box, within the plate.
+    {
+      const f = sw1?.front;
+      const backing = f?.labelBacking;
+      if (f === undefined || backing === undefined || face === undefined) {
+        throw new Error("no front backing");
+      }
+      expect(f.plate.color).toBe(tint);
+      expect(backing.color).toBe(LABEL_BACKING_COLOUR);
+      const bu = dot3(
+        sub3({ x: backing.matrix[12], y: backing.matrix[13], z: backing.matrix[14] }, face.center),
+        face.right,
+      );
+      const bv = dot3(
+        sub3({ x: backing.matrix[12], y: backing.matrix[13], z: backing.matrix[14] }, face.center),
+        face.up,
+      );
+      const bw = width(backing.matrix);
+      const bh = height(backing.matrix);
+      expect(f.labels).toHaveLength(2);
+      for (const label of f.labels) {
+        const lv = dot3(sub3(label.frame.center, face.center), face.up);
+        expect(lv - label.height / 2).toBeGreaterThanOrEqual(bv - bh / 2 - 1e-9);
+        expect(lv + label.height / 2).toBeLessThanOrEqual(bv + bh / 2 + 1e-9);
+        // The start-aligned text begins inside the backing.
+        expect(labelU(face, label)).toBeGreaterThan(bu - bw / 2 - label.height);
+      }
+      expect(bw).toBeLessThanOrEqual(width(f.plate.matrix));
+      expect(bh).toBeLessThanOrEqual(height(f.plate.matrix));
     }
     // In front of the plate and behind the label text.
     const plate = along(sw1?.front.plate.matrix ?? []);
@@ -350,7 +422,10 @@ describe("buildEquipmentInstances", () => {
       { entityKey: sw, face: "front", statusLed: true, vmMarker: false },
       { entityKey: vm, face: "front", statusLed: true, vmMarker: true },
     ]);
-    expect(batches.labelBackings).toEqual([sw1?.front.labelBacking]);
+    expect(batches.labelBackings).toEqual([
+      sw1?.front.labelBacking,
+      coloured.get(vm)?.front.labelBacking,
+    ]);
     expect(
       equipmentFrameBatches(plain, faceIndicators(input.state, input.geometry, FRONT_OF_RACK))
         .labelBackings,
@@ -386,7 +461,16 @@ describe("equipmentFrameBatches", () => {
     expect(batches.plates.get(PLAIN_FACE_STYLE)).toHaveLength(1);
     expect(batches.markerBands.get(VM_MARKER.pattern)).toHaveLength(1);
     expect(batches.powerSymbols[POWER_SYMBOL.Stopped]).toHaveLength(1);
-    expect(batches.labels.map((l) => l.text).sort()).toEqual([SWITCH, "VM"].sort());
+    // The texts of the three drawn fronts: each name, the plain unit's Equipment_Kind name, and
+    // the VM_Marker letters; nothing of the rears, whose Status_LEDs are not drawn.
+    const texts = batches.labels.map((l) => l.text);
+    expect(texts).toHaveLength(5);
+    expect(texts).toContain("VM");
+    for (const key of [host, vm, sw]) {
+      const front = instances.get(key)?.front;
+      for (const label of front?.labels ?? []) expect(texts).toContain(label.text);
+    }
+    expect(instances.get(sw)?.front.labels.some((l) => l.text.endsWith("Equipment"))).toBe(true);
   });
 
   it("draws a VM_Server's VM_Marker exactly where faceIndicators shows it", () => {
@@ -520,7 +604,7 @@ const TYPE_LABEL: FaceLabel = {
   faces: ["front"],
 };
 
-/** A client part that draws the Switch kind with a field label and a dot-grid marker. */
+/** A client part that draws the Switch kind with a field label and the single-border Kind_Tag RES. */
 const FIELD_LABEL_PART: ClientExtensionPart = {
   extension: "Network",
   appearances: {
@@ -531,7 +615,7 @@ const FIELD_LABEL_PART: ClientExtensionPart = {
         statusLed: true,
         label: TYPE_LABEL,
         marker: {
-          pattern: "dot-grid-band",
+          pattern: "single-border-tag",
           weight: "regular",
           text: "RES",
           faces: ["front", "rear"],
@@ -643,37 +727,121 @@ function labelU(face: PlaneRect, label: TextLabel): number {
   return dot3(sub3(label.frame.center, face.center), face.right);
 }
 
+/**
+ * The front face label of the Switch of `switchHall`: the Name_Zone holds the entity's name on its
+ * upper line and the field label on its lower line (hall-polish Requirement 29, criteria 4, 5).
+ */
+function frontFieldLabel(front: { labels: readonly TextLabel[] } | undefined) {
+  expect(front?.labels).toHaveLength(2);
+  return front?.labels[1];
+}
+
 describe("field labels on Equipment instances", () => {
   it("draws the entity's field value on the faces that the label names", () => {
     const instance = buildEquipmentInstances(switchHall({ providerType: "ec2:volume" })).get(sw);
     expect(instance?.front.plate.style).toBe("generic");
-    expect(instance?.front.labels.map((l) => l.text)).toEqual(["ec2:volume"]);
+    expect(frontFieldLabel(instance?.front)?.text).toBe("ec2:volume");
     expect(instance?.rear.labels).toEqual([]);
     expect(instance?.front.marker).toMatchObject({
-      pattern: "dot-grid-band",
+      pattern: "single-border-tag",
       text: { text: "RES" },
     });
   });
 
   it("draws the static text where the entity has no usable value", () => {
     const instance = buildEquipmentInstances(switchHall({ providerType: "" })).get(sw);
-    expect(instance?.front.labels.map((l) => l.text)).toEqual(["Resource"]);
+    expect(frontFieldLabel(instance?.front)?.text).toBe("Resource");
   });
 
-  it("draws a label above 16 code points at 16 / length of the normal em height", () => {
+  it("draws a front label at one em height whatever its length, cut at its start to its Text_Window (hall-polish Req 31.2, 31.4)", () => {
     const short = buildEquipmentInstances(switchHall({ providerType: "ec2:volume" })).get(sw);
     const long = buildEquipmentInstances(switchHall({ providerType: LONG_TYPE })).get(sw);
-    const normal = short?.front.labels[0]?.height ?? 0;
+    const normal = frontFieldLabel(short?.front)?.height ?? 0;
     expect(normal).toBeGreaterThan(0);
     expect(normal).toBeLessThanOrEqual(LABEL_MAX_HEIGHT);
-    expect(long?.front.labels[0]?.text).toHaveLength(24);
-    expect(long?.front.labels[0]?.height).toBeCloseTo((normal * 16) / 24, 12);
+    const drawn = frontFieldLabel(long?.front);
+    expect(drawn?.height).toBe(normal);
+    expect(drawn?.text.startsWith(TEXT_WINDOW_ELLIPSIS)).toBe(true);
+    expectWindowText(drawn?.text, LONG_TYPE);
+  });
+
+  it("lights the Text_Windows of a lit item and scrolls its cut texts (hall-polish Req 31.6 to 31.13)", () => {
+    const measure = MONO_BOUND_TEXT_MEASURE;
+    const input = { ...switchHall({ providerType: LONG_TYPE }), textMeasure: measure };
+    const instances = buildEquipmentInstances(input);
+    const front = instances.get(sw)?.front;
+    if (front === undefined) throw new Error("no Switch instance");
+    // The cut label scrolls; the plate knows its windows.
+    const full = front.scrolling?.find((s) => s.label === front.labels[1])?.text ?? "";
+    expect(LONG_TYPE.endsWith(full.replace(LABEL_ELLIPSIS, ""))).toBe(true);
+    expect(front.plate.windows?.length).toBeGreaterThan(0);
+    const indicators: FaceIndicator[] = [
+      { entityKey: sw, face: "front", statusLed: true, vmMarker: false },
+    ];
+    const unlit = equipmentFrameBatches(instances, indicators);
+    expect(unlit.plates.get(front.plate.style)?.[0]?.backlight).toBeUndefined();
+    const at = (elapsed: number, scroll = true) =>
+      equipmentFrameBatches(instances, indicators, undefined, undefined, {
+        elapsed: new Map([[sw, elapsed]]),
+        scroll,
+        measure,
+      });
+    // The lower-line label, the second Name_Zone text (`frontFieldLabel`).
+    const typeLabel = (b: ReturnType<typeof at>) => b.labels[1];
+    const start = at(0);
+    const plate = start.plates.get(front.plate.style)?.[0];
+    expect(plate?.backlight).toBe(textWindowBacklight(front.plate.color));
+    // At the start the scroll shows the text's start, whole code points, no ellipsis (Req 31.7).
+    const first = typeLabel(start);
+    expect(first?.text.includes(TEXT_WINDOW_ELLIPSIS)).toBe(false);
+    expect(full.startsWith(first?.text ?? "?")).toBe(true);
+    expect(first?.color).toBe(LIT_TEXT_COLOUR);
+    // One code point further when the 1.0 s hold ends, two after one more 250 ms step.
+    const n = first?.text.length ?? 0;
+    expect(typeLabel(at(1_000))?.text).toBe(full.slice(1, 1 + n));
+    expect(typeLabel(at(1_250))?.text).toBe(full.slice(2, 2 + n));
+    // Under reduced motion the lit text keeps its cut form (Req 31.9).
+    expectWindowText(typeLabel(at(1_250, false))?.text, full);
+    expect(typeLabel(at(1_250, false))?.text.startsWith(TEXT_WINDOW_ELLIPSIS)).toBe(true);
+    // The next step is due when the hold ends.
+    const instance = instances.get(sw);
+    if (instance === undefined) throw new Error("no Switch instance");
+    expect(msToNextItemScrollStep(instance, 0, measure)).toBe(1_000);
+    expect(msToNextItemScrollStep(instance, 1_100, measure)).toBe(150);
+  });
+
+  it("chooses a backlight of at least 1.3:1 against each neutral plate (hall-polish Req 31.12, 31.13)", () => {
+    for (const plate of [
+      HALL_COLOURS.unitFace,
+      HALL_COLOURS.unitFaceAlternate,
+      HALL_COLOURS.unitFacePlain,
+      HALL_COLOURS.unitFacePlainAlternate,
+    ]) {
+      const backlight = textWindowBacklight(plate);
+      const lab = labOf(backlight);
+      expect(Math.hypot(lab.a, lab.b)).toBeLessThanOrEqual(4);
+      expect(
+        onScreenContrast({ colour: backlight, face: "pz" }, { colour: plate, face: "pz" }),
+      ).toBeGreaterThanOrEqual(1.3);
+      expect(
+        onScreenContrast(
+          { colour: LIT_TEXT_COLOUR, face: "pz" },
+          { colour: backlight, face: "pz" },
+        ),
+      ).toBeGreaterThanOrEqual(4.5);
+      for (const health of Object.values(HEALTH_COLOURS)) {
+        expect(ciede2000(lab, labOf(health))).toBeGreaterThanOrEqual(15);
+        expect(relativeLuminance(backlight)).toBeLessThan(relativeLuminance(health));
+      }
+    }
+    expect(textWindowBacklight(HALL_COLOURS.unitFace)).toBe(TEXT_WINDOW_BACKLIGHT);
   });
 
   it("draws a character outside ATLAS_CHARSET as FALLBACK_GLYPH", () => {
     const atlas = charsetAtlas();
-    const label = buildEquipmentInstances(switchHall({ providerType: "db→日" })).get(sw)?.front
-      .labels[0];
+    const label = frontFieldLabel(
+      buildEquipmentInstances(switchHall({ providerType: "db→日" })).get(sw)?.front,
+    );
     expect(label?.text).toBe("db→日");
     expect(ATLAS_CHARSET.includes("→")).toBe(false);
     const drawn = layoutText(atlas, label?.text ?? "", label?.height ?? 0);
@@ -691,35 +859,59 @@ describe("field labels on Equipment instances", () => {
     const before = instances.get(host);
     setSwitchFields(input, { providerType: "rds:db" });
     expect(rebuildEquipmentInstances(instances, input, [sw])).toEqual([sw]);
-    expect(instances.get(sw)?.front.labels.map((l) => l.text)).toEqual(["rds:db"]);
+    expect(frontFieldLabel(instances.get(sw)?.front)?.text).toBe("rds:db");
     expect(instances.get(host)).toBe(before);
   });
 
-  it("fits a 24-code-point label between the marker text and the right edge of the face", () => {
+  it("fits a 24-code-point label into the Name_Zone, left of the Kind_Tag (hall-polish Req 31.5)", () => {
     const atlas = charsetAtlas();
-    const input = switchHall({ providerType: LONG_TYPE });
+    const input = {
+      ...switchHall({ providerType: LONG_TYPE }),
+      textMeasure: atlasTextMeasure(atlas),
+    };
     const face = input.geometry.equipment.get(sw)?.frontFace;
     const front = buildEquipmentInstances(input).get(sw)?.front;
-    const label = front?.labels[0];
-    const marker = front?.marker?.text;
-    if (face === undefined || label === undefined || marker === undefined) {
-      throw new Error("missing face, label, or marker text");
+    const marker = front?.marker;
+    if (face === undefined || front === undefined || marker === undefined) {
+      throw new Error("missing face, front, or Kind_Tag");
     }
     // The 0.480 m face between the posts (hall-polish, decisions item 16).
     expect(face.width).toBeCloseTo(RACK_FRAME.equipmentWidth, 9);
-    expect(Array.from(label.text)).toHaveLength(DEFAULT_LABEL_MAX_LENGTH);
-
-    const labelWidth = layoutText(atlas, label.text, label.height).width;
-    const markerWidth = layoutText(atlas, marker.text, marker.height, "start").width;
-    const markerRight = labelU(face, marker) + markerWidth; // marker text is start-aligned
-    const labelLeft = labelU(face, label) - labelWidth / 2; // the label is centred
-    const labelRight = labelU(face, label) + labelWidth / 2;
-    expect(labelLeft).toBeGreaterThan(markerRight);
-    expect(labelRight).toBeLessThan(face.width / 2 - PLATE_SIDE_INSET);
+    const k = face.width / FACE_WIDTH;
+    const nameZone = faceDesignLayout(face.height, {
+      lowerLine: { kind: "none" },
+      kindTag: true,
+      powerButton: false,
+      typeAccent: false,
+      patternDetails: [],
+    }).zones.nameZone;
+    const plateLeft =
+      dot3(
+        sub3(
+          { x: marker.plate.matrix[12], y: marker.plate.matrix[13], z: marker.plate.matrix[14] },
+          face.center,
+        ),
+        face.right,
+      ) -
+      Math.hypot(marker.plate.matrix[0], marker.plate.matrix[1], marker.plate.matrix[2]) / 2;
+    for (const label of front.labels) {
+      expect(label.align).toBe("start");
+      const quads = layoutText(atlas, label.text, label.height, "start").quads;
+      const left = Math.min(...quads.map((q) => q.x));
+      const right = Math.max(...quads.map((q) => q.x + q.width));
+      const origin = labelU(face, label);
+      expect(origin + left).toBeGreaterThanOrEqual((nameZone.x0 + NAME_ZONE_SIDE_PAD) * k - 1e-9);
+      expect(origin + right).toBeLessThanOrEqual((nameZone.x1 - NAME_ZONE_SIDE_PAD) * k + 1e-9);
+      expect(origin + right).toBeLessThan(plateLeft);
+    }
+    expectWindowText(
+      frontFieldLabel(front)?.text,
+      faceLabelText(TYPE_LABEL, { providerType: LONG_TYPE }),
+    );
   });
 });
 
-/** A client part that draws the Switch kind as `generic-unit` does, with its disk-shelf variant. */
+/** A client part that draws the Switch kind as `generic-unit` does, with its category variants. */
 const SHELF_PART: ClientExtensionPart = {
   extension: "Network",
   appearances: { equipment: [{ ...GENERIC_UNIT_APPEARANCE, id: "network-switch" }] },
@@ -745,12 +937,14 @@ describe("the plate's shape features (hall-polish task 14.1)", () => {
   it("takes the variant's features and the entity's fields for the face shader (Req 3.4, 3.5)", () => {
     const input = hall({}, "Stopped", SHELF_REGISTRY);
     setSwitchFields(input, { providerType: "EC2:Volume" });
-    const shelf = buildEquipmentInstances(input).get(sw)?.front.plate.shape;
-    expect(shelf?.features).toEqual(DISK_SHELF_VARIANT.features);
-    expect(shelf?.fields).toEqual({ providerType: "EC2:Volume" });
-    setSwitchFields(input, { providerType: "rds:db" });
-    const badge = buildEquipmentInstances(input).get(sw)?.front.plate.shape;
-    expect(badge?.features).toEqual([GENERIC_BADGE]);
+    // A provider type that the Resource_Category mapping names takes that category's variant,
+    // compared without regard to letter case; any other type takes the appearance's own pattern.
+    const storage = buildEquipmentInstances(input).get(sw)?.front.plate.shape;
+    expect(storage?.features).toEqual([SEALED_UNIT_PATTERNS.storage]);
+    expect(storage?.fields).toEqual({ providerType: "EC2:Volume" });
+    setSwitchFields(input, { providerType: "acme:widget" });
+    const other = buildEquipmentInstances(input).get(sw)?.front.plate.shape;
+    expect(other?.features).toEqual([SEALED_UNIT_PATTERNS.other]);
   });
 });
 
@@ -803,10 +997,10 @@ describe("marker variants (network-topology task 18.5)", () => {
       text: { text: "SW" },
     });
     setSwitchFields(input, {});
-    expect(buildEquipmentInstances(input).get(sw)?.rear.marker?.text.text).toBe("SW");
+    expect(buildEquipmentInstances(input).get(sw)?.rear.marker?.text?.text).toBe("SW");
   });
 
-  it("keeps the variant marker band in the Reduced_Detail_Mode", () => {
+  it("keeps the variant Kind_Tag plate in the Reduced_Detail_Mode", () => {
     const input = hall({}, "Stopped", VARIANT_REGISTRY);
     setSwitchFields(input, { represents: "subnet" });
     const shown: FaceIndicator[] = [
@@ -1084,11 +1278,15 @@ describe("size laws in equipmentFrameBatches (task 14.2, decisions item 3)", () 
       ...base,
       ...colorByFaces({ kind: "quantity", id: hostCpu.id, mode: hostCpu, extension: "C" }, base),
     });
-    // Near enough that 2 px is less than half the gauge row, so the outline keeps an inside.
-    const view = viewAt(1.2);
+    // Near enough that 2 px is less than half the gauge row, so the outline keeps an inside. The
+    // gauge row of the Name_Zone's lower line is 12 % of the face height, at least 3 mm
+    // (hall-polish Requirement 30), so the view stands 0.8 m from the VM_Server plate.
+    const view = viewAt(0.8);
     const [cpu, memory] = instances.get(host)?.front.gauges ?? [];
     if (cpu === undefined) throw new Error("no CPU gauge");
     const distance = distanceTo(view, cpu.face.center);
+    const halfRow = (cpu.layout.outline.v1 - cpu.layout.outline.v0) / 2;
+    expect(screenPixels(halfRow, distance, REFERENCE_PROJECTION)).toBeGreaterThan(2);
     expect(screenPixels(GAUGE_OUTLINE_WIDTH, distance, REFERENCE_PROJECTION)).toBeLessThan(2);
     const batches = equipmentFrameBatches(instances, FRONTS.slice(0, 1), view);
     // The top bar of each outline: the CPU gauge's is widened, the memory gauge's is not.
@@ -1098,5 +1296,107 @@ describe("size laws in equipmentFrameBatches (task 14.2, decisions item 3)", () 
       2 - 1e-9,
     );
     expect(memoryTop).toBe(memory?.quads[0]);
+  });
+});
+
+describe("the Power_Button (task 62.4)", () => {
+  const width = (q: QuadInstance) => Math.hypot(q.matrix[0], q.matrix[1], q.matrix[2]);
+  const centre = (q: QuadInstance) => [q.matrix[12], q.matrix[13], q.matrix[14]];
+
+  it("draws the cap and ring at the sizes of Requirement 30, centred on the symbol (Req 36.1)", () => {
+    const input = hall({}, "Running");
+    const power = buildEquipmentInstances(input).get(vm)?.front.power;
+    const height = input.geometry.equipment.get(vm)?.frontFace.height ?? 0;
+    const button = faceDesignLayout(height, {
+      lowerLine: { kind: "none" },
+      kindTag: false,
+      powerButton: true,
+      typeAccent: false,
+      patternDetails: [],
+    }).powerButton;
+    if (power === undefined || button === undefined) throw new Error("no Power_Button");
+    expect(width(power.cap)).toBeCloseTo(button.cap.x1 - button.cap.x0, 9);
+    expect(width(power.ring)).toBeCloseTo(button.ring.x1 - button.ring.x0, 9);
+    expect(width(power.quad)).toBeCloseTo(button.symbolHeight, 9);
+    expect(power.cap.color).toBe(POWER_CAP_COLOURS.cap);
+    // Same u and v; the ring behind the cap, the cap behind the symbol.
+    const [s, c, r] = [centre(power.quad), centre(power.cap), centre(power.ring)];
+    expect(c[0]).toBeCloseTo(s[0] as number, 9);
+    expect(r[1]).toBeCloseTo(s[1] as number, 9);
+    expect(buildEquipmentInstances(input).get(host)?.front.power).toBeUndefined();
+  });
+
+  it("takes the Ring_Form of the displayed Power_State and the Activity_Step (Req 37.3, 37.7, 37.8)", () => {
+    const ring = (input: EquipmentInstanceInput) =>
+      buildEquipmentInstances(input).get(vm)?.front.power;
+    const busy = withFields(hall({}, "Running"), vm, { cpuUtilization: 80 });
+    expect(ring(busy)).toMatchObject({
+      ringForm: { form: "Lit", step: 3 },
+      ring: { color: RING_COLOURS.step3 },
+    });
+    // A stale read and no read draw step 1.
+    expect(ring({ ...busy, activityStale: true })?.ring.color).toBe(RING_COLOURS.step1);
+    expect(ring(hall({}, "Running"))?.ring.color).toBe(RING_COLOURS.step1);
+    expect(ring(hall({}, "Stopped"))).toMatchObject({ ringForm: { form: "Dim" } });
+    expect(ring(hall({}, null))?.ring.color).toBe(RING_COLOURS.dim);
+    expect(ring(hall({}, "Pending"))?.ringForm).toEqual({ form: "Pending" });
+  });
+
+  it("batches the still rings, the Pending rings, the caps, and the press form (Req 36.8, 37.5)", () => {
+    const stopped = buildEquipmentInstances(hall({}, "Stopped"));
+    const still = equipmentFrameBatches(stopped, FRONTS);
+    const power = stopped.get(vm)?.front.power;
+    if (power === undefined) throw new Error("no Power_Button");
+    expect(still.powerRings).toEqual([power.ring]);
+    expect(still.pendingRings).toEqual([]);
+    expect(still.powerCaps).toEqual([power.cap]);
+
+    const pending = equipmentFrameBatches(buildEquipmentInstances(hall({}, "Pending")), FRONTS);
+    expect(pending.powerRings).toEqual([]);
+    expect(pending.pendingRings.map((q) => q.color)).toEqual([PENDING_RING_QUAD_COLOUR]);
+
+    const pressed = equipmentFrameBatches(stopped, FRONTS, undefined, undefined, undefined, {
+      pressed: new Set([vm]),
+      reducedMotion: false,
+    });
+    expect(pressed.powerCaps).toEqual([capInForm(power.cap, "pressed")]);
+    const cap = pressed.powerCaps[0] as QuadInstance;
+    expect(cap.color).toBe(POWER_CAP_COLOURS.pressed);
+    expect(width(cap)).toBeCloseTo(width(power.cap) * POWER_PRESS_SCALE, 9);
+    expect(centre(cap)).toEqual(centre(power.cap));
+    // Under reduced motion, darker at the full diameter; the ring is unchanged either way.
+    const still2 = capInForm(power.cap, "pressed-still");
+    expect(width(still2)).toBeCloseTo(width(power.cap), 9);
+    expect(still2.color).toBe(POWER_CAP_COLOURS.pressed);
+    expect(pressed.powerRings).toEqual([power.ring]);
+  });
+
+  it("fades the symbol from 7 to 4 pixels while the cap and ring keep their size (Req 37.2, 37.4)", () => {
+    const instances = buildEquipmentInstances(hall({}, "Stopped"));
+    const power = instances.get(vm)?.front.power;
+    if (power === undefined) throw new Error("no Power_Button");
+    const side = width(power.quad);
+    // About 5.5 px: faded into the cap; about 3 px: left out.
+    const fadeAt = (side * screenPixels(1, 1, REFERENCE_PROJECTION)) / 5.5;
+    const goneAt = (side * screenPixels(1, 1, REFERENCE_PROJECTION)) / 3;
+    const symbols = (d: number) =>
+      equipmentFrameBatches(instances, FRONTS, viewAt(d)).powerSymbols[POWER_SYMBOL.Stopped] ?? [];
+    const faded = symbols(fadeAt)[0];
+    const opacity = labelOpacityAt(
+      side,
+      distanceTo(viewAt(fadeAt), {
+        x: power.quad.matrix[12],
+        y: power.quad.matrix[13],
+        z: power.quad.matrix[14],
+      }),
+      REFERENCE_PROJECTION,
+    );
+    expect(opacity).toBeGreaterThan(0);
+    expect(opacity).toBeLessThan(1);
+    expect(faded?.color).toBe(overColour(power.quad.color, POWER_CAP_COLOURS.cap, opacity ?? 0));
+    expect(symbols(goneAt)).toEqual([]);
+    const far = equipmentFrameBatches(instances, FRONTS, viewAt(goneAt));
+    expect(far.powerCaps).toEqual([power.cap]);
+    expect(far.powerRings).toEqual([power.ring]);
   });
 });

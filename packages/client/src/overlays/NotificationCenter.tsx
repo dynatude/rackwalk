@@ -34,7 +34,8 @@
 // The notification body (hall-polish tasks.md, task 32.4; Requirement 11, criteria 8 to 10): each
 // per-item Critical notification, in the list and as a toast, shows the body of `notificationBody`:
 // the Health_State badge, the kind and the name on one line (cut with an ellipsis), the
-// Short_Row_Name, Short_Rack_Name, and Rack_Slot, the plain reason, and the time since it arrived.
+// Short_Row_Name with the Zone_Label of its Row beside it (hall-polish Requirement 41, criterion 6),
+// the Short_Rack_Name, and Rack_Slot, the plain reason, and the time since it arrived.
 // A Details control of each per-item entry shows the Health_Rule identifier and the input
 // Health_Signal values (criterion 9). The store records no arrival time, so the
 // Notification_Center takes the time at which it first holds a notification, and re-renders each
@@ -61,6 +62,7 @@ import {
   operationNotificationText,
 } from "../operations/operations-store.js";
 import { equipmentLocation } from "../panels/panel-content.js";
+import { zoneLabel } from "../render-model/zone-label.js";
 import type { GoToTarget } from "../selection/association-panel.js";
 import type { DisplayedState } from "../state/displayed-state.js";
 import { BROWSER_CHANGE_MARK_CLOCK, type ChangeMarkClock } from "./change-marks.js";
@@ -121,7 +123,13 @@ export function notificationTextInput(
     input.nameOf = (key: ItemKey) => itemName(open, key);
     const target = toastGoToTarget(open, notification);
     const location = target === null ? undefined : equipmentLocation(open, target.equipment);
-    if (location !== undefined) input.location = location;
+    if (location !== undefined) {
+      input.location = location;
+      const row = open.layout.rows.find((r) => r.id === location.row);
+      if (row !== undefined) {
+        input.zoneLabel = zoneLabel(open.layout.regionName, row.availabilityZone);
+      }
+    }
   }
   return input;
 }

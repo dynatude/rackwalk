@@ -1089,6 +1089,384 @@ Tasks 37 to 48 build the zone-block amendment of `design.md` ("The zone blocks (
 - [x] 48. Final checkpoint - Ensure all tests pass after the zone blocks
   - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order, never in watch mode. Ensure all tests pass, ask the user if questions arise.
 
+### The additions of 2026-12-03
+
+Tasks 49 to 68 build Requirements 29 to 46, the criteria of `requirements.md` changed in place (decisions item 92), decisions items 63 to 110, and `design.md`, "The additions of 2026-12-03": design choices 36 to 50, the amended design choice 11, and Properties 48 to 62. The order follows the design: the contract default and the backend re-placement first, then the hall geometry (the 1.0-metre Rack, the Rack_Core, the side width W, and the Camera_Body), then the pure face core (the Mono font, `face-design.ts`, `text-window.ts`, the Kind_Tag reserved areas, the Type_Code and the Zone_Label), then the Face_Designs of the client parts and their painting into the shared texture array, then the Power_Button, the camera-side highlights, the signs and overlays, the Legend, and the benchmark.
+
+**Open decisions.** Four items of `decisions.md` propose wording for other specs or the product context and wait for the user (design, "The additions of 2026-12-03"). No task edits another spec or `.kiro/steering/`. A task that depends on an open item builds what the item proposes, as the design is written, and says so:
+
+| Item | What it proposes | Tasks that depend on it |
+|---|---|---|
+| 87 | VM_Slots_Per_Rack default 30 in the product context | 50 |
+| 88 | hall-view Requirement 11, criteria 20 to 22: each side sized for the longest Row | 53 |
+| 89 | hall-view Requirement 2, criterion 3: the Camera_Body | 54.1 |
+| 90 | bugfix `component-labels-and-marker-overlap`, criteria 2.4 and 2.5: the reserved areas of the Face_Designs | 57 |
+
+If the user rejects one of these items, stop the tasks that depend on it and ask how to proceed.
+
+**Baselines.** The additions move Equipment, faces, and Components on purpose, so `packages/client/test/support/low-equipment-baseline.json` and `component-labels-baseline.json` are recorded again by tasks 51.2, 53.4, and 57.2, each after the change that it names. Task 47.8 called its record the last one for the zone-block amendment; these additions change the geometry again, as decisions items 93, 94, and 90 state. Each record is preceded by a run without `RACKWALK_RECORD_BASELINE`, a print and diff of the canonical JSON of several failing cases of each group, and a `git diff` that shows only the entries that the change explains; a difference that the change does not explain is a defect, which is fixed in the code and not recorded. Each record extends the baseline's `about` text with the task number.
+
+- [x] 49. Check the open decisions items of the additions
+  - Read the status of items 87 to 90 in `.kiro/specs/hall-polish/decisions.md`. For each item that the user has confirmed or rejected, note the answer in the task summary; for each item still open, note which of tasks 50, 53, 54.1, and 57 build its proposed wording
+  - Where an item is rejected, stop and ask the user how the dependent tasks change before they run
+  - Edit no other spec and nothing in `.kiro/steering/`
+  - _Requirements: none directly; this gates tasks 50, 53, 54.1, and 57 (decisions items 87 to 90)_
+
+- [x] 50. Default VM_Racks to 30 Rack_Slots and re-place on a slot-count change
+  - **Depends on open decisions item 87** for the product-context wording; the code change follows Requirement 40, criterion 1 as written
+  - [x] 50.1 Change the VM_Slots_Per_Rack default in the contract
+    - `packages/contract/src/schemas/backend-config.ts`: `CORE_SETTING_RANGES.vmSlotsPerRack.default` from 40 to 30; the range stays 1 to 48; `hostSlotsPerRack` stays 20 and the declared slot counts of Network_Rack, Generic_Rack, and Storage_Rack stay 40 (design choice 40; decisions item 75). `packages/backend/src/extensions/compute.ts` reads the default for the VM_Rack's `declaredSlotCount`, so it follows without its own change
+    - `packages/contract/src/schemas/backend-config.test.ts`: the `vmSlotsPerRack: 40` fixtures that test the default and the range row expect 30; fixtures that set 40 explicitly stay
+    - Run the backend and client suites once and update only the tests whose expected Rack counts or VM_Server face heights come from the default (0.041 metres becomes 0.056 metres where a test asserts it); the backend layout-option arbitraries of `packages/backend/test/support/arb/` read `CORE_SETTING_RANGES` and follow; `arb-layout.test.ts` and the 40-slot halls of `packages/client/test/support/fixed-hall.ts`, `hall-patterns.browser.ts`, `keyboard-focus.browser.ts`, `overview-map-model.test.ts`, and `announcements.test.ts` stay valid as data and keep 40
+    - _Requirements: 40.1, 40.2_
+  - [x] 50.2 Keep the example configuration explicit
+    - `packages/backend/config/example.simulated.json` pins `"vmSlotsPerRack": 40`. Keep the explicit 40, as the design states, so that the example's behaviour does not change with the default, and update its comment to say that 30 is now the default and that removing the line gives VM_Racks of 30 Rack_Slots
+    - _Requirements: 40.1_
+  - [x] 50.3 Re-place within a Rack once when its Rack_Slot count changes
+    - `packages/backend/src/layout/map-layout.ts`: compare each kept Rack's Rack_Slot count in the Previous_Layout with the count in effect for its Rack_Kind; where they differ, first re-place each VM_Server above the new count by hall-model Requirement 3, criterion 23 and skip and record each Layout_Definition entry above it by criterion 31, then re-place the Rack's remaining non-Layout_Definition Equipment within the Rack, one by one in the order of their previous first Rack_Slots, each in the free run first in the Middle_Out_Order of the new count (`layout/middle-out.ts`), keeping every item in its Rack and every Rack in its Row and position; a Rack whose count is unchanged is not touched (design choice 40; decisions item 74)
+    - `packages/backend/src/administration/records.ts`: the `re-placed` record of task 24.5 also names the Rack and the old and new counts for this trigger
+    - The re-placement happens once per slot-count change, because the mapping stores the new count with the Layout; a mapping failure leaves the stored Layout unchanged (Error Handling)
+    - _Requirements: 24.5, 24.6, 40.3_
+  - [ ]* 50.4 Write property test for the re-placement at 30 Rack_Slots
+    - `packages/backend/src/layout/map-layout.slot-count.property.test.ts`, over stored Layouts mapped at 40 Rack_Slots per VM_Rack and mapped again at 30, with `arbInventory`, `arbLayoutDefinition`, and the new `arbSlotCountChange` (40 to 30 and other changes) in `packages/backend/test/support/arb/layout.ts`
+    - **Property 59: The re-placement at 30 Rack_Slots keeps Racks and Rows**
+    - **Validates: Requirements 40.4, 24.5, 24.6**
+  - [ ]* 50.5 Write unit tests for the slot-count re-placement
+    - `packages/backend/src/layout/map-layout.test.ts` additions: a 40-slot VM_Rack mapped at 30 re-places its items around the middle and records it once; a VM_Server in Rack_Slot 35 is placed again; a Layout_Definition entry in Rack_Slot 35 is skipped and recorded; an unchanged count re-places nothing; mapping the result again changes nothing
+    - _Requirements: 24.6, 40.3_
+
+- [x] 51. Make the Racks 1.0 metre deep
+  - [x] 51.1 Change the Rack depth in the hall geometry
+    - `packages/client/src/geometry/place-hall.ts`: `RACK_DEPTH` from 1.2 to 1.0; each Equipment box 1.0 − 2 × 0.016 = 0.968 metres deep; the Row pitch on one side of one block 1.0 metre plus the aisle width; the Cooling_Unit as deep across the Row as the Row's 1.0-metre band, with `COOLING_UNIT_LENGTH` along the Row unchanged; the rear fittings fit unchanged; the run of a Link across the top cap to the tray's edge becomes 0.3 metres (design choices 9, 11 amended, and 39; decisions item 93)
+    - `packages/client/src/render-model/block-marks.ts`: the Rack-top text strips of `rackTopLayout` lie between the Cable_Tray's edge and the Rack's front or rear edge, 0.3 metres wide, so each text at 0.28 metres leaves 10 millimetres at each edge (Requirement 39, criterion 6)
+    - `packages/client/src/render-model/static-hall.ts`: the sight-line comment in the header gives the crossings of 2.06 metres at the narrowest aisle and 2.24 metres at the default, and the Block_Aisle figures of design choice 39
+    - _Requirements: 39.1, 39.2, 39.3, 39.4, 39.6_
+  - [x] 51.2 Update the tests and baselines that hold the 1.2-metre depth
+    - `packages/client/src/geometry/place-hall.test.ts` (footprints such as `[14.4, 3, 15.6, 4.2]`, obstacle `[6, 1.2, 7.2, 2.4]`, the Row pitch and depth expectations), `geometry/place-hall.validity.property.test.ts` (`rectDepthZ(fp) === RACK_DEPTH`), `geometry/place-hall.scale.test.ts` (`expectedDepth` with `RACK_DEPTH + a` and the bound "at most 129.3 m deep"), `geometry/place-hall.room.test.ts`, `navigation/pick.test.ts`, `navigation/floor-guide.test.ts` (`o.maxZ - o.minZ ≈ RACK_DEPTH`), `geometry/beacons.test.ts` and `geometry/beacons.decoration.test.ts` (the rear-face z of 4.2 and the viewpoint arithmetic), `render-model/block-marks.property.test.ts` (the Rack-top strip clause of Property 42), and `test/low-equipment-visible.preservation.property.test.ts` (`RACK_DEPTH` in the standoff): restate each expectation from the new depth; never weaken an assertion
+    - Re-record `low-equipment-baseline.json` and `component-labels-baseline.json` with `RACKWALK_RECORD_BASELINE=1`, as the "Baselines" paragraph above states, so that only the entries that the depth moves change
+    - _Requirements: 39.1, 39.5_
+  - [ ]* 51.3 Write property test for the invariants with the 1.0-metre Rack
+    - `packages/client/src/geometry/place-hall.depth.property.test.ts`, over `arbDataHallLayout`, `arbZonedDataHall`, `arbLinkSet`, and `arbGeometryOptions`, with the beacon sight-line check of `geometry/beacons.ts` and the route containment of `geometry/link-route.ts`
+    - **Property 58: The invariants hold with the 1.0 m Rack**
+    - **Validates: Requirements 39.5**
+
+- [x] 52. Close each Rack with a Rack_Core
+  - [x] 52.1 Add the Rack_Core to the geometry and end picks at it
+    - `packages/client/src/geometry/place-hall.ts`: `RackPlacement.core`, a box across the width between the posts and the height of the Rack_Slots, from the front planes to the rear planes of the Rack's Equipment boxes and Blanking_Panels; `geometry/re-place-hall.ts` carries it (design choice 41)
+    - `packages/client/src/navigation/pick.ts`: a ray that enters the opening between the posts and misses every Equipment face ends at the Rack_Core, which picks the Rack and hides what lies behind it; a pick through other Decoration still passes to the Hall_Item behind it (Requirement 1, criterion 6, amended)
+    - `packages/client/src/overlays/palette.ts`: `HALL_COLOURS.rackCore`, darker than the Blanking_Panel's luminance of 0.0201 and every Equipment face, and at least 20 in CIEDE2000 from each Health_State colour, with the measured figures in the comment; task 60.4 draws it
+    - _Requirements: 1.6, 1.8, 38.1, 38.2, 38.3, 38.4_
+  - [ ]* 52.2 Write property test for the solid Rack
+    - `packages/client/src/navigation/pick.rack-core.property.test.ts`, over generated Layouts with empty Rack_Slots and `arbCamera` poses, with rays aimed at the gaps around units, and the colour clause over `HALL_COLOURS.rackCore` against every Equipment face colour and the Blanking_Panel with `onScreenColour`
+    - **Property 57: A Rack reads as solid**
+    - **Validates: Requirements 38.2, 38.4**
+
+- [x] 53. Size each side of the hall for its longest Row
+  - **Depends on open decisions item 88** (hall-view Requirement 11, criteria 20 to 22): built as the item proposes and design choice 48 states
+  - [x] 53.1 Compute W and the Free_Rack_Positions in the geometry
+    - `packages/client/src/geometry/place-hall.ts`: `W = max(5, ceil(longestRow / 5) × 5)` replaces `R = max(racksPerRow, longest)` in the side width `S = a + COOLING_UNIT_LENGTH + W × RACK_WIDTH`; the cross aisle, the walls, the Hall_Entrance, the door, the Light_Fixtures, the Cable_Trays, the block outlines, the Overview_Map, and the Benchmark_Walk read `S` and `W` from the one geometry; `Decoration` gains the outlines of the Free_Rack_Positions of each Row that holds Racks, from the outer face of its Cooling_Unit outward, one Rack footprint for each position up to the lesser of W and the Racks_Per_Row in effect (design choice 48; decisions items 80, 81, and 108)
+    - `packages/client/src/geometry/re-place-hall.ts`: carry W and the outlines, report `frameMoved` when W changes, and keep `rePlaceHall` equal to `placeHall`
+    - _Requirements: 44.1, 44.2, 44.5, 44.7_
+  - [x] 53.2 Keep the camera's place when W changes
+    - `packages/client/src/navigation/navigation-controller.ts` and `navigation/viewpoint-history.ts`: on `frameMoved` with a change of W, move the camera and each pose of the Viewpoint_History across the hall by the distance that the cross aisle moved, then keep the Camera_Body of task 54.1; a View_Link written before the change still opens and clamps its pose (Requirement 18, criterion 4)
+    - _Requirements: 44.8_
+  - [x] 53.3 Draw the outlines of the Free_Rack_Positions
+    - `packages/client/src/renderer/decoration-layer.ts`: one instanced floor-outline mesh drawn from its coverage of each pixel, with no pick, no tooltip, no highlight, and no focus; `overlays/palette.ts`: the outline colour at an On_Screen_Contrast of 1.1 to 1.3 against the floor tile as drawn and at least 20 in CIEDE2000 from each Health_State colour, with the measured figures in the comment
+    - _Requirements: 44.5, 44.6_
+  - [x] 53.4 Update the tests and baselines that hold the 15.6-metre side and the 33.6-metre hall
+    - `packages/client/src/geometry/place-hall.test.ts` (`[0, 0, 33.6, …]`, `crossAisle [15.6, …]`, and the W = 5 case), `geometry/place-hall.scale.test.ts` (`width(g) ≈ 33.6`, `side ≈ 33.6`), `geometry/re-place-hall.test.ts` (the side-narrowing case), and `geometry/beacons.test.ts` (the comment "S = 3 + 0.6 + 0.6 × 20 = 15.6" and its arithmetic): restate from W; the scale target keeps W = 20, so its 15.6 and 33.6 stay where the test uses a Row of 20 Racks
+    - Re-record the entries of `low-equipment-baseline.json` that W moves, as the "Baselines" paragraph above states
+    - _Requirements: 44.1, 44.3_
+  - [ ]* 53.5 Write property test for the side width
+    - `packages/client/src/geometry/place-hall.side-width.property.test.ts`, over `arbDataHallLayout` and `arbZonedDataHall` with Rows of 0 to 50 Racks, and generated Racks added to one Row
+    - **Property 61: The hall side fits the longest Row in steps of five**
+    - **Validates: Requirements 44.3, 44.4**
+  - [ ]* 53.6 Write unit tests for the outlines and the camera shift
+    - `packages/client/src/renderer/decoration-layer.test.ts` additions: the outline mesh takes no pick and draws one outline per Free_Rack_Position; `navigation/navigation-controller.test.ts` additions: a change of W from 5 to 10 moves the camera and the Viewpoint_History by 3.0 metres across the hall and keeps the Camera_Body
+    - _Requirements: 44.5, 44.6, 44.8_
+
+- [x] 54. Keep the Camera_Body and land clicks at a safe pose
+  - [x] 54.1 Keep the Camera_Body in every camera position
+    - **Depends on open decisions item 89** (hall-view Requirement 2, criterion 3)
+    - `packages/client/src/geometry/place-hall.ts` (`isWalkable`, `clampToWalkable`) and `navigation/navigation-controller.ts`: keep the camera's floor position at least 0.3 metres from every Rack footprint, Cooling_Unit, and wall in every walk, turn, animated move, clamp, Guided_Walk, View_Link pose, and the pose after leaving the Overhead_View; the panel-facing poses of `navigation/face-panel.ts`, the Hall_Entrance, and `navigation/floor-guide.ts` keep it as well (design choice 49)
+    - Update the tests that place the camera nearer than 0.3 metres to a footprint, among them `navigation/navigation-controller.test.ts`, `navigation/floor-guide.test.ts`, and `navigation/navigation-controller.ease.property.test.ts`, without weakening an assertion
+    - _Requirements: 45.1_
+  - [x] 54.2 Implement the reach, the floor test, and the landing pose
+    - New `packages/client/src/navigation/landing.ts` (pure): `CLICK_REACH` 20 metres along the floor, and `landingPose(geometry, clicked, heading)`, the point of the Walkable_Area nearest the clicked point that keeps from every Rack footprint, Cooling_Unit, and wall the lesser of 1.0 metre and half the width of its aisle, taking the wider aisle where two meet, with a deterministic tie-break, level, with the heading kept (decisions items 82, 83, and 109)
+    - `packages/client/src/navigation/pick.ts`: `pickFloor` counts a floor point only where the floor and its marks (tiles, aisle tints and perforation, Block_Marks, Floor_Guide, Free_Rack_Position outlines, Landing_Mark) are the first surface the ray meets, and returns none for a ray that first meets other Decoration, a Rack_Frame, a Rack_Core, or a Blanking_Panel; `pickRay` still passes Decoration to a Hall_Item behind it
+    - _Requirements: 1.6, 45.2, 45.3, 45.4, 45.5, 45.6_
+  - [ ]* 54.3 Write property test for the landing pose
+    - `packages/client/src/navigation/landing.property.test.ts`, with the new `arbClickTarget` in `packages/client/test/support/arb/click-target.ts` (floor points, points beyond 20 metres, Decoration, Racks, and Blanking_Panels) over `arbDataHallLayout`, `arbZonedDataHall`, and camera poses
+    - **Property 62: A click lands at a safe pose**
+    - **Validates: Requirements 45.9**
+  - [x] 54.4 Walk to the landing pose and draw the Landing_Mark
+    - `packages/client/src/input/input-controller.ts`: `walkToFloorPoint` walks only to a point that `pickFloor` and `CLICK_REACH` allow, to `landingPose`, along the Floor_Guide path that keeps the Camera_Body; a click that walks nowhere records no Viewpoint_History pose; the zoom keeps the camera's position (Requirement 45, criterion 10)
+    - New `packages/client/src/renderer/landing-mark-layer.ts`, added to `renderer/hall-renderer.ts`: the Landing_Mark at the end point of the walk, not the clicked point, while the pointer rests on a walkable floor point with no button held, from the next frame (it marks the frame need dirty), removed when the pointer leaves such a point; no pick, no tooltip, no highlight, no focus, no animation under reduced motion, and kept in the Reduced_Detail_Mode
+    - _Requirements: 15.10, 45.2, 45.4, 45.7, 45.8, 45.10_
+  - [ ]* 54.5 Write unit tests for the click and the Landing_Mark
+    - `packages/client/src/input/input-controller.test.ts` and `renderer/landing-mark-layer.test.ts` additions: a click on a Cooling_Unit or a Blanking_Panel walks nowhere and records no pose; a click 25 metres away walks nowhere; a click by a Rack face lands 1.0 metre from it in a 3.0-metre aisle and 0.6 metres in a 1.2-metre aisle; the Landing_Mark shows the same pose that the click reaches and leaves with the pointer; `navigation/pick.block-marks.test.ts` restates its walk to the landing pose
+    - _Requirements: 45.2, 45.4, 45.5, 45.7, 45.8_
+
+- [x] 55. Checkpoint - Ensure all tests pass
+  - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order, never in watch mode. Ensure all tests pass, ask the user if questions arise.
+
+- [x] 56. Bundle IBM Plex Mono and build the pure face core
+  - [x] 56.1 Add IBM Plex Mono and its atlas
+    - `packages/client/package.json`: `@fontsource/ibm-plex-mono` under `dependencies`, at the version that `npm view @fontsource/ibm-plex-mono version` gives (the design found 5.3.0), because files in `src/` import its woff2 as Vite asset URLs; its `LICENSE` states the SIL Open Font License 1.1, which allows bundling, and the module comment of `renderer/fonts.ts` records that; run `npm install` once so that `package-lock.json` records it
+    - `packages/client/src/renderer/fonts.ts`: the Latin woff2 of IBM Plex Mono Medium as one more `FontFace`, loaded before the atlases with the three Plex Sans weights; where it fails, the Mono atlas uses `system-ui, sans-serif` with one client-log entry (Error Handling)
+    - `packages/client/src/renderer/glyph-atlas.ts`: a fourth atlas (Mono) with its own `TextQuads` mesh, one draw call, built like the Medium and Bold atlases
+    - `packages/client/test/support/generate-font-metrics.ts`, run once with `node`: add the Plex Mono advance table to `render-model/font-metrics.ts` (every glyph 0.600 em)
+    - `packages/client/test/page-markup.test.ts` additions: the Mono asset URL names no other origin
+    - _Requirements: 1.1, 9.1, 29.4_
+  - [x] 56.2 Lay out the Face_Design zones and the size table
+    - New `packages/client/src/render-model/face-design.ts` (pure): the zones of Requirement 29, criterion 2 (6, 14, 140, 210, 90, 14, 6 millimetres from the viewer's left), `faceSize(part, h)` with the shares, smallest, and largest sizes of the table of Requirement 30, the face-local rectangle of each part for a face height h (the Control_Zone with 2-millimetre margins and 6-millimetre gaps), `faceGivesWay(h)` with the leave-out order of Requirement 30, criterion 4, the vertical gradient at an On_Screen_Contrast of 1.05 to 1.15 measured with `onScreenContrast`, and `faceDesignKey(appearanceId, variant)` (design choice 36)
+    - The module names no kind and no field; the parts are given by the appearance that calls it
+    - _Requirements: 29.2, 29.3, 29.7, 30.1, 30.2, 30.3, 30.4_
+  - [ ]* 56.3 Write property test for the size table
+    - `packages/client/src/render-model/face-design.size.property.test.ts`, with the new `arbFaceHeight` (33.5 millimetres to 1.796 metres) in `packages/client/test/support/arb/face.ts`, over every part of the table
+    - **Property 49: The size table holds every part between its bounds**
+    - **Validates: Requirements 30.1, 30.2, 30.3, 30.5**
+  - [x] 56.4 Fit, scroll, and light the Text_Windows
+    - New `packages/client/src/render-model/text-window.ts` (pure): `fitText(text, window, em, measure)` (the whole text, or a leading ellipsis that keeps the end), `scrollStep(text, window, em, elapsedMs, measure)` (the start for 1.0 second, one code point every 250 milliseconds, a pause of 1.5 seconds at the end, whole code points only), and `litItems(pointer, focus, selected)`, at most three Equipment items (design choice 37; decisions items 70 and 97)
+    - _Requirements: 31.1, 31.2, 31.3, 31.4, 31.6, 31.7, 31.15_
+  - [ ]* 56.5 Write property test for the Text_Windows
+    - `packages/client/src/render-model/text-window.property.test.ts`, over generated names, field values, and Type_Codes (empty, one code point, long, astral and combining code points), `arbFaceHeight`, and generated pointer, focus, and selection states, with the Mono metrics of `font-metrics.ts`
+    - **Property 50: Every face text stays in its Text_Window**
+    - **Validates: Requirements 31.5, 31.7, 31.15**
+  - [ ]* 56.6 Write unit tests for the font loading and the face core
+    - `packages/client/src/renderer/fonts.test.ts` additions: the atlases build only after the Mono face has loaded, and a failed Mono load gives the fallback stack and one log entry; `render-model/face-design.test.ts` and `render-model/text-window.test.ts`: on the 56-millimetre face the name is 23.5 millimetres and the symbol 15.1 millimetres; the Control_Zone holds 78.2 millimetres at 56 millimetres and 88 millimetres at the largest sizes; `web-server-production-01` keeps its end; the scroll timing with a fake clock
+    - _Requirements: 29.4, 30.3, 31.4, 31.6_
+
+- [x] 57. Replace the 80-millimetre marker band with the Kind_Tag
+  - **Depends on open decisions item 90** (bugfix `component-labels-and-marker-overlap`, criteria 2.4 and 2.5): built to the proposed wording
+  - [x] 57.1 Reserve the zones and the Kind_Tag from the Component_Area
+    - `packages/client/src/geometry/face-layout.ts`: drop `MARKER_BAND_WIDTH`, `MARKER_HEIGHT_SHARE`, `MARKER_TEXT_MAX_HEIGHT`, `bandU`, and `markerTextU`; keep `LABEL_CENTRE_SHARE` and `LABEL_FULL_SIZE_LENGTH` only for rear Component labels; place the Kind_Tag plate at the left end of the Pattern_Zone from `face-design.ts`; the front Component_Area is the Pattern_Zone right of the Kind_Tag, or the whole Pattern_Zone without one, and the rear Component_Area the part of the rear face that the Status_LED with its icon, the Kind_Tag plate, and the Type_Accent leave free (design choice 46)
+    - `packages/client/src/render-model/face-furniture.ts`: reserve every zone, Text_Window, Kind_Tag, Status_LED, Power_Button, Quantity_Gauge, and Type_Accent from the Component_Area; `faceContentOf` stays the one kind-name comparison (Requirement 1, criterion 3)
+    - `packages/client/src/render-model/equipment-instances.ts`: drop the band quad of `MARKER_BAND_WIDTH` and `MARKER_COLOUR`
+    - _Requirements: 29.6, 29.12, 29.13, 32.1, 32.2, 32.3, 32.7_
+  - [x] 57.2 Update the tests and baselines that hold the band and the old reserved areas
+    - `packages/client/src/geometry/face-layout.test.ts` (the `bandU ± 0.04` and `markerTextU` expectations), `render-model/face-furniture.test.ts`, `render-model/equipment-instances.test.ts` (the band quad), and the bugfix property tests `geometry/face-layout.area.property.test.ts` and `test/component-labels-and-markers.property.test.ts` with its preservation test: restate each from the Kind_Tag reserved areas, keeping each property's meaning (Requirement 32, criterion 8); recompute the measured case of the bugfix (today the Component_Area from u = −0.081 to 0.288 metres on a VM_Server face of a 40-slot VM_Rack) from the Face_Design
+    - Re-record `component-labels-baseline.json` and the Component-dependent entries of `low-equipment-baseline.json` (`RACKWALK_RECORD_BASELINE=components`), as the "Baselines" paragraph above states
+    - _Requirements: 29.13, 32.8_
+  - [ ]* 57.3 Write property test for the Face_Design zones
+    - `packages/client/src/render-model/face-furniture.zones.property.test.ts`, over the Face_Designs that the Compute, Network, and Generic client parts register (task 59) and fixture appearances with front and rear Components, `arbFaceHeight`, and generated Components on both faces
+    - **Property 48: Face_Design zones hold at every face height**
+    - **Validates: Requirements 29.13, 29.15, 32.8**
+
+- [x] 58. Derive the Type_Codes, the Type_Accents, and the Zone_Labels
+  - [x] 58.1 Implement the Type_Code, the Name_Stem, and the Type_Accent
+    - New `packages/client/src/render-model/type-code.ts` (pure): the table of Requirement 35 compared without regard to letter case, `typeCode(providerType)` with the derivation of Requirement 35, criteria 3 and 4 and the fallbacks RES and STO, `nameStem(name)` of criterion 9, and `typeAccentIndex(key)`, the 32-bit FNV-1a of the UTF-8 bytes (offset basis 2166136261, prime 16777619) modulo the palette size, the key lower-cased by the Unicode default case conversion; the palette is the 12 colours of `AVAILABILITY_ZONE_TINTS` (design choice 44; decisions items 78, 79, 101, and 102)
+    - The table restates the provider types, because the client does not import `@rackwalk/extension-generic`, as `extensions/generic/resource-categories.ts` does
+    - _Requirements: 35.1, 35.2, 35.3, 35.4, 35.7, 35.8, 35.9, 35.11, 35.14_
+  - [ ]* 58.2 Write property test for the Type_Code
+    - `packages/client/src/render-model/type-code.code.property.test.ts`, with the new `arbProviderType` in `packages/client/test/support/arb/face.ts` (the table's types in random letter case, `service:resource` forms, `Microsoft.` forms, symbol-only and empty strings, and strings that derive VM, SW, or VSW)
+    - **Property 54: The Type_Code is a short safe code**
+    - **Validates: Requirements 35.5**
+  - [ ]* 58.3 Write property test for the Type_Accent
+    - `packages/client/src/render-model/type-code.accent.property.test.ts`, with the new `arbEntityName` (digit-only names, names with trailing runs of digits and separators, non-ASCII names) and `arbProviderType`, with `ciede2000` and `HEALTH_COLOURS` for the palette clause
+    - **Property 55: The Type_Accent is stable and keeps its distance**
+    - **Validates: Requirements 35.7, 35.10, 35.11**
+  - [x] 58.4 Form the Zone_Label
+    - New `packages/client/src/render-model/zone-label.ts` (pure): `zoneLabel(regionName, zoneName)`, `<Region> zone <name>` for a zone name of ASCII digits only and the name otherwise, the statement of hall-view Requirement 1, criterion 3 for a Row without a zone, and `breakZoneLabel(label, measure, width)`, the two-line break at the space or hyphen nearest the middle with the em heights of Requirement 41, criteria 2, 3, and 5 (design choice 45; decisions items 68 and 105)
+    - _Requirements: 41.1, 41.2, 41.3, 41.5, 41.8, 41.9_
+  - [ ]* 58.5 Write unit tests for the codes and the labels
+    - `packages/client/src/render-model/type-code.test.ts`: `ec2:volume` gives EBS, `Microsoft.Web/sites` APP, `Microsoft.Foo/barBazQux` BBQ, `vm` derives VMX; `web-01` and `web01` give the Name_Stem `web`, `web-01a` keeps `web-01a`, `2024` keeps `2024`; `render-model/zone-label.test.ts`: `westeurope` and `2` give `westeurope zone 2`, `us-east-1a` stays, and a long label breaks at the hyphen nearest the middle
+    - _Requirements: 35.3, 35.4, 35.9, 41.1, 41.2_
+
+- [x] 59. Give each client part its Face_Designs
+  - [x] 59.1 Describe the Compute Face_Designs
+    - `packages/client/src/extensions/compute/appearances.ts`: `compute-host-server` with a Pattern_Zone of drive bays, each with an outline, a handle bar, and a neutral light; `compute-vm-server` with vent slits right of the Kind_Tag VM, the Power_Button in the Control_Zone (drawn by task 62), and the Type_Accent; the gauges move to the lower Name_Zone line; the CPU activity gauge stays (Requirement 37, criterion 13); the band marker is removed (design choices 36 and 46)
+    - _Requirements: 29.1, 29.5, 29.8, 29.9, 29.11, 32.1, 35.6, 37.13_
+  - [x] 59.2 Describe the Switch Face_Design and its variants
+    - `packages/client/src/extensions/network/appearances.ts`: `network-switch` with two rows of sixteen ports with link lights and two uplink slots, Kind_Tag SW; a subnet variant (dashed ports without lights, one uplink slot, Kind_Tag VSW with SUBNET) and a virtual-network variant (eight wide dashed uplink slots, Kind_Tag VSW with VNET), keyed on the `represents` field as `shapeVariants`/`faceVariant` with their own Face_Design keys; no Power_Button on any Switch_Equipment; the band marker and `VIRTUAL_SWITCH_MARKER_VARIANT`'s band are replaced by the Kind_Tag (design choice 43; decisions items 67 and 100)
+    - _Requirements: 29.10, 32.2, 34.1, 34.2, 34.3, 34.5, 34.6_
+  - [x] 59.3 Describe the Sealed_Units and drop the disk shelf
+    - `packages/client/src/extensions/generic/appearances.ts`: the generic-unit and generic-storage-unit appearances as Sealed_Units with the ten flat patterns of Requirement 33 keyed by Resource_Category, the Resource_Category_Icon and the provider-type Text_Window on the lower Name_Zone line, the Type_Code on the Kind_Tag, a single Kind_Tag border on Generic_Equipment and a double one on Storage_Equipment on both faces; drop `DISK_SHELF_VARIANT`, `DISK_SHELF_BADGE`, `DISK_SHELF_SLEDS`, `GENERIC_BADGE`, and the band markers `GENERIC_MARKER` and `GENERIC_STORAGE_MARKER` (design choice 42; decisions item 99)
+    - _Requirements: 3.4, 3.5, 33.1, 33.2, 33.3, 33.5, 33.6, 35.1, 35.6_
+  - [x] 59.4 Update the appearance tests that hold the band markers and the disk shelf
+    - `extensions/compute/appearances.test.ts`, `extensions/network/appearances.test.ts`, `extensions/generic/appearances.test.ts`, the three `three-appearances.test.ts` files, `render-model/face-furniture.shapes.property.test.ts` (Property 6 over the new Face_Designs), and the generic-resources example tests of the client: restate them for the Face_Designs, the ten patterns, the Switch variants, and the Kind_Tag borders; the disk-shelf cases become cases of the storage pattern
+    - _Requirements: 3.4, 3.5, 3.8, 33.5_
+  - [ ]* 59.5 Write property test for the Pattern_Zone tones and the Face_Design differences
+    - `packages/client/src/render-model/face-design.tones.property.test.ts`, over the Face_Designs of the three client parts, with `onScreenColour`, `onScreenContrast`, and the 6-metre region test of Requirement 3, criterion 8 over the face-local layout of `face-design.ts`
+    - **Property 51: Pattern-zone tones and Face_Design differences**
+    - **Validates: Requirements 3.8, 32.4, 33.4**
+  - [ ]* 59.6 Write property test for the Sealed_Units
+    - `packages/client/src/extensions/generic/appearances.sealed.property.test.ts`, over generated Generic_Resources and Storage_Resources with `arbProviderType`
+    - **Property 52: Sealed_Units share a Face_Design and keep the storage border**
+    - **Validates: Requirements 33.5, 33.6**
+  - [ ]* 59.7 Write property test for the Switch variants
+    - `packages/client/src/extensions/network/appearances.variants.property.test.ts`, over the three Switch Face_Designs and their text-free Pattern_Zone regions
+    - **Property 53: The Switch variants differ beyond text**
+    - **Validates: Requirements 34.4**
+
+- [x] 60. Paint the Face_Designs once and draw the face parts
+  - [x] 60.1 Paint each Face_Design into a shared texture array
+    - New `packages/client/src/renderer/face-paint.ts`: one layer of a mipmapped `THREE.DataArrayTexture` per Face_Design key, painted with a 2D canvas from the face-local layout of `face-design.ts` (rack ears and screw, zone backgrounds and gradient, Pattern_Zone pattern and painted relief, Kind_Tag plate), with its normal map in a second layer; the mip levels built with the box filter of `glyph-atlas.ts`; the layer count depends on the registered appearances and variants only; a layer that fails to paint falls back to the plain unit face with one client-log entry (design choices 36 and 41; Error Handling)
+    - _Requirements: 29.1, 29.2, 29.3, 29.14, 38.5_
+  - [x] 60.2 Draw the faces from their layers with their instanced marks
+    - `packages/client/src/renderer/equipment-layer.ts` and `render-model/equipment-instances.ts`: the plate instance gains `faceLayer`; the names in the Mono `TextQuads` at the em height of the size table through `fitText`; the Kind_Tag letters, the Status_LED with its icon in the Control_Zone, the gauges on the lower Name_Zone line, and the Type_Accent as instanced marks (the Type_Accent from its coverage with no minimum pixel size, in its palette colour in every Color_By_Mode and dimmed with its item); the Pattern_Zone and Kind_Tag plate at least 2 pixels while the Status_LED is drawn; the Control_Zone darker than the Name_Zone and the Pattern_Zone average; in the Reduced_Detail_Mode the server and Switch Pattern_Zone details drawn as the layer's average tone; one draw call per face style
+    - _Requirements: 29.4, 29.5, 29.7, 29.14, 30.1, 32.5, 32.6, 35.12, 35.13, 35.14_
+  - [x] 60.3 Add the Relief_Highlight
+    - `packages/client/src/renderer/lighting.ts` and the face shader of `equipment-layer.ts`: the Relief_Highlight from the Light_Fixture positions and the normal-map layer, strongest where the normal bisects the directions to the camera and a Light_Fixture, full to 3 metres and none from 6 metres, in the `LIGHTING` block so that Base_Lighting and the Reduced_Detail_Mode drop it; the Status_LED keeps 3:1 with it (design choice 41; decisions item 104)
+    - _Requirements: 38.6, 38.7, 38.8, 38.9_
+  - [x] 60.4 Draw the Rack_Core
+    - `packages/client/src/render-model/static-hall.ts` and `renderer/static-hall.ts`: the Rack_Core of `RackPlacement.core` in `HALL_COLOURS.rackCore` (task 52.1) as one more instance of the frame box mesh, so no draw call is added
+    - _Requirements: 38.1, 38.3_
+  - [x] 60.5 Light and scroll the Text_Windows
+    - `packages/client/src/renderer/equipment-layer.ts`: the backlight as a per-instance flag for the items of `litItems`, at about CIELAB L* 48 with the figures of Requirement 31, criteria 12 and 13 measured with `labOf`, `ciede2000`, and `onScreenContrast` and recorded in `overlays/palette.ts`; the scroll of `scrollStep` for lit items, not under reduced motion, back to the cut form in the next frame when an item is no longer lit, with no live-region announcement; kept in the Reduced_Detail_Mode
+    - `packages/client/src/perf/frame-need.ts` and `perf/detector-feed.ts`: the animation `text-scroll`, which wants a frame only at each scroll step, and whose spans the detector feed treats as hidden time (Requirement 46, criterion 6)
+    - _Requirements: 31.6, 31.8, 31.9, 31.10, 31.11, 31.12, 31.13, 31.16, 46.6_
+  - [ ]* 60.6 Write unit tests for the painting and the face parts
+    - `packages/client/src/renderer/face-paint.test.ts`: the layer count is the same for halls of 10 and 10,000 Equipment items, two units of one Face_Design share a layer, a paint failure gives the plain face and one log entry; `renderer/equipment-layer.test.ts` and `renderer/reduced-detail.test.ts` additions: the Reduced_Detail_Mode draws Pattern_Zone details as the average tone and leaves out the Relief_Highlight; `renderer/hall-renderer.frame-loop.test.ts` additions: a scrolling name draws a frame every 250 milliseconds and none between, and does not trigger the low-frame-rate offer
+    - _Requirements: 29.14, 31.6, 38.9, 46.3, 46.6_
+  - [x] 60.7 Write the browser read-backs of the Face_Designs
+    - New `packages/client/test/browser/face-designs.browser.ts`: a painted layer draws within one 8-bit step of the layout of `face-design.ts` under Base_Lighting; the Relief_Highlight moves with the camera and is absent under Base_Lighting and in the Reduced_Detail_Mode; the Rack_Core hides what lies behind a Rack through a slot gap; Mono names drawn from mip levels 1 to 3 show no ink of neighbouring glyphs; the Mono table of `font-metrics.ts` matches `measureText` with the loaded font within 0.5 percent
+    - _Requirements: 29.3, 38.2, 38.7, 38.8, 9.9_
+
+- [x] 61. Checkpoint - Ensure all tests pass
+  - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order, then `npm run test:browser --workspace=@rackwalk/client` once, never in watch mode. Ensure all tests pass, ask the user if questions arise.
+
+- [x] 62. Add the Power_Button
+  - [x] 62.1 Implement the Power_Button logic
+    - New `packages/client/src/render-model/power-button.ts` (pure): `activityStep(cpuUtilization, stale)` (step 1 for 0 to 30 percent and where no activity is read or the read is stale, step 2 for 40 to 60, step 3 for 70 to 100), `ringForm(displayedPowerState, activityStep)` (Lit, Dim, or Pending), `powerButtonAction(state, vmKey, context, withinInteraction)` (`power-on`, `power-off` through the Confirmation_Dialog, `open-panel`, or `select`, with the Permitted permission determined within the last 5 minutes), the pick-target rectangle of Requirement 36, criterion 2, and the four ring brightnesses (neutral, chroma at most 4, rising with neighbours at least 1.25:1 and Dim to step 1 at least 1.4:1, at least 20 from each Health_State colour and dimmer than each) with their figures measured and recorded (design choice 38; decisions items 63, 64, 77, and 103)
+    - The displayed Power_State is the one that `withPendingOverlay` already gives the Front_Panel, so the button adds no state
+    - _Requirements: 36.2, 36.3, 36.4, 36.5, 36.6, 36.12, 37.3, 37.7, 37.8, 37.10, 37.11_
+  - [ ]* 62.2 Write property test for the Ring_Form
+    - `packages/client/src/render-model/power-button.property.test.ts`, with the new `arbDisplayedPowerState` and `arbActivityValues` in `packages/client/test/support/arb/face.ts`, over `arbDisplayedState` with accepted Operations, with `onScreenContrast` for the brightness clause
+    - **Property 56: The Power_Button Ring_Form follows the displayed Power_State**
+    - **Validates: Requirements 36.12, 37.10, 37.12**
+  - [x] 62.3 Pick and press the Power_Button
+    - `packages/client/src/navigation/pick.ts`: test the pick target of a VM_Server's front face before the general face pick; `packages/client/src/input/input-controller.ts`: route a press through `powerButtonAction` to the same Operation_Service request as the Front_Panel controls, keep the Selected_Item, put the Front_Panel in Interactive_Mode for `open-panel`, and treat a press beyond Interaction_Distance as a press on the face
+    - The Front_Panel's Operation controls put the Power_Button first in the focus order, and Enter on it acts as a pointer press within Interaction_Distance; the live region announces the action taken; the VM_Server tooltip gains the action line ("Power on web-01", "Power off web-01", "Open the front panel of web-01") with the activity statement where it applies; no Power_Button on Host_Servers, Switch_Equipment, or Sealed_Units
+    - _Requirements: 36.2, 36.3, 36.4, 36.5, 36.6, 36.7, 36.9, 36.10, 36.11, 36.16, 37.8_
+  - [x] 62.4 Draw the cap, the ring, the symbol, the press form, and the pulse
+    - `packages/client/src/renderer/equipment-layer.ts`: the cap with the Power_Indicator symbol of the one shared table (`POWER_INDICATORS`, `POWER_SYMBOL_SHAPES`) faded from 7 to 4 pixels, the ring in its Ring_Form at the size of the size table at every distance, the press form (darker at 85 percent for 200 milliseconds, or darker at full diameter under reduced motion), the Pending pulse of four 250-millisecond levels, and under reduced motion a still ring of eight lit segments; the Pending pulse within 500 milliseconds of acceptance in every client that views the Data_Hall, the Ring_Form changing only at a change of the displayed Power_State or Activity_Step
+    - `packages/client/src/perf/frame-need.ts` and `perf/detector-feed.ts`: the animation `power-pulse`, which wants a frame only at each level, with its spans as hidden time for the detector
+    - _Requirements: 36.1, 36.8, 36.13, 36.14, 36.15, 37.1, 37.2, 37.4, 37.5, 37.6, 37.9, 46.6_
+  - [ ]* 62.5 Write unit and DOM tests for the Power_Button
+    - `packages/client/src/input/input-controller.test.ts`, `overlays/FrontPanel` tests, and `renderer/hall-renderer.frame-loop.test.ts` additions with a fake clock: a press on a Stopped VM with Power_On Permitted requests Power_On without a dialog; a press on a Running VM opens the Confirmation_Dialog for Power_Off; no Cloud_Identity, a Refused, Unknown, or stale permission, or a Pending VM opens the Front_Panel; a press beyond Interaction_Distance selects the unit; the selection is kept; the announcement and the tooltip line; Enter in the Front_Panel; the ring shows the reported Power_State while the dialog is open and after a refusal; the pulse draws only at its steps
+    - _Requirements: 36.3, 36.4, 36.5, 36.6, 36.7, 36.9, 36.10, 36.11, 36.14, 37.5, 46.6_
+
+- [x] 63. Draw highlights on the camera side, one outline for each unit
+  - [x] 63.1 Choose the Camera_Side_Face and the one outline
+    - New `packages/client/src/render-model/camera-side.ts` (pure): `cameraSideFace(equipment, cameraPosition)` by the plane halfway between the item's faces, and `outlineFor(item, pointer, focus, keyboardFocusVisible, selected)` with the rule of Requirement 43, criterion 2 (heavier Selected_Item highlight, Selected_Item highlight, Focus_Outline, Hover_Outline, or none) (design choice 47; decisions items 73, 76, 106, and 107)
+    - _Requirements: 42.1, 42.2, 43.2_
+  - [ ]* 63.2 Write property test for the camera-side outline
+    - `packages/client/src/render-model/camera-side.property.test.ts`, over generated Layouts, `arbCamera` poses, highlighted Equipment items, and pointer, focus, Keyboard_Focus_Visible, and selection states, with a plain reference of the hidden outline points that counts only parts outside the item's own Rack
+    - **Property 60: One camera-side outline, see-through only where truly hidden**
+    - **Validates: Requirements 42.4, 43.6**
+  - [x] 63.3 Draw the highlights on the Camera_Side_Face with pixel dashes and smooth lines
+    - `packages/client/src/render-model/highlight-instances.ts` and `renderer/highlight-layer.ts`: the Selected_Item highlight, the Association_Highlights, the Selected_Group_Entity member highlights, and the Health_Summary highlight of an Equipment item on its Camera_Side_Face only (`only: "front" | "rear"`), chosen at each frame; the See_Through_Outline only where a part of the Data_Hall other than the item's own Rack (its Rack_Frame, Rack_Core, Blanking_Panels, and other Equipment) hides the outline, as the own-Rack test of design choice 47 gives it; Components and Links keep their See_Through_Outline through their Rack; every dash and gap at least 3 pixels by a per-segment scale as `linkPatternScale` does; every line at least 1.5 pixels, drawn from its coverage at its edges, rim, dash ends, and corners, joined without a notch or overlap in both modes; the heavier Selected_Item highlight with lines of at least 5 pixels; the Association, member, and Health_Summary highlights and the Change_Pulse still drawn beside the one outline
+    - _Requirements: 13.9, 42.1, 42.3, 42.5, 42.6, 42.7, 42.8, 42.9, 43.3, 43.5_
+  - [x] 63.4 Track Keyboard_Focus_Visible
+    - `packages/client/src/input/input-controller.ts`: set Keyboard_Focus_Visible on Tab, Shift with Tab, Enter, Space, the face-the-other-panel key, and the Focus_Switch_Key into the Hall_View; clear it on a pointer press over the Hall_View; a click moves keyboard focus to the face and the Focus_Outline or heavier highlight shows at the next such key; the highlight layer reads `outlineFor`
+    - _Requirements: 10.1, 10.2, 43.1, 43.4_
+  - [ ]* 63.5 Write unit and browser tests for the highlights
+    - `packages/client/src/render-model/highlight-instances.test.ts`, `renderer/highlight-layer.test.ts`, and `input/input-controller.test.ts` additions: a clicked unit carries one outline; Tab shows the Focus_Outline and the heavier highlight on a focused Selected_Item; the Camera_Side_Face flips at the halfway plane; dashes stay at least 3 pixels at 20 metres; `test/browser/see-through.browser.ts` additions: a selected unit in plain view shows no dashed line, and a highlighted rear Component still shows through its Rack from the front aisle
+    - _Requirements: 42.4, 42.5, 42.6, 43.1, 43.2, 43.3, 43.4_
+
+- [x] 64. Put the Zone_Label before the Row number
+  - [x] 64.1 Rewrite the Row signs and the aisle signs
+    - `packages/client/src/render-model/static-hall.ts`: the Row sign's large line is the Zone_Label at 150 millimetres, or two lines from `breakZoneLabel` at 90 to 120 millimetres, and its small line the Short_Row_Name at 80 millimetres, swapping the roles of `ROW_SIGN_TITLE_EM_HEIGHT` and `ROW_SIGN_ZONE_EM_HEIGHT` and growing `ROW_SIGN_HEIGHT` to about 0.46 metres, its top below the 1.9-metre Cooling_Unit; `renderer/decoration-layer.ts`: each aisle sign gains a line of the Zone_Label at 70 millimetres (down to 50, then cut at its start) below "Cold aisle" or "Hot aisle" and the Short_Row_Names on a line below it at 70 millimetres, the plate growing to about 0.40 metres
+    - Update `render-model/static-hall.labels.test.ts` (the `title.text === shortRowName` and `title.height === ROW_SIGN_TITLE_EM_HEIGHT` expectations) and `renderer/decoration-layer.test.ts` (the aisle-sign em heights) for the new lines
+    - _Requirements: 5.4, 9.4, 41.2, 41.3, 41.4, 41.5_
+  - [x] 64.2 Show the Zone_Label in the overlays and the names
+    - `packages/client/src/overlays/position-readout-model.ts`, `overlays/PositionReadout.tsx`, `overlays/NotificationCenter.tsx` with `overlays/overlay-text.ts`, the top-cap zone line of `render-model/static-hall.ts`, the block names of `render-model/block-marks.ts`, `overlays/legend-model.ts`, and the captions of `bench/benchmark-walk.ts`: the Zone_Label beside each Short_Row_Name and in place of each zone name shown to a person; `blockText` writes the Zone_Label alone where it already holds "zone", so no text reads "Zone westeurope zone 2"; identifiers, Short_Row_Names, Short_Rack_Names, the Rack label, search, the stored Layout, and Layout_Definition files stay as they are
+    - Update `overlays/position-readout-model.test.ts`, `overlays/PositionReadout.test.ts`, the NotificationCenter tests, `render-model/block-marks.property.test.ts` where it states the text, `bench/benchmark-walk.test.ts` (the captions), and `overlays/legend-model.test.ts` for the Zone_Label
+    - _Requirements: 10.14, 11.8, 41.6, 41.7, 41.8, 41.9_
+  - [ ]* 64.3 Write unit tests for the Zone_Label in signs and overlays
+    - `packages/client/src/render-model/static-hall.labels.test.ts` and `overlays/position-readout-model.test.ts` additions: a Row of zone `2` in `westeurope` has the sign `westeurope zone 2` over `row-3`; a long Zone_Label breaks over two lines and cuts at its start below 90 millimetres; an aisle sign names the zone once; a Row without a zone shows the statement of hall-view Requirement 1, criterion 3
+    - _Requirements: 41.1, 41.2, 41.3, 41.4, 41.6, 41.8_
+
+- [x] 65. List the new cues in the Legend
+  - [x] 65.1 Add the entries of the additions to the Legend model and panel
+    - `packages/client/src/overlays/legend-model.ts` and `overlays/Legend.tsx`: each face marker as its Pattern_Zone with its Kind_Tag, the ten flat patterns with their Resource_Category names, the single and double Kind_Tag borders, the Switch variants, the Power_State symbols with the Ring_Forms and the three Activity_Steps, the Type_Accent palette with one line that one colour means one provider type or one Name_Stem, the Type_Code rule without each type, the heavier Selected_Item highlight, the Free_Rack_Position outline, and the Landing_Mark, each drawn from the table entry that the Hall_Renderer draws from (design choice 50)
+    - _Requirements: 46.1, 46.2_
+  - [ ]* 65.2 Extend the Legend property to the additions
+    - `packages/client/src/overlays/legend-model.property.test.ts`: the reference gains the entries of task 65.1 from the Face_Design keys, the pattern table, the Power_Button table, the palette, and the highlight styles
+    - **Property 20: The Legend equals the drawable cues**
+    - **Validates: Requirements 12.4, 12.5, 46.1, 46.2**
+
+- [x] 66. Apply the Reduced_Detail_Mode table and measure the additions
+  - [x] 66.1 Apply the table of Requirement 46
+    - `packages/client/src/render-model/draw-set.ts` and the layers: a `ReducedDetailRow` for the Pattern_Zone details of servers and Switches (drawn as the average tone) and for the Relief_Highlight (left out), each with a bench-only switch in `RenderSettings` as task 14.4 gives the other rows; every other effect of Requirements 29 to 45 kept and reading no `reducedDetail` flag
+    - `packages/client/src/renderer/reduced-detail.test.ts` additions: with the mode on, each row of the table is drawn as it states; with the mode off, every effect is drawn
+    - _Requirements: 3.11, 32.6, 46.3_
+  - [x] 66.2 Run the `all` profile at 30 Rack_Slots and report the Rack counts
+    - `packages/backend/bench/support/scale-hall.ts`: the `all` profile reads VM_Slots_Per_Rack at its new default of 30; `packages/backend/bench/client/benchmark-walk.walk.ts` and `packages/client/src/bench/bench-mode.ts`: report the count of Racks of each Rack_Kind with the frame rates, and the slowest 60-second window with each row of the table of Requirement 46 turned off one at a time, with every effect of Requirements 29 to 45 drawn; the report fails on a bound of Requirement 27, criteria 2 to 5 unless `RACKWALK_BENCH_REPORT_ONLY` is set
+    - _Requirements: 40.5, 40.6, 46.4, 46.5_
+  - [x] 66.3 Check that the Face_Designs keep the draw calls fixed
+    - `packages/client/test/browser/draw-calls.browser.ts`: two halls with the same declarations and Face_Designs, one with four times the Equipment of the other, VM_Racks at 30 Rack_Slots, draw the same number of draw calls per frame, at most 200, with the Power_Buttons, Kind_Tags, Type_Accents, Rack_Cores, and Free_Rack_Position outlines drawn
+    - _Requirements: 27.5, 29.14, 38.3_
+  - [ ]* 66.4 Write unit tests for the `all` profile at 30 Rack_Slots
+    - `packages/backend/test/scale-hall-profile.test.ts` additions: the `all` profile places 20,000 VMs in about 667 VM_Racks, the other Rack_Kinds keep their counts, and the other profiles are unchanged
+    - _Requirements: 40.5_
+
+- [x] 67. Run the benchmarks once and record the results of the additions
+  - Build the client, then run `npm run bench:client` and `npm run bench` once each with `RACKWALK_BENCH_PROFILE=all`, never in watch mode; on a machine below the Reference_Hardware set `RACKWALK_BENCH_REPORT_ONLY` and say so in the record
+  - Record the reports (each 60-second window, the slowest, every Reduced_Detail row of Requirements 27 and 46, the Rack counts of each Rack_Kind, the navigable time, the update time, the draw calls, the browser, the GPU renderer string, and the machine) in a new `.kiro/specs/hall-polish/benchmark-results.md`, so that no other spec's folder is edited; the user decides whether to copy them into `.kiro/specs/hall-view/rendering-spike.md` beside the results of task 35. Report any bound that is not met to the user instead of changing a bound
+  - _Requirements: 40.5, 40.6, 46.4, 46.5_
+
+- [x] 68. Final checkpoint - Ensure all tests pass after the additions of 2026-12-03
+  - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order, then `npm run test:browser --workspace=@rackwalk/client` once, never in watch mode. Ensure all tests pass, ask the user if questions arise.
+
+### The default aisle width of 2.0 metres (2026-12-03)
+
+Tasks 69 to 71 build decisions items 111 to 115 and `design.md`, "The default aisle width of 2.0 m (2026-12-03)": design choice 51, the amended figures of design choices 29, 39, and 48, and the amended Property 43.
+
+**Open decisions.** Three items of `decisions.md` wait for the user. No task edits another spec or `.kiro/steering/`. A task that depends on an open item builds its recommended option A, as the design is written, and says so:
+
+| Item | What it proposes | Tasks that depend on it |
+|---|---|---|
+| 112 | bugfix `low-equipment-not-visible`, criteria 2.1 and 2.2: the whole Rack face in a view tilted down by 15 degrees | 70.4 |
+| 113 | the Hall_Entrance pose tilted down by 12 degrees, with bugfix criterion 3.13 | 70.2, 70.4 |
+| 114 | hall-view Requirement 11, criterion 8: the Block_Aisle of 3.0 metres at the default | 70.1 |
+
+If the user rejects one of these items or chooses another option, stop the tasks that depend on it and ask how to proceed.
+
+- [x] 69. Check the open decisions items of the aisle width
+  - Read the status of items 112 to 114 in `.kiro/specs/hall-polish/decisions.md`. For each item that the user has decided, note the answer and the option in the task summary; for each item still open, note which of tasks 70.1, 70.2, and 70.4 build its option A
+  - Where an item is rejected or decided for another option, stop and ask the user how the dependent tasks change before they run
+  - Edit no other spec and nothing in `.kiro/steering/`
+  - _Requirements: none directly; this gates tasks 70.1, 70.2, and 70.4 (decisions items 112 to 114)_
+
+- [x] 70. Make the default aisle 2.0 metres wide
+  - [x] 70.1 Change the default aisle width in the hall geometry
+    - **Depends on open decisions item 114** for the hall-view wording; the code change follows Requirement 39, criterion 2 as written
+    - `packages/client/src/geometry/place-hall.ts`: `DEFAULT_AISLE_WIDTH` from 3.0 to 2.0, with `MIN_AISLE_WIDTH` 1.2, the cross aisle 2.4, and `BLOCK_AISLE_FACTOR` 1.5 unchanged; the doc comment states the user decision of 2026-12-03 and the tilted view of decisions item 112 in place of the 2.77-metre reason, and the header states the 2.0-metre default (design choice 51; decisions item 111)
+    - The comments that give 3.0-metre figures: `navigation/face-panel.ts` (the standoff 1.0 metre and the aim at Rack_Slot 1 of about −56 degrees), `bench/benchmark-walk.ts` (the front-aisle line 1.0 metre from the footprints), and the sight-line header of `render-model/static-hall.ts` (2.17 metres at the default aisle and 2.24 metres at the default Block_Aisle, 2.06 and 2.15 metres at the narrowest)
+    - _Requirements: 39.2, 39.5_
+  - [x] 70.2 Tilt the Hall_Entrance pose down
+    - **Depends on open decisions item 113**, option A
+    - `packages/client/src/geometry/place-hall.ts`: a new `ENTRANCE_PITCH` of −12 degrees (−π / 15), and the entrance pose built with it in place of pitch 0; `re-place-hall.ts` reuses it as before; opening a Data_Hall from the Hall_Selector or a search result, and the end of the Arrival_Transition in `app/bootstrap.ts`, put the camera in that pose; the Benchmark_Walk and the pose after leaving the Overhead_View stay level (design choice 51)
+    - _Requirements: 28.7, 10.8_
+  - [x] 70.3 Update the tests that hold the 3.0-metre figures
+    - Geometry: `packages/client/src/geometry/place-hall.test.ts` (`expect(DEFAULT_AISLE_WIDTH).toBe(3)`, the end aisle `3 + 0.6 × (5 − r)`, the aisle depths 4.5 and 3, S = 6.6 and 9.6, and the z spans of the default-option case) and `geometry/place-hall.scale.test.ts` (the header's bound of 123.5 metres becomes 92.0 metres)
+    - Beacons: `geometry/beacons.test.ts` (the default-aisle comments, the footprint, aisle, and Block_Aisle z ranges of its two fixed halls, and the viewpoint at 0.5 + 0.75 a); `geometry/beacons.decoration.test.ts` keeps its explicit `aisleWidth: 4.5`
+    - Block_Marks: `render-model/block-marks.test.ts` (the Rack-top text z and the outline positions) and `render-model/block-marks.reading.property.test.ts` (Property 43 at 2.0 metres from the Hall_Entrance pose of task 70.2)
+    - Floor_Guide, landing, and Camera_Body: `navigation/floor-guide.test.ts`, `navigation/landing.test.ts` (the default case of 3.0 metres becomes 2.0, landing on the centre line), `navigation/pick.test.ts` (the camera positions fixed at z = 3.0 in a default aisle), `navigation/face-panel.test.ts`, `navigation/navigation-controller.test.ts` (the Hall_Entrance pose), and `test/camera-body.test.ts` (the widths `[1.2, 3]` gain the default 2.0)
+    - Benchmark_Walk: `bench/benchmark-walk.test.ts` and `bench/benchmark-walk.blocks.test.ts` (`describe.each([3, 1.2])` runs at the default 2.0 and at 1.2)
+    - Position_Readout: `overlays/position-readout-model.test.ts` and `position-readout-model.blocks.property.test.ts`, where a floor point fixed in metres no longer lies in the place it names
+    - `test/support/arb/geometry.ts`: `arbWidth(DEFAULT_AISLE_WIDTH, 3)` keeps drawing widths from the new default up to 3
+    - Run the client suite once and restate each failing expectation from the new default; never weaken an assertion. A failure that the narrower aisle does not explain is a defect, which is fixed in the code
+    - **Property 43: The names read from the Hall_Entrance and from above**
+    - _Requirements: 28.2, 28.4, 28.7, 39.2, 39.5, 44.1, 44.2, 45.5, 45.9_
+  - [x] 70.4 Restate the bugfix tests of the low Equipment
+    - **Depends on open decisions items 112 and 113**, option A of each
+    - `packages/client/test/low-equipment-visible.property.test.ts`, part (a): `MIN_FARTHEST_DISTANCE` from 2.8 to 1.6, and the level check `lowestVisible(d, 0) ≤ 0` with the face's bottom and top in the level view becomes the same check in a view pitched −15 degrees from `dMax`, with the Rack top at 2.0 metres also in view; the header names decisions item 112. Part (b) and the draw path keep their assertions
+    - `packages/client/test/low-equipment-visible.preservation.property.test.ts`: the two checks "the Hall_Entrance is level" expect `ENTRANCE_PITCH` (decisions item 113), the Benchmark_Walk poses stay level, and the aisle-width arbitrary `constantFrom(MIN_AISLE_WIDTH, 3, 0.6)` gains 2
+    - _Requirements: 39.2, 28.7_
+  - [x] 70.5 Re-record the baselines for the 2.0-metre aisle
+    - Re-record `packages/client/test/support/low-equipment-baseline.json` and `component-labels-baseline.json` with `RACKWALK_RECORD_BASELINE=1`, as the "Baselines" paragraph before task 49 states, so that only the entries that the narrower aisle moves change; extend each baseline's `about` text with task 70.5
+    - _Requirements: 39.2_
+  - [ ]* 70.6 Write unit tests for the 2.0-metre default
+    - `packages/client/src/geometry/place-hall.test.ts` additions: with the default options the aisle is 2.0 metres, the Row pitch on one side of one block 3.0 metres, the Block_Aisle 3.0 metres, the end aisle at least 2.0 metres, a side at W = 5 of 5.6 metres, and the Hall_Entrance 1.0 metre from the near wall with `ENTRANCE_PITCH`; an explicit width below 1.2 metres is still raised to 1.2
+    - `packages/client/src/navigation/face-panel.test.ts` additions: the standoff is 1.0 metre with the default options, and the aim at Rack_Slot 1 of a 30-slot VM_Rack is about −56 degrees, within ±60 degrees and within Interaction_Distance
+    - _Requirements: 39.2, 28.7_
+
+- [x] 71. Checkpoint - Ensure all tests pass after the 2.0-metre aisle
+  - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order, then `npm run test:browser --workspace=@rackwalk/client` once, never in watch mode. Ensure all tests pass, ask the user if questions arise.
+
 ## Notes
 
 - Tasks marked with `*` are optional and can be skipped for a faster MVP: only the example tests of the shading model (task 2.5), of the glyph-atlas packer (task 12.4), of the Block_Aisle fixture drawing (task 40.3), and of `widthScale` and `projectedEmPixels` (task 41.3), which no criterion needs, because the properties and the browser tests prove the same facts. Every property test of the design and every test that proves a criterion is required, including the unit, DOM, integration, and browser tests.
@@ -1105,6 +1483,13 @@ Tasks 37 to 48 build the zone-block amendment of `design.md` ("The zone blocks (
 - The Block_Tint values in design choice 28 come from a scratch run on copies of the colour functions. Task 38.3 regenerates them with the real modules and reports every difference from the design's table to the user; `design.md` is not edited.
 - `low-equipment-baseline.json` is recorded once, by hall-view task 28.6, after the changes of both specs. Task 47.8 only checks it, and records it only for a difference that the user confirms is explained by task 39.1; that record is then the last one. `component-labels-baseline.json` is not recorded by this amendment.
 - The zone-block arbitraries go in `packages/client/test/support/arb/`: `zoned-hall.ts` (`arbZonedDataHall`), `overhead-pose.ts`, `floor-point.ts`, and `link-highlight-context.ts`, and the one-off `test/support/generate-block-tints.ts` script.
+- Tasks 49 to 68 build the additions of 2026-12-03. Properties 48 to 58 and 60 to 62 are client tests in `packages/client/src` beside their modules; Property 59 is a backend test in `packages/backend/src/layout/`. Their arbitraries go in `packages/client/test/support/arb/face.ts` (`arbFaceHeight`, `arbProviderType`, `arbEntityName`, `arbDisplayedPowerState`, `arbActivityValues`), `packages/client/test/support/arb/click-target.ts` (`arbClickTarget`), and `packages/backend/test/support/arb/layout.ts` (`arbSlotCountChange`).
+- The property-test and unit-test sub-tasks of tasks 49 to 68 are marked `*`, as the user asked for these additions; the tasks that update existing tests and baselines (51.2, 53.4, 57.2, 59.4, and the test updates inside 50.1, 54.1, 64.1, and 64.2), the browser read-backs (60.7, 66.3), and the Reduced_Detail test of 66.1 are not optional, because the suite does not pass without them or no property proves the same fact.
+- Tasks 50, 53, 54.1, and 57 build the proposed wording of the open decisions items 87, 88, 89, and 90; task 49 checks their status first. No task edits another spec or `.kiro/steering/`, and task 67 records its benchmark results in the hall-polish folder.
+- New dependency of the additions: `@fontsource/ibm-plex-mono` under `dependencies` of `@rackwalk/client` (SIL Open Font License 1.1), installed once with `npm install` so that `package-lock.json` records it (task 56.1).
+- The baselines `low-equipment-baseline.json` and `component-labels-baseline.json` are recorded again by tasks 51.2, 53.4, and 57.2 only, each after inspecting the failing cases, as the paragraph "Baselines" before task 49 states.
+- Tasks 69 to 71 build the default aisle width of 2.0 metres (decisions items 111 to 115). Tasks 70.2 and 70.4 build option A of the open items 112 and 113, and task 70.1 the wording of item 114; task 69 checks their status first. Only the unit tests of task 70.6 are optional; the test updates of tasks 70.3 and 70.4 and the baseline record of task 70.5 are not, because the suite does not pass without them.
+- `tasks.meta.json` keys its PBT results and execution history by the exact task text; the new tasks use titles that no earlier task uses, and the completed entries stay as they are.
 
 ## Task Dependency Graph
 
@@ -1212,7 +1597,46 @@ Tasks 37 to 48 build the zone-block amendment of `design.md` ("The zone blocks (
     { "id": 98, "tasks": ["47.1", "47.2", "47.3", "47.4", "47.5", "47.6", "47.7"] },
     { "id": 99, "tasks": ["47.8", "47.9"] },
     { "id": 100, "tasks": ["47.10"] },
-    { "id": 101, "tasks": ["48"] }
+    { "id": 101, "tasks": ["48"] },
+    { "id": 102, "tasks": ["49"] },
+    { "id": 103, "tasks": ["50.1", "51.1"] },
+    { "id": 104, "tasks": ["50.2", "50.3", "51.2", "52.1"] },
+    { "id": 105, "tasks": ["50.4", "50.5", "51.3", "52.2", "53.1"] },
+    { "id": 106, "tasks": ["53.2", "53.3", "53.4"] },
+    { "id": 107, "tasks": ["53.5", "53.6"] },
+    { "id": 108, "tasks": ["54.1"] },
+    { "id": 109, "tasks": ["54.2"] },
+    { "id": 110, "tasks": ["54.3", "54.4"] },
+    { "id": 111, "tasks": ["54.5"] },
+    { "id": 112, "tasks": ["55"] },
+    { "id": 113, "tasks": ["56.1", "56.2", "56.4", "58.1", "58.4"] },
+    { "id": 114, "tasks": ["56.3", "56.5", "56.6", "57.1", "58.2", "58.3", "58.5"] },
+    { "id": 115, "tasks": ["59.1", "59.2", "59.3"] },
+    { "id": 116, "tasks": ["57.2", "59.4"] },
+    { "id": 117, "tasks": ["57.3", "59.5", "59.6", "59.7"] },
+    { "id": 118, "tasks": ["60.1", "60.4"] },
+    { "id": 119, "tasks": ["60.2"] },
+    { "id": 120, "tasks": ["60.3"] },
+    { "id": 121, "tasks": ["60.5"] },
+    { "id": 122, "tasks": ["60.6", "60.7"] },
+    { "id": 123, "tasks": ["61"] },
+    { "id": 124, "tasks": ["62.1", "63.1", "64.1"] },
+    { "id": 125, "tasks": ["62.2", "62.3", "63.2", "64.2"] },
+    { "id": 126, "tasks": ["62.4", "63.3", "64.3"] },
+    { "id": 127, "tasks": ["62.5", "63.4"] },
+    { "id": 128, "tasks": ["63.5", "65.1"] },
+    { "id": 129, "tasks": ["65.2", "66.1"] },
+    { "id": 130, "tasks": ["66.2", "66.3"] },
+    { "id": 131, "tasks": ["66.4"] },
+    { "id": 132, "tasks": ["67"] },
+    { "id": 133, "tasks": ["68"] },
+    { "id": 134, "tasks": ["69"] },
+    { "id": 135, "tasks": ["70.1"] },
+    { "id": 136, "tasks": ["70.2"] },
+    { "id": 137, "tasks": ["70.3", "70.4"] },
+    { "id": 138, "tasks": ["70.5"] },
+    { "id": 139, "tasks": ["70.6"] },
+    { "id": 140, "tasks": ["71"] }
   ]
 }
 ```

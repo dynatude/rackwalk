@@ -89,6 +89,7 @@ function draw(parts: { racks: boolean; wall: boolean; inView: boolean; seeThroug
   wall.visible = parts.wall;
   layer.mesh.visible = parts.inView;
   layer.seeThroughMesh.visible = parts.seeThrough;
+  layer.ownRackSeeThroughMesh.visible = parts.seeThrough;
   layer.pulseMesh.visible = false;
   renderer.setRenderTarget(target);
   renderer.render(scene, camera);

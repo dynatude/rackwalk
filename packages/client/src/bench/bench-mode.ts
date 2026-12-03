@@ -35,7 +35,10 @@
 // lasted its duration. Then `windowStats` gives the window averages, the slowest window, the
 // frame-time percentiles, and the longest time below 20 frames per second. The draw calls of each
 // frame of the walk come from the renderer's counters (`renderer.info`; Requirement 27,
-// criterion 5). Everything is on `window.__rackwalkBench`.
+// criterion 5). At the first navigable frame the bench also counts the Racks of each Rack_Kind
+// of the open Data_Hall with their Rack_Slot counts (`benchRackCounts`), which the client benchmark
+// reports with the frame rates (hall-polish task 66.2; Requirement 40, criterion 5). Everything is
+// on `window.__rackwalkBench`.
 import type { DataHallId, ExtensionDeclarationPublic, StateSyncUpdate } from "@rackwalk/contract";
 import type { BenchHooks, BenchRendererCounters, StartResult } from "../app/bootstrap.js";
 import type { HallGeometry, Pose } from "../geometry/place-hall.js";
@@ -138,6 +141,34 @@ export function benchFloor(geometry: HallGeometry, walk: BenchmarkWalk): BenchFl
   };
 }
 
+/** The Racks of one Rack_Kind in the open Data_Hall (hall-polish Requirement 40, criterion 5). */
+export interface BenchRackCount {
+  rackKind: string;
+  racks: number;
+  /** The distinct Rack_Slot counts of those Racks, ascending. */
+  slotCounts: number[];
+}
+
+/** The Racks of each Rack_Kind of the Layout, by Rack_Kind name in code-unit order. Pure. */
+export function benchRackCounts(state: Pick<DisplayedState, "layout">): BenchRackCount[] {
+  const byKind = new Map<string, { racks: number; slotCounts: Set<number> }>();
+  for (const row of state.layout.rows) {
+    for (const rack of row.racks) {
+      const entry = byKind.get(rack.rackKind) ?? { racks: 0, slotCounts: new Set<number>() };
+      entry.racks += 1;
+      entry.slotCounts.add(rack.slotCount);
+      byKind.set(rack.rackKind, entry);
+    }
+  }
+  return [...byKind.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([rackKind, { racks, slotCounts }]) => ({
+      rackKind,
+      racks,
+      slotCounts: [...slotCounts].sort((a, b) => a - b),
+    }));
+}
+
 export interface BenchResults {
   status: BenchStatus;
   variants: BenchVariant[];
@@ -154,6 +185,8 @@ export interface BenchResults {
   walk: Omit<BenchmarkWalk, "segments"> | null;
   /** The floor and the loop length of the walk; null until the Data_Hall is navigable. */
   floor: BenchFloor | null;
+  /** The Racks of each Rack_Kind of the open Data_Hall; null until it is navigable. */
+  racks: BenchRackCount[] | null;
   walkStartedAt: number | null;
   walkEndedAt: number | null;
   hiddenIntervals: HiddenInterval[];
@@ -228,6 +261,7 @@ export class BenchMode {
       drawCalls: null,
       walk: null,
       floor: null,
+      racks: null,
       walkStartedAt: null,
       walkEndedAt: null,
       hiddenIntervals: [],
@@ -347,6 +381,7 @@ export class BenchMode {
       target: walk.target,
     };
     this.results.floor = benchFloor(geometry, walk);
+    this.results.racks = benchRackCounts(state);
     this.results.navigable = timestamp;
     this.results.status = "warming-up";
     this.#record(timestamp);

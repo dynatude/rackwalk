@@ -13,8 +13,15 @@
 //    cap, and outside every Blanking_Panel. It then goes on into the recess, and the Equipment item
 //    of that Rack whose face rectangle, 16 mm behind the outer plane, holds the ray's crossing with
 //    that face plane is hit. A crossing on a post, a side panel, the top cap, the plinth, a
-//    Blanking_Panel, the slot gap, or the side wall of the recess, or a ray through the Rack's side
-//    or top, hits the Rack only, which picks nothing but still hides what lies behind.
+//    Blanking_Panel, or the side wall of the recess, or a ray through the Rack's side or top, hits
+//    the Rack only, which picks nothing but still hides what lies behind. A ray through the slot
+//    gap, or past every Equipment face of an empty opening, ends at the Rack_Core
+//    (`RackPlacement.core`; hall-polish design choice 41; Requirement 38, criteria 2 and 4), the
+//    box between the Equipment face planes: it hits the Rack, picks nothing, and hides what lies
+//    behind, so a pick never reaches a Hall_Item or a floor point through a Rack.
+//    On a front face that carries a Power_Button (`DrawnItems.hasPowerButton`), a crossing on its
+//    pick target (`onPowerButtonTarget`; hall-polish Requirement 36, criterion 2) hits the
+//    Equipment item with `powerButton` set, before the Components are tested.
 // 3. Components: among the Components that the Equipment item holds on that face and that the draw
 //    set draws, the one whose grid cell (component-position.ts) holds the ray's crossing with the
 //    plane that the Components stand on. The cell is the Component's rectangle, so picking uses
@@ -31,9 +38,11 @@
 // Decoration (hall-polish Requirement 1, criterion 6; design choice 7): the floor, walls,
 // ceiling, door, Light_Fixtures, Cooling_Units, aisle markings, and aisle signs of
 // `HallGeometry.decoration` are never tested, so a ray passes through them to the Hall_Item
-// behind. Where the ray picks no Hall_Item, `pickPointer` goes on to the floor: the point where
-// the ray meets the floor plane is returned when it lies in the Walkable_Area and no Rack box
-// stands before it on the ray (hall-polish Requirement 15, criterion 10, walks to it).
+// behind. Where the ray picks no Hall_Item, `pickPointer` goes on to the floor (`pickFloor`): the
+// point where the ray meets the floor plane is returned when it lies in the Walkable_Area and the
+// floor, with its marks, is the first surface on the ray, so no Rack box and no other Decoration
+// stands before it (hall-polish Requirement 45, criteria 3 and 4; Requirement 15, criterion 10,
+// walks toward it, to `landingPose`).
 //
 // Interaction_Distance (Requirement 4, criterion 1): an Equipment or Component hit reports whether
 // the camera lies within INTERACTION_DISTANCE of the hit face, the Front_Panel or Rear_Panel of the
@@ -48,6 +57,8 @@ import {
   faceComponents,
 } from "../geometry/component-position.js";
 import {
+  BEACON_RADIUS,
+  BEACON_TOP_HEIGHT,
   BETWEEN_POSTS_WIDTH,
   type EquipmentGeometry,
   type HallGeometry,
@@ -57,6 +68,7 @@ import {
 } from "../geometry/place-hall.js";
 import {
   add3,
+  type Box3,
   distance3,
   distanceToPlaneRect,
   type Mat4,
@@ -72,6 +84,7 @@ import {
   type Vec3,
   type Vec4,
 } from "../geometry/vec.js";
+import { onPowerButtonTarget } from "../render-model/power-button.js";
 import { type DisplayedState, isEquipmentResolved } from "../state/displayed-state.js";
 import { INTERACTION_DISTANCE } from "./face-panel.js";
 
@@ -90,6 +103,11 @@ export interface DrawnItems {
   components: ReadonlySet<ComponentKey>;
   /** The drawn Links, each with its route polyline (`routeLink`). */
   links: ReadonlyMap<LinkKey, readonly Vec3[]>;
+  /**
+   * Whether the front face of the entity's Equipment item carries a Power_Button (hall-polish
+   * Requirement 36), from the appearance of its Equipment_Kind; absent: no face carries one.
+   */
+  hasPowerButton?: (entityKey: EntityKey) => boolean;
 }
 
 /** The screen that the pointer lies on, for the screen-space Link test. */
@@ -123,7 +141,14 @@ interface PanelHitFields {
 
 /** The result of a pointer pick. */
 export type PickHit =
-  | ({ kind: "equipment" } & PanelHitFields)
+  | ({
+      kind: "equipment";
+      /**
+       * Set where the ray crosses the pick target of the front face's Power_Button (hall-polish
+       * Requirement 36, criterion 2), which is tested before the Components of the face.
+       */
+      powerButton?: true;
+    } & PanelHitFields)
   | ({ kind: "component"; componentKey: ComponentKey } & PanelHitFields)
   | {
       kind: "link";
@@ -150,7 +175,7 @@ export function pickRay(
   drawn: DrawnItems,
   screen: PickScreen,
 ): PickHit | undefined {
-  const surface = pickSurface(geometry, state, ray, cameraPos, drawn.components);
+  const surface = pickSurface(geometry, state, ray, cameraPos, drawn);
   const link = pickLink(state, ray, drawn.links, screen);
   const surfaceHit = surface?.hit;
   if (link === undefined) return surfaceHit;
@@ -185,9 +210,9 @@ export type PointerPick = PickHit | FloorHit;
 
 /**
  * The Hall_Item that a pointer ray picks (`pickRay`) or, where it picks none, the floor point of
- * the Walkable_Area that the ray meets, if no Rack stands before it. Decoration is passed through
- * (hall-polish Requirement 1, criterion 6), so a ray that meets only Decoration on its way returns
- * the Hall_Item or the floor point behind it.
+ * the Walkable_Area that the ray meets first (`pickFloor`). The Hall_Item pick passes through
+ * Decoration (hall-polish Requirement 1, criterion 6), so a ray that meets Decoration on its way
+ * returns the Hall_Item behind it; the floor test stops at it (Requirement 45, criterion 4).
  */
 export function pickPointer(
   geometry: HallGeometry,
@@ -204,9 +229,16 @@ export function pickPointer(
 
 /**
  * The point where the ray meets the floor plane from above, when it lies in the Walkable_Area and
- * no Rack box stands on the ray before it. Decoration is not tested.
+ * the floor, with the marks drawn on it, is the first surface that the ray meets (hall-polish
+ * Requirement 45, criteria 3 and 4; design choice 49). The marks (tiles, aisle tints and
+ * perforation, Block_Marks, Floor_Guide, Free_Rack_Position outlines, Landing_Mark) lie on the
+ * floor and count as floor. A ray that first meets a Rack (its Rack_Frame, Rack_Core, a
+ * Blanking_Panel, or anything else in its box), a Rack_Beacon, or any other surface of the room
+ * (a wall, the door, a Light_Fixture, a Cooling_Unit, an aisle sign, a Row sign, or a Cable_Tray)
+ * returns none, so a click there walks nowhere. The floor test is of the Walkable_Area itself,
+ * without the Camera_Body: `landingPose` moves the clicked point to where the walk ends.
  */
-function pickFloor(geometry: HallGeometry, ray: Ray, cameraPos: Vec3): FloorHit | undefined {
+export function pickFloor(geometry: HallGeometry, ray: Ray, cameraPos: Vec3): FloorHit | undefined {
   if (ray.origin.y <= 0 || ray.direction.y >= 0) return undefined;
   const t = -ray.origin.y / ray.direction.y;
   const point = rayAt(ray, t);
@@ -214,7 +246,45 @@ function pickFloor(geometry: HallGeometry, ray: Ray, cameraPos: Vec3): FloorHit 
   if (!isWalkable(geometry, { x: floorPoint.x, z: floorPoint.z })) return undefined;
   const rack = nearestRack(geometry, ray);
   if (rack !== undefined && rack.tNear <= t) return undefined;
+  if (roomSurfaceBefore(geometry, ray, t)) return undefined;
   return { kind: "floor", point: floorPoint, distance: distance3(cameraPos, floorPoint) };
+}
+
+/**
+ * Whether the ray meets a surface other than the floor and its marks at a parameter before
+ * `tFloor`: a wall, the door, a Light_Fixture, a Cooling_Unit, a Cable_Tray, a Rack_Beacon mast,
+ * an aisle sign, or a Row sign. The ceiling lies above every eye that looks down at the floor.
+ */
+function roomSurfaceBefore(geometry: HallGeometry, ray: Ray, tFloor: number): boolean {
+  const decoration = geometry.decoration;
+  const boxes: Box3[] = [
+    ...decoration.walls,
+    decoration.door.box,
+    ...decoration.lightFixtures.map((f) => f.box),
+    ...decoration.coolingUnits.map((u) => u.box),
+    ...geometry.cableTrays.map((tray) => tray.box),
+  ];
+  for (const rack of geometry.racks.values()) boxes.push(beaconMast(rack));
+  for (const box of boxes) {
+    const interval = rayBoxInterval(ray, box);
+    if (interval !== null && interval.tNear < tFloor) return true;
+  }
+  const faces: PlaneRect[] = decoration.aisleSigns.map((sign) => sign.face);
+  for (const row of geometry.rows.values()) faces.push(row.signs[0].face, row.signs[1].face);
+  return faces.some((face) => {
+    const t =
+      rayPlaneRect(ray, face) ?? rayPlaneRect(ray, { ...face, normal: scale3(face.normal, -1) });
+    return t !== null && t < tFloor;
+  });
+}
+
+/** The box round the Rack_Beacon mast of the Rack, from the Rack top to the beacon's top. */
+function beaconMast(rack: RackPlacement): Box3 {
+  const b = rack.beacon;
+  return {
+    min: { x: b.x - BEACON_RADIUS, y: b.y, z: b.z - BEACON_RADIUS },
+    max: { x: b.x + BEACON_RADIUS, y: BEACON_TOP_HEIGHT, z: b.z + BEACON_RADIUS },
+  };
 }
 
 // ---- Surfaces: Racks, Equipment, Components ---------------------------------------------------
@@ -230,8 +300,9 @@ function pickSurface(
   state: DisplayedState,
   ray: Ray,
   cameraPos: Vec3,
-  drawnComponents: ReadonlySet<ComponentKey>,
+  drawn: DrawnItems,
 ): SurfaceHit | undefined {
+  const drawnComponents = drawn.components;
   const nearest = nearestRack(geometry, ray);
   if (nearest === undefined) return undefined;
   const { rack, tNear } = nearest;
@@ -267,14 +338,36 @@ function pickSurface(
     hitEquipment = equipment;
     faceT = t;
   }
-  // A crossing in the slot gap or on the side wall of the recess: the Rack is hit, which hides
-  // what lies behind it.
+  // A crossing that misses every Equipment face: the ray ends at the Rack_Core, the box between
+  // the Equipment face planes that closes the Rack (hall-polish Requirement 38, criteria 2 and 4),
+  // or, where it meets the side wall of the recess first, at the post, the plinth, or the top cap.
+  // Either way the Rack is hit, which picks nothing and hides what lies behind it.
   if (entityKey === undefined || panel === undefined || hitEquipment === undefined) {
-    return { point: rackFacePoint, hit: undefined };
+    const core = rayBoxInterval(ray, rack.core);
+    const point = core !== null && core.tNear >= facing.t ? rayAt(ray, core.tNear) : rackFacePoint;
+    return { point, hit: undefined };
   }
   const facePoint = rayAt(ray, faceT);
 
   const withinInteractionDistance = distanceToPlaneRect(cameraPos, panel) <= INTERACTION_DISTANCE;
+  // The pick target of the Power_Button, before the general face pick (hall-polish Req 36.2).
+  if (facing.face === "front" && drawn.hasPowerButton?.(entityKey) === true) {
+    const { u, v } = planeRectLocal(panel, facePoint);
+    if (onPowerButtonTarget(panel.width, panel.height, u, v)) {
+      return {
+        point: facePoint,
+        hit: {
+          kind: "equipment",
+          powerButton: true,
+          entityKey,
+          face: "front",
+          point: facePoint,
+          distance: distance3(cameraPos, facePoint),
+          withinInteractionDistance,
+        },
+      };
+    }
+  }
   const component = pickComponent(
     geometry,
     state,

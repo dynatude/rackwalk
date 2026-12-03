@@ -128,7 +128,7 @@ describe("the notification body (Req 11.8, 11.10)", () => {
     const text = textOf(entry());
     expect(text).toContain("Critical");
     expect(text).toContain("Host Server host-a");
-    expect(text).toContain("Row row-1, Rack rack-1, slot 1, region-1 (Lab)");
+    expect(text).toContain("Row row-1 (az-1), Rack rack-1, slot 1, region-1 (Lab)");
     // The summary of the determining port's own Health_Rule.
     expect(text).toContain("The port is down");
     expect(text).not.toContain("linkState");
@@ -177,7 +177,7 @@ describe("the notification body (Req 11.8, 11.10)", () => {
     const text = textOf(toast);
     expect(text).toContain("Critical");
     expect(text).toContain("Host Server host-a");
-    expect(text).toContain("Row row-1, Rack rack-1, slot 1, region-1 (Lab)");
+    expect(text).toContain("Row row-1 (az-1), Rack rack-1, slot 1, region-1 (Lab)");
     expect(text).toContain("The port is down");
     expect(text).toContain("just now");
   });

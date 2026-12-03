@@ -7,7 +7,7 @@
 import type { ComponentKey, EntityKey, RowId } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { type FixedRow, fixedComponent, fixedHallResponse } from "../../test/support/fixed-hall.js";
-import { isWalkable, placeHall } from "../geometry/place-hall.js";
+import { CAMERA_BODY, COOLING_UNIT_LENGTH, isWalkable, placeHall } from "../geometry/place-hall.js";
 import { vec2 } from "../geometry/vec.js";
 import { fromLayoutAndState } from "../state/displayed-state.js";
 import {
@@ -75,7 +75,8 @@ const crossesZ = (segments: readonly WalkSegment[], x: number, z: number) =>
   );
 const centreZ = (r: { minZ: number; maxZ: number }) => (r.minZ + r.maxZ) / 2;
 
-describe.each([3, 1.2])("benchmarkWalk over zone blocks at aisle width %d m", (a) => {
+// The default aisle width of 2.0 m (hall-polish design choice 51) and the minimum of 1.2 m.
+describe.each([2, 1.2])("benchmarkWalk over zone blocks at aisle width %d m", (a) => {
   it.each(ROWS.map((_, i) => i))("walks the Row r%# through every block", (target) => {
     const { state, geometry } = zoneHall(target, a);
     expect(geometry.blocks).toHaveLength(3);
@@ -85,10 +86,12 @@ describe.each([3, 1.2])("benchmarkWalk over zone blocks at aisle width %d m", (a
     if (row === undefined) throw new Error("missing Row");
     expect(walk.row).toBe(row.id);
 
-    // The outer end of the Row: the smaller x on the near side, the larger on the far side.
+    // The outer end of the Row: the smaller x on the near side, the larger on the far side, in the
+    // middle of the end aisle beyond the Cooling_Unit (the Camera_Body; hall-polish task 54.1).
     const end = walksOf(walk, "row-end")[0];
     if (end === undefined) throw new Error("missing row end");
-    const xOut = row.side === "near" ? row.footprint.minX - a / 2 : row.footprint.maxX + a / 2;
+    const outer = COOLING_UNIT_LENGTH + a / 2;
+    const xOut = row.side === "near" ? row.footprint.minX - outer : row.footprint.maxX + outer;
     expect(end.from.x).toBeCloseTo(xOut, 9);
 
     // The spine legs pass every Block_Aisle, and the walk reaches the far outer aisle on the spine.
@@ -102,16 +105,16 @@ describe.each([3, 1.2])("benchmarkWalk over zone blocks at aisle width %d m", (a
     expect(onSpine.some((p) => p.x === spineX && Math.abs(p.z - zFar) < 1e-9)).toBe(true);
 
     // The return passes every Block_Aisle at the side wall, along x = a / 2.
-    const outer = walksOf(walk, "outer-aisle");
+    const outerLegs = walksOf(walk, "outer-aisle");
     for (const aisle of geometry.blockAisles) {
-      expect(crossesZ(outer, geometry.bounds.minX + a / 2, centreZ(aisle.rect))).toBe(true);
+      expect(crossesZ(outerLegs, geometry.bounds.minX + a / 2, centreZ(aisle.rect))).toBe(true);
     }
 
-    // Every point is walkable, and the walk lasts at least 60 seconds.
+    // Every point is walkable and keeps the Camera_Body, and the walk lasts at least 60 seconds.
     expect(walk.duration).toBeGreaterThanOrEqual(BENCH_MIN_DURATION_MS);
     for (let t = 0; t <= walk.lapDuration; t += 50) {
       const { position } = walkPoseAt(walk, t);
-      expect(isWalkable(geometry, vec2(position.x, position.z))).toBe(true);
+      expect(isWalkable(geometry, vec2(position.x, position.z), CAMERA_BODY)).toBe(true);
     }
 
     // The Guided_Walk walks the same loop with the same captions.
@@ -130,7 +133,9 @@ describe.each([3, 1.2])("benchmarkWalk over zone blocks at aisle width %d m", (a
     for (const leg of legs) {
       const segment = segmentAt(walk, leg.start);
       expect(leg.block).not.toBe("");
-      expect(leg.caption).toBe(`${leg.block}. ${legCaption(segment, row.id)}`);
+      // The Row by its Short_Row_Name with its Zone_Label beside it (hall-polish Req 41.7).
+      const zone = ZONES[target]?.[0];
+      expect(leg.caption).toBe(`${leg.block}. ${legCaption(segment, `${row.id} (${zone})`)}`);
     }
     // The cross aisle through the later blocks becomes one leg per block and per Block_Aisle.
     const crossBlocks = legs.filter((l) => l.leg === "cross-aisle").map((l) => l.block);
@@ -139,7 +144,7 @@ describe.each([3, 1.2])("benchmarkWalk over zone blocks at aisle width %d m", (a
     );
     expect(legs.find((l) => l.leg === "rear-aisle")?.caption).toMatch(
       new RegExp(
-        `\\. Rear aisle of ${row.id}: the rear panels, with their ports and the cables that rise to the trays overhead\\.$`,
+        `\\. Rear aisle of ${row.id} \\(${row.zoneLabel}\\): the rear panels, with their ports and the cables that rise to the trays overhead\\.$`,
       ),
     );
   });

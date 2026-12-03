@@ -79,6 +79,7 @@ import { hallCamera, threeCameraParams } from "./camera.js";
 import type { ComponentLayer } from "./component-layer.js";
 import type { DecorationLayer } from "./decoration-layer.js";
 import type { EquipmentHall, EquipmentLayer } from "./equipment-layer.js";
+import { type FacePaint, uploadFacePaintLevels } from "./face-paint.js";
 import { FrameClock } from "./frame-clock.js";
 import { buildGlyphAtlases, type GlyphAtlas, type GlyphAtlases } from "./glyph-atlas.js";
 import { planHallChange } from "./hall-change-plan.js";
@@ -110,6 +111,19 @@ export interface RenderLayer {
    * at each blink phase change (hall-polish Requirement 21, criterion 3); absent: none.
    */
   blinking?(): boolean;
+  /**
+   * The clock time of the next Text_Window scroll step after the layer's last update, or `null`
+   * for none, so the frame loop draws a frame only at each step (hall-polish Requirement 31,
+   * criterion 6; Requirement 46, criterion 6); absent: none.
+   */
+  nextStepAt?(): number | null;
+  /**
+   * The clock time of the next level of a Power_Button's Pending pulse, or of the end of its press
+   * form, after the layer's last update, or `null` for none, so the frame loop draws a frame only
+   * there (hall-polish Requirement 36, criterion 8; Requirement 37, criterion 5; Requirement 46,
+   * criterion 6); absent: none.
+   */
+  nextPulseStepAt?(): number | null;
 }
 
 export interface HallRendererOptions {
@@ -128,6 +142,8 @@ export interface HallRendererOptions {
   reducedDetail?: boolean;
   /** The font family of the glyph atlas, loaded before the renderer is created (`fonts.ts`). */
   fontFamily?: string;
+  /** The font family of the Mono atlas, loaded with `fontFamily` (design choice 36). */
+  monoFontFamily?: string;
 }
 
 const COPY_VERTEX_SHADER = /* glsl */ `
@@ -162,12 +178,22 @@ export class HallRenderer {
   readonly scene = new Scene();
   /**
    * The Medium and the Bold glyph atlas, built once at load in `fontFamily` and shared by every
-   * label layer (hall-polish design choice 10).
+   * label layer (hall-polish design choice 10), and the Mono atlas in `monoFontFamily` for the
+   * names on Equipment faces (design choice 36).
    */
   readonly atlases: GlyphAtlases;
   /** The Medium atlas, which every label layer but the static hall draws with. */
   get glyphs(): GlyphAtlas {
     return this.atlases.medium;
+  }
+
+  /**
+   * Uploads the painted Face_Designs with their mip levels 1 and on, which three.js does not upload
+   * for a `DataArrayTexture` (`uploadFacePaintLevels`; hall-polish task 60.2). Call once, before
+   * the first frame that draws the Equipment.
+   */
+  uploadFacePaint(paint: FacePaint): void {
+    uploadFacePaintLevels(this.#renderer, paint);
   }
   readonly #options: HallRendererOptions;
   readonly #renderer: WebGLRenderer;
@@ -228,9 +254,10 @@ export class HallRenderer {
     const copy = new Mesh(this.#copyGeometry, this.#copyMaterial);
     copy.frustumCulled = false;
     this.#copyScene.add(copy);
-    this.atlases = buildGlyphAtlases(
-      options.fontFamily === undefined ? {} : { fontFamily: options.fontFamily },
-    );
+    this.atlases = buildGlyphAtlases({
+      ...(options.fontFamily === undefined ? {} : { fontFamily: options.fontFamily }),
+      ...(options.monoFontFamily === undefined ? {} : { monoFontFamily: options.monoFontFamily }),
+    });
     this.#resizeObserver = new ResizeObserver(() => this.#resize());
     this.#resizeObserver.observe(options.canvas);
     this.#resize();
@@ -336,6 +363,7 @@ export class HallRenderer {
     for (const layer of this.#layers.splice(0)) layer.dispose();
     this.atlases.medium.dispose();
     this.atlases.bold.dispose();
+    this.atlases.mono.dispose();
     this.#target.dispose();
     this.#copyMaterial.dispose();
     this.#copyGeometry.dispose();
@@ -400,7 +428,7 @@ export class HallRenderer {
     if (frameTime !== null) {
       const { time } = frameTime;
       const phase = criticalLedLit(time, false);
-      const refresh = this.#need.refresh(this.#blinking && phase !== this.#drawnPhase);
+      const refresh = this.#need.refresh(this.#blinking && phase !== this.#drawnPhase, time);
       if (refresh.wanted) {
         // Cleared before the draw, so an input that changes during the draw is drawn next.
         this.#need.tookFrame();
@@ -408,11 +436,33 @@ export class HallRenderer {
         this.#drawnTime = time;
         this.#drawnPhase = phase;
         this.#blinking = this.#layers.some((layer) => layer.blinking?.() === true);
+        this.#scheduleTextScroll();
       }
       if (this.#feed.refresh(timestamp, refresh, refresh.wanted)) this.#options.onLowFrameRate();
     }
     this.#request();
   };
+
+  /**
+   * The `text-scroll` animation of the frame need, from the layers' next scroll step after the
+   * drawn frame: it runs while a step is ahead and wants a frame only at that step (hall-polish
+   * Requirement 46, criterion 6).
+   */
+  #scheduleTextScroll(): void {
+    let next: number | null = null;
+    let pulse: number | null = null;
+    for (const layer of this.#layers) {
+      const at = layer.nextStepAt?.() ?? null;
+      if (at !== null && (next === null || at < next)) next = at;
+      // The `power-pulse` animation likewise (hall-polish task 62.4).
+      const pulseAt = layer.nextPulseStepAt?.() ?? null;
+      if (pulseAt !== null && (pulse === null || pulseAt < pulse)) pulse = pulseAt;
+    }
+    this.#need.setAnimating("text-scroll", next !== null);
+    this.#need.setNextStep("text-scroll", next);
+    this.#need.setAnimating("power-pulse", pulse !== null);
+    this.#need.setNextStep("power-pulse", pulse);
+  }
 
   #draw(time: number, delta: number): void {
     const camera = hallCamera(
