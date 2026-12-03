@@ -23,6 +23,11 @@
 // on some Equipment_Kinds, so rear-determined Health_States are frequent; the item statuses are
 // drawn uniformly, so half the Equipment items are Critical or Degraded. Counters check that the
 // cases often hold several issues, rear targets, and cursors that recovered or left.
+//
+// The Layouts are the zone Layouts of task 23.2 (`arbZoneLayoutAndState`): up to five zones,
+// grouped or interleaved by Row position. The order follows the Row positions, not the
+// Zone_Blocks of the geometry (decisions item 44), and a counter checks that the cases often hold
+// several issues in a Layout whose block order differs from its Row position order.
 import type {
   ComponentKey,
   EntityKey,
@@ -40,7 +45,7 @@ import {
   type PublicDeclarationSet,
 } from "../../test/support/arb/declarations.js";
 import { arbGeometryOptions } from "../../test/support/arb/geometry.js";
-import { arbLayoutAndState } from "../../test/support/arb/hall-state.js";
+import { arbZoneLayoutAndState, blockOrderDiffers } from "../../test/support/arb/zone-order.js";
 import { EYE_HEIGHT, type HallGeometry, isWalkable, placeHall } from "../geometry/place-hall.js";
 import { distance3, dot3, headingDirection, scale3, toFloor } from "../geometry/vec.js";
 import { type DisplayedState, fromLayoutAndState } from "../state/displayed-state.js";
@@ -123,7 +128,7 @@ interface Case {
 const arbCase: fc.Arbitrary<Case> = arbDeclarationSet.chain((set) =>
   fc.record({
     set: fc.constant(set),
-    response: arbLayoutAndState(set, { maxPerKind: 4, maxComponentsPerEntity: 3 }),
+    response: arbZoneLayoutAndState(set, { maxPerKind: 4, maxComponentsPerEntity: 3 }),
     options: arbGeometryOptions(),
     cursorPick: fc.nat(),
     change: fc.constantFrom<CursorChange>("none", "recover-healthy", "recover-unknown", "leave"),
@@ -322,6 +327,7 @@ describe("Feature: hall-view, Property 8: Next_Issue ordering, facing, and wrap"
       let runsWithRear = 0;
       let runsWithFront = 0;
       let continuedAfterChange = 0;
+      let blocksOutOfPositionOrder = 0;
 
       fc.assert(
         fc.property(arbCase, ({ set, response, options, cursorPick, change }) => {
@@ -346,6 +352,7 @@ describe("Feature: hall-view, Property 8: Next_Issue ordering, facing, and wrap"
             }
           }
           if (order.length >= 2) runsWithSeveral += 1;
+          if (order.length >= 2 && blockOrderDiffers(response)) blocksOutOfPositionOrder += 1;
           if (targets.some((t) => t.face === "rear")) runsWithRear += 1;
           if (targets.some((t) => t.face === "front")) runsWithFront += 1;
 
@@ -385,6 +392,7 @@ describe("Feature: hall-view, Property 8: Next_Issue ordering, facing, and wrap"
       expect(runsWithRear).toBeGreaterThanOrEqual(NUM_RUNS / 4);
       expect(runsWithFront).toBeGreaterThanOrEqual(NUM_RUNS / 3);
       expect(continuedAfterChange).toBeGreaterThanOrEqual(NUM_RUNS / 4);
+      expect(blocksOutOfPositionOrder).toBeGreaterThanOrEqual(NUM_RUNS / 10);
     },
     TEST_TIMEOUT_MS,
   );

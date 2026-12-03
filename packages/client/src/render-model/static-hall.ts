@@ -96,6 +96,8 @@ import {
   type RackLook,
   resolveRackLook,
 } from "./appearances.js";
+import { rackTopColours } from "./block-marks.js";
+import { blockTints } from "./block-tint.js";
 import { plexBoldWidthEm } from "./font-metrics.js";
 import { HEALTH_ICON } from "./health-icons.js";
 import { shortRackName, shortRowName } from "./short-names.js";
@@ -186,6 +188,12 @@ export interface BoxInstance {
   center: Vec3;
   size: Vec3;
   color: string;
+  /**
+   * The colour of the +y face while the Overhead_View is active (hall-polish task 42.2): the
+   * `rackTop` tone of the Rack's block for a Rack_Frame box whose top face lies at `RACK_HEIGHT`,
+   * else absent and the box keeps `color`.
+   */
+  topColour?: string;
 }
 
 /** One Rack_Beacon and the Health_State it shows. */
@@ -304,9 +312,11 @@ export function buildStaticHall(
   const slotNumbers: TextLabel[] = [];
   const bands: RackBandInstance[] = [];
   const rearFittings: BoxInstance[] = [];
+  // The Overhead_View tints the Rack tops in their block's `rackTop` tone (hall-polish task 42.2).
+  const topColours = rackTopColours(geometry, blockTints(geometry));
   for (const rack of geometry.racks.values()) {
     const look = rackLookOf(rack.rackKind);
-    boxes.push(...rackBoxes(rack, look));
+    boxes.push(...rackBoxes(rack, look, topColours.get(rack.id)));
     rearFittings.push(...rearFittingBoxes(rack));
     bands.push(...rackBands(rack, look));
     const zone =
@@ -338,7 +348,9 @@ export function boxBetween(min: Vec3, max: Vec3, color: string): BoxInstance {
 }
 
 /**
- * The floor slab and one strip per distinct aisle, the cross aisle included. No longer part of
+ * The floor slab and one strip per distinct aisle: the Row aisles, the cross aisle, and the near
+ * and far parts of each Block_Aisle (Requirement 11, criterion 8). The crossing part of a
+ * Block_Aisle lies inside the cross aisle, so the cross aisle's strip covers it. No longer part of
  * `buildStaticHall`: the decoration layer draws the floor since hall-polish task 13.2.
  */
 export function floorBoxes(geometry: HallGeometry): BoxInstance[] {
@@ -351,7 +363,12 @@ export function floorBoxes(geometry: HallGeometry): BoxInstance[] {
     ),
   ];
   const seen = new Set<string>();
-  for (const aisle of [...geometry.aisles.map((a) => a.rect), geometry.crossAisle]) {
+  const strips = [
+    ...geometry.aisles.map((a) => a.rect),
+    geometry.crossAisle,
+    ...geometry.blockAisles.flatMap((a) => [a.near, a.far]),
+  ];
+  for (const aisle of strips) {
     const key = rectKey(aisle);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -372,11 +389,15 @@ export function floorBoxes(geometry: HallGeometry): BoxInstance[] {
  * The Rack_Frame of `rack` in the frame tint of `look`: the two side panels, the four posts
  * (front left, front right, rear left, rear right), the top cap, and the plinth, in that order;
  * then the Blanking_Panels of `blankingSlots`, front and rear for each slot, in ascending slot
- * order (hall-polish Requirement 2, criteria 1, 7, 9, 10).
+ * order (hall-polish Requirement 2, criteria 1, 7, 9, 10). Each frame box carries `topColour`:
+ * `rackTop` for a box whose top face lies at `RACK_HEIGHT` (the top cap; the side panels end
+ * under it at `slotsTop`),
+ * its own frame tint for every other box (hall-polish task 42.2); `rackTop` absent: the frame tint.
  */
 export function rackBoxes(
   rack: RackPlacement,
   look: Pick<RackLook, "frameTint"> = PLAIN_RACK_LOOK,
+  rackTop?: string,
 ): BoxInstance[] {
   const { sidePanels, posts, topCap, plinth } = rack.frame;
   const tint = look.frameTint;
@@ -388,7 +409,10 @@ export function rackBoxes(
     posts.rearRight,
     topCap,
     plinth,
-  ].map((box) => boxBetween(box.min, box.max, tint));
+  ].map((box) => ({
+    ...boxBetween(box.min, box.max, tint),
+    topColour: rackTop !== undefined && Math.abs(box.max.y - RACK_HEIGHT) < 1e-6 ? rackTop : tint,
+  }));
   return [...frame, ...blankingPanels(rack)];
 }
 

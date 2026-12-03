@@ -4,7 +4,9 @@
 //
 // A Rack can name its Rack_Kind, the Equipment_Kind of its placements, the kind of their
 // entities, and the fields of each entity; without them it is a "Rack" of "Server" Equipment of
-// "Server_Entity" entities without fields. `REPORTED_LOW_VM_ROWS` and `reportedLowVmHallResponse`
+// "Server_Entity" entities without fields. A Row can name its Availability_Zone (default "az-1",
+// null for the Regional_Block), and the extras can set Racks_Per_Row (default 20), so a fixture
+// can build several zone blocks (hall-view Requirement 11; task 28.4). `REPORTED_LOW_VM_ROWS` and `reportedLowVmHallResponse`
 // are the reported case of the bugfix `low-equipment-not-visible` (bugfix.md, Introduction).
 import {
   COMPUTE_KINDS,
@@ -52,12 +54,33 @@ export interface FixedRack {
 export interface FixedRow {
   id: string;
   racks: readonly FixedRack[];
+  /**
+   * The Availability_Zone that the Row holds, which decides its zone block (Requirement 11), or
+   * null for a Row of the Regional_Block; default "az-1". The entities of its Racks get the same
+   * zone, or "none" for null.
+   */
+  availabilityZone?: string | null;
 }
 
 export interface FixedHallExtras {
   components?: readonly WireComponent[];
   links?: readonly Link[];
+  /**
+   * The Racks_Per_Row of the response and of the geometry; default `options.racksPerRow`, else
+   * 20. A `racksPerRow` in `options` still wins for the geometry.
+   */
+  racksPerRow?: number;
   options?: Partial<GeometryOptions>;
+}
+
+/** The Racks_Per_Row of the extras: `racksPerRow`, else `options.racksPerRow`, else 20. */
+function racksPerRowOf(extras: FixedHallExtras): number {
+  return extras.racksPerRow ?? extras.options?.racksPerRow ?? 20;
+}
+
+/** The Availability_Zone of a Row: its own, else "az-1". */
+function zoneOf(row: FixedRow): string | null {
+  return row.availabilityZone === undefined ? "az-1" : row.availabilityZone;
 }
 
 /** A Component of kind Port on the face of the entity's Equipment. */
@@ -101,11 +124,13 @@ export function fixedHallResponse(
       rack.placements.map(([key]) => ({
         key,
         kind: rack.entityKind ?? ("Server_Entity" as KindName),
+        availabilityZone: zoneOf(row) ?? "none",
         fields: { ...(rack.fields?.[key] ?? {}) },
       })),
     ),
   );
   return {
+    racksPerRow: racksPerRowOf(extras),
     dataHall: {
       id: "c1:region-1" as DataHallId,
       connectionId: "c1" as ConnectionId,
@@ -113,7 +138,7 @@ export function fixedHallResponse(
       rows: rows.map((row, i) => ({
         id: row.id as RowId,
         position: i + 1,
-        availabilityZone: "az-1",
+        availabilityZone: zoneOf(row),
         racks: row.racks.map((rack) => ({
           id: rack.id as RackId,
           position: rack.position,
@@ -128,13 +153,13 @@ export function fixedHallResponse(
         })),
       })),
     },
-    entities: entities.map(({ key, kind, fields }) => ({
+    entities: entities.map(({ key, kind, availabilityZone, fields }) => ({
       key,
       providerId: key,
       kind,
       name: key,
       region: "region-1",
-      availabilityZone: "az-1",
+      availabilityZone,
       healthSignals: [],
       fields,
     })),
@@ -159,7 +184,11 @@ export function fixedHall(
   extras: FixedHallExtras = {},
 ): { state: DisplayedState; geometry: HallGeometry } {
   const state = fromLayoutAndState(fixedHallResponse(rows, extras));
-  return { state, geometry: placeHall(state.layout, extras.options) };
+  const options: Partial<GeometryOptions> = {
+    racksPerRow: racksPerRowOf(extras),
+    ...extras.options,
+  };
+  return { state, geometry: placeHall(state.layout, options) };
 }
 
 /**

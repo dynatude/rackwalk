@@ -88,8 +88,9 @@ function settings(overrides: Partial<RenderSettings> = {}): RenderSettings {
 }
 
 /**
- * Two Rows of one Rack each, with the default 3.0 m aisles: Row 1 in the near column (Rack x 3.0
- * to 3.6, z 3.0 to 4.2), Row 2 in the far column (Rack x 6.0 to 6.6). Both face -z, so their
+ * Two Rows of one Rack each, with the default 3.0 m aisles: Row 1 on the near side of the block,
+ * ending at the cross aisle (Rack x 15.0 to 15.6, z 3.0 to 4.2), Row 2 on the far side, starting
+ * at the cross aisle (Rack x 18.0 to 18.6). Both face -z, so their
  * front faces lie at z = 3.0 and their rear faces at z = 4.2. Rack 1 holds a Host in slot 16 and
  * a VM_Server in slot 17, and Rack 2 a Host in slot 16, so the Equipment lies at y 1.5 to 1.7,
  * in the view of a camera at eye height a few metres from a face.
@@ -131,8 +132,17 @@ function hall() {
   return { state, geometry: placeHall(state.layout) };
 }
 
-/** In Row 1's front aisle (z 0 to 3.0), facing its front faces. */
-const FRONT_OF_ROW_1 = cameraAt(vec3(1.5, 1.6, 0.2), 0);
+/** The x of a point `dx` along x from the centre of Rack 1's front face. */
+function fromRack1(geometry: ReturnType<typeof hall>["geometry"], dx: number): number {
+  const rack = geometry.racks.get("rack-1" as RackId);
+  if (rack === undefined) throw new Error("rack-1 is not placed");
+  return rack.frontFace.center.x + dx;
+}
+
+/** In Row 1's front aisle (z 0 to 3.0), 1.8 m to the -x side of Rack 1, facing its front faces. */
+function frontOfRow1(geometry: ReturnType<typeof hall>["geometry"]): ReturnType<typeof cameraAt> {
+  return cameraAt(vec3(fromRack1(geometry, -1.8), 1.6, 0.2), 0);
+}
 
 /**
  * At the centre of Row 1's rear aisle, in line with Rack 1, facing its rear faces; derived from
@@ -170,13 +180,13 @@ describe("effectiveDrawDistance", () => {
 describe("visibleComponents", () => {
   it("draws the Components on the faces turned toward the camera only", () => {
     const { state, geometry } = hall();
-    expect(visibleComponents(state, geometry, FRONT_OF_ROW_1, settings())).toEqual([front1]);
+    expect(visibleComponents(state, geometry, frontOfRow1(geometry), settings())).toEqual([front1]);
     expect(visibleComponents(state, geometry, rearOfRow1(geometry), settings())).toEqual([rear1]);
   });
 
   it("draws nothing behind the camera", () => {
     const { state, geometry } = hall();
-    const away = cameraAt(vec3(1.5, 1.6, 0.2), Math.PI);
+    const away = cameraAt(vec3(fromRack1(geometry, -1.8), 1.6, 0.2), Math.PI);
     expect(visibleComponents(state, geometry, away, settings())).toEqual([]);
   });
 
@@ -184,8 +194,9 @@ describe("visibleComponents", () => {
     const { state, geometry } = hall();
     const position = componentPosition(geometry, state, front1);
     if (position === undefined) throw new Error("no position");
-    const camera = cameraAt(vec3(1.5, 1.6, -5), 0);
-    const distance = Math.hypot(1.5 - position.x, 1.6 - position.y, -5 - position.z);
+    const x = fromRack1(geometry, -1.8);
+    const camera = cameraAt(vec3(x, 1.6, -5), 0);
+    const distance = Math.hypot(x - position.x, 1.6 - position.y, -5 - position.z);
     // Both front Components lie within 10 m; Rack 2's lies 3 m farther to the side than front1.
     expect(visibleComponents(state, geometry, camera, settings())).toEqual([front1, front2]);
     expect(
@@ -210,7 +221,7 @@ describe("visibleComponents", () => {
   it("omits the Components of a View_Layer that is off", () => {
     const { state, geometry } = hall();
     expect(
-      visibleComponents(state, geometry, FRONT_OF_ROW_1, settings({ layersOn: new Set() })),
+      visibleComponents(state, geometry, frontOfRow1(geometry), settings({ layersOn: new Set() })),
     ).toEqual([]);
   });
 
@@ -222,7 +233,7 @@ describe("visibleComponents", () => {
         visibleComponents(
           state,
           geometry,
-          FRONT_OF_ROW_1,
+          frontOfRow1(geometry),
           settings({ layersOn: off, declarations }),
         ),
       ).toEqual([front1]);
@@ -248,7 +259,7 @@ describe("visibleLinks", () => {
 
   it("gives picking the drawn Components and the routes of the drawn Links", () => {
     const { state, geometry } = hall();
-    const drawn = drawnItems(state, geometry, FRONT_OF_ROW_1, settings());
+    const drawn = drawnItems(state, geometry, frontOfRow1(geometry), settings());
     const link = state.links.get(cable);
     if (link === undefined) throw new Error("no link");
     expect([...drawn.components]).toEqual([front1]);
@@ -261,14 +272,14 @@ describe("visibleLinks", () => {
 describe("drawnEquipment and faceIndicators", () => {
   it("draws Equipment whatever View_Layers are on, and nothing behind the camera", () => {
     const { state, geometry } = hall();
-    expect(drawnEquipment(state, geometry, FRONT_OF_ROW_1)).toEqual([e1, vm]);
-    const away = cameraAt(vec3(1.5, 1.6, 0.2), Math.PI);
+    expect(drawnEquipment(state, geometry, frontOfRow1(geometry))).toEqual([e1, vm]);
+    const away = cameraAt(vec3(fromRack1(geometry, -1.8), 1.6, 0.2), Math.PI);
     expect(drawnEquipment(state, geometry, away)).toEqual([]);
   });
 
   it("draws the Status_LED of the faces turned toward the camera, and the VM_Marker with it", () => {
     const { state, geometry } = hall();
-    expect(faceIndicators(state, geometry, FRONT_OF_ROW_1)).toEqual([
+    expect(faceIndicators(state, geometry, frontOfRow1(geometry))).toEqual([
       { entityKey: e1, face: "front", statusLed: true, vmMarker: false },
       { entityKey: e1, face: "rear", statusLed: false, vmMarker: false },
       { entityKey: vm, face: "front", statusLed: true, vmMarker: true },
@@ -285,7 +296,7 @@ describe("drawnEquipment and faceIndicators", () => {
 
   it("draws the Status_LED and the VM_Marker at a distance beyond the Component_Draw_Distance", () => {
     const { state, geometry } = hall();
-    const far = cameraAt(vec3(1.5, 1.6, -60), 0);
+    const far = cameraAt(vec3(fromRack1(geometry, -1.8), 1.6, -60), 0);
     const vmFront = faceIndicators(state, geometry, far).find(
       (f) => f.entityKey === vm && f.face === "front",
     );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ciede2000, cielabChroma, type Lab, labOf } from "./colour.js";
+import { ciede2000, cielabChroma, hueAngle, type Lab, labOf, labToHex } from "./colour.js";
 
 // The 34 test pairs of Sharma, Wu, and Dalal (2005), Table 1: L1 a1 b1, L2 a2 b2, ΔE00.
 const SHARMA: readonly (readonly [number, number, number, number, number, number, number])[] = [
@@ -99,5 +99,68 @@ describe("cielabChroma", () => {
   it("is the length of (a*, b*)", () => {
     const { a, b } = labOf("#ff0000");
     expect(cielabChroma("#ff0000")).toBeCloseTo(Math.hypot(a, b), 10);
+  });
+});
+
+describe("hueAngle", () => {
+  it("is 0 for a neutral grey", () => {
+    for (const grey of ["#000000", "#777777", "#ffffff"]) {
+      expect(hueAngle({ ...labOf(grey), a: 0, b: 0 })).toBe(0);
+    }
+    expect(hueAngle({ L: 50, a: 0, b: 0 })).toBe(0);
+  });
+
+  // Published CIELAB (D65) hues of the sRGB primaries: red 40.0°, green 136.0°, blue 306.3°.
+  it.each([
+    ["#ff0000", 40.0],
+    ["#00ff00", 136.0],
+    ["#0000ff", 306.3],
+  ] as const)("gives the published hue of %s", (hex, hue) => {
+    expect(Math.abs(hueAngle(labOf(hex)) - hue)).toBeLessThan(0.1);
+  });
+
+  it("stays in [0, 360)", () => {
+    const h = hueAngle({ L: 50, a: 10, b: -1e-6 });
+    expect(h).toBeGreaterThanOrEqual(0);
+    expect(h).toBeLessThan(360);
+  });
+});
+
+describe("labToHex", () => {
+  it("returns the hex colour that labOf came from", () => {
+    for (const hex of [
+      "#000000",
+      "#ffffff",
+      "#ff0000",
+      "#00ff00",
+      "#0000ff",
+      "#3a7bd5",
+      "#c0ffee",
+    ]) {
+      expect(labToHex(labOf(hex))).toBe(hex);
+    }
+  });
+
+  it("round-trips an in-gamut colour within the 8-bit rounding", () => {
+    const samples: Lab[] = [
+      { L: 50, a: 0, b: 0 },
+      { L: 20, a: 4, b: -3 },
+      { L: 80, a: -5, b: 4 },
+      { L: 60, a: 30, b: 20 },
+      { L: 40, a: -10, b: -20 },
+    ];
+    for (const lab of samples) {
+      const hex = labToHex(lab);
+      expect(hex).toMatch(/^#[0-9a-f]{6}$/);
+      const back = labOf(hex as string);
+      expect(Math.abs(back.L - lab.L)).toBeLessThan(0.5);
+      expect(Math.abs(back.a - lab.a)).toBeLessThan(1);
+      expect(Math.abs(back.b - lab.b)).toBeLessThan(1);
+    }
+  });
+
+  it("gives null outside the sRGB gamut", () => {
+    expect(labToHex({ L: 50, a: 150, b: 0 })).toBeNull();
+    expect(labToHex({ L: 50, a: 0, b: -150 })).toBeNull();
   });
 });

@@ -131,9 +131,10 @@ const RANK: Record<HallChange["change"], number> = {
   "item-health": 13,
   "connection-status": 14,
   "capability-set": 15,
+  "racks-per-row": 16,
 };
 
-const RANK_COUNT = 16;
+const RANK_COUNT = 17;
 
 /** The changes in buckets of the fixed order, each in the part's order. Unknown kinds are left out. */
 function inFixedOrder(changes: readonly HallChange[]): HallChange[][] {
@@ -242,6 +243,10 @@ function applyChange(ctx: Context, change: HallChange): void {
       return;
     case "capability-set":
       ctx.state.capabilitySet = copyCapabilities(change.capabilitySet);
+      ctx.changes.hall = true;
+      return;
+    case "racks-per-row":
+      ctx.state.racksPerRow = change.racksPerRow;
       ctx.changes.hall = true;
       return;
     case "operation":

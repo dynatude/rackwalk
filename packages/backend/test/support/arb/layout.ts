@@ -36,6 +36,9 @@
 //   `overlapping`, the two entries of one overlapping pair, which share a Rack_Slot with each other
 //   and with no other entry. Each entity has at most one entry. The Layout_Definition sets option
 //   values at times, some of them outside their allowed range, which count as not set (options.ts).
+//   After it come, at times, Layout_Definitions that the mapping ignores: one of another
+//   Cloud_Connection, and one more of the same Data_Hall with another Racks_Per_Row, which the
+//   first shadows (task 20.4; Req 3.22, 8.2).
 // - `arbLayoutInput` puts these together into the whole input of `mapLayout`.
 //
 // The `hostsAbsent` flag of each state is set only while the state's Inventory holds no Host, as
@@ -50,6 +53,7 @@ import {
   type AvailabilityZone,
   COMPUTE_KINDS,
   CORE_SETTING_RANGES,
+  type ConnectionId,
   type DataHall,
   type DataHallId,
   type Entity,
@@ -99,7 +103,10 @@ import { arbInventory, FIXTURE_REGISTRY, type InventorySize, TAPE_MAX, Tape } fr
  */
 export interface LayoutMapperInput {
   readonly inventory: Inventory;
-  /** At most one per Data_Hall; the arbitraries give at most one in all. */
+  /**
+   * The first one names the Data_Hall in effect; the arbitraries add after it only definitions
+   * that the mapping ignores (`LayoutDefinitionCase.ignored`).
+   */
   readonly layoutDefinitions: readonly LayoutDefinition[];
   readonly previousLayout: Layout;
   /** The options of the mapping without the Layout_Definition's values. */
@@ -113,7 +120,10 @@ export interface LayoutMapperInput {
   readonly previousMiddleOut?: ReadonlySet<DataHallId> | undefined;
 }
 
-/** The one Layout_Definition of an input that the arbitraries give, or null where it has none. */
+/**
+ * The Layout_Definition in effect of an input that the arbitraries give, the first one, or null
+ * where it has none; the definitions after it are ignored by the mapping.
+ */
 export function soleLayoutDefinition(
   input: Pick<LayoutMapperInput, "layoutDefinitions">,
 ): LayoutDefinition | null {
@@ -281,6 +291,23 @@ export interface LayoutDefinitionCase {
    * `vmSlotsPerRack`, `racksPerRow`, or `rackKindSlots.<Rack_Kind>`.
    */
   readonly outOfRangeOptions: readonly string[];
+  /**
+   * Layout_Definitions that the mapping ignores, which come after `layoutDefinition` in the input:
+   * one of another Cloud_Connection for the same Region, and one more of the same Data_Hall with
+   * another Racks_Per_Row, which `layoutDefinition` shadows because the first definition of a
+   * Data_Hall is the one in effect (Req 3.22; `layoutDefinitionFor`). Empty on an empty tape.
+   */
+  readonly ignored: readonly IgnoredLayoutDefinition[];
+  /** `layoutDefinition` followed by the `ignored` ones: the `layoutDefinitions` of a mapping. */
+  readonly layoutDefinitions: readonly LayoutDefinition[];
+}
+
+/** Why the mapping ignores a generated Layout_Definition. */
+export type IgnoredLayoutDefinitionLabel = "other-connection" | "shadowed";
+
+export interface IgnoredLayoutDefinition {
+  readonly label: IgnoredLayoutDefinitionLabel;
+  readonly layoutDefinition: LayoutDefinition;
 }
 
 export interface LayoutDefinitionParams {
@@ -1162,8 +1189,8 @@ export function arbHandBuiltPreviousLayout(
 /** Numbers of Rack_Slots outside 1 to 48, and one that is no whole number. */
 const BAD_SLOT_COUNTS = [0, -1, 49, 100, 2.5] as const;
 
-/** Values of Racks_Per_Row outside 1 to 50, and one that is no whole number. */
-const BAD_RACKS_PER_ROW = [0, -2, 51, 1.5] as const;
+/** Values of Racks_Per_Row outside 1 to 50 (0, negative, 51, and larger), and one that is no whole number. */
+const BAD_RACKS_PER_ROW = [0, -2, 51, 120, 1.5] as const;
 
 /** The options that a Layout_Definition sets, or none, with the names of those out of range. */
 function definitionOptions(
@@ -1479,19 +1506,71 @@ function buildLayoutDefinition(
   }
   tape.shuffle(labeled);
 
+  const layoutDefinition: LayoutDefinition = {
+    connectionId: inventory.connectionId,
+    regionName,
+    ...optionsPart,
+    rows,
+    racks: racks.map(({ rack }) => rack),
+    entries: labeled.map(({ entry }) => entry),
+  };
+  const ignored = ignoredDefinitions(layoutDefinition, inEffectOptions.racksPerRow, tape);
   return {
-    layoutDefinition: {
-      connectionId: inventory.connectionId,
-      regionName,
-      ...optionsPart,
-      rows,
-      racks: racks.map(({ rack }) => rack),
-      entries: labeled.map(({ entry }) => entry),
-    },
+    layoutDefinition,
     entries: labeled,
     inEffectOptions,
     outOfRangeOptions: set.outOfRange,
+    ignored,
+    layoutDefinitions: [layoutDefinition, ...ignored.map((item) => item.layoutDefinition)],
   };
+}
+
+/** A Racks_Per_Row other than `value`: in its allowed range mostly, at times outside it. */
+function otherRacksPerRow(value: number, tape: Tape): number {
+  if (tape.chance(1, 4)) {
+    return tape.pick(BAD_RACKS_PER_ROW);
+  }
+  const { min, max } = CORE_SETTING_RANGES.racksPerRow;
+  const other = tape.between(min, max - 1);
+  return other >= value ? other + 1 : other;
+}
+
+/**
+ * The Layout_Definitions after the one in effect that the mapping ignores: at times one of another
+ * Cloud_Connection for the same Region with the same Rows, Racks, and entries, and at times one more
+ * of the same Data_Hall without Rows, whose Racks_Per_Row differs from the one in effect.
+ */
+function ignoredDefinitions(
+  inEffect: LayoutDefinition,
+  racksPerRow: number,
+  tape: Tape,
+): IgnoredLayoutDefinition[] {
+  const ignored: IgnoredLayoutDefinition[] = [];
+  if (tape.chance(1, 3)) {
+    ignored.push({
+      label: "shadowed",
+      layoutDefinition: {
+        connectionId: inEffect.connectionId,
+        regionName: inEffect.regionName,
+        options: { racksPerRow: otherRacksPerRow(racksPerRow, tape) },
+        rows: [],
+        racks: [],
+        entries: [],
+      },
+    });
+  }
+  if (tape.chance(1, 3)) {
+    ignored.push({
+      label: "other-connection",
+      layoutDefinition: {
+        ...inEffect,
+        connectionId: `${inEffect.connectionId}-other` as ConnectionId,
+        options: { ...inEffect.options, racksPerRow: otherRacksPerRow(racksPerRow, tape) },
+      },
+    });
+  }
+  tape.shuffle(ignored);
+  return ignored;
 }
 
 /**
@@ -1539,7 +1618,7 @@ export function arbLayoutInput(options: LayoutInputOptions = {}): fc.Arbitrary<L
         registry: previous.registry,
         input: {
           ...previous.input,
-          layoutDefinitions: layoutDefinitionsOf(definition?.layoutDefinition),
+          layoutDefinitions: definition?.layoutDefinitions ?? [],
         },
         previous,
         definition,

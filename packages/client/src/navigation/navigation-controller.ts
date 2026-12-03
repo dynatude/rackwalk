@@ -1032,7 +1032,7 @@ export class NavigationController {
       guided.walk = benchmarkWalk(geometry, state, {
         speed: this.#deps.settings.get().walkingSpeed,
       });
-      guided.legs = walkLegs(guided.walk);
+      guided.legs = walkLegs(guided.walk, geometry);
       guided.leg = Math.min(guided.leg, guided.legs.length - 1);
       return;
     }
@@ -1092,7 +1092,7 @@ export class NavigationController {
     this.#interrupt();
     this.#stopGuided();
     const walk = benchmarkWalk(geometry, state, { speed: this.#deps.settings.get().walkingSpeed });
-    const legs = walkLegs(walk);
+    const legs = walkLegs(walk, geometry);
     const first = legs[0];
     if (first === undefined) return false;
     const reduced = this.#reducedMotion();

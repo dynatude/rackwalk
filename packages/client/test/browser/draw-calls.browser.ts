@@ -16,9 +16,12 @@
 // and one between the two Switches, one Network per block, Hosting_Associations within the block,
 // and Equipment, Components, and Links in every Health_State. The small hall holds 4 Rows of one
 // block each; the large hall holds 8 Rows of two blocks each, so it has four times the Racks,
-// Equipment, Components, and Links. `placeHall` puts both into two columns whose Rows face both
-// ways, and the first block at the same place. The Network View_Layer is on and the first
+// Equipment, Components, and Links. Every Row holds az-1, so `placeHall` puts both into one zone block,
+// with Rows on both sides of the cross aisle that face both ways (Requirement 11). The Network View_Layer is on and the first
 // Host_Server is the Selected_Item, so the Association_Highlights and the Floor_Guide draw.
+// Two zoned halls of the same blocks follow (task 46.2): 2 zone blocks of 2 Rows against 8 zone
+// blocks of 2 Rows, the last one the Regional_Block, so the Block_Marks add no draw call per
+// block (see `zonedHall`).
 //
 // The draw calls of a frame are `WebGLRenderer.info.render.calls` over both passes of the frame:
 // the scene into the render target and the copy to the canvas. `info.autoReset` would reset the
@@ -32,7 +35,7 @@
 // so an instanced mesh whose instances are all out of view draws nothing, and the count is that of
 // the kinds and appearances in view. The poses are therefore ones from which the small hall
 // already shows every kind, face, and appearance that the large hall shows: in the outer aisle
-// facing the whole first block (`FRONT_POSE`), facing the Rear_Panel of the first Host_Server,
+// facing the whole first block (`frontPose`), facing the Rear_Panel of the first Host_Server,
 // which looks across the Hot_Aisle at the Rear_Panels of the next Row, and in the Overhead_View.
 // Reduced motion is on, so each move is instant and no Critical indicator blinks.
 import {
@@ -369,8 +372,15 @@ interface Hall {
   counts: { racks: number; equipment: number; components: number; links: number };
 }
 
-/** `rows` Rows of `blocksPerRow` blocks each. */
-function hall(rows: number, blocksPerRow: number): Hall {
+/**
+ * `rows` Rows of `blocksPerRow` blocks each. `zoneOfRow` gives each Row's Availability_Zone
+ * (null for the Regional_Block); by default every Row holds az-1.
+ */
+function hall(
+  rows: number,
+  blocksPerRow: number,
+  zoneOfRow: (row: number) => string | null = () => "az-1",
+): Hall {
   const blocks: Block[] = [];
   const fixedRows: FixedRow[] = Array.from({ length: rows }, (_, r) => {
     const racks: FixedRack[] = [];
@@ -379,7 +389,7 @@ function hall(rows: number, blocksPerRow: number): Hall {
       blocks.push(made);
       racks.push(...made.racks);
     }
-    return { id: `row-${r + 1}`, racks };
+    return { id: `row-${r + 1}`, racks, availabilityZone: zoneOfRow(r) };
   });
   const components = blocks.flatMap((b) => b.components);
   const links = blocks.flatMap((b) => b.links);
@@ -739,7 +749,7 @@ async function measure(data: Hall): Promise<Record<PoseName, FrameCount>> {
   const running = await startClient(data);
   try {
     const nav = running.client.navigation;
-    const front = await frameAfter(() => nav.placeAt(FRONT_POSE));
+    const front = await frameAfter(() => nav.placeAt(frontPose(data)));
     const rear = await frameAfter(() => nav.faceRearPanel(data.firstHost));
     const overhead = await frameAfter(() => nav.toggleOverheadView());
     return { front, rear, overhead };
@@ -774,12 +784,17 @@ const LARGE = hall(8, 2);
 
 /**
  * In the outer aisle, 2.4 m in front of the middle of the first block of the first Row, facing
- * it: the Front_Panels of all six Racks of the block are in view, and so are the Rear_Panels of
- * the Row behind it. Both halls place these Racks at the same points.
+ * it: the Front_Panels of all six Racks of the block are in view, with the first Host_Server and
+ * its Association_Highlights. The first Row stands on the near side of the one zone block, with
+ * its inner end at the cross aisle (Requirement 11), so its first Rack lies 3.6 m further from
+ * the cross aisle in the large hall than in the small one; the pose is therefore taken from the
+ * geometry of each hall, and faces the same block in both.
  */
-const FRONT_POSE: Pose = (() => {
-  const geometry = placeHall(fromLayoutAndState(SMALL.response).layout);
-  const first = geometry.racks.get(SMALL.response.dataHall.rows[0]?.racks[0]?.id as RackId);
+function frontPose(data: Hall): Pose {
+  const geometry = placeHall(fromLayoutAndState(data.response).layout, {
+    racksPerRow: data.response.racksPerRow,
+  });
+  const first = geometry.racks.get(data.response.dataHall.rows[0]?.racks[0]?.id as RackId);
   if (first === undefined) throw new Error("The first Rack was not placed.");
   const face = first.frontFace;
   const middleX = first.footprint.minX + 3 * (first.footprint.maxX - first.footprint.minX);
@@ -788,15 +803,37 @@ const FRONT_POSE: Pose = (() => {
     heading: face.normal.z < 0 ? 0 : Math.PI,
     pitch: -0.1,
   };
-})();
+}
+/**
+ * The zoned halls of task 46.2 (Requirement 27, criterion 5): two Rows per zone block, one block
+ * of six Racks per Row, and the last zone block the Regional_Block (Rows without an
+ * Availability_Zone). The small hall holds az-1 and the Regional_Block, 2 zone blocks of 4 Rows;
+ * the large one az-1 to az-7 and the Regional_Block, 8 zone blocks of 16 Rows. Each zone block
+ * adds its Block_Marks (the outline strips, the floor name, and the Rack-top texts), which stay
+ * one instanced mesh and two text batches whatever the number of blocks.
+ */
+const ROWS_PER_ZONE = 2;
+function zonedHall(zoneBlocks: number): Hall {
+  return hall(zoneBlocks * ROWS_PER_ZONE, 1, (r) => {
+    const zone = Math.floor(r / ROWS_PER_ZONE);
+    return zone === zoneBlocks - 1 ? null : `az-${zone + 1}`;
+  });
+}
+const ZONED_SMALL = zonedHall(2);
+const ZONED_LARGE = zonedHall(8);
+
 let small: Record<PoseName, FrameCount>;
 let large: Record<PoseName, FrameCount>;
+let zonedSmall: Record<PoseName, FrameCount>;
+let zonedLarge: Record<PoseName, FrameCount>;
 
 beforeAll(async () => {
   installCounter();
   small = await measure(SMALL);
   large = await measure(LARGE);
-}, 60_000);
+  zonedSmall = await measure(ZONED_SMALL);
+  zonedLarge = await measure(ZONED_LARGE);
+}, 120_000);
 
 afterAll(() => {
   removeCounter();
@@ -820,6 +857,36 @@ describe("the draw calls per frame (Req 27.5)", () => {
       `Draw calls at ${pose}: small ${s.calls}, large ${l.calls} ` +
         `(${JSON.stringify(SMALL.counts)} against ${JSON.stringify(LARGE.counts)})\n` +
         `Large hall, by object:\n${breakdown(l)}`,
+    );
+    expect(differences(s, l)).toEqual([]);
+    expect(l.calls).toBe(s.calls);
+    expect(l.calls).toBeLessThanOrEqual(MAX_DRAW_CALLS);
+  });
+});
+
+describe("the draw calls per frame with zone blocks (Req 27.5; task 46.2)", () => {
+  it("builds a zoned hall of four times the zone blocks, Rows, Racks, and Links", () => {
+    const zones = (data: Hall) =>
+      new Set(data.response.dataHall.rows.map((row) => row.availabilityZone)).size;
+    expect(zones(ZONED_LARGE)).toBe(zones(ZONED_SMALL) * 4);
+    expect(ZONED_LARGE.response.dataHall.rows.length).toBe(
+      ZONED_SMALL.response.dataHall.rows.length * 4,
+    );
+    const { racks, equipment, components, links } = ZONED_SMALL.counts;
+    expect(ZONED_LARGE.counts).toEqual({
+      racks: racks * 4,
+      equipment: equipment * 4,
+      components: components * 4,
+      links: links * 4,
+    });
+  });
+
+  it.each(POSES)("draws the same number in both zoned halls, at most 200 (%s)", (pose) => {
+    const s = zonedSmall[pose];
+    const l = zonedLarge[pose];
+    console.log(
+      `Zoned draw calls at ${pose}: small ${s.calls}, large ${l.calls}\n` +
+        `Large zoned hall, by object:\n${breakdown(l)}`,
     );
     expect(differences(s, l)).toEqual([]);
     expect(l.calls).toBe(s.calls);

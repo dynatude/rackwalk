@@ -117,6 +117,7 @@ interface ClientHall {
   dataHallHealth: unknown;
   connectionStatus: unknown;
   capabilitySet: unknown;
+  racksPerRow: number;
   readonly associations: Set<string>;
 }
 
@@ -171,6 +172,7 @@ function load(response: LayoutAndState): ClientHall {
     dataHallHealth: response.health.dataHall,
     connectionStatus: response.connectionStatus,
     capabilitySet: response.capabilitySet,
+    racksPerRow: response.racksPerRow,
     associations: new Set(response.associations.map((entry) => JSON.stringify(entry))),
   };
 }
@@ -242,6 +244,9 @@ function apply(client: ClientHall, part: HallPart): void {
       case "capability-set":
         client.capabilitySet = change.capabilitySet;
         break;
+      case "racks-per-row":
+        client.racksPerRow = change.racksPerRow;
+        break;
     }
   }
   for (const entry of part.associations.removed) {
@@ -264,6 +269,7 @@ function snapshot(client: ClientHall): unknown {
     dataHallHealth: client.dataHallHealth,
     connectionStatus: client.connectionStatus,
     capabilitySet: client.capabilitySet,
+    racksPerRow: client.racksPerRow,
     associations: [...client.associations].sort(),
   };
 }

@@ -9,6 +9,7 @@ import type {
   RowId,
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
+import { zoneBlockId } from "./blocks.js";
 import {
   BEACON_BASE_HEIGHT,
   clampToWalkable,
@@ -17,6 +18,7 @@ import {
   isWalkable,
   placeHall,
   TRAY_BOTTOM_HEIGHT,
+  temperatureAisleKind,
 } from "./place-hall.js";
 import { type Rect, rayBoxInterval, segmentCrossesBox, transformPoint, type Vec3 } from "./vec.js";
 
@@ -35,18 +37,19 @@ function rack(id: string, position: number, slotCount: number, keys: string[] = 
   };
 }
 
-// Three Rows: the first two fill the near column, the third the far column. Row 2 lists its Racks
-// out of position order, and the Rows are listed out of position order.
+// Two Zone_Blocks. zone-a holds row-1 and row-3 on the near side and row-2 on the far side;
+// zone-b holds row-4, beyond one Block_Aisle. Row 3 lists its Racks out of position order, and
+// the Rows are listed out of position order.
 const hall: DataHall = {
   id: "conn:region-1" as DataHallId,
   connectionId: "conn" as ConnectionId,
   regionName: "region-1",
   rows: [
     {
-      id: "row-2" as RowId,
-      position: 2,
-      availabilityZone: "zone-b",
-      racks: [rack("r2-c", 3, 40), rack("r2-a", 1, 40), rack("r2-b", 2, 40)],
+      id: "row-3" as RowId,
+      position: 3,
+      availabilityZone: "zone-a",
+      racks: [rack("r3-c", 3, 40), rack("r3-a", 1, 40), rack("r3-b", 2, 40)],
     },
     {
       id: "row-1" as RowId,
@@ -54,7 +57,8 @@ const hall: DataHall = {
       availabilityZone: "zone-a",
       racks: [rack("r1-a", 1, 20, ["conn:vm-1"]), rack("r1-b", 2, 40)],
     },
-    { id: "row-3" as RowId, position: 3, availabilityZone: null, racks: [rack("r3-a", 1, 40)] },
+    { id: "row-4" as RowId, position: 4, availabilityZone: "zone-b", racks: [rack("r4-a", 1, 40)] },
+    { id: "row-2" as RowId, position: 2, availabilityZone: "zone-a", racks: [rack("r2-a", 1, 40)] },
   ],
 };
 
@@ -72,33 +76,49 @@ function expectVec(actual: Vec3 | undefined, expected: [number, number, number])
 
 // The arrangement tests below use the minimum aisle width of 1.2 m, so that their hand-computed
 // numbers stay small; "with the default options" pins the 3.0 m default (bugfix
-// `low-equipment-not-visible`).
-const NARROW = { aisleWidth: 1.2 } as const;
+// `low-equipment-not-visible`). A Racks_Per_Row of 3, the longest Row, makes each side
+// S = 1.2 + 0.6 + 3 × 0.6 = 3.6 m wide.
+const NARROW = { aisleWidth: 1.2, racksPerRow: 3 } as const;
 
 describe("placeHall", () => {
   const g = placeHall(hall, NARROW);
 
-  it("lays the Rows out in two columns around one cross aisle", () => {
-    // Near column 1.8 m wide, cross aisle 2.4 m, far column 0.6 m, end aisles 1.2 m, and a
-    // 0.6 m Cooling_Unit at the outer end of each column (decisions item 28).
-    expectRect(g.bounds, [0, 0, 8.4, 6]);
-    expectRect(g.crossAisle, [3.6, 0, 6, 6]);
-    expect(g.rows.get("row-1" as RowId)?.column).toBe(0);
-    expect(g.rows.get("row-2" as RowId)?.column).toBe(0);
-    expect(g.rows.get("row-3" as RowId)?.column).toBe(1);
-    expectRect(g.rows.get("row-1" as RowId)?.footprint, [2.4, 1.2, 3.6, 2.4]);
-    expectRect(g.rows.get("row-2" as RowId)?.footprint, [1.8, 3.6, 3.6, 4.8]);
-    expectRect(g.rows.get("row-3" as RowId)?.footprint, [6, 1.2, 6.6, 2.4]);
+  it("lays the Rows of each block out on the two sides of one cross aisle", () => {
+    // Sides 3.6 m wide around the 2.4 m cross aisle. zone-a spans z 1.2 to 4.8 (two near Rows
+    // and one aisle), the Block_Aisle 1.8 m (1.5 a), zone-b z 6.6 to 7.8, and an outer aisle.
+    expectRect(g.bounds, [0, 0, 9.6, 9]);
+    expectRect(g.crossAisle, [3.6, 0, 6, 9]);
+    expect(g.blocks.map((b) => b.id)).toEqual([zoneBlockId("zone-a"), zoneBlockId("zone-b")]);
+    expect(g.blocks[0]?.near).toEqual(["row-1", "row-3"]);
+    expect(g.blocks[0]?.far).toEqual(["row-2"]);
+    expect(g.blocks[1]?.near).toEqual(["row-4"]);
+    expect(g.blockAisles).toHaveLength(1);
+    expectRect(g.blockAisles[0]?.rect, [0, 4.8, 9.6, 6.6]);
+    expectRect(g.blockAisles[0]?.crossing, [3.6, 4.8, 6, 6.6]);
+    const placed = (id: string) => g.rows.get(id as RowId);
+    expect([1, 2, 3, 4].map((n) => placed(`row-${n}`)?.side)).toEqual([
+      "near",
+      "far",
+      "near",
+      "near",
+    ]);
+    expect([1, 2, 3, 4].map((n) => placed(`row-${n}`)?.indexInBlock)).toEqual([0, 1, 2, 0]);
+    expect([1, 2, 3, 4].map((n) => placed(`row-${n}`)?.indexOnSide)).toEqual([0, 0, 1, 0]);
+    // Every Row's inner end is at the cross aisle.
+    expectRect(placed("row-1")?.footprint, [2.4, 1.2, 3.6, 2.4]);
+    expectRect(placed("row-2")?.footprint, [6, 1.2, 6.6, 2.4]);
+    expectRect(placed("row-3")?.footprint, [1.8, 3.6, 3.6, 4.8]);
+    expectRect(placed("row-4")?.footprint, [3, 6.6, 3.6, 7.8]);
     // Each obstacle takes in the Row's Cooling_Unit at its outer end.
-    expect(g.obstacles).toHaveLength(3);
+    expect(g.obstacles).toHaveLength(4);
     expectRect(g.obstacles[0], [1.8, 1.2, 3.6, 2.4]);
-    expectRect(g.obstacles[2], [6, 1.2, 7.2, 2.4]);
+    expectRect(g.obstacles[1], [6, 1.2, 7.2, 2.4]);
   });
 
   it("places Racks side by side along x in position order", () => {
-    expect(g.rows.get("row-2" as RowId)?.racks).toEqual(["r2-a", "r2-b", "r2-c"]);
-    expectRect(g.racks.get("r2-a" as RackId)?.footprint, [1.8, 3.6, 2.4, 4.8]);
-    expectRect(g.racks.get("r2-c" as RackId)?.footprint, [3, 3.6, 3.6, 4.8]);
+    expect(g.rows.get("row-3" as RowId)?.racks).toEqual(["r3-a", "r3-b", "r3-c"]);
+    expectRect(g.racks.get("r3-a" as RackId)?.footprint, [1.8, 3.6, 2.4, 4.8]);
+    expectRect(g.racks.get("r3-c" as RackId)?.footprint, [3, 3.6, 3.6, 4.8]);
     const r1a = g.racks.get("r1-a" as RackId);
     expect(r1a?.box.max.y).toBe(2);
     // The Rack_Slots fill the 1.80 m between the plinth top and the top-cap bottom (hall-polish).
@@ -106,17 +126,27 @@ describe("placeHall", () => {
     expectVec(r1a?.beacon, [2.7, BEACON_BASE_HEIGHT, 1.8]);
   });
 
-  it("alternates the facing so that neighbouring Rows share an aisle", () => {
+  it("alternates the facing so that neighbouring Rows on one side of a block share an aisle", () => {
     const row1 = g.rows.get("row-1" as RowId);
     const row2 = g.rows.get("row-2" as RowId);
-    expect(row1?.facing).toBe(-1);
-    expect(row2?.facing).toBe(1);
+    const row3 = g.rows.get("row-3" as RowId);
+    const row4 = g.rows.get("row-4" as RowId);
+    expect([row1?.facing, row2?.facing, row3?.facing, row4?.facing]).toEqual([-1, -1, 1, -1]);
     expectRect(row1?.frontAisle.rect, [0, 0, 3.6, 1.2]);
+    expect(row1?.frontAisle.kind).toBe("outer");
     expectRect(row1?.rearAisle.rect, [0, 2.4, 3.6, 3.6]);
-    expectRect(row2?.rearAisle.rect, [0, 2.4, 3.6, 3.6]);
-    expectRect(row2?.frontAisle.rect, [0, 4.8, 3.6, 6]);
-    expectRect(g.rows.get("row-3" as RowId)?.frontAisle.rect, [6, 0, 8.4, 1.2]);
-    expect(g.aisles).toHaveLength(6);
+    expectRect(row3?.rearAisle.rect, [0, 2.4, 3.6, 3.6]);
+    expect([row1?.rearAisle.kind, row3?.rearAisle.kind]).toEqual(["shared", "shared"]);
+    // row-3 faces the Block_Aisle, and row-4 faces it from beyond.
+    expectRect(row3?.frontAisle.rect, [0, 4.8, 3.6, 6.6]);
+    expectRect(row4?.frontAisle.rect, [0, 4.8, 3.6, 6.6]);
+    expect([row3?.frontAisle.kind, row4?.frontAisle.kind]).toEqual(["block", "block"]);
+    expectRect(row4?.rearAisle.rect, [0, 7.8, 3.6, 9]);
+    // row-2, alone on the far side, has outer aisles on both faces.
+    expectRect(row2?.frontAisle.rect, [6, 0, 9.6, 1.2]);
+    expectRect(row2?.rearAisle.rect, [6, 2.4, 9.6, 3.6]);
+    expect(row2?.rearAisle.kind).toBe("outer");
+    expect(g.aisles).toHaveLength(8);
     for (const aisle of g.aisles) {
       expect(aisle.rect.maxZ - aisle.rect.minZ).toBeGreaterThanOrEqual(1.2 - 1e-9);
     }
@@ -146,27 +176,38 @@ describe("placeHall", () => {
     expect(vm?.frontFace.center.z).toBeCloseTo(1.216);
   });
 
-  it("puts the Cable_Trays above every Row and across the cross aisle", () => {
-    expect(g.cableTrays).toHaveLength(4);
+  it("puts the Cable_Trays above every Row and one cross tray through every block", () => {
+    expect(g.cableTrays).toHaveLength(5);
     for (const tray of g.cableTrays) expect(tray.box.min.y).toBe(TRAY_BOTTOM_HEIGHT);
     const row1 = g.rows.get("row-1" as RowId)?.tray;
     expectVec(row1?.from, [2.4, 2.85, 1.8]);
     expectVec(row1?.to, [4.8, 2.85, 1.8]);
+    const row2 = g.rows.get("row-2" as RowId)?.tray;
+    expectVec(row2?.from, [4.8, 2.85, 1.8]);
+    expectVec(row2?.to, [6.6, 2.85, 1.8]);
+    // From the first Row band of zone-a to the last of zone-b, across the Block_Aisle.
     const cross = g.cableTrays.find((t) => t.kind === "cross");
     expectVec(cross?.from, [4.8, 2.85, 1.8]);
-    expectVec(cross?.to, [4.8, 2.85, 4.2]);
+    expectVec(cross?.to, [4.8, 2.85, 7.2]);
+    // Every Row tray meets the cross tray at the spine.
+    for (const row of g.rows.values()) {
+      const spineEnd = row.side === "near" ? row.tray.to : row.tray.from;
+      expect(spineEnd.x).toBeCloseTo(4.8, 9);
+      expect(spineEnd.z).toBeGreaterThanOrEqual((cross?.from.z ?? 0) - 1e-9);
+      expect(spineEnd.z).toBeLessThanOrEqual((cross?.to.z ?? 0) + 1e-9);
+    }
   });
 
   it("puts a Row sign at both ends of each Row at eye height, the outer one on the Cooling_Unit", () => {
     const [start, end] = g.rows.get("row-1" as RowId)?.signs ?? [];
     expect(start?.face.normal).toEqual({ x: -1, y: 0, z: 0 });
     expect(end?.face.normal).toEqual({ x: 1, y: 0, z: 0 });
-    // The outer (start) end of a near-column Row carries the Cooling_Unit, 0.6 m long.
+    // The outer (start) end of a near-side Row carries the Cooling_Unit, 0.6 m long.
     expectVec(start?.face.center, [1.79, EYE_HEIGHT, 1.8]);
     expectVec(end?.face.center, [3.61, EYE_HEIGHT, 1.8]);
-    const [start3, end3] = g.rows.get("row-3" as RowId)?.signs ?? [];
-    expectVec(start3?.face.center, [5.99, EYE_HEIGHT, 1.8]);
-    expectVec(end3?.face.center, [7.21, EYE_HEIGHT, 1.8]);
+    const [start2, end2] = g.rows.get("row-2" as RowId)?.signs ?? [];
+    expectVec(start2?.face.center, [5.99, EYE_HEIGHT, 1.8]);
+    expectVec(end2?.face.center, [7.21, EYE_HEIGHT, 1.8]);
   });
 
   it("puts the Hall_Entrance on the cross aisle at the near end, facing the far wall", () => {
@@ -179,7 +220,17 @@ describe("placeHall", () => {
     expect(placeHall(hall, NARROW)).toEqual(g);
     expect(placeHall(hall)).toEqual(placeHall(hall));
     const narrow = placeHall(hall, { aisleWidth: 0.5, crossAisleWidth: 0.1 });
-    expect(narrow.options).toEqual({ aisleWidth: 1.2, crossAisleWidth: 1.2 });
+    expect(narrow.options).toEqual({ aisleWidth: 1.2, crossAisleWidth: 1.2, racksPerRow: 20 });
+  });
+
+  it("keeps a whole Racks_Per_Row from 1 to 50 and puts 20 in place of any other value", () => {
+    for (const kept of [1, 7, 20, 50]) {
+      expect(placeHall(hall, { racksPerRow: kept }).options.racksPerRow).toBe(kept);
+    }
+    for (const replaced of [0, -3, 51, 2.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(placeHall(hall, { racksPerRow: replaced }).options.racksPerRow).toBe(20);
+    }
+    expect(placeHall(hall).options.racksPerRow).toBe(20);
   });
 });
 
@@ -187,25 +238,51 @@ describe("placeHall with the default options", () => {
   const g = placeHall(hall);
 
   it("uses 3.0 m aisles, the end aisles included, and the 2.4 m cross aisle", () => {
-    expect(g.options).toEqual({ aisleWidth: DEFAULT_AISLE_WIDTH, crossAisleWidth: 2.4 });
+    expect(g.options).toEqual({
+      aisleWidth: DEFAULT_AISLE_WIDTH,
+      crossAisleWidth: 2.4,
+      racksPerRow: 20,
+    });
     expect(DEFAULT_AISLE_WIDTH).toBe(3);
-    // End aisles 3.0 m beside 0.6 m Cooling_Units, near column 1.8 m, cross aisle 2.4 m, far
-    // column 0.6 m; two Rows of 1.2 m in the near column between three 3.0 m aisles.
-    expectRect(g.bounds, [0, 0, 12, 11.4]);
-    expectRect(g.crossAisle, [5.4, 0, 7.8, 11.4]);
-    expectRect(g.rows.get("row-1" as RowId)?.footprint, [4.2, 3, 5.4, 4.2]);
-    expectRect(g.rows.get("row-2" as RowId)?.footprint, [3.6, 7.2, 5.4, 8.4]);
-    expectRect(g.rows.get("row-3" as RowId)?.footprint, [7.8, 3, 8.4, 4.2]);
-    // The end aisle between the wall and the longest Row's Cooling_Unit keeps 3.0 m.
-    expect(Math.min(...g.obstacles.map((o) => o.minX))).toBeCloseTo(3, 9);
-    expect(g.bounds.maxX - Math.max(...g.obstacles.map((o) => o.maxX))).toBeCloseTo(3, 9);
+    // Each side is S = 3.0 + 0.6 + 20 × 0.6 = 15.6 m wide around the 2.4 m cross aisle, whatever
+    // the Rows hold. Along the hall: zone-a 5.4 m (two Rows and one aisle) from z = 3, the
+    // 4.5 m Block_Aisle, zone-b 1.2 m, and the 3.0 m outer aisle.
+    expectRect(g.bounds, [0, 0, 33.6, 17.1]);
+    expectRect(g.crossAisle, [15.6, 0, 18, 17.1]);
+    expectRect(g.blockAisles[0]?.rect, [0, 8.4, 33.6, 12.9]);
+    expectRect(g.rows.get("row-1" as RowId)?.footprint, [14.4, 3, 15.6, 4.2]);
+    expectRect(g.rows.get("row-2" as RowId)?.footprint, [18, 3, 18.6, 4.2]);
+    expectRect(g.rows.get("row-3" as RowId)?.footprint, [13.8, 7.2, 15.6, 8.4]);
+    expectRect(g.rows.get("row-4" as RowId)?.footprint, [15, 12.9, 15.6, 14.1]);
+    // The end aisle between the side wall and a Row of r Racks with its Cooling_Unit is
+    // a + 0.6 (R - r) wide.
+    for (const row of g.rows.values()) {
+      const obstacle = g.obstacles.find(
+        (o) =>
+          o.minZ === row.footprint.minZ &&
+          o.minX <= row.footprint.minX &&
+          o.maxX >= row.footprint.maxX,
+      );
+      expect(obstacle).toBeDefined();
+      if (obstacle === undefined) continue;
+      const endAisle = row.side === "near" ? obstacle.minX : g.bounds.maxX - obstacle.maxX;
+      expect(endAisle).toBeCloseTo(3 + 0.6 * (20 - row.racks.length), 9);
+    }
     for (const aisle of g.aisles) {
-      expect(aisle.rect.maxZ - aisle.rect.minZ).toBeCloseTo(3, 9);
+      expect(aisle.rect.maxZ - aisle.rect.minZ).toBeCloseTo(aisle.kind === "block" ? 4.5 : 3, 9);
     }
   });
 
+  it("widens the sides with Racks_Per_Row, not with the Rows", () => {
+    const five = placeHall(hall, { racksPerRow: 5 });
+    // S = 3.0 + 0.6 + 5 × 0.6 = 6.6.
+    expectRect(five.crossAisle, [6.6, 0, 9, 17.1]);
+    expect(five.bounds.maxX).toBeCloseTo(15.6, 9);
+    expect(five.entrance.position.x).toBeCloseTo(7.8, 9);
+  });
+
   it("puts the Hall_Entrance on the cross aisle, half an aisle from the near wall, level", () => {
-    expectVec(g.entrance.position, [6.6, EYE_HEIGHT, 1.5]);
+    expectVec(g.entrance.position, [16.8, EYE_HEIGHT, 1.5]);
     expect(g.entrance.heading).toBe(0);
     expect(g.entrance.pitch).toBe(0);
     expect(isWalkable(g, { x: g.entrance.position.x, z: g.entrance.position.z })).toBe(true);
@@ -233,8 +310,8 @@ describe("clampToWalkable", () => {
   it("moves a point outside the walls onto the walls", () => {
     expect(clampToWalkable(g, { x: -1, z: 3 })).toEqual({ x: 0, z: 3 });
     const corner = clampToWalkable(g, { x: 10, z: 10 });
-    expect(corner.x).toBeCloseTo(8.4);
-    expect(corner.z).toBeCloseTo(6);
+    expect(corner.x).toBeCloseTo(9.6);
+    expect(corner.z).toBeCloseTo(9);
   });
 });
 
@@ -256,5 +333,22 @@ describe("ray helpers", () => {
     expect(segmentCrossesBox({ x: -1, y: 2, z: 0.5 }, { x: 2, y: 2, z: 0.5 }, box)).toBe(false);
     expect(segmentCrossesBox({ x: -1, y: 1.9, z: 0.5 }, { x: 2, y: 2.1, z: 0.5 }, box)).toBe(true);
     expect(segmentCrossesBox({ x: -1, y: 1, z: 0.5 }, { x: -0.5, y: 1, z: 0.5 }, box)).toBe(false);
+  });
+});
+
+describe("temperatureAisleKind", () => {
+  const seg = (kind: "shared" | "outer" | "block", face: "front" | "rear") => ({
+    rect: { minX: 0, minZ: 0, maxX: 1, maxZ: 1 } as Rect,
+    row: "r" as RowId,
+    face,
+    kind,
+  });
+  it("classes shared aisles by face and leaves outer and block aisles unclassed", () => {
+    expect(temperatureAisleKind(seg("shared", "front"))).toBe("cold");
+    expect(temperatureAisleKind(seg("shared", "rear"))).toBe("hot");
+    for (const face of ["front", "rear"] as const) {
+      expect(temperatureAisleKind(seg("outer", face))).toBeNull();
+      expect(temperatureAisleKind(seg("block", face))).toBeNull();
+    }
   });
 });

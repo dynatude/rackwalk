@@ -764,6 +764,7 @@ export function buildLayoutAndState(set: PublicDeclarationSet, model: HallModel)
   );
 
   return {
+    racksPerRow: model.racksPerRow,
     dataHall: {
       id: dataHallIdOf(model),
       connectionId: model.connectionId,

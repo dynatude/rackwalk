@@ -42,7 +42,13 @@ export function planHallChange(
   changes: HallChangeSet,
   options?: Partial<GeometryOptions>,
 ): HallChangePlan {
-  const placed = rePlaceHall(previous, state.layout, changes, options);
+  // The Racks_Per_Row comes from the displayed state on every change set: `rePlaceHall` compares
+  // it with `previous.options.racksPerRow` and re-places the Rows when it differs, while the
+  // change set's `hall` flag alone re-places nothing (design choice 31).
+  const placed = rePlaceHall(previous, state.layout, changes, {
+    ...(options ?? previous?.options),
+    racksPerRow: state.racksPerRow,
+  });
   const staticHall = placed.frameMoved || placed.movedRows.size > 0 || placed.movedRacks.size > 0;
   const equipment = new Set<EntityKey>([...changes.equipment, ...placed.movedEquipment]);
   const components = new Set<ItemKey>([...changes.components, ...changes.entities, ...equipment]);

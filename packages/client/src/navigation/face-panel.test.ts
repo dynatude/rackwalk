@@ -103,6 +103,7 @@ function response(): LayoutAndState {
     placements: [{ entityKey, equipmentKind: "Host_Server" as KindName, firstSlot, slotSpan: 1 }],
   });
   return {
+    racksPerRow: 20,
     dataHall: {
       id: "c1:region-1" as DataHallId,
       connectionId: "c1" as ConnectionId,

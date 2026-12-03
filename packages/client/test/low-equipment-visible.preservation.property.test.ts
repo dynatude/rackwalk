@@ -505,7 +505,10 @@ const BASELINE_ABOUT =
   "Hall-polish task 10.4 re-recorded only the explicit-geometry group with " +
   "RACKWALK_RECORD_BASELINE=explicit-geometry for the wider Row sign plate (ROW_SIGN_WIDTH " +
   "0.8 to 1.0 m and ROW_SIGN_HEIGHT 0.3 to 0.36 m in geometry/place-hall.ts, hall-polish " +
-  "Requirement 9, criterion 4), which changes the Row sign rectangles on purpose.";
+  "Requirement 9, criterion 4), which changes the Row sign rectangles on purpose. Hall-view " +
+  "task 28.6 re-recorded every group once with RACKWALK_RECORD_BASELINE=1 for the zone blocks " +
+  "of Requirement 11 (design choices 29 to 31; decisions items 43 to 53), which move the Rows " +
+  "along the hall and fix the side widths on purpose.";
 
 /**
  * In record mode, writes the group's digests into the baseline file, keeping the other groups.
@@ -700,7 +703,7 @@ const OTHER_LAYOUT_LETTERS: Readonly<Record<string, string>> = { w: "z", a: "q",
 
 describe("Property 2 (Rack-local): the default geometry equals the 1.2 m geometry in each Rack's coordinates", () => {
   it(
-    "keeps Rack size, Rack_Slot heights, Equipment boxes and faces, Rack order, Row facing, and the cross aisle",
+    "keeps Rack size, Rack_Slot heights, Equipment boxes and faces, Rack order, Row facing, the blocks and sides, and the Hall_Entrance on the cross aisle",
     () => {
       let racks = 0;
       let equipment = 0;
@@ -709,11 +712,18 @@ describe("Property 2 (Rack-local): the default geometry equals the 1.2 m geometr
           const { fixed, original } = bothGeometries(state);
           expect([...fixed.racks.keys()].sort()).toEqual([...original.racks.keys()].sort());
           expect([...fixed.equipment.keys()].sort()).toEqual([...original.equipment.keys()].sort());
-          expect(fixed.options.crossAisleWidth).toBe(original.options.crossAisleWidth);
-          expect(fixed.crossAisle.maxX - fixed.crossAisle.minX).toBeCloseTo(
-            original.crossAisle.maxX - original.crossAisle.minX,
-            9,
+          // The blocks are the same, in the same order, and the Hall_Entrance stands on the
+          // cross aisle in both geometries (Requirement 11, criteria 1 and 6).
+          expect(fixed.blocks.map((b) => [b.id, [...b.rows]])).toEqual(
+            original.blocks.map((b) => [b.id, [...b.rows]]),
           );
+          for (const g of [fixed, original]) {
+            const entrance = vec2(g.entrance.position.x, g.entrance.position.z);
+            expect(
+              rectContains(g.crossAisle, entrance),
+              "the Hall_Entrance is on the cross aisle",
+            ).toBe(true);
+          }
           for (const [id, rack] of original.racks) {
             const other = placedRack(fixed, id);
             expectSameLocal(
@@ -740,8 +750,10 @@ describe("Property 2 (Rack-local): the default geometry equals the 1.2 m geometr
             if (other === undefined) continue;
             expect(other.racks, `the Rack order of ${id}`).toEqual(row.racks);
             expect(other.facing, `the facing of ${id}`).toBe(row.facing);
-            expect(other.column).toBe(row.column);
-            expect(other.indexInColumn).toBe(row.indexInColumn);
+            expect(other.block, `the block of ${id}`).toBe(row.block);
+            expect(other.side, `the side of ${id}`).toBe(row.side);
+            expect(other.indexInBlock, `the index in block of ${id}`).toBe(row.indexInBlock);
+            expect(other.indexOnSide, `the index on side of ${id}`).toBe(row.indexOnSide);
             expect(other.position).toBe(row.position);
             // Racks stand side by side along +x in Row order, in both geometries.
             for (const g of [fixed, original]) {

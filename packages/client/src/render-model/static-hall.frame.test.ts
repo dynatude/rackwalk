@@ -21,6 +21,8 @@ import {
 } from "../geometry/place-hall.js";
 import { HALL_COLOURS, HEALTH_COLOURS } from "../overlays/palette.js";
 import { buildAppearanceRegistry } from "./appearances.js";
+import { rackTopColours } from "./block-marks.js";
+import { blockTints } from "./block-tint.js";
 import {
   BAND_OUTLINE_CODE,
   BAND_PATTERN_CODE,
@@ -100,8 +102,24 @@ describe("Rack_Frame draw model (Requirement 2, criterion 1)", () => {
     const { state, geometry } = hall();
     const model = buildStaticHall(geometry, state, measure, lookOf);
     expect(geometry.racks.size).toBe(12);
+    const tops = rackTopColours(geometry, blockTints(geometry));
     for (const placed of geometry.racks.values()) {
-      const boxes = rackBoxes(placed, lookOf(placed.rackKind));
+      const top = tops.get(placed.id);
+      const boxes = rackBoxes(placed, lookOf(placed.rackKind), top);
+      // Only the top cap's top face lies at the Rack height (the side panels end under it at
+      // `slotsTop`), so only it takes the `rackTop` tone in the Overhead_View (task 42.2).
+      expect(top).toBeDefined();
+      const tint = lookOf(placed.rackKind).frameTint;
+      expect(boxes.slice(0, 8).map((b) => b.topColour)).toEqual([
+        tint,
+        tint,
+        tint,
+        tint,
+        tint,
+        tint,
+        top,
+        tint,
+      ]);
       const [sideA, sideB, ...rest] = boxes;
       const posts = rest.slice(0, 4);
       const [topCap, plinth] = rest.slice(4, 6);

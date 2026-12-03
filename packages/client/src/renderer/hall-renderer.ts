@@ -74,6 +74,7 @@ import type { Camera } from "../render-model/draw-set.js";
 import { criticalLedLit } from "../render-model/equipment-instances.js";
 import { FOG_COLOUR } from "../render-model/shading.js";
 import type { DisplayedState, HallChangeSet } from "../state/displayed-state.js";
+import type { BlockMarkLayer } from "./block-mark-layer.js";
 import { hallCamera, threeCameraParams } from "./camera.js";
 import type { ComponentLayer } from "./component-layer.js";
 import type { DecorationLayer } from "./decoration-layer.js";
@@ -468,6 +469,8 @@ export interface HallSyncLayers {
   staticHall: Pick<StaticHallLayer, "setHall" | "rebuild">;
   /** The room around the Racks (hall-polish task 13.2); built again with the static hall. */
   decoration?: Pick<DecorationLayer, "setHall">;
+  /** The block outlines and floor names (hall-polish task 41.5); built again with each geometry. */
+  blockMarks?: Pick<BlockMarkLayer, "setHall">;
   equipment: Pick<EquipmentLayer, "setHall" | "rebuild">;
   components: Pick<ComponentLayer, "rebuild">;
   links: Pick<LinkLayer, "rebuild">;
@@ -531,13 +534,18 @@ export class HallSync {
     };
   }
 
-  /** The options of `placeHall`, with the face furniture table of the current declarations. */
-  #geometryOptions(): Partial<GeometryOptions> | undefined {
+  /**
+   * The options of `placeHall`, with the Racks_Per_Row of the displayed state and the face
+   * furniture table of the current declarations.
+   */
+  #geometryOptions(state: DisplayedState): Partial<GeometryOptions> {
     const { faceFurniture, geometryOptions } = this.#options;
-    if (faceFurniture === undefined) return geometryOptions;
     return {
       ...geometryOptions,
-      faceFurniture: faceFurniture(this.#options.store.declarations.peek()),
+      racksPerRow: state.racksPerRow,
+      ...(faceFurniture === undefined
+        ? {}
+        : { faceFurniture: faceFurniture(this.#options.store.declarations.peek()) }),
     };
   }
 
@@ -579,12 +587,13 @@ export class HallSync {
 
   #loadLayers(state: DisplayedState): void {
     const previous = this.#geometry;
-    const geometry = placeHall(state.layout, this.#geometryOptions());
+    const geometry = placeHall(state.layout, this.#geometryOptions(state));
     this.#state = state;
     this.#geometry = geometry;
     const { layers } = this.#options;
     layers.staticHall.setHall(geometry, state);
     layers.decoration?.setHall(geometry);
+    layers.blockMarks?.setHall(geometry);
     layers.equipment.setHall(this.#equipmentHall(state, geometry));
     // The Component and Link layers start over on a new state object by themselves.
     layers.highlights.rebuild();
@@ -593,13 +602,14 @@ export class HallSync {
 
   #change(state: DisplayedState, changes: HallChangeSet): void {
     const previous = this.#geometry;
-    const plan = planHallChange(previous, state, changes, this.#geometryOptions());
+    const plan = planHallChange(previous, state, changes, this.#geometryOptions(state));
     this.#geometry = plan.geometry;
     const { layers } = this.#options;
     if (plan.staticHall) {
       layers.staticHall.setHall(plan.geometry, state);
       layers.decoration?.setHall(plan.geometry);
     } else if (plan.beacons.size > 0) layers.staticHall.rebuild(plan.beacons, state);
+    if (plan.staticHall || plan.geometry !== previous) layers.blockMarks?.setHall(plan.geometry);
     layers.equipment.rebuild(plan.equipment, this.#equipmentHall(state, plan.geometry));
     layers.components.rebuild(plan.components);
     layers.links.rebuild(plan.links);
@@ -614,6 +624,7 @@ export class HallSync {
     const { layers } = this.#options;
     layers.staticHall.setHall(null, state);
     layers.decoration?.setHall(null);
+    layers.blockMarks?.setHall(null);
     layers.equipment.setHall(null);
     layers.highlights.rebuild();
     this.#options.onGeometry?.(null, previous);

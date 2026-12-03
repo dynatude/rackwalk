@@ -15,9 +15,13 @@
 //    Layout's placements (`withLayoutBlanking`). Such a Row keeps its previous Equipment geometry when its Row and
 //    Rack placements equal the previous ones and every placement of its Racks matches the previous
 //    Equipment geometry (Rack, Equipment_Kind, first Rack_Slot, and height in Rack_Slots), from
-//    which the Equipment geometry follows. A Row that fails the check, as when a Row added before
-//    it moves it along its column or a longer Row widens its column, is placed again with its
-//    Equipment in a second pass.
+//    which the Equipment geometry follows. A Row that fails the check is placed again with its
+//    Equipment in a second pass. The check finds every Row that a change moves, with no case of
+//    its own for the blocks. A Row added to block b leaves the blocks before b in place, and b
+//    keeps its index; when the Row changes L_b, every later block moves by one translation. A new
+//    Zone_Block that makes ceil(k / 2) grow can also move one Zone_Block from beyond the
+//    Regional_Block to before it (decisions item 45). No Row widens a side: each side is sized by
+//    Racks_Per_Row, which no Row of the Layout exceeds. A change of `options.racksPerRow` moves the frame and every Row.
 // 3. Each Row, Rack, Equipment, and frame value that equals its previous one by value is the
 //    previous object, so readers that compare identity (the Component instances compare
 //    `geometry.equipment.get(key)` with the one they were built from) keep their work, and a change
@@ -150,6 +154,9 @@ export function rePlaceHall(
     entrance: reuseFrame(prev?.entrance, placed.entrance, frame),
     aisles,
     crossAisle: reuseFrame(prev?.crossAisle, placed.crossAisle, frame),
+    // The blocks follow from the Rows, which the moved sets above already track.
+    blocks: reuseIfSame(prev?.blocks, placed.blocks),
+    blockAisles: reuseIfSame(prev?.blockAisles, placed.blockAisles),
     obstacles,
     racks,
     rows,
@@ -281,6 +288,10 @@ function reuseOptions(
     return after;
   }
   return reuseFrame(before, after, frame);
+}
+
+function reuseIfSame<T>(before: T | undefined, after: T): T {
+  return before !== undefined && sameData(before, after) ? before : after;
 }
 
 function reuseFrame<T>(before: T | undefined, after: T, frame: { moved: boolean }): T {

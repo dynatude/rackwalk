@@ -136,6 +136,7 @@ export const arbMemberKindsCase: fc.Arbitrary<MemberKindsCase> = fc
       }
     });
     const state: LayoutAndState = {
+      racksPerRow: 20,
       dataHall: {
         id: "c1:region-1" as DataHallId,
         connectionId: "c1" as ConnectionId,

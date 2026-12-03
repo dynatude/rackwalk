@@ -110,6 +110,34 @@ export interface BenchViewLayers {
   on: string[];
 }
 
+/**
+ * The block geometry that the walk ran on (task 25.13): the floor inside the walls and the
+ * length of one lap of the Benchmark_Walk, in metres.
+ */
+export interface BenchFloor {
+  /** Along x, from side wall to side wall. */
+  width: number;
+  /** Along z, from the wall behind the Hall_Entrance to the far wall. */
+  depth: number;
+  /** The summed length of the walking segments of one lap; 0 for a hall without Racks. */
+  loopLength: number;
+}
+
+/** The floor of `geometry` and the loop length of `walk`. Pure. */
+export function benchFloor(geometry: HallGeometry, walk: BenchmarkWalk): BenchFloor {
+  let loopLength = 0;
+  for (const segment of walk.segments) {
+    if (segment.kind === "walk") {
+      loopLength += Math.hypot(segment.to.x - segment.from.x, segment.to.z - segment.from.z);
+    }
+  }
+  return {
+    width: geometry.bounds.maxX - geometry.bounds.minX,
+    depth: geometry.bounds.maxZ - geometry.bounds.minZ,
+    loopLength,
+  };
+}
+
 export interface BenchResults {
   status: BenchStatus;
   variants: BenchVariant[];
@@ -124,6 +152,8 @@ export interface BenchResults {
   viewLayers: BenchViewLayers | null;
   drawCalls: DrawCallStats | null;
   walk: Omit<BenchmarkWalk, "segments"> | null;
+  /** The floor and the loop length of the walk; null until the Data_Hall is navigable. */
+  floor: BenchFloor | null;
   walkStartedAt: number | null;
   walkEndedAt: number | null;
   hiddenIntervals: HiddenInterval[];
@@ -197,6 +227,7 @@ export class BenchMode {
       viewLayers: null,
       drawCalls: null,
       walk: null,
+      floor: null,
       walkStartedAt: null,
       walkEndedAt: null,
       hiddenIntervals: [],
@@ -315,6 +346,7 @@ export class BenchMode {
       row: walk.row,
       target: walk.target,
     };
+    this.results.floor = benchFloor(geometry, walk);
     this.results.navigable = timestamp;
     this.results.status = "warming-up";
     this.#record(timestamp);

@@ -95,7 +95,11 @@ function violationsOf(c: LayoutInputCase, seen: Seen): string[] {
       continue;
     }
 
-    const others = input.layoutDefinitions.filter((definition) => definition !== applied);
+    // Applying the export replaces every Layout_Definition of the Data_Hall, including one that
+    // the applied one shadowed.
+    const others = input.layoutDefinitions.filter(
+      (definition) => dataHallId(definition.connectionId, definition.regionName) !== hall.id,
+    );
     const layoutDefinitions: LayoutDefinition[] = [...others, parsed.definition];
     // The Previous_Layout of the apply is the Layout stored after the export-time mapping, which
     // is the Layout at export time.

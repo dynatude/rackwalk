@@ -26,7 +26,17 @@
 //
 // Links are drawn at any distance (Requirement 10, criterion 6): the layer applies no distance
 // test, and the GPU clips the parts outside the view.
-import type { ItemKey, LinkKey } from "@rackwalk/contract";
+//
+// In the Overhead_View (hall-polish task 43.3; Req 28.15 to 28.19) every Link outside
+// `overheadKeptLinks` is dimmed against the frame tint of its first Component's Rack, through the
+// one tint of `linkDimTint`, so a Link that the Filter dims is not dimmed twice. The kept set
+// reads the Link keys of the highlights that `buildHighlights` and `buildOutlines` build (the
+// Selected_Item, Association, and Health_Summary highlights, which the See_Through_Outline
+// repeats, and the Hover_Outline and Focus_Outline). When only the Overhead_View dim changed, the
+// layer rewrites the segment ranges of just the Links whose tint changed, found through
+// `LinkInstanceSet.byKey`, and marks the frame need dirty. The simple lines of the
+// Reduced_Detail_Mode are the same segments, so they take the same dimmed colours.
+import type { ExtensionDeclarationPublic, ItemKey, LinkKey } from "@rackwalk/contract";
 import {
   DoubleSide,
   DynamicDrawUsage,
@@ -45,9 +55,17 @@ import {
 } from "three";
 import type { HallGeometry } from "../geometry/place-hall.js";
 import type { Vec3 } from "../geometry/vec.js";
+import { summaryHighlight } from "../health/summary.js";
 import type { AppearanceRegistry } from "../render-model/appearances.js";
 import { type Dimming, type DimSource, dimSourceOf, NO_DIMMING } from "../render-model/dim.js";
 import { rowReduced, visibleLinkRoutes } from "../render-model/draw-set.js";
+import {
+  buildHighlights,
+  buildOutlines,
+  type InteractionOutlines,
+  NO_OUTLINES,
+  sameOutlineTarget,
+} from "../render-model/highlight-instances.js";
 import {
   buildLinkInstances,
   LINK_BEAD_GLSL,
@@ -60,13 +78,16 @@ import {
   LINK_TIER_SLEEVE,
   type LinkInstanceContext,
   type LinkInstanceSet,
+  linkDimTint,
   linkSegmentArray,
   SEGMENT_OFFSETS,
 } from "../render-model/link-instances.js";
+import { type OverheadDim, overheadKeptLinks } from "../render-model/overhead-dim.js";
 import { rackLookResolver } from "../render-model/static-hall.js";
 import type { DisplayedState } from "../state/displayed-state.js";
 import type { HallDrawSource } from "./component-layer.js";
 import type { FrameContext, RenderLayer } from "./hall-renderer.js";
+import type { HighlightSource } from "./highlight-layer.js";
 import { withHallLighting } from "./lighting.js";
 
 const glslFloat = (n: number): string => (Number.isInteger(n) ? `${n}.0` : `${n}`);
@@ -81,7 +102,38 @@ export interface LinkLayerOptions {
    * belong to them is drawn dimmed (hall-polish Req 14.2); absent: nothing is dimmed.
    */
   dimming?(): Dimming;
+  /** Whether the Overhead_View is active, read at each frame; absent: never (hall-polish Req 28.15). */
+  overheadView?(): boolean;
+  /**
+   * The source of the highlight layer, whose highlighted Links keep their full strength in the
+   * Overhead_View (Req 28.16); absent: no Link is highlighted.
+   */
+  highlights?(): HighlightSource | null;
+  /** Marks the frame need dirty after the Overhead_View dim of some Links changed; absent: none. */
+  markDirty?(): void;
 }
+
+/** The Link keys of the highlights that `buildHighlights` and `buildOutlines` build from `source`. */
+export function highlightedLinkKeys(source: HighlightSource): Set<LinkKey> {
+  const summary = summaryHighlight(source.state, source.geometry, source.pick);
+  const base = buildHighlights({ ...source, summary });
+  const outlines = buildOutlines(source, source.outlines ?? NO_OUTLINES);
+  const keys = new Set<LinkKey>();
+  for (const instance of [...base.instances, ...outlines.instances]) {
+    if (instance.target === "link") keys.add(instance.key as LinkKey);
+  }
+  return keys;
+}
+
+/** What the cached highlighted Link keys were built from. */
+interface HighlightedInputs {
+  source: HighlightSource;
+  version: number;
+  outlines: InteractionOutlines;
+  keys: ReadonlySet<LinkKey>;
+}
+
+const NO_LINKS: ReadonlySet<LinkKey> = new Set();
 
 const SEGMENT_VERTEX_SHADER = /* glsl */ `
 attribute vec2 corner;
@@ -275,6 +327,25 @@ export class LinkLayer implements RenderLayer {
   #registry: AppearanceRegistry | undefined;
   #context: LinkInstanceContext | undefined;
   #dimming: Dimming = NO_DIMMING;
+  /** The frame tints of the open Data_Hall under the Filter, and what they were built from. */
+  #dimSource: DimSource | undefined;
+  #dimInputs: readonly unknown[] = [];
+  /** The Overhead_View dim of the uploaded segments; undefined outside the Overhead_View. */
+  #overhead: OverheadDim | undefined;
+  #highlighted: HighlightedInputs | undefined;
+  /** The kept set and the inputs it was built from. */
+  #kept:
+    | {
+        state: DisplayedState;
+        version: number;
+        highlighted: ReadonlySet<LinkKey>;
+        selection: unknown;
+        keys: ReadonlySet<LinkKey>;
+      }
+    | undefined;
+  /** The float offset of each Link's segments in the buffer, and the tint they were written with. */
+  #offsets = new Map<LinkKey, number>();
+  #tints = new Map<LinkKey, string | undefined>();
 
   constructor(options: LinkLayerOptions) {
     this.#options = options;
@@ -321,6 +392,8 @@ export class LinkLayer implements RenderLayer {
     const reducedDetail = rowReduced(frame.reducedDetail, settings, "linkStyle");
     (this.#material.uniforms.shading as { value: number }).value = reducedDetail ? 0 : 1;
     const dimming = this.#options.dimming?.() ?? NO_DIMMING;
+    const dimSource = this.#dimSourceFor(dimming, geometry, registry, settings.declarations);
+    const overhead = this.#overheadFor(state, dimSource);
     if (
       this.#changed.size === 0 &&
       dimming === this.#dimming &&
@@ -332,6 +405,7 @@ export class LinkLayer implements RenderLayer {
       reducedDetail === this.#context.reducedDetail &&
       sameRoutes(routes, this.#routes)
     ) {
+      if (overhead !== this.#overhead) this.#rewriteDims(dimSource, overhead);
       return;
     }
     const context: LinkInstanceContext =
@@ -351,12 +425,127 @@ export class LinkLayer implements RenderLayer {
     this.#registry = registry;
     this.#context = context;
     this.#dimming = dimming;
-    this.#upload(
-      this.#set,
-      dimming.active
-        ? dimSourceOf(dimming, geometry, rackLookResolver(registry, settings.declarations))
-        : undefined,
-    );
+    this.#overhead = overhead;
+    this.#upload(this.#set, dimSource, overhead);
+  }
+
+  /** The `DimSource` of the Filter over the open Data_Hall, built again only when an input changed. */
+  #dimSourceFor(
+    dimming: Dimming,
+    geometry: HallGeometry,
+    registry: AppearanceRegistry,
+    declarations: readonly ExtensionDeclarationPublic[],
+  ): DimSource {
+    const inputs = [dimming, geometry, registry, declarations];
+    if (this.#dimSource === undefined || inputs.some((v, i) => v !== this.#dimInputs[i])) {
+      this.#dimSource = dimSourceOf(dimming, geometry, rackLookResolver(registry, declarations));
+      this.#dimInputs = inputs;
+    }
+    return this.#dimSource;
+  }
+
+  /**
+   * The Overhead_View dim of this frame, or undefined outside the Overhead_View. The same object
+   * while its kept set and its frame tints are unchanged, so an unchanged dim rewrites nothing.
+   */
+  #overheadFor(state: DisplayedState, dim: DimSource): OverheadDim | undefined {
+    if (this.#options.overheadView?.() !== true) {
+      this.#highlighted = undefined;
+      this.#kept = undefined;
+      return undefined;
+    }
+    const source = this.#options.highlights?.() ?? null;
+    const highlighted = source === null ? NO_LINKS : this.#highlightedKeys(source);
+    const selection = source?.selection;
+    const kept = this.#kept;
+    let keys = kept?.keys;
+    if (
+      kept === undefined ||
+      kept.state !== state ||
+      kept.version !== state.version ||
+      kept.highlighted !== highlighted ||
+      kept.selection !== selection
+    ) {
+      keys = overheadKeptLinks(state, {
+        selection: selection ?? { kind: "none" },
+        highlighted,
+      });
+      this.#kept = { state, version: state.version, highlighted, selection, keys };
+    }
+    const previous = this.#overhead;
+    if (
+      previous !== undefined &&
+      previous.kept === keys &&
+      previous.frameTintOf === dim.frameTintOf
+    ) {
+      return previous;
+    }
+    return { active: true, kept: keys ?? NO_LINKS, frameTintOf: dim.frameTintOf };
+  }
+
+  /** The highlighted Link keys of `source`, the same set while its inputs are unchanged. */
+  #highlightedKeys(source: HighlightSource): ReadonlySet<LinkKey> {
+    const outlines = source.outlines ?? NO_OUTLINES;
+    const last = this.#highlighted;
+    if (
+      last !== undefined &&
+      last.source.state === source.state &&
+      last.version === source.state.version &&
+      last.source.geometry === source.geometry &&
+      last.source.declarations === source.declarations &&
+      last.source.layersOn === source.layersOn &&
+      last.source.selection === source.selection &&
+      last.source.associations === source.associations &&
+      last.source.pick === source.pick &&
+      sameOutlineTarget(last.outlines.hover, outlines.hover) &&
+      sameOutlineTarget(last.outlines.focus, outlines.focus)
+    ) {
+      return last.keys;
+    }
+    const keys = highlightedLinkKeys(source);
+    const same =
+      last !== undefined &&
+      last.keys.size === keys.size &&
+      [...keys].every((k) => last.keys.has(k));
+    this.#highlighted = {
+      source,
+      version: source.state.version,
+      outlines,
+      keys: same ? last.keys : keys,
+    };
+    return this.#highlighted.keys;
+  }
+
+  /**
+   * Writes again the segments of just the Links whose tint under `overhead` differs from the one
+   * they were uploaded with, and marks the frame need dirty when any did (Req 28.15, 28.17).
+   */
+  #rewriteDims(dim: DimSource, overhead: OverheadDim | undefined): void {
+    this.#overhead = overhead;
+    const set = this.#set;
+    if (set === undefined) return;
+    const array = this.#buffer.array as Float32Array;
+    let rewritten = false;
+    for (const [key, offset] of this.#offsets) {
+      const instance = set.byKey.get(key);
+      if (instance === undefined) continue;
+      const tint = linkDimTint(instance, dim, overhead);
+      if (tint === this.#tints.get(key)) continue;
+      this.#tints.set(key, tint);
+      const length = instance.segments.length;
+      const one: LinkInstanceSet = {
+        ...set,
+        instances: [instance],
+        segmentCount: length / LINK_SEGMENT_STRIDE,
+      };
+      linkSegmentArray(one, array.subarray(offset, offset + length), dim, overhead);
+      if (!rewritten) this.#buffer.clearUpdateRanges();
+      this.#buffer.addUpdateRange(offset, length);
+      rewritten = true;
+    }
+    if (!rewritten) return;
+    this.#buffer.needsUpdate = true;
+    this.#options.markDirty?.();
   }
 
   dispose(): void {
@@ -366,7 +555,7 @@ export class LinkLayer implements RenderLayer {
     this.#options.parent.remove(this.object);
   }
 
-  #upload(set: LinkInstanceSet, dim?: DimSource): void {
+  #upload(set: LinkInstanceSet, dim: DimSource, overhead: OverheadDim | undefined): void {
     const count = set.segmentCount;
     if (count * LINK_SEGMENT_STRIDE > this.#buffer.array.length) {
       let capacity = Math.max(64, this.#buffer.array.length / LINK_SEGMENT_STRIDE);
@@ -378,7 +567,16 @@ export class LinkLayer implements RenderLayer {
       this.object.add(this.#mesh);
     }
     const array = this.#buffer.array as Float32Array;
-    linkSegmentArray(set, array, dim);
+    linkSegmentArray(set, array, dim, overhead);
+    // The offset and the tint of each Link, for `#rewriteDims`.
+    this.#offsets = new Map();
+    this.#tints = new Map();
+    let offset = 0;
+    for (const instance of set.instances) {
+      this.#offsets.set(instance.key, offset);
+      this.#tints.set(instance.key, linkDimTint(instance, dim, overhead));
+      offset += instance.segments.length;
+    }
     this.#buffer.clearUpdateRanges();
     this.#buffer.addUpdateRange(0, count * LINK_SEGMENT_STRIDE);
     this.#buffer.needsUpdate = true;
@@ -411,6 +609,11 @@ export class LinkLayer implements RenderLayer {
     this.#routes = new Map();
     this.#state = undefined;
     this.#hall = undefined;
+    this.#overhead = undefined;
+    this.#highlighted = undefined;
+    this.#kept = undefined;
+    this.#offsets = new Map();
+    this.#tints = new Map();
     this.#geometry.instanceCount = 0;
   }
 }

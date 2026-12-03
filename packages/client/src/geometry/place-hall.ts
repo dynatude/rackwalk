@@ -2,19 +2,24 @@
 // design.md, design choices 4, 11, and 12). Pure: no `three`, no DOM. The world frame and the
 // heading convention are described in `vec.ts`.
 //
-// Arrangement (design choice 11):
-// - Rows run along x. The Rows of the Data_Hall, in `position` order, fill two columns: the first
-//   ceil(n / 2) Rows the near column (smaller x), the rest the far column. One cross aisle runs
-//   along z between the two columns, from the near wall to the far wall.
-// - Within a column, Row i (from 0) lies in the z band from a + i * (1.2 + a) to that plus 1.2,
-//   where a is the aisle width (DEFAULT_AISLE_WIDTH, 3.0 m, unless the options set another width;
-//   options below the 1.2 m minimum are raised to 1.2 m). An outer aisle of width a lies
-//   between the first Row and the near wall, and after the column's last Row.
-// - Rows alternate their facing: Row i faces its front toward -z when i is even and toward +z when
-//   i is odd, so neighbouring Rows share a front-to-front or a back-to-back aisle.
+// Arrangement (design choices 11, 29, 30, and 31):
+// - Rows run along x. `assignBlocks` groups the Rows into blocks: one Zone_Block per
+//   Availability_Zone and one Regional_Block for the Rows without one. The blocks follow one
+//   another along +z in hall order from the wall behind the Hall_Entrance, starting at z = a,
+//   with a Block_Aisle of 1.5 a (`BLOCK_AISLE_FACTOR`) between each two. a is the aisle width
+//   (DEFAULT_AISLE_WIDTH, 3.0 m, unless the options set another width; options below the 1.2 m
+//   minimum are raised to 1.2 m). An outer aisle of width a lies before the first block and after
+//   the last, at the walls.
+// - One cross aisle of width c runs along z through every block, from wall to wall. Each side of
+//   it is S = a + 0.6 + 0.6 R wide, where R is the larger of Racks_Per_Row and the longest Row's
+//   Rack count, so the cross aisle and the side walls stand where R, a, and c put them.
+// - Row i of a block (from 0, in position order) stands on the near side (smaller x) when i is
+//   even and on the far side when i is odd, at index j = floor(i / 2) on its side, in the z band
+//   from z_b + j (1.2 + a) to that plus 1.2. It faces -z when j is even and +z when j is odd, so
+//   neighbouring Rows on one side of one block share a front-to-front or a back-to-back aisle.
 // - Racks stand side by side along +x in `position` order, 0.6 m wide, 1.2 m deep, 2.0 m tall.
-//   The Rows of the near column end at the cross aisle; the Rows of the far column start there.
-//   An end aisle of width a lies between the outer end of each column and the side wall.
+//   Every Row's inner end is at the cross aisle; its Cooling_Unit stands at its outer end, and an
+//   end aisle of a + 0.6 (R - r) lies between it and the side wall.
 // - Each Rack is a Rack_Frame (hall-polish design.md, design choices 3 and 11; `RACK_FRAME`):
 //   side panels, a fitting channel and a post at each side of the front and the rear, a plinth of
 //   0.08 m, and a top cap from 1.88 m to 2.0 m. The Rack's `frontFace` and `rearFace` stay on the
@@ -31,15 +36,15 @@
 // - A Rack_Beacon is a mast of radius 0.075 m on the centre of the Rack top, from 2.0 m to 2.6 m,
 //   with its light band from 2.45 m to 2.6 m.
 // - Cable_Trays have their bottom at 2.8 m. One tray runs along each Row, over the Row's centre
-//   line, from the Row's outer end to the centre of the cross aisle; one cross tray runs along the
-//   centre of the cross aisle and joins the trays of every Row.
+//   line, from the Row's outer end to the spine (the centre of the cross aisle); one cross tray
+//   runs along the spine through every block and Block_Aisle and joins the trays of every Row.
 // - A Row sign hangs on each end face of a Row, centred at the eye height of 1.6 m; at the outer
 //   end of a Row with Racks, on the end face of its Cooling_Unit.
 // - Decoration (hall-polish design choices 7 and 12; decisions items 27 and 28): a Cooling_Unit,
 //   0.6 m long, as deep as the Row, and 1.9 m tall, stands at the outer end of each Row with
-//   Racks (the smaller x in the near column, the larger x in the far column). The floor grows by
-//   its length at each column with Racks, so the end aisle keeps the width a, and each Row's
-//   obstacle takes in its Cooling_Unit. The walls stand outside the bounds, the ceiling is at
+//   Racks (the smaller x on the near side, the larger x on the far side). Each side's width S
+//   includes its length, so the end aisle is at least a wide, and each Row's obstacle takes in
+//   its Cooling_Unit. The walls stand outside the bounds, the ceiling is at
 //   3.4 m, the door is in the near wall on the Hall_Entrance's line, a Light_Fixture runs at 3.1 m
 //   along the centre line of every front, rear, outer, and cross aisle, and an aisle sign with its
 //   lower edge at 2.7 m hangs above each end of each Cold_Aisle (a front aisle between two Rows)
@@ -49,18 +54,20 @@
 // (`obstacles`), edges included. placeHall keeps every footprint at least the aisle width away
 // from every wall and from every other footprint, which is what makes `clampToWalkable` exact and
 // keeps the Walkable_Area connected, so every aisle is reachable from the Hall_Entrance.
-import type {
-  DataHall,
-  DataHallId,
-  EntityKey,
-  KindName,
-  PanelFace,
-  Rack,
-  RackId,
-  Row,
-  RowId,
+import {
+  CORE_SETTING_RANGES,
+  type DataHall,
+  type DataHallId,
+  type EntityKey,
+  type KindName,
+  type PanelFace,
+  type Rack,
+  type RackId,
+  type Row,
+  type RowId,
 } from "@rackwalk/contract";
 import { shortRowName } from "../render-model/short-names.js";
+import { assignBlocks, type BlockAssignment, type BlockId, byPositionThenId } from "./blocks.js";
 import type { FaceFurnitureTable } from "./face-layout.js";
 import {
   type Box3,
@@ -137,6 +144,8 @@ export const MIN_AISLE_WIDTH = 1.2;
  * `low-equipment-not-visible`).
  */
 export const DEFAULT_AISLE_WIDTH = 3.0;
+/** The width of each Block_Aisle as a multiple of the aisle width: g = 1.5 a (design choice 30). */
+export const BLOCK_AISLE_FACTOR = 1.5;
 /** The camera height of the Hall_Entrance and of the beacon viewpoints. */
 export const EYE_HEIGHT = 1.6;
 export const BEACON_RADIUS = 0.075;
@@ -211,6 +220,11 @@ export interface GeometryOptions {
   /** The width of the cross aisle between the two columns, in metres; at least 1.2. */
   crossAisleWidth: number;
   /**
+   * The Racks_Per_Row of the Data_Hall, a whole number from 1 to 50 (`CORE_SETTING_RANGES`);
+   * `resolveOptions` puts 20 in place of any other value (design choice 31).
+   */
+  racksPerRow: number;
+  /**
    * The face furniture of each Equipment_Kind, from which the Component area of each face
    * follows (bugfix `component-labels-and-marker-overlap`). Without it, readers use
    * `DEFAULT_FACE_FURNITURE`. It moves no Row, Rack, or Equipment item.
@@ -221,6 +235,7 @@ export interface GeometryOptions {
 export const DEFAULT_GEOMETRY_OPTIONS: GeometryOptions = {
   aisleWidth: DEFAULT_AISLE_WIDTH,
   crossAisleWidth: 2.4,
+  racksPerRow: CORE_SETTING_RANGES.racksPerRow.default,
 };
 
 /** A camera pose: the eye position, the heading, and the pitch (see `vec.ts`, `viewBasis`). */
@@ -249,11 +264,53 @@ export function clampPitch(pitch: number): number {
 /** The z direction of a Row's or Rack's front normal: -1 faces the near wall, +1 the far wall. */
 export type Facing = -1 | 1;
 
+/** `near`: the smaller x, on the right of a User at the Hall_Entrance; `far`: the larger x. */
+export type HallSide = "near" | "far";
+
+/**
+ * The kind of the aisle along one face of one Row: `shared` between two Rows on one side of one
+ * block, `outer` at the wall behind the Hall_Entrance, at the far wall, or before the open Row
+ * band of a far side that holds one Row fewer, and `block` where the aisle is the Row side's part
+ * of a Block_Aisle (Requirement 11, criterion 9).
+ */
+export type AisleKind = "shared" | "outer" | "block";
+
 /** The aisle along one face of one Row. A shared aisle appears once for each of its two Rows. */
 export interface AisleSegment {
   rect: Rect;
   row: RowId;
   face: PanelFace;
+  kind: AisleKind;
+}
+
+/** One block in the geometry, in hall order (design choice 30). */
+export interface BlockPlacement extends BlockAssignment {
+  /** 0 at the wall behind the Hall_Entrance. */
+  index: number;
+  /** The Rows on the near side, in position order (indexOnSide 0, 1, ...). */
+  near: RowId[];
+  far: RowId[];
+  /** x from 0 to bounds.maxX; z from z_b to z_b + L_b. */
+  rowsSpan: Rect;
+  /** Between the centre lines of the Block_Aisles around it (Requirement 11, criterion 2). */
+  band: Rect;
+  /** a / 2 inside the side walls, a / 2 beyond `rowsSpan` along the hall. */
+  outline: Rect;
+  /** The spine at `outline.minZ` and at `outline.maxZ`. */
+  crossEntries: readonly [Vec2, Vec2];
+}
+
+/** The aisle between two neighbouring blocks (criterion 8). Neither a Cold_Aisle nor a Hot_Aisle. */
+export interface BlockAisle {
+  /** From side wall to side wall, 1.5 a along the hall. */
+  rect: Rect;
+  /** The parts on the near and the far side. */
+  near: Rect;
+  far: Rect;
+  /** The part inside the cross aisle. */
+  crossing: Rect;
+  /** The block nearer the Hall_Entrance first. */
+  between: readonly [BlockId, BlockId];
 }
 
 /** A Cable_Tray segment: along one Row (`row`), or along the cross aisle (`cross`). */
@@ -377,10 +434,13 @@ export interface RowPlacement {
   id: RowId;
   position: number;
   availabilityZone: string | null;
-  /** 0 for the near column, 1 for the far column. */
-  column: 0 | 1;
-  /** The index of the Row within its column, from 0 at the near wall. */
-  indexInColumn: number;
+  block: BlockId;
+  /** Near when `indexInBlock` is even (Requirement 11, criterion 6). */
+  side: HallSide;
+  /** The Row's order in its block, from 0, by position. */
+  indexInBlock: number;
+  /** floor(indexInBlock / 2); facing is -1 when it is even (criterion 7). */
+  indexOnSide: number;
   facing: Facing;
   /** The floor area of the Row's Racks; zero length when the Row holds no Rack. */
   footprint: Rect;
@@ -415,7 +475,7 @@ export interface DecorationFloor {
 }
 
 /** The kind of aisle that a Light_Fixture runs along (Requirement 6, criterion 1). */
-export type LightedAisleKind = "front" | "rear" | "outer" | "cross";
+export type LightedAisleKind = "front" | "rear" | "outer" | "cross" | "block";
 
 /** A Light_Fixture: a strip along the centre line of one aisle, its lower face lit. */
 export interface LightFixture {
@@ -440,8 +500,9 @@ export interface CoolingUnit {
 export type TemperatureAisleKind = "cold" | "hot";
 
 /**
- * A Cold_Aisle or Hot_Aisle: the aisle between two Rows of one column, at least one of which holds
- * Racks, along their length. The outer, end, and cross aisles are neither.
+ * A Cold_Aisle or Hot_Aisle: the aisle between two neighbouring Rows on one side of the cross aisle
+ * within one block, at least one of which holds Racks, along their length. The outer, block, end,
+ * and cross aisles are neither.
  */
 export interface TemperatureAisle {
   kind: TemperatureAisleKind;
@@ -450,6 +511,15 @@ export interface TemperatureAisle {
   rect: Rect;
   /** The Rows on both sides, the one at the smaller z first. */
   rows: readonly [RowId, RowId];
+}
+
+/**
+ * The temperature class of one aisle: `cold` for a shared front aisle, `hot` for a shared rear
+ * aisle, and null for an outer aisle or a Block_Aisle, which are neither (design choice 33).
+ */
+export function temperatureAisleKind(aisle: AisleSegment): TemperatureAisleKind | null {
+  if (aisle.kind !== "shared") return null;
+  return aisle.face === "front" ? "cold" : "hot";
 }
 
 /** An aisle sign above one end of one Cold_Aisle or Hot_Aisle (Requirement 5, criterion 4). */
@@ -485,16 +555,17 @@ export interface Decoration {
 export interface HallGeometry {
   dataHallId: DataHallId;
   options: GeometryOptions;
-  /**
-   * The floor inside the walls. It grows by `COOLING_UNIT_LENGTH` at each side whose column holds
-   * Racks, so the end aisles keep their width beside the Cooling_Units (decisions item 28).
-   */
+  /** The floor inside the walls: x from 0 to 2 S + c, z from 0 to Z (design choice 30). */
   bounds: Rect;
   /** The Hall_Entrance (design choice 12). */
   entrance: Pose;
   /** The front and rear aisle of every Row. */
   aisles: AisleSegment[];
   crossAisle: Rect;
+  /** In hall order (Requirement 11, criteria 1 to 5; design choices 29 and 30). */
+  blocks: BlockPlacement[];
+  /** Between each two neighbouring blocks (Requirement 11, criterion 8). */
+  blockAisles: BlockAisle[];
   /**
    * The footprints of the Rows that hold Racks, each with its Cooling_Unit; the Walkable_Area is
    * `bounds` minus these.
@@ -524,28 +595,36 @@ export function placeHall(
   const racksOf = new Map<RowId, Rack[]>(
     rows.map((row) => [row.id, [...row.racks].sort(byPositionThenId)]),
   );
-  const lengthOf = (row: Row): number => (racksOf.get(row.id)?.length ?? 0) * RACK_WIDTH;
+  const rowOf = new Map<RowId, Row>(rows.map((row) => [row.id, row]));
+  const D = RACK_DEPTH;
+  const g = BLOCK_AISLE_FACTOR * a;
 
-  const rowsPerColumn = Math.ceil(rows.length / 2);
-  const columns: readonly [Row[], Row[]] = [
-    rows.slice(0, rowsPerColumn),
-    rows.slice(rowsPerColumn),
-  ];
-  const nearWidth = Math.max(0, ...columns[0].map(lengthOf));
-  const farWidth = Math.max(0, ...columns[1].map(lengthOf));
+  // Across the hall (design choices 30 and 31): R widens defensively for a Row longer than
+  // Racks_Per_Row, so no Row crosses the cross aisle.
+  const longest = Math.max(0, ...rows.map((row) => racksOf.get(row.id)?.length ?? 0));
+  const R = Math.max(opts.racksPerRow, longest);
+  const S = a + COOLING_UNIT_LENGTH + R * RACK_WIDTH;
+  const crossEnd = S + opts.crossAisleWidth;
+  const maxX = 2 * S + opts.crossAisleWidth;
+  const spineX = S + opts.crossAisleWidth / 2;
 
-  // A column with Racks has a Cooling_Unit at the outer end of each of its Rows with Racks, and
-  // the floor grows by its length, so the end aisle keeps the width `a` (decisions item 28).
-  const nearCooling = nearWidth > 0 ? COOLING_UNIT_LENGTH : 0;
-  const farCooling = farWidth > 0 ? COOLING_UNIT_LENGTH : 0;
-  const nearColumnEnd = a + nearCooling + nearWidth;
-  const crossEnd = nearColumnEnd + opts.crossAisleWidth;
-  const maxX = crossEnd + farWidth + farCooling + a;
-  const depth = rowsPerColumn * RACK_DEPTH + (rowsPerColumn + 1) * a;
+  // Along the hall: z_0 = a, z_(b+1) = z_b + L_b + g, and the far wall at Z.
+  const assignments = assignBlocks(rows);
+  const spans: { z: number; length: number; nearCount: number; farCount: number }[] = [];
+  let zNext = a;
+  for (const block of assignments) {
+    const nearCount = Math.ceil(block.rows.length / 2);
+    const length = nearCount * D + (nearCount - 1) * a;
+    spans.push({ z: zNext, length, nearCount, farCount: block.rows.length - nearCount });
+    zNext += length + g;
+  }
+  const lastSpan = spans[spans.length - 1];
+  const depth = lastSpan === undefined ? a : lastSpan.z + lastSpan.length + a;
   const bounds = rect(0, 0, maxX, depth);
-  const crossAisle = rect(nearColumnEnd, 0, crossEnd, depth);
-  const spineX = (nearColumnEnd + crossEnd) / 2;
+  const crossAisle = rect(S, 0, crossEnd, depth);
   const trayY = TRAY_BOTTOM_HEIGHT + TRAY_THICKNESS / 2;
+  const sideMinX = (side: HallSide): number => (side === "near" ? 0 : crossEnd);
+  const sideMaxX = (side: HallSide): number => (side === "near" ? S : maxX);
 
   const aisles: AisleSegment[] = [];
   const obstacles: Rect[] = [];
@@ -554,21 +633,39 @@ export function placeHall(
   const equipment = new Map<EntityKey, EquipmentGeometry>();
   const cableTrays: TraySegment[] = [];
   const coolingUnits: CoolingUnit[] = [];
+  const blocks: BlockPlacement[] = [];
+  const blockAisles: BlockAisle[] = [];
+  /** The Row placements of each side of each block, for `placeDecoration`. */
+  const sideLists: { side: HallSide; rows: RowPlacement[] }[] = [];
 
-  for (const column of [0, 1] as const) {
-    columns[column].forEach((row, indexInColumn) => {
+  assignments.forEach((block, b) => {
+    const span = spans[b];
+    if (span === undefined) return;
+    const zb = span.z;
+    const spanEnd = zb + span.length;
+    const prevSpan = spans[b - 1];
+    const nextSpan = spans[b + 1];
+    const nearList: RowPlacement[] = [];
+    const farList: RowPlacement[] = [];
+    block.rows.forEach((rowId, indexInBlock) => {
+      const row = rowOf.get(rowId);
+      if (row === undefined) return;
+      const side: HallSide = indexInBlock % 2 === 0 ? "near" : "far";
+      const indexOnSide = Math.floor(indexInBlock / 2);
+      const sideCount = side === "near" ? span.nearCount : span.farCount;
       const rowRacks = racksOf.get(row.id) ?? [];
       const length = rowRacks.length * RACK_WIDTH;
-      const minZ = a + indexInColumn * (RACK_DEPTH + a);
-      const maxZ = minZ + RACK_DEPTH;
-      const centreZ = minZ + RACK_DEPTH / 2;
-      const facing: Facing = indexInColumn % 2 === 0 ? -1 : 1;
-      const startX = column === 0 ? nearColumnEnd - length : crossEnd;
+      const minZ = zb + indexOnSide * (D + a);
+      const maxZ = minZ + D;
+      const centreZ = minZ + D / 2;
+      const facing: Facing = indexOnSide % 2 === 0 ? -1 : 1;
+      // The inner end at the cross aisle (Requirement 11, criterion 21).
+      const startX = side === "near" ? S - length : crossEnd;
       const endX = startX + length;
       const footprint = rect(startX, minZ, endX, maxZ);
-      // The outer end: the smaller x in the near column, the larger x in the far column.
+      // The outer end: the smaller x on the near side, the larger x on the far side.
       const cooling =
-        rowRacks.length > 0 ? placeCoolingUnit(row.id, column, startX, endX, minZ, maxZ) : null;
+        rowRacks.length > 0 ? placeCoolingUnit(row.id, side, startX, endX, minZ, maxZ) : null;
       if (cooling !== null) {
         coolingUnits.push(cooling);
         obstacles.push(
@@ -576,20 +673,36 @@ export function placeHall(
         );
       }
 
-      // The aisles run from the side wall to the cross aisle, so they join it.
-      const aisleMinX = column === 0 ? 0 : crossEnd;
-      const aisleMaxX = column === 0 ? nearColumnEnd : maxX;
-      const lowAisle = rect(aisleMinX, minZ - a, aisleMaxX, minZ);
-      const highAisle = rect(aisleMinX, maxZ, aisleMaxX, maxZ + a);
+      // The aisles run from the side wall to the cross aisle, so they join it (design choice 30,
+      // "The aisle of each face").
+      const aisleMinX = sideMinX(side);
+      const aisleMaxX = sideMaxX(side);
+      const low: { minZ: number; maxZ: number; kind: AisleKind } =
+        indexOnSide > 0
+          ? { minZ: minZ - a, maxZ: minZ, kind: "shared" }
+          : prevSpan === undefined
+            ? { minZ: 0, maxZ: zb, kind: "outer" }
+            : { minZ: prevSpan.z + prevSpan.length, maxZ: zb, kind: "block" };
+      const high: { minZ: number; maxZ: number; kind: AisleKind } =
+        indexOnSide < sideCount - 1
+          ? { minZ: maxZ, maxZ: maxZ + a, kind: "shared" }
+          : sideCount < span.nearCount || nextSpan === undefined
+            ? // A far side with one Row fewer, before its open Row band, or the far wall.
+              { minZ: maxZ, maxZ: maxZ + a, kind: "outer" }
+            : { minZ: spanEnd, maxZ: nextSpan.z, kind: "block" };
+      const lowAisle = rect(aisleMinX, low.minZ, aisleMaxX, low.maxZ);
+      const highAisle = rect(aisleMinX, high.minZ, aisleMaxX, high.maxZ);
       const frontAisle: AisleSegment = {
         rect: facing === -1 ? lowAisle : highAisle,
         row: row.id,
         face: "front",
+        kind: facing === -1 ? low.kind : high.kind,
       };
       const rearAisle: AisleSegment = {
         rect: facing === -1 ? highAisle : lowAisle,
         row: row.id,
         face: "rear",
+        kind: facing === -1 ? high.kind : low.kind,
       };
       aisles.push(frontAisle, rearAisle);
 
@@ -614,8 +727,8 @@ export function placeHall(
         }
       });
 
-      const trayMinX = column === 0 ? startX : spineX;
-      const trayMaxX = column === 0 ? spineX : endX;
+      const trayMinX = side === "near" ? startX : spineX;
+      const trayMaxX = side === "near" ? spineX : endX;
       const tray: TraySegment = {
         kind: "row",
         row: row.id,
@@ -653,12 +766,14 @@ export function placeHall(
         },
       ];
 
-      rowPlacements.set(row.id, {
+      const placed: RowPlacement = {
         id: row.id,
         position: row.position,
         availabilityZone: row.availabilityZone,
-        column,
-        indexInColumn,
+        block: block.id,
+        side,
+        indexInBlock,
+        indexOnSide,
         facing,
         footprint,
         frontAisle,
@@ -666,14 +781,48 @@ export function placeHall(
         signs,
         tray,
         racks: rackIds,
-      });
+      };
+      rowPlacements.set(row.id, placed);
+      (side === "near" ? nearList : farList).push(placed);
     });
-  }
+    sideLists.push({ side: "near", rows: nearList }, { side: "far", rows: farList });
 
-  if (rowsPerColumn > 0) {
-    // The cross tray joins the trays of every Row, from the first Row band to the last.
-    const firstZ = a + RACK_DEPTH / 2;
-    const lastZ = firstZ + (rowsPerColumn - 1) * (RACK_DEPTH + a);
+    // The floor band runs between the centre lines of the Block_Aisles around the block.
+    const bandMinZ = prevSpan === undefined ? 0 : (prevSpan.z + prevSpan.length + zb) / 2;
+    const bandMaxZ = nextSpan === undefined ? depth : (spanEnd + nextSpan.z) / 2;
+    const outline = rect(a / 2, zb - a / 2, maxX - a / 2, spanEnd + a / 2);
+    blocks.push({
+      ...block,
+      rows: [...block.rows],
+      index: b,
+      near: nearList.map((r) => r.id),
+      far: farList.map((r) => r.id),
+      rowsSpan: rect(0, zb, maxX, spanEnd),
+      band: rect(0, bandMinZ, maxX, bandMaxZ),
+      outline,
+      crossEntries: [
+        { x: spineX, z: outline.minZ },
+        { x: spineX, z: outline.maxZ },
+      ],
+    });
+    const nextBlock = assignments[b + 1];
+    if (nextSpan !== undefined && nextBlock !== undefined) {
+      blockAisles.push({
+        rect: rect(0, spanEnd, maxX, nextSpan.z),
+        near: rect(0, spanEnd, S, nextSpan.z),
+        far: rect(crossEnd, spanEnd, maxX, nextSpan.z),
+        crossing: rect(S, spanEnd, crossEnd, nextSpan.z),
+        between: [block.id, nextBlock.id],
+      });
+    }
+  });
+
+  const firstSpan = spans[0];
+  if (firstSpan !== undefined && lastSpan !== undefined) {
+    // The cross tray runs along the spine from the first Row band of the first block to the
+    // last Row band of the last, through every Block_Aisle, so every Row tray meets it.
+    const firstZ = firstSpan.z + D / 2;
+    const lastZ = lastSpan.z + lastSpan.length - D / 2;
     cableTrays.push({
       kind: "cross",
       row: null,
@@ -700,6 +849,8 @@ export function placeHall(
     entrance,
     aisles,
     crossAisle,
+    blocks,
+    blockAisles,
     obstacles,
     racks,
     rows: rowPlacements,
@@ -710,25 +861,30 @@ export function placeHall(
       bounds,
       crossAisle,
       entrance,
-      columns.map((column) =>
-        column.map((row) => rowPlacements.get(row.id)).filter((r) => r !== undefined),
-      ),
+      sideLists,
+      blockAisles,
       coolingUnits,
     ),
   };
+}
+
+/** The block that holds `row`, or undefined for a Row that the geometry does not hold. */
+export function blockOfRow(geometry: HallGeometry, row: RowId): BlockPlacement | undefined {
+  const id = geometry.rows.get(row)?.block;
+  return id === undefined ? undefined : geometry.blocks.find((block) => block.id === id);
 }
 
 // ---- Decoration ---------------------------------------------------------------------------------
 
 function placeCoolingUnit(
   row: RowId,
-  column: 0 | 1,
+  side: HallSide,
   startX: number,
   endX: number,
   minZ: number,
   maxZ: number,
 ): CoolingUnit {
-  const end = column === 0 ? "start" : "end";
+  const end = side === "near" ? "start" : "end";
   const minX = end === "start" ? startX - COOLING_UNIT_LENGTH : endX;
   const maxX = minX + COOLING_UNIT_LENGTH;
   const outerX = end === "start" ? minX : maxX;
@@ -758,17 +914,20 @@ function rowExtentX(
 }
 
 /**
- * Places the room (design choices 7 and 12): the tiled floor, the walls and ceiling, the door
- * behind the Hall_Entrance, a Light_Fixture along every front, rear, outer, and cross aisle, the
- * Cold_Aisles and Hot_Aisles between the Rows of each column with an aisle sign above each end,
- * and the Cooling_Units. `columns` holds the Row placements of each column, near wall first.
+ * Places the room (design choices 7 and 12): the tiled floor, the walls and ceiling over
+ * `bounds`, the door behind the Hall_Entrance on the spine, a Light_Fixture along every front,
+ * rear, and outer aisle, one along each Block_Aisle on each side of the cross aisle, and one
+ * along the spine, the Cold_Aisles and Hot_Aisles between neighbouring Rows of one side of one
+ * block with an aisle sign above each end, and the Cooling_Units. `sides` holds the Row
+ * placements of each side of each block, nearest the Hall_Entrance first.
  */
 function placeDecoration(
   dataHallId: DataHallId,
   bounds: Rect,
   crossAisle: Rect,
   entrance: Pose,
-  columns: readonly (readonly RowPlacement[])[],
+  sides: readonly { side: HallSide; rows: readonly RowPlacement[] }[],
+  blockAisles: readonly BlockAisle[],
   coolingUnits: CoolingUnit[],
 ): Decoration {
   const t = WALL_THICKNESS;
@@ -821,10 +980,23 @@ function placeDecoration(
     });
   };
 
-  for (const [column, rows] of columns.entries()) {
+  /** Along the centre line of `r`, from the side wall (inset) to the cross aisle. */
+  const lightAlong = (aisle: LightedAisleKind, side: HallSide, r: Rect): void => {
+    const z = (r.minZ + r.maxZ) / 2;
+    const wallEnd =
+      side === "near" ? r.minX + LIGHT_FIXTURE_END_INSET : r.maxX - LIGHT_FIXTURE_END_INSET;
+    const innerEnd = side === "near" ? r.maxX : r.minX;
+    light(
+      aisle,
+      vec3(Math.min(wallEnd, innerEnd), LIGHT_FIXTURE_HEIGHT, z),
+      vec3(Math.max(wallEnd, innerEnd), LIGHT_FIXTURE_HEIGHT, z),
+    );
+  };
+
+  for (const { side, rows } of sides) {
     rows.forEach((row, k) => {
-      // The aisle on the smaller-z side of `row`, between it and the Row before it, and after the
-      // last Row the outer aisle on its larger-z side.
+      // The aisle on the smaller-z side of `row`, between it and the Row before it on this side
+      // of this block, and after the last Row the aisle on its larger-z side.
       const bands: { aisle: AisleSegment; before: RowPlacement | null }[] = [
         { aisle: row.facing === -1 ? row.frontAisle : row.rearAisle, before: rows[k - 1] ?? null },
       ];
@@ -832,25 +1004,20 @@ function placeDecoration(
         bands.push({ aisle: row.facing === -1 ? row.rearAisle : row.frontAisle, before: null });
       }
       for (const { aisle, before } of bands) {
+        // A Block_Aisle takes its own Light_Fixtures below, none for the Rows beside it.
+        if (aisle.kind === "block") continue;
         const r = aisle.rect;
         const z = (r.minZ + r.maxZ) / 2;
-        const outer = before === null;
-        const wallEnd =
-          column === 0 ? r.minX + LIGHT_FIXTURE_END_INSET : r.maxX - LIGHT_FIXTURE_END_INSET;
-        const innerEnd = column === 0 ? r.maxX : r.minX;
-        light(
-          outer ? "outer" : aisle.face,
-          vec3(Math.min(wallEnd, innerEnd), LIGHT_FIXTURE_HEIGHT, z),
-          vec3(Math.max(wallEnd, innerEnd), LIGHT_FIXTURE_HEIGHT, z),
-        );
-        if (before === null) continue;
+        lightAlong(aisle.kind === "outer" ? "outer" : aisle.face, side, r);
+        // Only a shared aisle pairs two Rows, never a Block_Aisle or an outer aisle.
+        const kind = temperatureAisleKind(aisle);
+        if (before === null || kind === null) continue;
         const extents = [rowExtentX(before, units), rowExtentX(row, units)].filter(
           (e) => e !== null,
         );
         if (extents.length === 0) continue;
         const minX = Math.min(...extents.map((e) => e[0]));
         const maxX = Math.max(...extents.map((e) => e[1]));
-        const kind: TemperatureAisleKind = aisle.face === "front" ? "cold" : "hot";
         const pair: readonly [RowId, RowId] = [before.id, row.id];
         temperatureAisles.push({
           kind,
@@ -881,7 +1048,13 @@ function placeDecoration(
     });
   }
 
-  if (columns.some((rows) => rows.length > 0)) {
+  for (const blockAisle of blockAisles) {
+    lightAlong("block", "near", blockAisle.near);
+    lightAlong("block", "far", blockAisle.far);
+  }
+
+  // The cross fixture runs the length of the spine, through every Block_Aisle.
+  if (sides.some(({ rows }) => rows.length > 0)) {
     const x = (crossAisle.minX + crossAisle.maxX) / 2;
     light(
       "cross",
@@ -935,25 +1108,28 @@ function resolveOptions(options: Partial<GeometryOptions>): GeometryOptions {
       options.crossAisleWidth,
       DEFAULT_GEOMETRY_OPTIONS.crossAisleWidth,
     ),
+    racksPerRow: wholeRacksPerRow(options.racksPerRow),
   };
-  // Copied only when given, so the options of callers without a table keep their two keys.
+  // Copied only when given, so the options of callers without a table keep their three keys.
   if (options.faceFurniture !== undefined) resolved.faceFurniture = options.faceFurniture;
   return resolved;
+}
+
+/**
+ * A whole Racks_Per_Row within `CORE_SETTING_RANGES.racksPerRow`, else the default 20 for an
+ * absent, non-finite, fractional, or out-of-range value (design choice 31; Error Handling).
+ */
+function wholeRacksPerRow(value: number | undefined): number {
+  const { min, max } = CORE_SETTING_RANGES.racksPerRow;
+  return value !== undefined && Number.isInteger(value) && value >= min && value <= max
+    ? value
+    : DEFAULT_GEOMETRY_OPTIONS.racksPerRow;
 }
 
 function atLeastMinimum(value: number | undefined, fallback: number): number {
   return value !== undefined && Number.isFinite(value)
     ? Math.max(MIN_AISLE_WIDTH, value)
     : fallback;
-}
-
-/** Orders Rows and Racks by `position`, then by identifier in code-unit order. */
-function byPositionThenId(
-  a: { position: number; id: string },
-  b: { position: number; id: string },
-): number {
-  if (a.position !== b.position) return a.position - b.position;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
 /**

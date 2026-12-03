@@ -85,6 +85,7 @@ function stateOf(health: Record<EntityKey, HealthState>, omit: EntityKey[] = [])
   });
   const present = [e1, e2, e3, e4, e5, e6].filter((k) => !omit.includes(k));
   const response: LayoutAndState = {
+    racksPerRow: 20,
     dataHall: {
       id: "c1:region-1" as DataHallId,
       connectionId: "c1" as ConnectionId,

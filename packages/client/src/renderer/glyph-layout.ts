@@ -427,6 +427,22 @@ export interface TextLabel {
    * Short_Rack_Name and the Row sign titles (hall-polish design choice 10).
    */
   weight?: TextWeight;
+  /**
+   * The factor, from `MIN_WIDTH_SCALE` to 1 and 1 by default, that `labelInstances` multiplies
+   * into the `right` axis of each glyph's offset and width, so a floor name narrows to fit its
+   * place. The em height, which the size laws read, is unchanged (hall-polish design choice 29).
+   */
+  widthScale?: number;
+}
+
+/** The narrowest `TextLabel.widthScale` (hall-polish design choice 29). */
+export const MIN_WIDTH_SCALE = 0.6;
+
+/** A label's `widthScale`, clamped to [`MIN_WIDTH_SCALE`, 1]; 1 when unset or not finite. */
+function labelWidthScale(label: TextLabel): number {
+  const s = label.widthScale;
+  if (s === undefined || !Number.isFinite(s)) return 1;
+  return Math.min(1, Math.max(MIN_WIDTH_SCALE, s));
 }
 
 /** The two weights of the Hall_View atlases (hall-polish design choice 10). */
@@ -476,10 +492,11 @@ export function labelInstances(
   labels.forEach((label, i) => {
     const { center, right, up, normal } = label.frame;
     const color = srgbHexToLinear(label.color);
+    const sx = labelWidthScale(label);
     for (const quad of (layouts[i] as TextLayout).quads) {
-      const origin: Vec3 = add3(center, add3(scale3(right, quad.x), scale3(up, quad.y)));
+      const origin: Vec3 = add3(center, add3(scale3(right, quad.x * sx), scale3(up, quad.y)));
       matrices.set(
-        mat4FromBasis(scale3(right, quad.width), scale3(up, quad.height), normal, origin),
+        mat4FromBasis(scale3(right, quad.width * sx), scale3(up, quad.height), normal, origin),
         n * 16,
       );
       uvRects.set([quad.u0, quad.v0, quad.u1, quad.v1], n * 4);

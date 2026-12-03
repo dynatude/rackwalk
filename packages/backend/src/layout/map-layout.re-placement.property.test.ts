@@ -294,23 +294,26 @@ function withDerivedDefinition(
       },
     });
   });
+  const layoutDefinition: LayoutDefinition = {
+    connectionId: hall.connectionId,
+    regionName: hall.regionName,
+    rows: hall.rows.map(({ position, availabilityZone }) => ({ position, availabilityZone })),
+    racks: hall.rows.flatMap((row) =>
+      row.racks.map(({ position, rackKind }) => ({
+        rowPosition: row.position,
+        position,
+        rackKind,
+      })),
+    ),
+    entries: entries.map(({ entry }) => entry),
+  };
   const definition: LayoutDefinitionCase = {
-    layoutDefinition: {
-      connectionId: hall.connectionId,
-      regionName: hall.regionName,
-      rows: hall.rows.map(({ position, availabilityZone }) => ({ position, availabilityZone })),
-      racks: hall.rows.flatMap((row) =>
-        row.racks.map(({ position, rackKind }) => ({
-          rowPosition: row.position,
-          position,
-          rackKind,
-        })),
-      ),
-      entries: entries.map(({ entry }) => entry),
-    },
+    layoutDefinition,
     entries,
     inEffectOptions: c.input.options,
     outOfRangeOptions: [],
+    ignored: [],
+    layoutDefinitions: [layoutDefinition],
   };
   return {
     ...c,

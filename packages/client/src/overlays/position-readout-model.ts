@@ -12,13 +12,35 @@
 // - anywhere else in the column: an end aisle, with the Rows whose segments or ends the camera
 //   stands by (between the Row ends and the side wall, or past the Racks of a shared aisle);
 // - outside the bounds: no place, and the readout names the Region alone.
+//
+// Before all of these, a Block_Aisle (hall-polish task 45.1, design choice 34): its side part, with
+// the Rows whose face looks onto that part and whose x extent holds the camera, or its crossing
+// with the cross aisle. `blockAt` names the block or the Block_Aisle at the point, and the readout
+// puts that name before the place.
 import type { DataHallId, RowId } from "@rackwalk/contract";
-import type { HallGeometry, RowPlacement } from "../geometry/place-hall.js";
+import type { BlockAssignment } from "../geometry/blocks.js";
+import {
+  type BlockAisle,
+  type BlockPlacement,
+  blockOfRow,
+  type HallGeometry,
+  type HallSide,
+  type RowPlacement,
+} from "../geometry/place-hall.js";
 import { rectContains, type Vec2 } from "../geometry/vec.js";
 import { shortRowName } from "../render-model/short-names.js";
+import { NO_AVAILABILITY_ZONE_TEXT } from "../render-model/static-hall.js";
 
 /** The kinds of place that the Position_Readout names. */
-export type PositionPlaceKind = "cold" | "hot" | "outer" | "end" | "cross" | "above-row" | "none";
+export type PositionPlaceKind =
+  | "cold"
+  | "hot"
+  | "outer"
+  | "end"
+  | "cross"
+  | "above-row"
+  | "block-aisle"
+  | "none";
 
 export interface PositionReadout {
   dataHall: DataHallId;
@@ -26,13 +48,80 @@ export interface PositionReadout {
   place: PositionPlaceKind;
   /** The Short_Row_Names of the Rows beside the camera, in hall order. */
   rows: readonly string[];
+  /**
+   * The block part: `Zone <name>` or `No Availability Zone` for a block, `Block aisle between
+   * <block> and <block>` for a Block_Aisle (the block nearer the Hall_Entrance first); null
+   * outside the bounds or without Rows.
+   */
+  block: string | null;
+  /** True in the crossing of a Block_Aisle and the cross aisle. */
+  crossing: boolean;
 }
 
-/** The Rows of one column, near wall first. */
-function columnRows(geometry: HallGeometry, column: 0 | 1): RowPlacement[] {
-  return [...geometry.rows.values()]
-    .filter((row) => row.column === column)
-    .sort((a, b) => a.indexInColumn - b.indexInColumn);
+/** The block or the Block_Aisle at a floor point (design choice 34). */
+export type BlockAt =
+  | { kind: "block"; block: BlockPlacement }
+  | { kind: "block-aisle"; aisle: BlockAisle; crossing: boolean };
+
+/** `Zone <name>` for a Zone_Block, `No Availability Zone` for the Regional_Block. */
+export function blockText(block: Pick<BlockAssignment, "availabilityZone">): string {
+  return block.availabilityZone === null
+    ? NO_AVAILABILITY_ZONE_TEXT
+    : `Zone ${block.availabilityZone}`;
+}
+
+/** The distance along the hall (z) from `z` to the Row's footprint. */
+function distanceAlong(row: RowPlacement, z: number): number {
+  return Math.max(0, row.footprint.minZ - z, z - row.footprint.maxZ);
+}
+
+/**
+ * The Block_Aisle at `p`, or else the block of the Row nearest `p` along the hall (ties to the
+ * lower block index, then the lower `indexInBlock`); null outside the bounds or without Rows.
+ */
+export function blockAt(geometry: HallGeometry, p: Vec2): BlockAt | null {
+  if (!rectContains(geometry.bounds, p)) return null;
+  for (const aisle of geometry.blockAisles) {
+    if (rectContains(aisle.rect, p)) {
+      return { kind: "block-aisle", aisle, crossing: rectContains(aisle.crossing, p) };
+    }
+  }
+  let nearest: { row: RowPlacement; block: BlockPlacement; d: number } | null = null;
+  for (const row of geometry.rows.values()) {
+    const block = blockOfRow(geometry, row.id);
+    if (block === undefined) continue;
+    const d = distanceAlong(row, p.z);
+    if (
+      nearest === null ||
+      d < nearest.d ||
+      (d === nearest.d &&
+        (block.index < nearest.block.index ||
+          (block.index === nearest.block.index && row.indexInBlock < nearest.row.indexInBlock)))
+    ) {
+      nearest = { row, block, d };
+    }
+  }
+  return nearest === null ? null : { kind: "block", block: nearest.block };
+}
+
+/** The block part of the readout for a `blockAt` result. */
+function blockAtText(geometry: HallGeometry, at: BlockAt): string {
+  if (at.kind === "block") return blockText(at.block);
+  const [first, second] = at.aisle.between.map((id) => {
+    const block = geometry.blocks.find((b) => b.id === id);
+    return block === undefined ? "" : blockText(block);
+  });
+  return `Block aisle between ${first} and ${second}`;
+}
+
+/** The index of the block that holds `row`, 0 at the wall behind the Hall_Entrance. */
+function blockIndex(geometry: HallGeometry, row: RowPlacement): number {
+  return blockOfRow(geometry, row.id)?.index ?? 0;
+}
+
+/** The Rows of one side in hall order: block index, then `indexOnSide`. */
+function columnRows(geometry: HallGeometry, side: HallSide): RowPlacement[] {
+  return [...geometry.rows.values()].filter((row) => row.side === side).sort(byHallOrder(geometry));
 }
 
 /** The x extent of a Row with its Cooling_Unit; null for a Row without Racks. */
@@ -53,8 +142,13 @@ function inBand(row: RowPlacement, z: number): boolean {
   return z >= row.footprint.minZ && z <= row.footprint.maxZ;
 }
 
-function byHallOrder(a: RowPlacement, b: RowPlacement): number {
-  return a.column - b.column || a.indexInColumn - b.indexInColumn;
+/** Hall order of Rows: side (near first), then block index, then `indexOnSide`. */
+function byHallOrder(geometry: HallGeometry): (a: RowPlacement, b: RowPlacement) => number {
+  const side = (row: RowPlacement): number => (row.side === "near" ? 0 : 1);
+  return (a, b) =>
+    side(a) - side(b) ||
+    blockIndex(geometry, a) - blockIndex(geometry, b) ||
+    a.indexOnSide - b.indexOnSide;
 }
 
 /** The place kind and the Rows beside the camera at the floor point `p`. */
@@ -63,16 +157,27 @@ export function placeOf(
   p: Vec2,
 ): { place: PositionPlaceKind; rows: RowId[] } {
   if (!rectContains(geometry.bounds, p)) return { place: "none", rows: [] };
+  for (const blockAisle of geometry.blockAisles) {
+    if (!rectContains(blockAisle.rect, p)) continue;
+    if (rectContains(blockAisle.crossing, p)) return { place: "block-aisle", rows: [] };
+    const beside = columnRows(geometry, p.x < geometry.crossAisle.minX ? "near" : "far").filter(
+      (row) =>
+        [row.frontAisle, row.rearAisle].some(
+          (segment) => segment.kind === "block" && rectContains(segment.rect, p),
+        ) && withinX(rowExtentX(geometry, row), p.x),
+    );
+    return { place: "block-aisle", rows: beside.map((row) => row.id) };
+  }
   for (const aisle of geometry.decoration.temperatureAisles) {
     if (rectContains(aisle.rect, p)) return { place: aisle.kind, rows: [...aisle.rows] };
   }
   if (rectContains(geometry.crossAisle, p)) {
     const beside = [...geometry.rows.values()]
       .filter((row) => row.racks.length > 0 && inBand(row, p.z))
-      .sort(byHallOrder);
+      .sort(byHallOrder(geometry));
     return { place: "cross", rows: beside.map((row) => row.id) };
   }
-  const rows = columnRows(geometry, p.x < geometry.crossAisle.minX ? 0 : 1);
+  const rows = columnRows(geometry, p.x < geometry.crossAisle.minX ? "near" : "far");
   const above = rows.find((row) => inBand(row, p.z) && withinX(rowExtentX(geometry, row), p.x));
   if (above !== undefined) return { place: "above-row", rows: [above.id] };
 
@@ -97,11 +202,14 @@ export function positionReadout(
   regionName: string,
 ): PositionReadout {
   const { place, rows } = placeOf(geometry, p);
+  const at = place === "none" ? null : blockAt(geometry, p);
   return {
     dataHall: geometry.dataHallId,
     regionName,
     place,
     rows: rows.map((row) => shortRowName(row, geometry.dataHallId)),
+    block: at === null ? null : blockAtText(geometry, at),
+    crossing: at?.kind === "block-aisle" && at.crossing,
   };
 }
 
@@ -112,6 +220,7 @@ const PLACE_NAMES: Readonly<Record<Exclude<PositionPlaceKind, "none">, string>> 
   end: "End aisle",
   cross: "Cross aisle",
   "above-row": "Above",
+  "block-aisle": "Block aisle",
 };
 
 function rowList(rows: readonly string[]): string {
@@ -123,6 +232,10 @@ function rowList(rows: readonly string[]): string {
 export function placeText(readout: PositionReadout): string {
   const { place, rows } = readout;
   if (place === "none") return "";
+  if (place === "block-aisle") {
+    if (readout.crossing) return "in the cross aisle";
+    return rows.length === 0 ? "" : `by ${rowList(rows)}`;
+  }
   const name = PLACE_NAMES[place];
   if (place === "above-row") return `${name} ${rowList(rows)}`;
   if (rows.length === 0) return name;
@@ -130,16 +243,24 @@ export function placeText(readout: PositionReadout): string {
   return `${name} ${rows.length === 1 && preposition === "between" ? "by" : preposition} ${rowList(rows)}`;
 }
 
-/** The line that the Position_Readout shows: the Region name, then the place. */
-export function positionReadoutText(readout: PositionReadout): string {
+/**
+ * The parts after the Region name: the block and the place, or for a Block_Aisle one part, the
+ * Block_Aisle with its Rows or its crossing after a comma (design choice 34).
+ */
+function readoutParts(readout: PositionReadout): string[] {
   const place = placeText(readout);
-  return place === "" ? readout.regionName : `${readout.regionName} · ${place}`;
+  if (readout.place === "block-aisle" && readout.block !== null) {
+    return [place === "" ? readout.block : `${readout.block}, ${place}`];
+  }
+  return [readout.block, place].filter((part): part is string => part !== null && part !== "");
+}
+
+/** The line that the Position_Readout shows: the Region name, the block, then the place. */
+export function positionReadoutText(readout: PositionReadout): string {
+  return [readout.regionName, ...readoutParts(readout)].join(" · ");
 }
 
 /** The text that the Screen_Reader_Live_Region speaks for the `r` key (criterion 15). */
 export function positionAnnouncement(readout: PositionReadout): string {
-  const place = placeText(readout);
-  return place === ""
-    ? `Position: ${readout.regionName}.`
-    : `Position: ${readout.regionName}, ${place}.`;
+  return `Position: ${[readout.regionName, ...readoutParts(readout)].join(", ")}.`;
 }

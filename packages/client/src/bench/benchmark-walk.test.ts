@@ -72,7 +72,7 @@ interface HallCase {
 
 const CASES: HallCase[] = [
   {
-    name: "front target in the near column, uneven Rows",
+    name: "front target on the far side, uneven Rows",
     rows: [row("r1", 4), row("r2", 2), row("r3", 3), row("r4", 5), row("r5", 1)],
     extras: {
       components: [...ports("r2-e-2", "front", 4, "f"), ...ports("r4-e-1", "rear", 2, "b")],
@@ -81,7 +81,7 @@ const CASES: HallCase[] = [
     row: "r2",
   },
   {
-    name: "rear target in the far column",
+    name: "rear target on the near side",
     rows: [row("r1", 3), row("r2", 3), row("r3", 3), row("r4", 3)],
     extras: { components: ports("r3-e-2", "rear", 3, "p") },
     target: { rack: "r3-rack-2", face: "rear", components: 3 },
@@ -102,7 +102,7 @@ const CASES: HallCase[] = [
     row: "r2",
   },
   {
-    name: "wider aisles with a front target in the far column",
+    name: "wider aisles with a front target on the far side",
     rows: [row("r1", 2), row("r2", 4), row("r3", 3), row("r4", 2)],
     extras: {
       components: ports("r4-e-1", "front", 2, "p"),
@@ -220,7 +220,7 @@ describe("benchmarkWalk over fixed halls", () => {
       const cross = walksOf(walk, "cross-aisle");
       for (const s of cross) expect(inRect(geometry.crossAisle, s)).toBe(true);
       const tray = must(geometry.cableTrays.find((t) => t.kind === "cross"));
-      if (tray.to.z - tray.from.z === 0) return; // One Row per column: no tray between Rows.
+      if (tray.to.z - tray.from.z === 0) return; // One Row per side: no tray between Rows.
       const under = cross.filter((s) => s.from.x === tray.from.x && s.to.x === tray.from.x);
       const overlap = Math.max(
         0,
@@ -389,9 +389,10 @@ describe("walkLegs", () => {
   it("captions each leg with its aisle, the Row's short name, and what it shows", () => {
     const { state, geometry } = fixedHall(must(CASES[0]).rows, must(CASES[0]).extras);
     const walk = benchmarkWalk(geometry, state);
-    const legs = walkLegs(walk);
+    const legs = walkLegs(walk, geometry);
+    // r2's front aisle is the near outer aisle, on the Hall_Entrance's line (blocks start at z = a),
+    // so the walk starts on the front aisle without a cross-aisle leg.
     expect(legs.map((l) => l.leg)).toEqual([
-      "cross-aisle",
       "front-aisle",
       "stop",
       "front-aisle",
@@ -400,15 +401,17 @@ describe("walkLegs", () => {
       "cross-aisle",
       "outer-aisle",
     ]);
+    // Each caption starts with the block part of the readout at the leg's start (hall-polish
+    // task 45.2, design choice 34). This hall is one zone block, so no leg splits at a Block_Aisle.
+    expect(legs.map((l) => l.block)).toEqual(Array(7).fill("Zone az-1"));
     expect(legs.map((l) => l.caption)).toEqual([
-      "Cross aisle beside r2: the aisle between the ends of the rows, under the cross cable tray that carries cables between rows.",
-      "Front aisle of r2: the front panels, with their status lights, power indicators, and VM markers.",
-      "Stop in the front aisle of r2: the rack with the most components, facing its front panels.",
-      "Front aisle of r2: the front panels, with their status lights, power indicators, and VM markers.",
-      "End of r2: round the end of the row from its front aisle to its rear aisle.",
-      "Rear aisle of r2: the rear panels, with their ports and the cables that rise to the trays overhead.",
-      "Cross aisle beside r2: the aisle between the ends of the rows, under the cross cable tray that carries cables between rows.",
-      "Outer aisle from r2 back to the entrance: the rack beacons along the rows and the hall walls.",
+      "Zone az-1. Front aisle of r2: the front panels, with their status lights, power indicators, and VM markers.",
+      "Zone az-1. Stop in the front aisle of r2: the rack with the most components, facing its front panels.",
+      "Zone az-1. Front aisle of r2: the front panels, with their status lights, power indicators, and VM markers.",
+      "Zone az-1. End of r2: round the end of the row from its front aisle to its rear aisle.",
+      "Zone az-1. Rear aisle of r2: the rear panels, with their ports and the cables that rise to the trays overhead.",
+      "Zone az-1. Cross aisle beside r2: the aisle between the ends of the rows, under the cross cable tray that carries cables between rows.",
+      "Zone az-1. Outer aisle from r2 back to the entrance: the rack beacons along the rows and the hall walls.",
     ]);
     // The legs cover the lap end to end, and each starts at the walk's pose at its start.
     let clock = 0;
@@ -423,9 +426,12 @@ describe("walkLegs", () => {
 
   it("is one entrance stop in a hall without Racks", () => {
     const { state, geometry } = fixedHall([row("r1", 0)]);
-    const legs = walkLegs(benchmarkWalk(geometry, state));
+    const legs = walkLegs(benchmarkWalk(geometry, state), geometry);
     expect(legs).toHaveLength(1);
-    expect(legs[0]?.caption).toBe("Hall entrance: this hall has no racks to walk past yet.");
+    expect(legs[0]?.block).toBe("Zone az-1");
+    expect(legs[0]?.caption).toBe(
+      "Zone az-1. Hall entrance: this hall has no racks to walk past yet.",
+    );
     expect(legs[0]?.pose).toEqual(geometry.entrance);
   });
 });

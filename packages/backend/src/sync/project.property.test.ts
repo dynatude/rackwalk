@@ -15,7 +15,10 @@
 // `status` Health_Signals of its items rewritten, so that Health_States change and Equipment turns
 // Critical, and can lose every item of one Region, so that a Data_Hall is removed. `next` can also
 // carry a renamed Cloud_Connection, a changed Cloud_Connection_Status, or a later computation time
-// past the Staleness_Threshold. The open set is none, all, or some of the Data_Halls of the two
+// past the Staleness_Threshold, and WorldSettings whose `layoutDefinitions` set, for some of its
+// Data_Halls, another allowed Racks_Per_Row, an out-of-range one, or none, recomputed through
+// `recompute`, so that updates hold `racks-per-row` changes for open and for closed Data_Halls.
+// The open set is none, all, or some of the Data_Halls of the two
 // states, and can hold Data_Halls that neither state holds, of the same and of another
 // Cloud_Connection.
 //
@@ -33,7 +36,8 @@
 //   `prev`, whether its Data_Hall is open or not, with the Equipment_Kind, the entity name, the
 //   Data_Hall, the Rack, and the reason of `next` (Req 8.13, 8.14).
 // Every run also checks that a client with every Data_Hall open receives the update whole, that
-// the `hall` part of an open Data_Hall whose Health_State changed carries the change, and that
+// the `hall` part of an open Data_Hall whose Health_State changed carries the change, that a
+// `racks-per-row` change reaches the client only in the `hall` part of an open Data_Hall, and that
 // projecting leaves the update unchanged.
 import {
   type Component,
@@ -48,6 +52,7 @@ import {
   type Inventory,
   type ItemKey,
   type KindName,
+  type LayoutDefinition,
   type Link,
   type PairAssociations,
   STATUS_SIGNAL,
@@ -66,7 +71,7 @@ import { resolveLayoutOptions } from "../layout/options.js";
 import { applyRefresh } from "./apply-refresh.js";
 import { diff } from "./diff.js";
 import { projectUpdate } from "./project.js";
-import { createWorldState, emptyInventory, type WorldState } from "./world-state.js";
+import { createWorldState, emptyInventory, recompute, type WorldState } from "./world-state.js";
 
 // ---------------------------------------------------------------------------------------------
 // Cases
@@ -96,7 +101,31 @@ interface ScopingPlan {
   readonly openMode: "none" | "all" | "some";
   readonly openMask: readonly boolean[];
   readonly foreign: readonly Foreign[];
+  /**
+   * The Racks_Per_Row that a Layout_Definition of `next` sets for each Data_Hall of `next`, by
+   * the hall's index modulo the length: none (no Layout_Definition), an allowed value, or an
+   * out-of-range one; empty leaves `next` without Layout_Definitions.
+   */
+  readonly racksPerRowTape: readonly RacksPerRowChoice[];
 }
+
+type RacksPerRowChoice =
+  | { readonly set: "none" }
+  | { readonly set: "value"; readonly value: number };
+
+const arbRacksPerRowChoice: fc.Arbitrary<RacksPerRowChoice> = fc.oneof(
+  { arbitrary: fc.constant<RacksPerRowChoice>({ set: "none" }), weight: 2 },
+  {
+    arbitrary: fc.integer({ min: 1, max: 50 }).map((value) => ({ set: "value", value }) as const),
+    weight: 3,
+  },
+  {
+    arbitrary: fc
+      .constantFrom(0, -3, 51, 200, 2.5)
+      .map((value) => ({ set: "value", value }) as const),
+    weight: 1,
+  },
+);
 
 function weighted<T>(...options: readonly [T, number][]): fc.Arbitrary<T> {
   return fc.oneof(...options.map(([value, weight]) => ({ arbitrary: fc.constant(value), weight })));
@@ -117,6 +146,10 @@ const arbScopingPlan: fc.Arbitrary<ScopingPlan> = fc.record({
   openMode: weighted<ScopingPlan["openMode"]>(["some", 4], ["none", 1], ["all", 1]),
   openMask: fc.array(fc.boolean(), { minLength: 1, maxLength: 6 }),
   foreign: fc.subarray<Foreign>(["absent-region", "other-connection"]),
+  racksPerRowTape: fc.oneof(
+    { arbitrary: fc.constant<RacksPerRowChoice[]>([]), weight: 1 },
+    { arbitrary: fc.array(arbRacksPerRowChoice, { minLength: 1, maxLength: 4 }), weight: 2 },
+  ),
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -244,6 +277,32 @@ function latestStamp(...inventories: readonly Inventory[]): number {
   return latest;
 }
 
+/**
+ * The Layout_Definitions of `next` that set only a Racks_Per_Row, one for each Data_Hall of the
+ * state whose choice on the tape is a value; an out-of-range value counts as not set (Req 3.22).
+ */
+function layoutDefinitionsOf(plan: ScopingPlan, state: WorldState): LayoutDefinition[] {
+  const tape = plan.racksPerRowTape;
+  if (tape.length === 0) {
+    return [];
+  }
+  const definitions: LayoutDefinition[] = [];
+  state.layout.dataHalls.forEach(({ regionName }, index) => {
+    const choice = tape[index % tape.length];
+    if (choice?.set === "value") {
+      definitions.push({
+        connectionId: state.connectionId,
+        regionName,
+        options: { racksPerRow: choice.value },
+        rows: [],
+        racks: [],
+        entries: [],
+      });
+    }
+  });
+  return definitions;
+}
+
 interface Worlds {
   readonly prev: WorldState;
   readonly next: WorldState;
@@ -277,11 +336,15 @@ function worldsOf(plan: ScopingPlan): Worlds {
     plan.end === "nothing"
       ? emptyInventory(connectionId)
       : withoutRegion(withStatuses(sequence.final, plan.statusTape), plan.dropRegion);
-  let next = applyRefresh(
-    prev,
-    { inventory: reported, order: order(100_000) },
-    plan.stale ? now + 4 * REFRESH_INTERVAL : now,
-  );
+  const nextTime = plan.stale ? now + 4 * REFRESH_INTERVAL : now;
+  let next = applyRefresh(prev, { inventory: reported, order: order(100_000) }, nextTime);
+  const definitions = layoutDefinitionsOf(plan, next);
+  if (definitions.length > 0) {
+    next = recompute(
+      { ...next, settings: { ...next.settings, layoutDefinitions: definitions } },
+      nextTime,
+    );
+  }
   if (plan.rename) {
     next = { ...next, connectionName: `${prev.connectionName} (renamed)` };
   }
@@ -505,6 +568,13 @@ describe("Feature: hall-model, Property 35: State_Sync scoping projection", () =
             }
           }
 
+          // A `racks-per-row` change reaches a client only in the hall part of an open Data_Hall.
+          for (const part of projected.parts) {
+            if (part.kind === "hall" && part.changes.some((c) => c.change === "racks-per-row")) {
+              expect(open.has(part.dataHall)).toBe(true);
+            }
+          }
+
           // A client with every Data_Hall open receives every change.
           expect(projectUpdate(update, new Set(ids), "administrator")).toEqual(update);
           expect(update).toEqual(copy);
@@ -565,6 +635,21 @@ describe("Feature: hall-model, Property 35: State_Sync scoping projection", () =
             seen.add("closed-hall-dropped");
           }
         }
+        for (const part of update.parts) {
+          if (part.kind !== "hall") {
+            continue;
+          }
+          const change = part.changes.find((c) => c.change === "racks-per-row");
+          if (change === undefined) {
+            continue;
+          }
+          const isNew = !worlds.prev.layout.dataHalls.some(({ id }) => id === part.dataHall);
+          const where = open.has(part.dataHall) ? "open" : "closed";
+          seen.add(`racks-per-row-${isNew ? "new" : "changed"}-${where}`);
+          if (change.racksPerRow !== 20) {
+            seen.add("racks-per-row-from-definition");
+          }
+        }
         if (update.parts.length > 0 && projected.parts.length === 0) {
           seen.add("nothing-for-client");
         }
@@ -584,6 +669,11 @@ describe("Feature: hall-model, Property 35: State_Sync scoping projection", () =
         "closed-hall-trimmed",
         "closed-hall-dropped",
         "nothing-for-client",
+        "racks-per-row-new-open",
+        "racks-per-row-new-closed",
+        "racks-per-row-changed-open",
+        "racks-per-row-changed-closed",
+        "racks-per-row-from-definition",
       ]) {
         expect(seen, label).toContain(label);
       }

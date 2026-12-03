@@ -13,8 +13,11 @@ import type { HealthSource } from "../health/displayed-health.js";
 import { HEALTH_COLOURS } from "../overlays/palette.js";
 import { fromLayoutAndState } from "../state/displayed-state.js";
 import { PLAIN_RACK_LOOK } from "./appearances.js";
+import { rackTopColours } from "./block-marks.js";
+import { blockTints } from "./block-tint.js";
 import { HEALTH_ICON, HEALTH_ICON_SHAPE, HEALTH_ICON_SHAPES } from "./health-icons.js";
 import {
+  AISLE_STRIP_INSET,
   BLINK_PERIOD_MS,
   type BoxInstance,
   beaconArrays,
@@ -78,8 +81,9 @@ describe("buildStaticHall", () => {
   it("draws the Rack_Frame of each Rack at the placed box, with Blanking_Panels in its empty Rack_Slots", () => {
     const { state, geometry } = hall();
     const model = buildStaticHall(geometry, state, measure);
+    const tops = rackTopColours(geometry, blockTints(geometry));
     for (const placed of geometry.racks.values()) {
-      const boxes = rackBoxes(placed);
+      const boxes = rackBoxes(placed, undefined, tops.get(placed.id));
       // Two side panels, four posts, the top cap, and the plinth; then a Blanking_Panel on the
       // front and the rear of each of the 20 empty Rack_Slots (hall-polish, decisions item 16).
       expect(boxes).toHaveLength(8 + 2 * 20);
@@ -202,6 +206,41 @@ describe("floorBoxes", () => {
     const boxes = floorBoxes(geometry);
     expect(boxes.filter((b) => b.color === STATIC_HALL_COLOURS.floor)).toHaveLength(1);
     expect(boxes.filter((b) => b.color === STATIC_HALL_COLOURS.aisle)).toHaveLength(7);
+  });
+
+  it("draws a strip on the near and the far part of each Block_Aisle, none on its crossing", () => {
+    const response = fixedHallResponse([
+      { id: "row-1", racks: [rack("a", 1)] },
+      { id: "row-2", racks: [rack("b", 1)] },
+      { id: "row-3", racks: [rack("c", 1)] },
+    ]);
+    const zones = ["az-1", "az-2", "az-3"];
+    for (const [i, row] of response.dataHall.rows.entries())
+      row.availabilityZone = zones[i] ?? null;
+    const geometry = placeHall(fromLayoutAndState(response).layout);
+    expect(geometry.blockAisles.length).toBeGreaterThan(0);
+    const strips = floorBoxes(geometry).filter((b) => b.color === STATIC_HALL_COLOURS.aisle);
+    const inside = (
+      b: BoxInstance,
+      r: { minX: number; maxX: number; minZ: number; maxZ: number },
+    ) =>
+      boxMin(b).x >= r.minX - EPS &&
+      boxMax(b).x <= r.maxX + EPS &&
+      boxMin(b).z >= r.minZ - EPS &&
+      boxMax(b).z <= r.maxZ + EPS;
+    const fills = (r: { minX: number; maxX: number; minZ: number; maxZ: number }) =>
+      strips.some(
+        (b) =>
+          inside(b, r) &&
+          Math.abs(b.size.x - (r.maxX - r.minX - 2 * AISLE_STRIP_INSET)) < EPS &&
+          Math.abs(b.size.z - (r.maxZ - r.minZ - 2 * AISLE_STRIP_INSET)) < EPS,
+      );
+    for (const aisle of geometry.blockAisles) {
+      expect(fills(aisle.near)).toBe(true);
+      expect(fills(aisle.far)).toBe(true);
+      // The crossing lies in the cross aisle, whose strip covers it: no strip of its own.
+      expect(strips.filter((b) => inside(b, aisle.crossing))).toHaveLength(0);
+    }
   });
 });
 

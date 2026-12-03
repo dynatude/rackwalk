@@ -820,10 +820,279 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
 - [x] 36. Final checkpoint - Ensure all tests pass
   - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order, then `npm run test:browser --workspace=@rackwalk/client` once. Ensure all tests pass, ask the user if questions arise.
 
+### Zone blocks (amendment of 2026-12-02)
+
+Tasks 37 to 48 build the zone-block amendment of `design.md` ("The zone blocks (amendment of 2026-12-02)", design choices 28 to 35, Properties 39 to 47, and the extended Properties 2, 11, and 20). They read the block geometry of hall-view and define none of it.
+
+**Prerequisite.** These tasks need hall-view tasks 22 to 25 (`.kiro/specs/hall-view/tasks.md`) done first, above all task 24.2 (`placeHall` with `blocks`, `blockAisles`, `AisleSegment.kind`, and the `RowPlacement` fields `block`, `side`, `indexInBlock`, and `indexOnSide`) and task 25.1 (`placeDecoration` over the sides of each block, with the `LightedAisleKind` `block` and the Block_Aisle Light_Fixtures). Those hall-view tasks in turn need hall-model tasks 19 and 20 (`.kiro/specs/hall-model/tasks.md`: `LayoutAndState.racksPerRow`, the `racks-per-row` HallChange, and `DisplayedState.racksPerRow`). Task 44 also needs hall-view task 27 (`blockOutlines` and the outlines on the Overview_Map), and task 45 needs hall-view tasks 25.7 and 25.8 (the Benchmark_Walk and the Position_Readout ordered by side and block). Task 37 checks for all of them and is the first wave of these tasks in the Task Dependency Graph.
+
+**Keeping the build green.** From task 38 to task 47, `npm run build` and `npm run typecheck` pass after every sub-task: where a sub-task changes a signature that a test calls, it changes the call with the smallest change that compiles, such as passing the geometry to `walkLegs`. The only tests that may fail in that span are the assertions that task 47 lists, because they hold today's classing, readout text, captions, or Legend groups. Task 48 is the first checkpoint at which every test passes.
+
+**Tests and baselines that hall-view also changes.** hall-view task 28 restates several of the same files for the arrangement of Rows in blocks (columns become sides and blocks). Each sub-task of task 47 runs after the hall-view sub-task that changes the same file, and changes only what this amendment adds. The digest baseline `low-equipment-baseline.json` is recorded once, by hall-view task 28.6, after the changes of both specs (task 47.8).
+
+- [x] 37. Confirm the hall-view and hall-model prerequisites of the zone blocks
+  - Check that hall-view tasks 22 to 25 are done, and with them hall-model tasks 19 and 20: `packages/client/src/geometry/place-hall.ts` exports `BlockPlacement` (with `outline`, `band`, `rowsSpan`, and `crossEntries`), `BlockAisle` (with `rect`, `near`, `far`, `crossing`, and `between`), `HallGeometry.blocks` and `blockAisles`, `AisleSegment.kind` (`shared`, `outer`, or `block`), `RowPlacement.block`, `side`, `indexInBlock`, and `indexOnSide`, and `blockOfRow`; `placeDecoration` places the Cooling_Units by `side`, pairs Cold_Aisles and Hot_Aisles within one side of one block, and places the Light_Fixtures of `LightedAisleKind` `block`; and `DisplayedState.racksPerRow` reaches the geometry options
+  - Check that hall-view task 27 (for task 44) and hall-view tasks 25.7 and 25.8 (for task 45) are done, or note which of tasks 44 and 45 must wait
+  - Where a prerequisite is missing, stop and ask the user instead of adding it here, because the block geometry belongs to hall-view and the Racks_Per_Row data to hall-model
+  - _Requirements: 5.14, 28.1 (prerequisite check only)_
+
+- [x] 38. Derive the Block_Tints with the real colour modules
+  - [x] 38.1 Add the hue angle and the inverse CIELAB conversion
+    - `packages/client/src/a11y/colour.ts`: `hueAngle(lab)`, the CIELAB hue in degrees in [0, 360), 0 without chroma, and `labToHex(lab)`, the 8-bit sRGB `#rrggbb` of a CIELAB colour under D65, or null outside the sRGB gamut ("Components and Interfaces", "Blocks")
+    - Pure: no `three`, no DOM; the existing functions of the module stay unchanged
+    - _Requirements: 28.1, 28.10_
+  - [x] 38.2 Write unit tests for `hueAngle` and `labToHex`
+    - `packages/client/src/a11y/colour.test.ts` additions: `labOf(labToHex(lab))` returns `lab` within the 8-bit rounding for colours inside the gamut; `labToHex` gives null for a colour outside it, such as L* 50 at chroma 150; `hueAngle` gives 0 for a neutral grey and the published hue of each sRGB primary
+    - The derivation of task 38.3 scans with these functions, so the test is required
+    - _Requirements: 28.1, 28.10_
+  - [x] 38.3 Implement `deriveBlockTint` and regenerate the Block_Tint table
+    - New `packages/client/src/render-model/block-tint.ts` (pure): `BlockTint` (`outline`, `rackTop`, `name`), `BLOCK_TINT_CHROMA` = 6, `deriveBlockTint(zoneTint, frameTints)`, `ZONE_BLOCK_TINTS` (index-aligned with `AVAILABILITY_ZONE_TINTS`), `REGIONAL_BLOCK_TINT`, `blockTintOf(block, zoneTints)`, and `blockTints(geometry)` (design choice 28)
+    - `deriveBlockTint` takes the hue angle of the zone tint (no hue and chroma 0 for the Regional_Block), fixes the chroma at 6, scans L* upward in steps of 0.1 with `labToHex`, and keeps for each tone the first colour that passes the tests of design choice 28: `name` from L* 80 (at least 20.5 from each Health_State colour, at least 4.5:1 against `onScreenColour(HALL_COLOURS.floorTile, "py")`); `rackTop` from L* 15 (under the top shade at least 1.35:1 against the front of every frame tint, at least 20.5 from each Health_State colour, and the `name` tone at least 4.5:1 against it); `outline` from L* 20 (under the top shade at least 1.7:1 against the floor tile as drawn and at least 20.5 from each Health_State colour); every tone with a chroma of at least 4 and less than 12 and a hue within 5 degrees of the zone tint's, as given and under the top shade where it is drawn on a top face, and a Regional tone with a chroma of at most 2. Where the scan finds no passing colour for a tone, stop and ask the user
+    - The `frameTints` are the plain frame tint of `HALL_COLOURS` and the frame tints of the Rack_Looks of the Compute, Network, and Generic client parts, passed in, so that the module names no Extension
+    - `blockTintOf` looks up the tint that `availabilityZoneTints` gives the block's zone, takes its index in `AVAILABILITY_ZONE_TINTS`, and returns `ZONE_BLOCK_TINTS[index]`, or `REGIONAL_BLOCK_TINT` for the Regional_Block; a tint outside the table throws a `RangeError` (Error Handling, "Block faults")
+    - **Regenerate the table.** The tone values and figures in design choice 28 came from a scratch run on 2026-12-02 on copies of `labOf`, `ciede2000`, `contrastRatio`, and the top shade of 1.9 outside the repository, not from these modules. Write a one-off script, `packages/client/test/support/generate-block-tints.ts`, run once with `node`, that calls `deriveBlockTint` with the real `a11y/colour.ts`, `a11y/contrast.ts`, `render-model/shading.ts`, `render-model/color-by.ts`, `overlays/palette.ts`, and the registered Rack_Looks, and prints the thirteen Block_Tints with the figures that design choice 28 lists (the L* and chroma of each tone, the smallest CIEDE2000 difference from a Health_State colour, and each contrast). Write its results into `ZONE_BLOCK_TINTS` and `REGIONAL_BLOCK_TINT` as constants, and the figures into the module comment
+    - Compare every regenerated tone with the table of design choice 28. Report each difference to the user in the task summary, with the index, the tone, the design's value, the regenerated value, and the figures of both; do not change `design.md`, and do not adjust the derivation to reproduce the design's values
+    - _Requirements: 28.1, 28.3, 28.5, 28.10, 28.11, 28.12, 28.20_
+  - [x] 38.4 Write the unit test that ties the table to the derivation
+    - `packages/client/src/render-model/block-tint.test.ts`: each `ZONE_BLOCK_TINTS[i]` equals `deriveBlockTint(AVAILABILITY_ZONE_TINTS[i], frameTints)` and `REGIONAL_BLOCK_TINT` equals `deriveBlockTint(null, frameTints)`, over the real frame tints; `blockTintOf` gives two blocks whose zones take the same Color_By tint the same Block_Tint, and throws a `RangeError` for a tint outside `AVAILABILITY_ZONE_TINTS`
+    - The test keeps the constants and the function from drifting apart (design, "The zone-block tests"), so it is required
+    - _Requirements: 28.1, 28.10_
+  - [x] 38.5 Add the zoned Data_Hall arbitrary
+    - New `packages/client/test/support/arb/zoned-hall.ts`: `arbZonedDataHall`, Rows whose `availabilityZone` comes from a pool of up to 14 zone names, so that the tints wrap, plus null for the Regional_Block, at any positions, so that the blocks interleave; zone names of 1 to 40 characters, including `regional`, the forms of `simulatedZoneName` and AWS, and names long enough to need the narrowing and the lowered em height of design choice 29; Row lengths from 0 to Racks_Per_Row Racks (design, Testing Strategy)
+    - Where hall-view task 23.2 added a zoned generator to `packages/client/test/support/arb/geometry.ts`, build on it instead of a second one
+    - _Requirements: 28.1_
+  - [x] 38.6 Write property test for the Block_Tint hue and chroma
+    - `packages/client/src/render-model/block-tint.property.test.ts`, over `arbZonedDataHall` and `blockTints`, with the real colour modules as oracles
+    - **Property 39: Block_Tints keep the zone's hue at a low chroma**
+    - **Validates: Requirements 28.1, 28.5, 28.11, 28.12, 28.20**
+  - [x] 38.7 Write property test for the Block_Tint difference from the Health_State colours
+    - `packages/client/src/render-model/block-tint.health.property.test.ts`, over `arbZonedDataHall`: the `outline` and `rackTop` tones under the top shade, the `name` tone on the floor and on the Rack tops, and the `name` tone as the Overview_Map stroke, at full coverage
+    - This follows the reading of criterion 10 at full coverage that `design.md`, "Problems found in the requirements", records and that is not yet an item of `decisions.md`; if the user asks for another reading, stop and ask how to change this test
+    - **Property 40: Block_Tint colours stay apart from the Health_State colours**
+    - **Validates: Requirements 28.10**
+  - [x] 38.8 Write property test for the Block_Tint contrasts
+    - `packages/client/src/render-model/block-tint.contrast.property.test.ts`, over every Block_Tint of `ZONE_BLOCK_TINTS` and `REGIONAL_BLOCK_TINT` and every frame tint of the Rack_Looks with the plain frame tint, with `onScreenColour` and `contrastRatio`; the Overview_Map background is `SURFACES.panel`
+    - **Property 41: Block_Tint contrasts**
+    - **Validates: Requirements 28.3, 28.5, 28.11, 28.12, 28.20**
+
+- [x] 39. Class the Cold_Aisles and Hot_Aisles within one side of one block
+  - [x] 39.1 Implement `temperatureAisleKind` and use it in `placeDecoration`
+    - `packages/client/src/geometry/place-hall.ts`: `temperatureAisleKind(aisle)` gives `"cold"` for an `AisleSegment` of kind `shared` with face `front`, `"hot"` for kind `shared` with face `rear`, and null for kind `outer` or `block` (design choice 33)
+    - `placeDecoration` calls it for each pair of neighbouring Rows on one side of one block; where hall-view task 25.1 landed with an inline test of `aisle.face`, replace that test with the call. Change the header of `TemperatureAisle` from "between two Rows of one column" to "two neighbouring Rows on one side of the cross aisle within one block"
+    - `geometry/re-place-hall.ts` carries the Decoration unchanged, so `rePlaceHall` still equals `placeHall`
+    - _Requirements: 5.2, 5.3, 5.4, 5.14_
+  - [x] 39.2 Keep the Block_Aisle floor plain, without signs, and clear of Cooling_Units
+    - `packages/client/src/renderer/decoration-layer.ts`: confirm that the floor splits tiles only along `decoration.temperatureAisles`, so every tile of a Block_Aisle is the plain floor tile without a tint or perforation; confirm that aisle signs are made only for each `TemperatureAisle`, so none hangs over a Block_Aisle, and that each Cooling_Unit stands within its Row band; change code only where it differs (design choice 33)
+    - _Requirements: 5.2, 5.3, 5.4, 5.8_
+  - [x] 39.3 Write property test for the Cold_Aisles, Hot_Aisles, signs, and floor of the blocks
+    - New `packages/client/src/geometry/place-hall.temperature-aisles.property.test.ts`, over `arbZonedDataHall` and `arbGeometryOptions`: the partition by `temperatureAisleKind`, every `TemperatureAisle` between two Rows of one block and side whose `indexOnSide` differ by 1, no Block_Aisle point in a `TemperatureAisle`, two signs per `TemperatureAisle` and none above a Block_Aisle, and the plain tile in every Block_Aisle floor piece; task 40.2 adds the Light_Fixture clause to this file
+    - **Property 46: Cold_Aisles and Hot_Aisles lie within one side of one block, and Block_Aisles are plain and lit**
+    - **Validates: Requirements 5.2, 5.3, 5.4, 5.14**
+  - [x] 39.4 Extend the Cooling_Unit property to the Block_Aisles
+    - `packages/client/src/geometry/place-hall.cooling.property.test.ts`: generate zoned halls with `arbZonedDataHall` beside the existing Layouts, and check that every Block_Aisle keeps its width clear of Cooling_Units and stays reachable from the Hall_Entrance; the existing clauses stay as they are
+    - **Property 11: Cooling_Units keep the aisles, and low-chroma tints**
+    - **Validates: Requirements 5.3, 5.8, 5.9, 6.1**
+
+- [x] 40. Light the Block_Aisles
+  - [x] 40.1 Check the `block` Light_Fixtures and their treatments
+    - `packages/client/src/geometry/place-hall.ts`, `render-model/static-hall.ts` (`lightFixtureBoxes`), `renderer/decoration-layer.ts`, and `renderer/lighting.ts`: confirm that hall-view task 25.1 places one Light_Fixture of `LightedAisleKind` `block` along the centre line of each Block_Aisle on each side of the cross aisle, at least 2.7 metres high, and no `front`, `rear`, or `outer` fixture inside a Block_Aisle; that `lightFixtureBoxes` draws them in the emissive material, as unlit strips in the Reduced_Detail_Mode, and leaves them out while the Overhead_View is active; and that `lighting.ts` builds a pool of light for every entry of `decoration.lightFixtures`, so each Block_Aisle pool lies on the centre line between the two outlines (design choice 33; decisions item 60). Change code only where it differs
+    - _Requirements: 6.1_
+  - [x] 40.2 Add the Light_Fixture clause to the Property 46 test
+    - `packages/client/src/geometry/place-hall.temperature-aisles.property.test.ts`: each Block_Aisle has exactly one fixture of kind `block` on each side of the cross aisle, along its centre line and at least 2.7 metres high, and no fixture of kind `front`, `rear`, or `outer` lies inside a Block_Aisle
+    - **Property 46: Cold_Aisles and Hot_Aisles lie within one side of one block, and Block_Aisles are plain and lit**
+    - **Validates: Requirements 5.2, 5.3, 5.4, 5.14, 6.1**
+  - [ ]* 40.3 Write unit tests for the drawing of the Block_Aisle fixtures
+    - `packages/client/src/renderer/decoration-layer.test.ts` additions: a `block` fixture is drawn in the emissive material, as an unlit strip in the Reduced_Detail_Mode, and not at all while the Overhead_View is active; its pool lies on the Block_Aisle's centre line
+    - _Requirements: 6.1_
+
+- [x] 41. Write the outlines and names of the blocks on the floor
+  - [x] 41.1 Narrow labels with `TextLabel.widthScale`
+    - `packages/client/src/renderer/glyph-layout.ts`: `TextLabel` gains the optional `widthScale`, from 0.6 to 1 and 1 by default, which `labelInstances` multiplies into the `right` axis of each glyph's offset and width; the em height, which the size laws read, is unchanged (design choice 29)
+    - A label without `widthScale` lays out exactly as today, so the existing glyph tests pass unchanged
+    - _Requirements: 28.6_
+  - [x] 41.2 Measure the em height of a label lying in any plane
+    - `packages/client/src/render-model/text-size.ts`: `projectedEmPixels(camera, viewportHeightPixels, centre, up, emMetres)` projects the em segment from `centre − up × em / 2` to `centre + up × em / 2` through the same `Camera` that the draw set and picking use, so the zoom applies, and returns its length on screen (design choice 29)
+    - _Requirements: 28.7, 28.8, 28.13_
+  - [ ]* 41.3 Write unit tests for `widthScale` and `projectedEmPixels`
+    - `packages/client/src/renderer/glyph-layout.test.ts` and `render-model/text-size.test.ts` additions: a `widthScale` of 0.6 narrows the laid-out width to 60 percent and keeps the em height; for a label that faces the camera, `projectedEmPixels` agrees with the em measure of `labelOpacityAt`; the zoom of the field of view scales it
+    - _Requirements: 28.6, 28.7_
+  - [x] 41.4 Lay out the outline strips and the floor names
+    - New `packages/client/src/render-model/block-marks.ts` (pure): `BLOCK_OUTLINE_WIDTH` 0.1, `BLOCK_NAME_EM` 0.3, `RACK_TOP_NAME_EM` 0.28, `NAME_END_MARGIN` 0.1, `NAME_MIN_WIDTH_SCALE` 0.6, `OutlineStrip`, `BlockName`, `BlockMarkLayout`, `fitName(width, available, em)`, and `blockMarkLayout(geometry, tints, measure)` (design choice 29)
+    - The strips: four per block, centred on the edges of `BlockPlacement.outline`, the two across the hall running from `outline.minX − 0.05` to `outline.maxX + 0.05` so that the corners close, in the block's `outline` tone
+    - The names, in Bold at `BLOCK_NAME_EM` in the `name` tone, with the text of the Availability_Zone or `NO_AVAILABILITY_ZONE_TEXT` of `render-model/static-hall.ts`: one in the cross aisle at the first of the `crossEntries`, centred on the spine with the near edge of its em box at `outline.minZ + a`, up +z and right −x; one in each end aisle, centred along the hall on the outline, with the wall side of its em box 0.15 metres inside the outline's centre line, up toward that wall
+    - The fit rule of `fitName`, with each name measured by the Bold atlas (`atlasTextMeasure`) and the place less 0.1 metres at each end
+    - _Requirements: 28.1, 28.2, 28.4, 28.5, 28.6_
+  - [x] 41.5 Draw the outline strips and the floor names in a block-mark layer
+    - New `packages/client/src/renderer/block-mark-layer.ts`, added to `renderer/hall-renderer.ts` and rebuilt with the other layers whenever the geometry is placed again: the strips as one `InstancedMesh` of a horizontal unit quad, each instance widened by `BLOCK_MARK_AA_MARGIN` = 0.05 metres on each side, whose fragment shader writes the `outline` tone under the top shade with the line's coverage of each pixel as alpha, with the floor's `rwFloorLight` terms (pools, contact shadows, sheen) and the fog; the floor names as one Bold `TextQuads`
+    - Depth and order: the strips 0.002 metres above the floor (`BLOCK_MARK_LIFT`), depth writes off, polygon offset factor and units −1, `renderOrder` after the floor; the names 0.003 metres above it with `polygonOffset` 2, after the strips; the Floor_Guide marks stay on top
+    - Each mesh has an empty `raycast` and `userData.rwBlockMark`, and `pickRay` never reads the marks (Requirement 28, criterion 9)
+    - The fade of Requirement 9, criterion 5 through `projectedEmPixels` and `labelOpacity`, blended over the floor as drawn by the `fadedLabel` rule of `render-model/equipment-instances.ts`, recomputed when the camera has moved more than `SIZE_LAW_SLACK`; a rebuild or a fade change marks the frame need dirty
+    - _Requirements: 28.1, 28.2, 28.3, 28.4, 28.5, 28.7, 28.8, 28.9_
+  - [x] 41.6 Write property test for the layout of the floor marks
+    - New `packages/client/src/render-model/block-marks.property.test.ts`, over `arbZonedDataHall` and `arbGeometryOptions`, with the strip and floor-name clauses and the fit clause for the names; task 42.4 adds the Rack-top clauses to this file
+    - **Property 42: The floor marks and the Rack-top texts are laid out as the criteria place them**
+    - **Validates: Requirements 28.1, 28.2, 28.4, 28.5, 28.6**
+  - [x] 41.7 Write property test for reading the floor names
+    - New `packages/client/test/support/arb/overhead-pose.ts`: `arbOverheadPose`, any heading and floor position within the walls at the height of 30 metres and pitch −60 degrees
+    - New `packages/client/src/render-model/block-marks.reading.property.test.ts`, at the Reference_Resolution, the default aisle width of 3.0 metres, and the field of view of 60 degrees, with `projectedEmPixels` from the real camera: from the Hall_Entrance pose every glyph of the cross-aisle name of the nearest block lies in the field of view at an em height of at least 7 pixels, and from each `arbOverheadPose` every name at 0.3 metres whose glyph centres lie in the lower half of the view is at least 7 pixels; task 42.5 adds the Rack-top clause
+    - **Property 43: The names read from the Hall_Entrance and from above**
+    - **Validates: Requirements 28.7, 28.8**
+  - [x] 41.8 Extend the Decoration property to the zoned halls and the marks
+    - `packages/client/src/geometry/place-hall.decoration.property.test.ts`: generate zoned halls with `arbZonedDataHall`, with the `block` Light_Fixtures among the Decoration items, and add the clause that a pointer ray meeting a Block_Mark strip, a floor name, or a Rack-top text gives the same pick as with no marks drawn, with the Overhead_View active and inactive (design choice 29)
+    - **Property 2: Decoration pick-through, clearance, and difference**
+    - **Validates: Requirements 1.6, 1.7, 1.8, 28.9**
+  - [x] 41.9 Write unit tests for the block-mark layer
+    - New `packages/client/src/renderer/block-mark-layer.test.ts`: the strip and floor-name meshes have an empty `raycast` and `userData.rwBlockMark`; their lift, depth-write, polygon-offset, and render-order settings are those of task 41.5; a geometry placed again rebuilds the instances
+    - _Requirements: 28.2, 28.9_
+  - [x] 41.10 Write the browser read-backs of the floor marks
+    - New `packages/client/test/browser/block-marks.browser.ts`: an outline strip narrower than a pixel shows as its coverage of each pixel, as the tile joints do (Requirement 28, criterion 3 with Requirement 9, criterion 9), and the depth test hides a floor name behind a Cooling_Unit; run with `npm run test:browser --workspace=@rackwalk/client` at task 47.10
+    - _Requirements: 28.3, 28.4_
+
+- [x] 42. Tint the Rack tops and name the Rows in the Overhead_View
+  - [x] 42.1 Lay out the Rack-top texts and the Rack-top colours
+    - `packages/client/src/render-model/block-marks.ts`: `RackTopText`, `rackTopColours(geometry, tints)` (each Rack the `rackTop` tone of its Row's block), and `rackTopLayout(geometry, tints, measure)`: for each Row that holds Racks, two texts `${shortRowName(row.id, dataHallId)} · ${row.availabilityZone ?? NO_AVAILABILITY_ZONE_TEXT}` in Bold at `RACK_TOP_NAME_EM` in the block's `name` tone, centred along the Row on the footprint and 0.4 metres from the Row's centre line on each side, up toward the centre line, fitted by `fitName` to the footprint's length less 0.1 metres at each end; a Row without Racks gets none (design choice 30)
+    - _Requirements: 28.11, 28.12, 28.14_
+  - [x] 42.2 Give each frame box a second colour for the Overhead_View
+    - `packages/client/src/render-model/static-hall.ts`: each instance of `rackFrameBoxes` gains `topColour`, the `rackTop` tone of `rackTopColours` for each box whose top face lies at the Rack height of 2.0 metres (the top cap and the two side panels), and its own frame tint for every other box
+    - `packages/client/src/renderer/static-hall.ts`: the per-instance `topColour` attribute and the uniform `overheadTops`, set at each frame from `overheadView()` as the decoration layer sets `setOverheadView`; while it is 1, the vertex shader takes `topColour` for the +y face, under the top shade; every other face keeps the Rack_Look tint, and no draw call is added; the attribute is rewritten whenever the frame boxes are
+    - _Requirements: 28.11, 28.14_
+  - [x] 42.3 Draw the Rack-top texts
+    - `packages/client/src/renderer/block-mark-layer.ts`: a second Bold `TextQuads` of the `rackTopLayout` texts, visible only while the Overhead_View is active, 0.002 metres above the top face with `polygonOffset` 2, with an empty `raycast` and `userData.rwBlockMark`, faded through `projectedEmPixels` over the `rackTop` tone as drawn; the Links across the top cap are drawn after it and over it
+    - The Rack label on the front and rear faces of each top cap keeps its two lines, including the zone line of the Availability_Zone Color_By_Mode
+    - _Requirements: 28.12, 28.13, 28.14_
+  - [x] 42.4 Add the Rack-top clauses to the Property 42 test
+    - `packages/client/src/render-model/block-marks.property.test.ts`: two texts per Row that holds Racks, with the text of task 42.1, on the two sides of the Cable_Tray outside its width and inside the footprint, along the Row, with up vectors toward the centre line; no other label on a top face; the fit clause for the Rack-top texts
+    - **Property 42: The floor marks and the Rack-top texts are laid out as the criteria place them**
+    - **Validates: Requirements 28.1, 28.2, 28.4, 28.5, 28.6, 28.12, 28.14**
+  - [x] 42.5 Add the Rack-top clause to the Property 43 test
+    - `packages/client/src/render-model/block-marks.reading.property.test.ts`: for each Row whose Racks lie in the lower half of the view from an `arbOverheadPose`, at least one of its two Rack-top texts has every glyph centre reached by a ray that no Cable_Tray box blocks and, at 0.28 metres, an em height of at least 7 pixels
+    - **Property 43: The names read from the Hall_Entrance and from above**
+    - **Validates: Requirements 28.7, 28.8, 28.13**
+  - [x] 42.6 Write property test for the Rack tops of the Overhead_View
+    - New `packages/client/src/render-model/static-hall.overhead-tops.property.test.ts`, over `arbZonedDataHall`, Color_By_Modes, Filters, and both states of the Overhead_View: the top faces at the Rack height take the `rackTop` tone only while the Overhead_View is active, every other face keeps the frame tint, the Equipment face colours and the Rack label lines are equal in both states, and no Rack-top text is drawn while it is inactive
+    - **Property 44: The Overhead_View tints only the Rack tops**
+    - **Validates: Requirements 28.11, 28.14**
+  - [x] 42.7 Write unit tests for the Rack-top drawing
+    - `packages/client/src/renderer/block-mark-layer.test.ts` and `renderer/static-hall.test.ts` additions: the Rack-top text mesh is visible only while the Overhead_View is active and takes no pick; `overheadTops` follows `overheadView()`; a Row of the Regional_Block shows the neutral `rackTop` tone of `REGIONAL_BLOCK_TINT` and the text `row-7 · No Availability Zone`; a Row of one Rack narrows its text to 0.6 and lowers its em height
+    - _Requirements: 28.11, 28.12, 28.13_
+
+- [x] 43. Dim the Links in the Overhead_View
+  - [x] 43.1 Name the Links that keep their full strength
+    - New `packages/client/src/render-model/overhead-dim.ts` (pure): `OverheadContext`, `OverheadDim`, and `overheadKeptLinks(state, context)`: the Link that is the Selected_Item, each Link with an end at a Component that is the Selected_Item or whose entity is the Selected_Item's entity (through the Links-by-Component index of the `DisplayedState`), each Link in `context.highlighted`, and each Link whose Health_State is Degraded or Critical (design choice 31)
+    - _Requirements: 28.15, 28.16_
+  - [x] 43.2 Dim through one tint in `linkDimTint`
+    - `packages/client/src/render-model/link-instances.ts`: `linkDimTint(instance, dim, overhead?)` returns the Filter's tint where the Filter makes the Link a Dimmed_Item; otherwise, while `overhead.active` and the Link is not in `overhead.kept`, the frame tint of the Rack of the Link's first Component from `overhead.frameTintOf`; otherwise undefined. `dimSegments` scales the colour once with `dimFactorOfLinear`, so no Link is dimmed twice
+    - `packages/client/src/render-model/dim.ts`: `dimSourceOf` resolves a frame tint whether or not a Filter is active, for `OverheadDim.frameTintOf`
+    - _Requirements: 28.15, 28.16, 28.17_
+  - [x] 43.3 Apply the Overhead_View dim in the link layer
+    - `packages/client/src/renderer/link-layer.ts`: build the `OverheadDim` from `overheadView()`, `overheadKeptLinks`, and the Link keys for which `render-model/highlight-instances.ts` builds the Selected_Item highlight, an Association_Highlight, the Health_Summary highlight, the Hover_Outline, the Focus_Outline, or the See_Through_Outline; rewrite the dim of a Link's segment range, through `LinkInstanceSet.byKey`, only for the Links whose result changed, and mark the frame need dirty
+    - The Cable_Trays and the Rack_Beacons read no part of `OverheadDim`; the simple lines of the Reduced_Detail_Mode take the same dimmed colours
+    - _Requirements: 28.15, 28.17, 28.18, 28.19_
+  - [x] 43.4 Write property test for the Links dimmed in the Overhead_View
+    - New `packages/client/test/support/arb/link-highlight-context.ts`: `arbLinkHighlightContext`, a Selected_Item that is a Link, a Component, an Equipment item, or nothing, random sets of highlighted Links, a hover and a focus target, Link Health_States, and a Filter over the Equipment
+    - New `packages/client/src/render-model/overhead-dim.property.test.ts`, against a plain reference of the kept set
+    - **Property 45: The Links dimmed in the Overhead_View**
+    - **Validates: Requirements 28.15, 28.16, 28.17, 28.18, 28.19**
+  - [x] 43.5 Write unit tests for `linkDimTint` with the Overhead_View
+    - `packages/client/src/render-model/link-instances.test.ts` additions: the `OverheadDim` cases (kept, not kept, Filter-dimmed and Critical, inactive); the existing Filter cases keep their results with no `OverheadDim`
+    - _Requirements: 28.15, 28.16, 28.17_
+
+- [x] 44. Outline the blocks on the Overview_Map in their tint
+  - **Depends on hall-view task 27**, which draws the outlines
+  - [x] 44.1 Stroke each block outline in its `name` tone
+    - `packages/client/src/overlays/OverviewMap.tsx`: the outlines of `blockOutlines(geometry)` take the stroke colour `blockTintOf(block, zoneTints).name`, keeping `BLOCK_OUTLINE_DASH` and the stroke of 0.1 metres; the label chip keeps its overlay text style (design choice 32)
+    - _Requirements: 28.20_
+  - [x] 44.2 Write DOM tests for the outline tint
+    - New `packages/client/src/overlays/OverviewMap.block-tint.test.ts` under happy-dom (`// @vitest-environment happy-dom`): each outline's stroke is its block's `name` tone, the Regional_Block's the neutral one, and the dash pattern is unchanged
+    - _Requirements: 28.20_
+
+- [x] 45. Name the block in the Position_Readout, the Guided_Walk captions, and the Legend
+  - **Depends on hall-view tasks 25.7 and 25.8**
+  - [x] 45.1 Name the block or the Block_Aisle at a floor point
+    - `packages/client/src/overlays/position-readout-model.ts`: `BlockAt`, `blockAt(geometry, p)` (a Block_Aisle where p lies in its `rect`, with `crossing` where p also lies in its `crossing`; otherwise the block of the Row nearest p along the hall, ties to the lower block index and then the lower `indexInBlock`; null outside the bounds or without Rows), `blockText(block)` (`Zone <name>` or `No Availability Zone`), `PositionReadout.block` and `crossing`, and the place kind `block-aisle`; `placeOf` checks the Block_Aisles first; `positionReadoutText` and `positionAnnouncement` give the wording of the table in design choice 34, the block nearer the Hall_Entrance first (from `BlockAisle.between`)
+    - `packages/client/src/overlays/PositionReadout.tsx` shows the new text, still within 250 milliseconds of each camera move
+    - The existing readout assertions that hold today's text are restated in task 47.5
+    - _Requirements: 10.14, 10.15, 10.19, 10.20_
+  - [x] 45.2 Split the Guided_Walk legs at the Block_Aisles and prefix their captions
+    - `packages/client/src/bench/benchmark-walk.ts`: `walkLegs(walk, geometry)` splits each walk segment where it crosses an edge of a Block_Aisle rectangle along the hall, so each leg lies within one block or one Block_Aisle; `WalkLegCaption` gains `block`, the readout's block part at the leg's start, and the caption becomes `${block}. ${legCaption(segment, row)}` (design choice 34)
+    - Pass the geometry at every caller, `app/Shell.tsx` and `navigation/navigation-controller.ts` among them, and at the test call sites (`bench/benchmark-walk.test.ts`, `app/Shell.test.ts`, `navigation/navigation-controller.test.ts`) with the smallest change that compiles; task 47.6 restates their expected legs and captions
+    - Under reduced motion, the Guided_Walk steps through the start of each of these legs every 6 seconds
+    - _Requirements: 20.5, 20.6, 20.8_
+  - [x] 45.3 Add the `block` group to the Legend
+    - `packages/client/src/overlays/legend-model.ts`: `LEGEND_GROUPS` gains `block` after `aisle`; `legendModel` gains the optional `blocks` argument, in hall order, and each block gives one entry `block:<BlockId>` with the sample `{ kind: "block-mark", tint, outlineWidth: BLOCK_OUTLINE_WIDTH, floor }` from `blockTintOf` and the name of design choice 34
+    - `packages/client/src/overlays/Legend.tsx`: the sample as a floor-coloured square with a border in the `outline` tone and the letters "Aa" in the `name` tone, kept in those colours under `forced-colors: active`; `app/Shell.tsx` passes the blocks of the open Data_Hall
+    - _Requirements: 12.2, 12.4, 12.6, 23.3_
+  - [x] 45.4 Write property test for naming the block
+    - New `packages/client/test/support/arb/floor-point.ts`: `arbFloorPoint`, points inside the bounds weighted toward the Block_Aisles, their crossings, and the outer and end aisles
+    - New `packages/client/src/overlays/position-readout-model.blocks.property.test.ts`, over `arbZonedDataHall` and `arbFloorPoint`, with the plain reference of Property 47 for the nearest Row, and over `walkLegs(benchmarkWalk(geometry, state), geometry)` for the legs
+    - **Property 47: The Position_Readout and the Guided_Walk name the block**
+    - **Validates: Requirements 10.14, 10.19, 10.20, 20.6**
+  - [x] 45.5 Extend the Legend property to the blocks
+    - `packages/client/src/overlays/legend-model.property.test.ts`: generate the blocks of zoned halls; the reference near its line 526 gains the `block` group after `aisle`, with exactly one Block_Mark entry per block in hall order, whose sample tint is `blockTintOf` of that block and whose name contains the block's name; the group order of lines 443 to 454 gains `block`
+    - **Property 20: The Legend equals the drawable cues**
+    - **Validates: Requirements 4.14, 12.2, 12.3, 12.4, 12.5, 12.6**
+  - [x] 45.6 Write DOM tests for the Legend sample
+    - `packages/client/src/overlays/Legend.test.ts` additions under happy-dom: each block's sample has the floor colour, the border in the `outline` tone, and "Aa" in the `name` tone, with its text name; the colours stay under `forced-colors: active`
+    - _Requirements: 12.2, 12.6, 23.3_
+
+- [x] 46. Keep the zone-block marks in the Reduced_Detail_Mode and follow the block geometry
+  - [x] 46.1 Keep the three zone-block rows of the Reduced_Detail_Mode table
+    - `packages/client/src/render-model/draw-set.ts` and the block-mark layer: no `ReducedDetailRow` for the Block_Marks, the Block_Tint on the Rack tops with the Row and zone names, or the Links dimmed in the Overhead_View; the block-mark layer and `linkDimTint` read no `reducedDetail` flag, and the strips take the floor's `LIGHTING` terms, which the mode sets to 0 (design choice 35)
+    - `packages/client/src/renderer/reduced-detail.test.ts` additions: with the mode on and off, the instance data of the strips, the floor names, the Rack-top tint, and the Link dims are equal
+    - _Requirements: 27.6_
+  - [x] 46.2 Check that the marks add a fixed number of draw calls
+    - `packages/client/test/browser/draw-calls.browser.ts`: add two zoned halls with the same declarations, one with four times the blocks and Rows of the other, and check the same number of draw calls per frame, at most 200, with the Overhead_View active and inactive; run at task 47.10
+    - _Requirements: 27.5_
+  - [x] 46.3 Check what follows the block geometry without a change
+    - Confirm, against the block geometry, that the door stands at `entrance.position.x`, the Arrival_Transition starts behind it, the walls, ceiling, and floor cover `bounds`, `lighting.ts` builds the pools and contact shadows from the fixtures and footprints, the Guided_Walk path is the Benchmark_Walk of the new geometry, the Floor_Guide and the animated moves search the new obstacles, the Overhead_View clamp reads `bounds`, and the beacon sight lines need no new blocker for the marks (Property 5 runs on the zoned generators of hall-view task 25.4); change a module only where it still assumes two columns (design choice 35; decisions item 61)
+    - New `packages/client/src/navigation/pick.block-marks.test.ts`: a click on a floor name or an outline strip returns the floor point beneath, and walking to it follows the Floor_Guide
+    - _Requirements: 2.13, 15.10, 28.9_
+  - [x] 46.4 Place zone blocks in the `all` benchmark profile
+    - `packages/backend/bench/support/scale-hall.ts`: confirm that the `all` profile of task 34.1 places five Zone_Blocks and the Regional_Block (design, "Performance: the benchmark"; decisions item 47), and give its Rows five Availability_Zones and some Rows without one where it does not; `packages/backend/test/scale-hall-profile.test.ts` checks the zone counts
+    - _Requirements: 27.1_
+
+- [x] 47. Update the existing tests and baselines that hold today's classing, readout, captions, and Legend groups
+  - Each sub-task runs after the hall-view task 28 sub-task that changes the same file, restates only the expectations that this amendment changes, and never weakens an assertion to make it pass. New cases for the new functions sit with their feature tasks: `link-instances.test.ts` (task 43.5), `legend-model.property.test.ts` (task 45.5), and the zoned clause of `place-hall.decoration.property.test.ts` (task 41.8)
+  - [x] 47.1 Leave the column fields to hall-view
+    - `packages/client/src/geometry/place-hall.test.ts` (the bounds, cross aisle, `column`, and footprints near lines 85 to 91), `geometry/place-hall.validity.property.test.ts` (the `column` and `indexInColumn` order, lines 215 to 226), and `test/low-equipment-visible.preservation.property.test.ts` (`column` and `indexInColumn`, lines 743 and 744) change to `block`, `side`, `indexInBlock`, and `indexOnSide` under hall-view tasks 24.4, 28.1, and 28.4. Confirm that those changes are in place and that no assertion of this spec in these files still reads `column` or `indexInColumn`; change nothing else here
+    - _Requirements: 5.14_
+  - [x] 47.2 Restate the room test
+    - `packages/client/src/geometry/place-hall.room.test.ts`: the Cooling_Unit end from `side` in place of `placement.column` (line 134), where hall-view task 28.1 has not already changed it; the expected Cold_Aisles, Hot_Aisles, and aisle signs (lines 152 to 170) computed again for the blocks with `temperatureAisleKind`; and a new example with two zones whose Block_Aisle has neither a temperature aisle nor a sign, but has its two `block` Light_Fixtures
+    - _Requirements: 5.2, 5.4, 5.14, 6.1_
+  - [x] 47.3 Restate the Decoration and sight-line tests
+    - `packages/client/src/geometry/place-hall.decoration.property.test.ts` (the Decoration boxes of `temperatureAisles` and `aisleSigns`, lines 154 to 161, and the empty Decoration fixture, lines 197 to 199) and `geometry/beacons.decoration.test.ts` (lines 77 to 81 and 185): over zoned halls, with the `block` Light_Fixtures among the Decoration items and the empty fixture gaining `blockAisles`
+    - _Requirements: 1.7, 1.8, 5.13_
+  - [x] 47.4 Restate the decoration layer test
+    - `packages/client/src/renderer/decoration-layer.test.ts` (the Decoration fixture with a cold and a hot aisle, lines 45 to 58): add a Block_Aisle floor piece and check that it stays the plain tile without a tint or perforation
+    - _Requirements: 5.2, 5.3_
+  - [x] 47.5 Restate the readout tests
+    - `packages/client/src/overlays/position-readout-model.test.ts` (lines 39 to 78) and `overlays/PositionReadout.test.ts` (lines 112 to 120): the expected texts gain the block part, such as `region-1 · Zone zone-a · Cold aisle between row-1 and row-2`, and new cases cover a side part of a Block_Aisle, its crossing with the cross aisle, the Regional_Block, and the point outside the bounds, with the wording of design choice 34
+    - _Requirements: 10.14, 10.15, 10.19, 10.20_
+  - [x] 47.6 Restate the walk and caption tests
+    - `packages/client/src/bench/benchmark-walk.test.ts` (lines 388 to 429), `app/Shell.test.ts` (line 548), and `navigation/navigation-controller.test.ts` (line 1054): the expected legs gain the split at each Block_Aisle and the captions the block prefix, such as `Zone us-east-1a. Cross aisle beside row-1: …`
+    - _Requirements: 20.6, 20.8_
+  - [x] 47.7 Restate the Legend unit test
+    - `packages/client/src/overlays/legend-model.test.ts` (line 148): the group list gains `block` after `aisle`, and a hall with two zones and Rows without a zone lists three Block_Mark entries in hall order
+    - _Requirements: 12.2, 12.4_
+  - [x] 47.8 Check the low-equipment digest baseline, recorded once with hall-view
+    - `packages/client/test/support/low-equipment-baseline.json` is recorded once, by hall-view task 28.6, after the changes of both specs; this amendment adds nothing to it (design, "The zone-block tests"). Finish tasks 38 to 46 before hall-view task 28.6 runs, so that its one record covers them
+    - Run `test/low-equipment-visible.preservation.property.test.ts` once without `RACKWALK_RECORD_BASELINE`. A pass ends this sub-task, and the file stays as hall-view task 28.6 left it
+    - Where cases fail, inspect them before anything is recorded, and never accept a new digest unchecked: print the canonical JSON (`test/support/digest.ts`) of several failing cases of each group from the commit after hall-view task 28.6 and from the current code, and diff the two. A difference that this amendment does not explain is a defect; fix it in the code and do not record it. The only difference this amendment can explain is a Decoration change of `temperatureAisleKind` (task 39.1) where hall-view task 25.1 classed an aisle another way; for that, ask the user, and record once with `RACKWALK_RECORD_BASELINE=1` for that one test file, review the JSON diff (same seed, only the noted case IDs changed), and extend the `about` text to name hall-polish task 47.8. That record is then the last re-record of the file; no later task of either spec records it again
+    - _Requirements: 5.14_
+  - [x] 47.9 Check the component-labels digest baseline
+    - `packages/client/test/support/component-labels-baseline.json`: run `test/component-labels-and-markers.preservation.property.test.ts` once without the variable. Its face-layout constants are per face, and this amendment changes no face, so it must pass with the file as hall-view task 28.7 left it. A failure is a defect in this amendment's code; fix the code and do not record
+    - _Requirements: 28.9_
+  - [x] 47.10 Run the browser suites once
+    - Where the Playwright browsers are installed, run `npm run test:browser --workspace=@rackwalk/client` once, never in watch mode, with `block-marks.browser.ts` of task 41.10 and the zoned cases of `draw-calls.browser.ts` of task 46.2; the camera poses of the other suites are hall-view task 28.8's. If a suite compares images, inspect each changed image and accept only differences that the Block_Marks, the Rack-top tint, or the Overhead_View dim explain; never update an image unchecked
+    - _Requirements: 27.5, 28.3_
+
+- [x] 48. Final checkpoint - Ensure all tests pass after the zone blocks
+  - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order, never in watch mode. Ensure all tests pass, ask the user if questions arise.
+
 ## Notes
 
-- Tasks marked with `*` are optional and can be skipped for a faster MVP: only the example tests of the shading model (task 2.5) and of the glyph-atlas packer (task 12.4), which no criterion needs, because the properties and the browser tests prove the same facts. Every property test of the design and every test that proves a criterion is required, including the unit, DOM, integration, and browser tests.
-- Each property test implements one design property, runs at least 100 fast-check iterations through the shared `vitest.setup.ts`, sits next to the source file it covers as `<name>.<topic>.property.test.ts` (or in the package's `test/` folder where it covers several modules), and is tagged `Feature: hall-polish, Property {number}: {property text}`. Properties 1 to 26, 28, 30, 31, and 38 are client tests; Properties 27, 29, and 32 to 37 are backend tests, because the client cannot import the backend.
+- Tasks marked with `*` are optional and can be skipped for a faster MVP: only the example tests of the shading model (task 2.5), of the glyph-atlas packer (task 12.4), of the Block_Aisle fixture drawing (task 40.3), and of `widthScale` and `projectedEmPixels` (task 41.3), which no criterion needs, because the properties and the browser tests prove the same facts. Every property test of the design and every test that proves a criterion is required, including the unit, DOM, integration, and browser tests.
+- Each property test implements one design property, runs at least 100 fast-check iterations through the shared `vitest.setup.ts`, sits next to the source file it covers as `<name>.<topic>.property.test.ts` (or in the package's `test/` folder where it covers several modules), and is tagged `Feature: hall-polish, Property {number}: {property text}`. Properties 1 to 26, 28, 30, 31, and 38 to 47 are client tests; Properties 27, 29, and 32 to 37 are backend tests, because the client cannot import the backend.
 - Pure client modules (`a11y/colour.ts`, `render-model/shading.ts`, `quantity.ts`, `color-by.ts`, `short-names.ts`, `text-size.ts`, `font-metrics.ts`, `change-pulse.ts`, the geometry, `navigation/floor-guide.ts`, `off-screen.ts`, `viewpoint-history.ts`, `selection/filter.ts`, `overlays/legend-model.ts`, `view-link.ts`, `position-readout-model.ts`, and `perf/frame-need.ts` and `detector-feed.ts`) import neither `three` nor the DOM, and no non-test `src/` file imports `vitest`, `fast-check`, `happy-dom`, `axe-core`, or `opentype.js`.
 - DOM tests are `*.test.ts` files with a `// @vitest-environment happy-dom` docblock. Browser tests are `test/browser/**/*.browser.ts`, run by `npm run test:browser --workspace=@rackwalk/client`, which `npm test` does not run; the checkpoints after the renderer, the overlays, and the client wiring run it once.
 - Shared arbitraries and fixtures go in each package's `test/support/`: in the client `arb/hall-palette.ts`, `arb/client-parts.ts`, `arb/links.ts`, `arb/frame-events.ts`, `arb/view-link.ts`, and `arb/notifications.ts`, and the font-metrics generator; in the backend `arb/activity.ts`, `arb/console-link.ts`, and the additions to `arb/settings.ts`, `arb/declarations.ts`, and `arb/layout.ts`.
@@ -831,6 +1100,11 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
 - Tasks 6.3 and 7.4 re-record the baselines of bugfixes `low-equipment-not-visible` and `component-labels-and-marker-overlap` on purpose, as decisions item 16 states; no other task re-records a baseline.
 - The Fallback_View, the cost of each resource, the relationships of Generic_Resources, and shapes taller than their Rack_Slots are out of scope (requirements, "Out of scope"; decisions items 38, 40, 42, and 45). No task writes code for them.
 - Task 35 measures on real hardware; its results count toward Requirement 27 only when it runs on the Reference_Hardware.
+- The zone-block tasks 37 to 48 need hall-view tasks 22 to 25 first (above all 24.2 and 25.1), and those need hall-model tasks 19 and 20; task 44 also needs hall-view task 27, and task 45 hall-view tasks 25.7 and 25.8. Task 37 checks for them and is the first zone-block wave in the graph below.
+- From task 38 to task 47, `npm run build` and `npm run typecheck` pass; the only tests that may fail are the assertions that task 47 restates. Task 48 is the first checkpoint after the amendment at which every test passes.
+- The Block_Tint values in design choice 28 come from a scratch run on copies of the colour functions. Task 38.3 regenerates them with the real modules and reports every difference from the design's table to the user; `design.md` is not edited.
+- `low-equipment-baseline.json` is recorded once, by hall-view task 28.6, after the changes of both specs. Task 47.8 only checks it, and records it only for a difference that the user confirms is explained by task 39.1; that record is then the last one. `component-labels-baseline.json` is not recorded by this amendment.
+- The zone-block arbitraries go in `packages/client/test/support/arb/`: `zoned-hall.ts` (`arbZonedDataHall`), `overhead-pose.ts`, `floor-point.ts`, and `link-highlight-context.ts`, and the one-off `test/support/generate-block-tints.ts` script.
 
 ## Task Dependency Graph
 
@@ -921,7 +1195,24 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
     { "id": 81, "tasks": ["34.1"] },
     { "id": 82, "tasks": ["34.2", "34.3", "34.4", "34.5"] },
     { "id": 83, "tasks": ["35"] },
-    { "id": 84, "tasks": ["36"] }
+    { "id": 84, "tasks": ["36"] },
+    { "id": 85, "tasks": ["37"] },
+    { "id": 86, "tasks": ["38.1", "38.5", "39.1", "41.1", "41.2"] },
+    { "id": 87, "tasks": ["38.2", "38.3", "39.2", "39.4", "41.3"] },
+    { "id": 88, "tasks": ["38.4", "38.6", "39.3", "40.1", "41.4"] },
+    { "id": 89, "tasks": ["38.7", "38.8", "40.2", "40.3", "41.5", "41.6"] },
+    { "id": 90, "tasks": ["41.7", "41.9", "42.1"] },
+    { "id": 91, "tasks": ["41.8", "41.10", "42.2", "42.3", "42.4"] },
+    { "id": 92, "tasks": ["42.5", "42.6", "42.7", "43.1"] },
+    { "id": 93, "tasks": ["43.2", "44.1", "45.1"] },
+    { "id": 94, "tasks": ["43.3", "43.4", "43.5", "44.2", "45.2"] },
+    { "id": 95, "tasks": ["45.3", "45.4"] },
+    { "id": 96, "tasks": ["45.5", "45.6", "46.1", "46.3"] },
+    { "id": 97, "tasks": ["46.2", "46.4"] },
+    { "id": 98, "tasks": ["47.1", "47.2", "47.3", "47.4", "47.5", "47.6", "47.7"] },
+    { "id": 99, "tasks": ["47.8", "47.9"] },
+    { "id": 100, "tasks": ["47.10"] },
+    { "id": 101, "tasks": ["48"] }
   ]
 }
 ```

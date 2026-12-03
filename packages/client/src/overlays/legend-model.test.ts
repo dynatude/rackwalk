@@ -17,12 +17,14 @@ import {
   NETWORK_CLIENT_PART,
   SWITCH_MARKER,
 } from "../extensions/network/appearances.js";
+import type { BlockId } from "../geometry/blocks.js";
 import { POWER_INDICATORS, POWER_STATES } from "../panels/panel-content.js";
 import {
   buildAppearanceRegistry,
   type ClientExtensionPart,
   EMPTY_APPEARANCE_REGISTRY,
 } from "../render-model/appearances.js";
+import { BLOCK_OUTLINE_WIDTH } from "../render-model/block-marks.js";
 import {
   AVAILABILITY_ZONE_TINTS,
   type ResolvedColorBy,
@@ -37,7 +39,7 @@ import {
 } from "../render-model/highlight-instances.js";
 import { LINK_DOWN_DASH, LINK_HEALTH_PATTERNS } from "../render-model/link-instances.js";
 import { CUE_GLYPHS } from "../render-model/state-cues.js";
-import { type LegendEntry, legendModel } from "./legend-model.js";
+import { LEGEND_GROUPS, type LegendBlock, type LegendEntry, legendModel } from "./legend-model.js";
 import { HALL_COLOURS, HEALTH_COLOURS } from "./palette.js";
 
 const k = (name: string) => name as KindName;
@@ -434,5 +436,43 @@ describe("legendModel palettes (Req 4.14, 12.2)", () => {
       (e) => e.group === "palette",
     );
     expect(tints).toHaveLength(AVAILABILITY_ZONE_TINTS.length + 1);
+  });
+});
+
+describe("legendModel blocks (hall-polish task 47.7; Req 12.2, 12.4)", () => {
+  it("lists the group block after aisle", () => {
+    const at = LEGEND_GROUPS.indexOf("aisle");
+    expect(LEGEND_GROUPS[at + 1]).toBe("block");
+  });
+
+  it("lists one Block_Mark per block in hall order, after the aisles", () => {
+    const rows = [
+      { availabilityZone: "zone-b" },
+      { availabilityZone: null },
+      { availabilityZone: "zone-a" },
+    ];
+    const blocks: LegendBlock[] = [
+      { id: "zone:zone-b" as BlockId, kind: "zone", availabilityZone: "zone-b" },
+      { id: "zone:zone-a" as BlockId, kind: "zone", availabilityZone: "zone-a" },
+      { id: "regional" as BlockId, kind: "regional", availabilityZone: null },
+    ];
+    const entries = legendModel(COMPUTE, COMPUTE_REGISTRY, NONE, rows, blocks);
+    expect(ids(entries, "block")).toEqual([
+      "block:zone:zone-b",
+      "block:zone:zone-a",
+      "block:regional",
+    ]);
+    const all = ids(entries);
+    expect(all.indexOf("block:zone:zone-b")).toBe(all.indexOf("aisle:hot") + 1);
+    const first = byId(entries, "block:zone:zone-b");
+    expect(first.name).toMatch(/^Zone zone-b: /);
+    expect(first.sample).toMatchObject({
+      kind: "block-mark",
+      outlineWidth: BLOCK_OUTLINE_WIDTH,
+      floor: HALL_COLOURS.floorTile,
+    });
+    expect(byId(entries, "block:regional").name).toContain("neutral grey");
+    // Without blocks, the group is empty.
+    expect(ids(legendModel(COMPUTE, COMPUTE_REGISTRY, NONE, rows), "block")).toEqual([]);
   });
 });

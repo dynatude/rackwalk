@@ -12,6 +12,9 @@
 //   Health_State or Power_State changes in one update, each Rack holding a changed Equipment item
 //   carries a dashed change bar for 3 seconds (hall-polish task 15.5, Req 16.4), timed by the
 //   injected `clock`; a Data_Hall's opening or a reconnection marks nothing (Req 16.5).
+// - Each block has a dash-dot outline and its name in the cross aisle on an opaque chip, under a
+//   `<title>` with the name; the map's accessible description lists the blocks (task 27.2,
+//   Requirement 11, criteria 12 and 13).
 // - The camera marker is an arrowhead at the camera position pointing along the heading.
 // - Selecting a point calls `onMove` with the camera target of `mapMoveTarget`. From the keyboard,
 //   the focused map shows a target cursor that the arrow keys move (Shift for larger steps) and
@@ -20,10 +23,12 @@ import type { RackId } from "@rackwalk/contract";
 import type { ComponentChildren, CSSProperties, JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { AppStore } from "../app/store.js";
+import type { BlockId } from "../geometry/blocks.js";
 import type { HallGeometry, Pose } from "../geometry/place-hall.js";
 import type { Vec2 } from "../geometry/vec.js";
 import { summaryHighlight } from "../health/summary.js";
 import type { AppearanceRegistry, OverviewPattern } from "../render-model/appearances.js";
+import { type BlockTint, blockTints, REGIONAL_BLOCK_TINT } from "../render-model/block-tint.js";
 import type { EquipmentChanges } from "../render-model/change-pulse.js";
 import type { DisplayedState } from "../state/displayed-state.js";
 import { BROWSER_CHANGE_MARK_CLOCK, type ChangeMarkClock, ExpiringMarks } from "./change-marks.js";
@@ -31,6 +36,11 @@ import { kindLabel } from "./overlay-text.js";
 import {
   associationChevronPath,
   associationRacks,
+  BLOCK_LABEL_CHIP_PADDING,
+  BLOCK_OUTLINE_DASH,
+  BLOCK_OUTLINE_WIDTH,
+  type BlockOutline,
+  blockOutlines,
   CHANGE_MARK_DASH,
   CURSOR_FAST_STEP,
   CURSOR_STEP,
@@ -42,6 +52,7 @@ import {
   cursorDescription,
   FILTER_MARK_WIDTH,
   filterMarkPath,
+  LABEL_CHAR_WIDTH,
   MARK_WIDTH,
   mapMoveTarget,
   mapPixelSize,
@@ -161,6 +172,14 @@ export function mapMaxSize(viewport: { height: number }): MapMaxSize {
 
 const HEADING_ID = "rw-overview-map-heading";
 const HINT_ID = "rw-overview-map-hint";
+const BLOCKS_ID = "rw-overview-map-blocks";
+
+/** The part of the map's accessible description that lists the blocks (Req 11.12). */
+function blocksDescription(outlines: readonly BlockOutline[]): string {
+  if (outlines.length === 0) return "";
+  const names = outlines.map((o) => o.label).join(", ");
+  return `Outlined blocks, in hall order: ${names}.`;
+}
 const PATTERN_PREFIX = "rw-overview-pattern-";
 const PATTERN_STROKE = TEXT_COLOURS.onHealth;
 const PATTERN_OPACITY = 0.55;
@@ -261,6 +280,58 @@ function Cell({ cell }: { cell: OverviewCell }): JSX.Element {
         >
           {cell.label}
         </text>
+      ) : null}
+    </g>
+  );
+}
+
+/**
+ * One block outline (Requirement 11, criteria 12 and 13): an unfilled dash-dot rectangle around
+ * the block and its name in the cross aisle on an opaque chip of the hall floor's colour, both
+ * under a `<title>` with the name. The outline takes the `name` tone of the block's Block_Tint,
+ * and the label chip keeps its overlay text style (hall-polish task 44.1, Req 28.20, design
+ * choice 32).
+ */
+function Block({ outline, stroke }: { outline: BlockOutline; stroke: string }): JSX.Element {
+  const { rect, label, labelLayout: l } = outline;
+  const textLength = Math.max(label.length, 1) * LABEL_CHAR_WIDTH * l.fontSize;
+  const pad = BLOCK_LABEL_CHIP_PADDING;
+  const transform = `rotate(${l.rotate} ${l.x} ${l.y})`;
+  return (
+    <g data-block-outline={outline.block}>
+      <title>{label}</title>
+      <rect
+        x={rect.minX}
+        y={rect.minZ}
+        width={rect.maxX - rect.minX}
+        height={rect.maxZ - rect.minZ}
+        fill="none"
+        stroke={stroke}
+        stroke-width={BLOCK_OUTLINE_WIDTH}
+        stroke-dasharray={BLOCK_OUTLINE_DASH}
+        stroke-linecap="butt"
+      />
+      {l.fontSize > 0 ? (
+        <g transform={transform}>
+          <rect
+            x={l.x - textLength / 2 - pad}
+            y={l.y - l.fontSize / 2 - pad}
+            width={textLength + 2 * pad}
+            height={l.fontSize + 2 * pad}
+            fill={SURFACES.panelRaised}
+          />
+          <text
+            x={l.x}
+            y={l.y}
+            font-size={l.fontSize}
+            font-family="system-ui, sans-serif"
+            text-anchor="middle"
+            dominant-baseline="central"
+            fill={TEXT_COLOURS.primary}
+          >
+            {label}
+          </text>
+        </g>
       ) : null}
     </g>
   );
@@ -391,6 +462,17 @@ function OverviewMapBody({
     );
   }, [state, version, geometry, pick, associations, decls, registry, changedRacks, dimming]);
 
+  // One outline and name per block, under the cells (Requirement 11, criteria 12 and 13).
+  const outlines = useMemo(
+    (): BlockOutline[] => (geometry === null ? [] : blockOutlines(geometry)),
+    [geometry],
+  );
+  // The `name` tone of each block's Block_Tint strokes its outline (Req 28.20).
+  const tints = useMemo(
+    (): ReadonlyMap<BlockId, BlockTint> => (geometry === null ? new Map() : blockTints(geometry)),
+    [geometry],
+  );
+
   if (state === null || geometry === null) {
     return <p style={MUTED_STYLE}>No data hall is open.</p>;
   }
@@ -438,10 +520,13 @@ function OverviewMapBody({
       <p id={HINT_ID} style={VISUALLY_HIDDEN}>
         {HINT_TEXT}
       </p>
+      <p id={BLOCKS_ID} style={VISUALLY_HIDDEN}>
+        {blocksDescription(outlines)}
+      </p>
       <div
         role="application"
         aria-label="Overview map of the data hall"
-        aria-describedby={HINT_ID}
+        aria-describedby={`${HINT_ID} ${BLOCKS_ID}`}
         title={HINT_TEXT}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the application role takes the arrow keys and Enter that move the target and the camera
         tabIndex={0}
@@ -469,6 +554,13 @@ function OverviewMapBody({
             stroke={TEXT_COLOURS.muted}
             stroke-width={0.05}
           />
+          {outlines.map((outline) => (
+            <Block
+              key={outline.block}
+              outline={outline}
+              stroke={tints.get(outline.block)?.name ?? REGIONAL_BLOCK_TINT.name}
+            />
+          ))}
           {cells.map((cell) => (
             <Cell key={cell.rack} cell={cell} />
           ))}

@@ -74,6 +74,71 @@ const DEG = 180 / Math.PI;
 const RAD = Math.PI / 180;
 const POW25_7 = 25 ** 7;
 
+/**
+ * The CIELAB hue angle atan2(b*, a*) of a CIELAB colour, in degrees in [0, 360), and 0 for a
+ * colour without chroma (a* = b* = 0).
+ */
+export function hueAngle(lab: Lab): number {
+  return hueDegrees(lab.b, lab.a);
+}
+
+// The inverse of M, computed once from M itself by the adjugate, so that `labToHex` inverts
+// `labOf` exactly up to floating-point rounding.
+const M_INV = invert3(M);
+
+function invert3(m: readonly (readonly [number, number, number])[]): number[][] {
+  const [r0, r1, r2] = m as readonly [
+    readonly [number, number, number],
+    readonly [number, number, number],
+    readonly [number, number, number],
+  ];
+  const [a, b, c] = r0;
+  const [d, e, g] = r1;
+  const [h, i, k] = r2;
+  const A = e * k - g * i;
+  const B = -(d * k - g * h);
+  const C = d * i - e * h;
+  const det = a * A + b * B + c * C;
+  return [
+    [A / det, -(b * k - c * i) / det, (b * g - c * e) / det],
+    [B / det, (a * k - c * h) / det, -(a * g - c * d) / det],
+    [C / det, -(a * i - b * h) / det, (a * e - b * d) / det],
+  ];
+}
+
+function fInverse(t: number): number {
+  return t > 6 / 29 ? t ** 3 : (t - 4 / 29) / KAPPA_SLOPE;
+}
+
+function encode(linear: number): number {
+  return linear <= 0.0031308 ? 12.92 * linear : 1.055 * linear ** (1 / 2.4) - 0.055;
+}
+
+// Linear-light slack for floating-point rounding at the gamut edges, such as white at L* 100.
+const GAMUT_SLACK = 1e-9;
+
+/**
+ * The 8-bit sRGB hex colour `#rrggbb` of a CIELAB colour under D65, the inverse of `labOf` up to
+ * the 8-bit rounding, or null when the colour lies outside the sRGB gamut (a linear channel below
+ * 0 or above 1).
+ */
+export function labToHex(lab: Lab): string | null {
+  const fy = (lab.L + 16) / 116;
+  const fx = fy + lab.a / 500;
+  const fz = fy - lab.b / 200;
+  const x = fInverse(fx) * WHITE_X;
+  const y = fInverse(fy) * WHITE_Y;
+  const z = fInverse(fz) * WHITE_Z;
+  let hex = "#";
+  for (const row of M_INV) {
+    const linear = (row[0] ?? 0) * x + (row[1] ?? 0) * y + (row[2] ?? 0) * z;
+    if (!(linear >= -GAMUT_SLACK && linear <= 1 + GAMUT_SLACK)) return null;
+    const channel = Math.round(encode(Math.min(1, Math.max(0, linear))) * 255);
+    hex += channel.toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
 /** A hue angle in degrees in [0, 360), 0 for a colour without chroma. */
 function hueDegrees(b: number, aPrime: number): number {
   if (b === 0 && aPrime === 0) return 0;

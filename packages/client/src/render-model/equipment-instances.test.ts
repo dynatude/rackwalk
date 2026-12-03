@@ -6,6 +6,7 @@ import {
   type FieldValues,
   type HealthState,
   type KindName,
+  type RackId,
   SEVERITY_ORDER,
 } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
@@ -162,7 +163,12 @@ function hall(
   return { state, geometry: placeHall(state.layout), registry, declarations: DECLARATIONS };
 }
 
-const FRONT_OF_RACK = cameraAt(vec3(1.5, 1.6, 0.2), 0);
+/** In the front aisle, 1.8 m to the -x side of the Rack, facing its front faces. */
+const FRONT_OF_RACK = (() => {
+  const rack = hall().geometry.racks.get("rack-1" as RackId);
+  if (rack === undefined) throw new Error("rack-1 is not placed");
+  return cameraAt(vec3(rack.frontFace.center.x - 1.8, 1.6, 0.2), 0);
+})();
 
 describe("buildEquipmentInstances", () => {
   it("builds one instance per Equipment item, with its Health_State colour and icon on both faces", () => {

@@ -67,6 +67,7 @@ import type {
   WireRow,
 } from "@rackwalk/contract";
 import { dataHallId } from "../core/keys.js";
+import { racksPerRowOf } from "../layout/options.js";
 import { overlayRecord, overlaysOf } from "./overlay.js";
 import { relationshipsNaming, type WorldState } from "./world-state.js";
 
@@ -99,6 +100,11 @@ export function toWireComponent({
 export interface HallContents {
   readonly id: DataHallId;
   readonly regionName: string;
+  /**
+   * The Racks_Per_Row in effect for the Data_Hall (Req 8.2), from `racksPerRowOf`, so it agrees
+   * with the limit that the Layout_Mapper applied to the Rows.
+   */
+  readonly racksPerRow: number;
   readonly rows: Map<RowId, WireRow>;
   readonly racks: Map<RackId, WireRack>;
   /** The placement of each Equipment item, by the key of the entity that it represents. */
@@ -122,10 +128,11 @@ interface HallIndex {
   readonly relationships: Map<DataHallId, ReadonlyMap<string, AssociationRel>>;
 }
 
-function emptyHall(id: DataHallId, regionName: string): HallContents {
+function emptyHall(id: DataHallId, regionName: string, racksPerRow: number): HallContents {
   return {
     id,
     regionName,
+    racksPerRow,
     rows: new Map(),
     racks: new Map(),
     placements: new Map(),
@@ -150,7 +157,11 @@ function indexOf(state: WorldState): HallIndex {
   }
   const halls = new Map<DataHallId, HallContents>();
   for (const hall of state.layout.dataHalls) {
-    const contents = emptyHall(hall.id, hall.regionName);
+    const contents = emptyHall(
+      hall.id,
+      hall.regionName,
+      racksPerRowOf(state.settings, state.connectionId, hall.id),
+    );
     for (const { racks, ...row } of hall.rows) {
       contents.rows.set(row.id, row);
       for (const { placements, ...rack } of racks) {
@@ -408,8 +419,10 @@ function hallPart(
   is: HallContents | undefined,
 ): HallPart | undefined {
   const regionName = is?.regionName ?? was?.regionName ?? "";
-  const before = was ?? emptyHall(id, regionName);
-  const after = is ?? emptyHall(id, regionName);
+  const before =
+    was ?? emptyHall(id, regionName, racksPerRowOf(prev.settings, prev.connectionId, id));
+  const after =
+    is ?? emptyHall(id, regionName, racksPerRowOf(next.settings, next.connectionId, id));
 
   const rows = diffRecords(before.rows, after.rows, deepEqual);
   const racks = diffRecords(before.racks, after.racks, deepEqual);
@@ -500,6 +513,10 @@ function hallPart(
     }
     if (was === undefined || !deepEqual(prev.capabilitySet, next.capabilitySet)) {
       changes.push({ change: "capability-set", capabilitySet: next.capabilitySet });
+    }
+    // The Racks_Per_Row in effect (Req 8.8), after the Capability_Set in the fixed order.
+    if (was === undefined || was.racksPerRow !== is.racksPerRow) {
+      changes.push({ change: "racks-per-row", racksPerRow: is.racksPerRow });
     }
   }
 

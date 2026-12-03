@@ -35,6 +35,7 @@ const hostingRel: AssociationRel = { associationKind: hosting, keys: [vm, host] 
 /** A Layout and state with its Rows, Racks, and placements listed out of order. */
 function response(): LayoutAndState {
   return {
+    racksPerRow: 20,
     dataHall: {
       id: hallId,
       connectionId: connection,

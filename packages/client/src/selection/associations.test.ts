@@ -174,6 +174,7 @@ function hall(options: HallOptions = {}): DisplayedState {
     slotSpan: 1,
   });
   const response: LayoutAndState = {
+    racksPerRow: 20,
     dataHall: {
       id: "c1:region-1" as DataHallId,
       connectionId: "c1" as ConnectionId,

@@ -680,13 +680,60 @@ describe("arbLayoutDefinition", () => {
     }
     expect(inRange).toBeGreaterThan(0);
   });
+
+  it("holds Racks_Per_Row values outside 1 to 50, other Cloud_Connections, and shadowed definitions", () => {
+    const racksPerRowValues = definitionCases.flatMap(({ definition }) =>
+      definition.layoutDefinitions.flatMap(({ options }) =>
+        options?.racksPerRow === undefined ? [] : [options.racksPerRow],
+      ),
+    );
+    expect(racksPerRowValues).toContain(0);
+    expect(racksPerRowValues.some((value) => value < 0)).toBe(true);
+    expect(racksPerRowValues).toContain(51);
+    expect(racksPerRowValues.some((value) => value > 51)).toBe(true);
+
+    const labels = new Set<string>();
+    for (const { inventory, definition } of definitionCases) {
+      const primary = definition.layoutDefinition;
+      expect(definition.layoutDefinitions[0]).toBe(primary);
+      expect(definition.layoutDefinitions.slice(1)).toEqual(
+        definition.ignored.map(({ layoutDefinition }) => layoutDefinition),
+      );
+      for (const { label, layoutDefinition } of definition.ignored) {
+        labels.add(label);
+        expect(layoutDefinition.regionName).toBe(primary.regionName);
+        const ownConnection = layoutDefinition.connectionId === inventory.connectionId;
+        expect(ownConnection).toBe(label === "shadowed");
+        // A shadowed definition names the Data_Hall with another Racks_Per_Row.
+        if (label === "shadowed") {
+          expect(layoutDefinition.options?.racksPerRow).not.toBe(
+            definition.inEffectOptions.racksPerRow,
+          );
+        }
+      }
+    }
+    expect([...labels].sort()).toEqual(["other-connection", "shadowed"]);
+    // Two definitions of one Data_Hall that both set an allowed, different Racks_Per_Row.
+    expect(
+      definitionCases.some(({ definition }) => {
+        const first = definition.layoutDefinition.options?.racksPerRow;
+        return definition.ignored.some(
+          ({ label, layoutDefinition }) =>
+            label === "shadowed" &&
+            first !== undefined &&
+            isAllowedRacksPerRow(first) &&
+            isAllowedRacksPerRow(layoutDefinition.options?.racksPerRow ?? 0),
+        );
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("arbLayoutInput", () => {
   it("carries the Layout_Definition of the case, or null, with the Previous_Layout case's input", () => {
     const cases = fc.sample(arbLayoutInput(), { numRuns: 60, seed: 6_410 });
     for (const c of cases) {
-      expect(c.input.layoutDefinitions.length).toBeLessThanOrEqual(1);
+      expect(c.input.layoutDefinitions).toEqual(c.definition?.layoutDefinitions ?? []);
       expect(soleLayoutDefinition(c.input)).toBe(c.definition?.layoutDefinition ?? null);
       expect(c.input.inventory).toBe(c.previous.input.inventory);
       expect(c.input.previousLayout).toBe(c.previous.input.previousLayout);

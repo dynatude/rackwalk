@@ -112,6 +112,11 @@ export interface StaticHallLayerOptions {
    * without a matching item is drawn dimmed (hall-polish Req 14.3); absent: nothing is dimmed.
    */
   dimming?(): Dimming;
+  /**
+   * Whether the Overhead_View is active (`NavigationController.overheadView`), read at each frame;
+   * while it is, the Rack tops take their block's `rackTop` tone (hall-polish task 42.2). Absent: never.
+   */
+  overheadView?(): boolean;
 }
 
 const MAST_HEIGHT = BEACON_TOP_HEIGHT - BEACON_BASE_HEIGHT;
@@ -270,11 +275,16 @@ ${BASE_FACE_SHADE_GLSL}
 varying vec3 vColor;
 varying vec3 vWorld;
 varying float vUp;
+// The +y face colour of the Overhead_View (hall-polish task 42.2), taken while overheadTops is 1.
+attribute vec3 topColour;
+uniform float overheadTops;
 void main() {
-  vColor = vec3(rwBaseFaceShade(normal));
+  vec3 tint = vec3(1.0);
 #ifdef USE_INSTANCING_COLOR
-  vColor *= instanceColor;
+  tint = instanceColor;
 #endif
+  if (overheadTops > 0.5 && normal.y > 0.5) tint = topColour;
+  vColor = vec3(rwBaseFaceShade(normal)) * tint;
   vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
   vWorld = world.xyz;
   vUp = normal.y;
@@ -430,7 +440,7 @@ export class StaticHallLayer implements RenderLayer {
   readonly #boxGeometry = new BoxGeometry(1, 1, 1);
   readonly #boxMaterial = withHallLighting(
     new ShaderMaterial({
-      uniforms: { ...LIGHTING.uniforms },
+      uniforms: { ...LIGHTING.uniforms, overheadTops: { value: 0 } },
       vertexShader: BOX_VERTEX_SHADER,
       fragmentShader: BOX_FRAGMENT_SHADER,
     }),
@@ -610,6 +620,7 @@ export class StaticHallLayer implements RenderLayer {
       }
     }
     this.#blinkOff.value = blinkLit(frame.time, this.#options.reducedMotion()) ? 0 : 1;
+    this.setOverheadView(this.#options.overheadView?.() === true);
     // The Reduced_Detail_Mode leaves out the Rack_Slot numbers and the power strips and cable
     // managers (hall-polish Requirement 27, criterion 6; design choice 27).
     const settings = this.#options.renderSettings?.();
@@ -617,6 +628,19 @@ export class StaticHallLayer implements RenderLayer {
     if (this.#fittings !== null) {
       this.#fittings.visible = !rowReduced(frame.reducedDetail, settings, "rearFittings");
     }
+  }
+
+  /**
+   * Draws the +y face of each Rack_Frame box whose top lies at the Rack height in its block's
+   * `rackTop` tone (`true`) or in its frame tint (hall-polish Requirement 28, criterion 11).
+   */
+  setOverheadView(on: boolean): void {
+    (this.#boxMaterial.uniforms.overheadTops as IUniform<number>).value = on ? 1 : 0;
+  }
+
+  /** Whether the Rack tops are drawn in their `rackTop` tones (`overheadTops` is 1). */
+  get overheadTops(): boolean {
+    return (this.#boxMaterial.uniforms.overheadTops as IUniform<number>).value === 1;
   }
 
   dispose(): void {
@@ -638,11 +662,16 @@ export class StaticHallLayer implements RenderLayer {
 
   #createBoxes(boxes: readonly BoxInstance[]): InstancedMesh {
     const count = boxes.length;
-    const mesh = new InstancedMesh(this.#boxGeometry, this.#boxMaterial, Math.max(1, count));
+    // Each mesh has its own copy of the unit box, which carries its per-instance `topColour`.
+    const geometry = this.#boxGeometry.clone();
+    const mesh = new InstancedMesh(geometry, this.#boxMaterial, Math.max(1, count));
     (mesh.instanceMatrix.array as Float32Array).set(boxMatrices(boxes));
     const colors = new Float32Array(Math.max(1, count) * 3);
     colors.set(linearColours(boxes.map((box) => box.color)));
     mesh.instanceColor = new InstancedBufferAttribute(colors, 3);
+    const tops = new Float32Array(Math.max(1, count) * 3);
+    tops.set(linearColours(boxes.map((box) => box.topColour ?? box.color)));
+    geometry.setAttribute("topColour", new InstancedBufferAttribute(tops, 3));
     mesh.count = count;
     // The boxes spread over the whole Data_Hall, so a bounding sphere would rarely cull anything.
     mesh.frustumCulled = false;
@@ -732,6 +761,8 @@ export class StaticHallLayer implements RenderLayer {
       if (mesh === null) continue;
       this.object.remove(mesh);
       mesh.dispose();
+      // The mesh's own copy of the unit box, with its `topColour` attribute.
+      mesh.geometry.dispose();
     }
     this.#boxes = null;
     this.#fittings = null;

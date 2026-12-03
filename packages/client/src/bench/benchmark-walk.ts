@@ -1,17 +1,24 @@
 // The Benchmark_Walk path (hall-view design.md, design choice 26 over the geometry of design choices
-// 11 and 12; tasks.md, task 19.1; Requirement 8, criterion 1). Pure: no `three`, no DOM, no clock.
+// 11, 12, and 30; tasks.md, tasks 19.1 and 25.7; Requirement 8, criterion 1; Requirement 11,
+// criterion 10). Pure: no `three`, no DOM, no clock.
 //
 // The loop, at 1.5 m/s with the camera facing along the path:
-// 1. From the Hall_Entrance (on the cross aisle at the near wall) along the cross aisle to the
-//    front aisle of the walked Row.
+// 1. From the Hall_Entrance (on the spine, the cross aisle's centre line, at the wall behind it)
+//    along the cross aisle to the front aisle of the walked Row, in whichever block it stands.
+//    The leg has no length when that front aisle is the near outer aisle, on the entrance's line.
 // 2. Along the front aisle of that Row, at the middle of the aisle, its full length, to the end
-//    aisle beyond the Row's outer end.
+//    aisle beyond the Row's outer end: the smaller x on the near side, the larger x on the far
+//    side (`row.side`).
 // 3. Round the outer end of the Row to its rear aisle.
 // 4. Along the rear aisle at 0.6 m from the rear faces, well within the Interaction_Distance of the
-//    Rear_Panels, back to the middle of the cross aisle.
-// 5. Along the cross aisle under the cross Cable_Tray to its far end.
-// 6. Back to the start along the outer aisles: the far outer aisle, the end aisle at the near
-//    column's side wall, and the near outer aisle.
+//    Rear_Panels, back to the spine. A front or rear aisle that is the Row side's part of a
+//    Block_Aisle is walked the same way.
+// 5. Along the spine, under the cross Cable_Tray, through every later block and every Block_Aisle
+//    to the far outer aisle. The cross aisle holds no Row, so the spine is walkable end to end.
+//    The leg has no length when the rear-aisle line is the far outer aisle's line (a = 1.2 m).
+// 6. Back to the start along the outer aisles: the far outer aisle, the end aisle at x = a / 2 on
+//    the near side, which passes every Block_Aisle where it meets the side wall, and the near
+//    outer aisle.
 // The target Rack is the Rack whose Equipment holds the most Components on one face, counting the
 // resolved Components of its Equipment items by Panel_Face; ties keep the first Rack in Row and
 // Rack order and the front face. When a target exists, the walked Row is the target's Row, and the
@@ -21,9 +28,10 @@
 // Every point lies in the Walkable_Area of `placeHall`, whatever the aisle width a (at least
 // 1.2 m): the front-aisle line keeps a / 2 from every Row footprint (1.5 m at the 3.0 m default),
 // the rear-aisle line keeps BENCH_REAR_STANDOFF (0.6 m, at most a / 2) from the walked Row's rear
-// faces and at least a − 0.6 from the Row across the aisle, the end aisle at x = a / 2 lies between
-// the side wall and the near column's Racks, and the outer aisles lie between the walls and the
-// first or last Row. The rear-aisle line stays 0.6 m from the Rear_Panels at every aisle width,
+// faces and at least a − 0.6 from the Row across the aisle (a Block_Aisle is wider, 1.5 a), the
+// end aisle at x = a / 2 lies between the side wall and the outer ends of the near side's Rows of
+// every block, which keep at least a from the wall, and the outer aisles lie between the walls and
+// the Rows of the first and last blocks. The rear-aisle line stays 0.6 m from the Rear_Panels at every aisle width,
 // so the eye is at most hypot(0.6, 1.6) ≈ 1.71 m from a Rear_Panel centre, within the 3 m
 // Interaction_Distance. A wider aisle makes the loop longer; `laps` keeps the walk at least
 // 60 seconds long in any case.
@@ -34,6 +42,8 @@
 // The Guided_Walk (hall-polish Requirement 20, criteria 5 to 8; task 22.7) walks the same loop
 // and shows a caption for each leg (`walkLegs`, `legCaption`): the kind of aisle, the Row by its
 // Short_Row_Name, and what the leg shows. The captions leave the bench's walk itself unchanged.
+// The legs split where the walk crosses an edge of a Block_Aisle, and each caption starts with the
+// block part of the Position_Readout (hall-polish task 45.2, design choice 34).
 import type { DataHallId, EntityKey, PanelFace, RackId, RowId } from "@rackwalk/contract";
 import {
   EYE_HEIGHT,
@@ -42,6 +52,7 @@ import {
   type RowPlacement,
 } from "../geometry/place-hall.js";
 import { headingOf, type Vec2, vec2, vec3 } from "../geometry/vec.js";
+import { positionReadout } from "../overlays/position-readout-model.js";
 import { shortRowName } from "../render-model/short-names.js";
 import { type DisplayedState, isComponentResolved } from "../state/displayed-state.js";
 
@@ -209,7 +220,7 @@ export function benchmarkWalk(
   if (row !== undefined) {
     const zFront = aisleLineZ(row, "front", a / 2);
     const zRear = aisleLineZ(row, "rear", rearStandoff);
-    const xOut = row.column === 0 ? row.footprint.minX - a / 2 : row.footprint.maxX + a / 2;
+    const xOut = row.side === "near" ? row.footprint.minX - a / 2 : row.footprint.maxX + a / 2;
     const zFar = geometry.bounds.maxZ - a / 2;
     const xSide = geometry.bounds.minX + a / 2;
     walkTo("cross-aisle", vec2(spineX, zFront));
@@ -265,7 +276,12 @@ export interface WalkLegCaption {
   duration: number;
   /** The pose at the start of the leg, where the reduced-motion Guided_Walk puts the camera. */
   pose: Pose;
-  /** The kind of aisle, the Row, and what the leg shows. */
+  /**
+   * The Position_Readout's block part along the leg (`Zone <name>`, `No Availability Zone`, or
+   * `Block aisle between …`); "" where the hall has no Rows.
+   */
+  block: string;
+  /** `${block}. ` and then the kind of aisle, the Row, and what the leg shows. */
   caption: string;
 }
 
@@ -292,30 +308,88 @@ export function legCaption(segment: BenchSegment, row: string | null): string {
   }
 }
 
-/** The legs of one lap with their captions, in order; the Row is named by its Short_Row_Name. */
-export function walkLegs(walk: BenchmarkWalk): WalkLegCaption[] {
+/** One piece of a segment that lies within one block or one Block_Aisle, with its block part. */
+interface LegPiece {
+  segment: BenchSegment;
+  start: number;
+  duration: number;
+  block: string;
+}
+
+/**
+ * The pieces of `segment`, split where it crosses an edge of a Block_Aisle rectangle along the
+ * hall (hall-polish design choice 34). Each piece takes the Position_Readout's block part at its
+ * middle, which is the block part at every point of the piece but its ends: an end on a Block_Aisle
+ * edge belongs to the Block_Aisle, and the piece that opens there lies on either side of it.
+ */
+function legPieces(geometry: HallGeometry, segment: BenchSegment): LegPiece[] {
+  const blockPart = (p: Vec2): string => positionReadout(geometry, p, "").block ?? "";
+  if (segment.kind === "stop") {
+    return [
+      { segment, start: segment.start, duration: segment.duration, block: blockPart(segment.at) },
+    ];
+  }
+  const { from, to } = segment;
+  const dz = to.z - from.z;
+  const cuts = [0, 1];
+  if (dz !== 0) {
+    for (const aisle of geometry.blockAisles) {
+      for (const z of [aisle.rect.minZ, aisle.rect.maxZ]) {
+        const t = (z - from.z) / dz;
+        if (t > 0 && t < 1) cuts.push(t);
+      }
+    }
+  }
+  cuts.sort((x, y) => x - y);
+  const pieces: LegPiece[] = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const t0 = cuts[i] as number;
+    const t1 = cuts[i + 1] as number;
+    if (t1 <= t0) continue;
+    const tm = (t0 + t1) / 2;
+    pieces.push({
+      segment,
+      start: segment.start + t0 * segment.duration,
+      duration: (t1 - t0) * segment.duration,
+      block: blockPart(vec2(from.x + (to.x - from.x) * tm, from.z + dz * tm)),
+    });
+  }
+  return pieces;
+}
+
+/**
+ * The legs of one lap with their captions, in order; the Row is named by its Short_Row_Name. A leg
+ * is a run of walk pieces of one `WalkLeg` within one block or one Block_Aisle, or one stop, and
+ * its caption starts with the block part of the Position_Readout (hall-polish design choice 34).
+ */
+export function walkLegs(walk: BenchmarkWalk, geometry: HallGeometry): WalkLegCaption[] {
   const row = walk.row === null ? null : shortRowName(walk.row, walk.dataHallId);
   const legs: WalkLegCaption[] = [];
-  let previous: BenchSegment | undefined;
+  let previous: LegPiece | undefined;
   for (const segment of walk.segments) {
-    const last = legs[legs.length - 1];
-    const continues =
-      last !== undefined &&
-      previous?.kind === "walk" &&
-      segment.kind === "walk" &&
-      previous.leg === segment.leg;
-    if (continues) {
-      last.duration = segment.start + segment.duration - last.start;
-    } else {
-      legs.push({
-        leg: segment.kind === "stop" ? "stop" : segment.leg,
-        start: segment.start,
-        duration: segment.duration,
-        pose: walkPoseAt(walk, segment.start),
-        caption: legCaption(segment, row),
-      });
+    for (const piece of legPieces(geometry, segment)) {
+      const last = legs[legs.length - 1];
+      const continues =
+        last !== undefined &&
+        previous?.segment.kind === "walk" &&
+        piece.segment.kind === "walk" &&
+        previous.segment.leg === piece.segment.leg &&
+        previous.block === piece.block;
+      if (continues) {
+        last.duration = piece.start + piece.duration - last.start;
+      } else {
+        const text = legCaption(piece.segment, row);
+        legs.push({
+          leg: piece.segment.kind === "stop" ? "stop" : piece.segment.leg,
+          start: piece.start,
+          duration: piece.duration,
+          pose: walkPoseAt(walk, piece.start),
+          block: piece.block,
+          caption: piece.block === "" ? text : `${piece.block}. ${text}`,
+        });
+      }
+      previous = piece;
     }
-    previous = segment;
   }
   return legs;
 }

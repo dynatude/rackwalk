@@ -11,6 +11,7 @@ import type { BufferGeometry } from "three";
 import { COMPUTE_THREE_PART } from "../extensions/compute/three-appearances.js";
 import { GENERIC_THREE_PART } from "../extensions/generic/three-appearances.js";
 import { NETWORK_THREE_PART } from "../extensions/network/three-appearances.js";
+import { BlockMarkLayer } from "../renderer/block-mark-layer.js";
 import { ComponentLayer, type HallDrawSource } from "../renderer/component-layer.js";
 import { DecorationLayer } from "../renderer/decoration-layer.js";
 import { EquipmentLayer, type ThreeAppearancePart } from "../renderer/equipment-layer.js";
@@ -86,6 +87,8 @@ function createThreeRenderer(context: RendererContext, fontFamily: string): Hall
     declarations: () => store.declarations.peek(),
     renderSettings: context.renderSettings,
     dimming,
+    // The Rack tops take their block's `rackTop` tone in the Overhead_View (hall-polish task 42.2).
+    overheadView: () => context.overheadView?.() === true,
   });
   const decoration = new DecorationLayer({
     scene: renderer.scene,
@@ -94,6 +97,14 @@ function createThreeRenderer(context: RendererContext, fontFamily: string): Hall
     overheadView: () => context.overheadView?.() === true,
     // The door opens during the Arrival_Transition (hall-polish Req 10.6, task 21.3).
     doorOpen: () => context.doorOpen?.() ?? 0,
+  });
+  // The block outlines and floor names (hall-polish task 41.5).
+  const blockMarks = new BlockMarkLayer({
+    scene: renderer.scene,
+    glyphs: renderer.atlases,
+    markDirty: () => renderer.markDirty(),
+    // The Rack-top texts are drawn only in the Overhead_View (hall-polish task 42.3).
+    overheadView: () => context.overheadView?.() === true,
   });
   const equipment = new EquipmentLayer({
     scene: renderer.scene,
@@ -113,7 +124,22 @@ function createThreeRenderer(context: RendererContext, fontFamily: string): Hall
     dimming,
     activityStale,
   });
-  const links = new LinkLayer({ parent: renderer.scene, source: drawSource, dimming });
+  const highlightSource = storeHighlightSource(
+    store,
+    context.geometry,
+    () => context.renderSettings().effectiveDrawDistance,
+    context.outlines,
+    { reducedMotion: context.reducedMotion, cullSettings: context.renderSettings },
+  );
+  // In the Overhead_View the Links outside the highlights are dimmed (hall-polish task 43.3).
+  const links = new LinkLayer({
+    parent: renderer.scene,
+    source: drawSource,
+    dimming,
+    overheadView: () => context.overheadView?.() === true,
+    highlights: highlightSource,
+    markDirty: () => renderer.markDirty(),
+  });
   // The Floor_Guide to the Selected_Item (hall-polish task 20.3). Its inputs, the camera pose, the
   // selection, and the hall, each mark the frame dirty in `bootstrap.ts` (task 16.4).
   const floorGuide = new FloorGuideLayer({
@@ -127,19 +153,14 @@ function createThreeRenderer(context: RendererContext, fontFamily: string): Hall
   });
   const highlights = new HighlightLayer({
     parent: renderer.scene,
-    source: storeHighlightSource(
-      store,
-      context.geometry,
-      () => context.renderSettings().effectiveDrawDistance,
-      context.outlines,
-      { reducedMotion: context.reducedMotion, cullSettings: context.renderSettings },
-    ),
+    source: highlightSource,
     // The Change_Pulse is an animation of the on-demand frame loop (hall-polish task 16.4).
     onPulse: (running) => renderer.setAnimating("change-pulse", running),
   });
   for (const layer of [
     staticHall,
     decoration,
+    blockMarks,
     equipment,
     components,
     links,
@@ -150,7 +171,7 @@ function createThreeRenderer(context: RendererContext, fontFamily: string): Hall
   }
 
   return {
-    layers: { staticHall, decoration, equipment, components, links, highlights },
+    layers: { staticHall, decoration, blockMarks, equipment, components, links, highlights },
     setReducedDetail: (on) => renderer.setReducedDetail(on),
     markDirty: () => renderer.markDirty(),
     setAnimating: (animation, on) => renderer.setAnimating(animation, on),

@@ -36,7 +36,11 @@ function racks(prefix: string, count: number): Rack[] {
   }));
 }
 
-function hallOf(rowSizes: number[]): DataHall {
+/**
+ * A hall whose Rows, in position order, fill Availability_Zones of `rowsPerZone` Rows each; by
+ * default every Row has a zone, and so a block, of its own (design choice 30).
+ */
+function hallOf(rowSizes: number[], rowsPerZone = 1): DataHall {
   return {
     id: "conn:region-1" as DataHallId,
     connectionId: "conn" as ConnectionId,
@@ -44,7 +48,7 @@ function hallOf(rowSizes: number[]): DataHall {
     rows: rowSizes.map((size, i) => ({
       id: `row-${i + 1}` as RowId,
       position: i + 1,
-      availabilityZone: `zone-${i + 1}`,
+      availabilityZone: `zone-${Math.floor(i / rowsPerZone) + 1}`,
       racks: racks(`r${i + 1}`, size),
     })),
   };
@@ -72,8 +76,9 @@ function withRackBox(g: HallGeometry, id: string, maxY: number): HallGeometry {
 
 describe("beaconViewpoints", () => {
   it("puts four viewpoints on the aisle centres, 0.5 m beyond each end Rack, at 1.6 m", () => {
-    // Two Racks, default 3.0 m aisles, and a 0.6 m Cooling_Unit at the outer end: row-1
-    // footprint is x 3.6..4.8, z 3.0..4.2; front aisle z 0..3.0, rear 4.2..7.2.
+    // Two Racks, default 3.0 m aisles, Racks_Per_Row 20: the near side is S = 3 + 0.6 + 0.6 × 20
+    // = 15.6 m wide, and the Row's inner end is at the cross aisle, so row-1's footprint is
+    // x 14.4..15.6, z 3.0..4.2; front aisle z 0..3.0 and rear 4.2..7.2, both outer aisles.
     const g = placeHall(hallOf([2]));
     const row = g.rows.get("row-1" as RowId);
     expect(row).toBeDefined();
@@ -84,11 +89,39 @@ describe("beaconViewpoints", () => {
       Number(v.position.z.toFixed(9)),
     ]);
     expect(points).toEqual([
-      ["front-start", 3.1, 1.6, 1.5],
-      ["front-end", 5.3, 1.6, 1.5],
-      ["rear-start", 3.1, 1.6, 5.7],
-      ["rear-end", 5.3, 1.6, 5.7],
+      ["front-start", 13.9, 1.6, 1.5],
+      ["front-end", 16.1, 1.6, 1.5],
+      ["rear-start", 13.9, 1.6, 5.7],
+      ["rear-end", 16.1, 1.6, 5.7],
     ]);
+  });
+
+  it("puts the viewpoints of a face onto a Block_Aisle on its centre line, 0.6 + 0.75 a from the Row's centre line", () => {
+    // Two blocks of one Row each, default 3.0 m aisles: row-1 faces -z with its rear onto the
+    // Block_Aisle (z 4.2..8.7), and row-2 (z 8.7..9.9) faces -z with its front onto it.
+    const g = placeHall(hallOf([2, 2]));
+    const [aisle] = g.blockAisles;
+    expect(g.blockAisles).toHaveLength(1);
+    const centreZ = ((aisle?.rect.minZ ?? 0) + (aisle?.rect.maxZ ?? 0)) / 2;
+    expect(centreZ).toBeCloseTo(6.45, 9);
+    const zOf = (id: string, name: string): number | undefined => {
+      const row = g.rows.get(id as RowId);
+      return beaconViewpoints(row as NonNullable<typeof row>).find((v) => v.name === name)?.position
+        .z;
+    };
+    for (const name of ["rear-start", "rear-end"]) expect(zOf("row-1", name)).toBeCloseTo(6.45, 9);
+    for (const name of ["front-start", "front-end"])
+      expect(zOf("row-2", name)).toBeCloseTo(6.45, 9);
+    // 0.6 + 0.75 × 3.0 = 2.85 m from each Row's centre line.
+    const rowCentreZ = (id: string): number => {
+      const f = g.rows.get(id as RowId)?.footprint;
+      return f === undefined ? Number.NaN : (f.minZ + f.maxZ) / 2;
+    };
+    expect(centreZ - rowCentreZ("row-1")).toBeCloseTo(2.85, 9);
+    expect(rowCentreZ("row-2") - centreZ).toBeCloseTo(2.85, 9);
+    expect(g.rows.get("row-1" as RowId)?.rearAisle.kind).toBe("block");
+    expect(g.rows.get("row-2" as RowId)?.frontAisle.kind).toBe("block");
+    expect(checkBeaconSightLines(g).failures).toEqual([]);
   });
 
   it("gives no viewpoints for a Row without Racks", () => {
@@ -107,12 +140,14 @@ describe("beaconSightLinesClear", () => {
   });
 
   it("passes for full Rows of 20 Racks, with minimum, default, and wide aisles", () => {
-    const hall = hallOf([20, 20, 20, 7]);
+    // One block of four Rows, two on each side of the cross aisle, sharing their aisles.
+    const hall = hallOf([20, 20, 20, 7], 4);
     for (const g of [
       placeHall(hall, NARROW),
       placeHall(hall),
-      placeHall(hall, { aisleWidth: 3, crossAisleWidth: 5 }),
+      placeHall(hall, { aisleWidth: 4.5, crossAisleWidth: 5 }),
     ]) {
+      expect([...g.rows.values()].map((row) => row.side)).toEqual(["near", "far", "near", "far"]);
       const report = checkBeaconSightLines(g);
       expect(report.failures).toEqual([]);
       expect(report.checked).toBe(4 * 67);
@@ -207,11 +242,14 @@ describe("linkRiseBoxes", () => {
       (t.box.min.y + t.box.max.y) / 2,
       (t.box.min.z + t.box.max.z) / 2,
     );
+    // Up the rear of Rack 2 (x 15.0..15.6, rear face at z 4.2), across its top cap, up into the
+    // tray lane, and along the lane to 0.1 m from the tray's outer end.
+    const x = rackOf(g, "r1-2").beacon.x + 0.1;
     const route = [
-      vec3(4, 1, 4.1),
-      vec3(4, 2.003, 4.1),
-      vec3(4, 2.003, lane.z),
-      vec3(4, lane.y, lane.z),
+      vec3(x, 1, 4.1),
+      vec3(x, 2.003, 4.1),
+      vec3(x, 2.003, lane.z),
+      vec3(x, lane.y, lane.z),
       vec3(lane.x, lane.y, lane.z),
     ];
     const boxes = linkRiseBoxes(g, [route]);
@@ -220,7 +258,7 @@ describe("linkRiseBoxes", () => {
     expect(run?.min.y).toBeCloseTo(2.0, 9);
     expect(run?.max.y).toBeCloseTo(2.006, 9);
     expect(rise?.max.y).toBeCloseTo(lane.y + 0.003, 9);
-    expect(rise?.max.x).toBeCloseTo(4.003, 9);
+    expect(rise?.max.x).toBeCloseTo(x + 0.003, 9);
   });
 });
 

@@ -280,6 +280,12 @@ interface BenchSnapshot {
       readonly components: number;
     } | null;
   } | null;
+  /** The floor inside the walls and the length of one lap of the walk, in metres. */
+  readonly floor: {
+    readonly width: number;
+    readonly depth: number;
+    readonly loopLength: number;
+  } | null;
   readonly walkStartedAt: number | null;
   readonly walkEndedAt: number | null;
   readonly hiddenIntervals: readonly { readonly start: number; readonly end: number }[];
@@ -1056,6 +1062,14 @@ describe("hall-view Requirement 8 and hall-polish Requirement 27: client renderi
       }
 
       const walk = runNamed(runs, "main").snapshot.walk;
+      // The block geometry that every measurement of Requirement 8, criteria 1 to 3 ran on.
+      const floor = runNamed(runs, "main").snapshot.floor;
+      if (floor !== null) {
+        notes.push(
+          `Floor: ${floor.width.toFixed(1)} m wide and ${floor.depth.toFixed(1)} m deep; ` +
+            `Benchmark_Walk loop ${floor.loopLength.toFixed(1)} m`,
+        );
+      }
       if (walk !== null) {
         notes.push(
           `Benchmark_Walk: ${walk.laps} lap(s) of ${(walk.lapDuration / 1000).toFixed(1)} s, ` +

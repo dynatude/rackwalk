@@ -96,6 +96,7 @@ const cableLink: Link = {
 /** S0: a Host and a VM in Row 1, a Network, and the VM's interface as a member of it. */
 function s0(): LayoutAndState {
   return {
+    racksPerRow: 20,
     dataHall: {
       id: hallId,
       connectionId: "c1" as ConnectionId,

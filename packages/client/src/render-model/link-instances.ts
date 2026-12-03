@@ -84,6 +84,7 @@ import {
   resolveAppearance,
 } from "./appearances.js";
 import { type DimSource, dimFactorOfLinear, frameFrontLuminance, isDimmed } from "./dim.js";
+import type { OverheadDim } from "./overhead-dim.js";
 
 // ---- Widths -----------------------------------------------------------------------------------
 
@@ -761,13 +762,14 @@ export function linkSegmentArray(
   set: LinkInstanceSet,
   target?: Float32Array,
   dim?: DimSource,
+  overhead?: OverheadDim,
 ): Float32Array {
   const length = set.segmentCount * LINK_SEGMENT_STRIDE;
   const out = target !== undefined && target.length >= length ? target : new Float32Array(length);
   let offset = 0;
   for (const instance of set.instances) {
     out.set(instance.segments, offset);
-    const tint = linkDimTint(instance, dim);
+    const tint = linkDimTint(instance, dim, overhead);
     if (tint !== undefined) dimSegments(out, offset, instance.segments.length, tint);
     offset += instance.segments.length;
   }
@@ -775,19 +777,32 @@ export function linkSegmentArray(
 }
 
 /**
- * The frame tint against which a Link is dimmed: that of the Rack of its first Component's
- * Equipment, where both of its Components belong to Dimmed_Items of `dim` (hall-polish Req 14.2);
- * otherwise undefined, and the Link is drawn unchanged.
+ * The frame tint against which a Link is dimmed, or undefined where the Link is drawn unchanged.
+ * Where both of its Components belong to Dimmed_Items of `dim` (hall-polish Req 14.2), the Filter's
+ * tint: that of the Rack of its first Component's Equipment. Otherwise, while the Overhead_View is
+ * active and the Link is not in `overhead.kept` (Req 28.15, 28.16), the frame tint of that same Rack
+ * from `overhead.frameTintOf`. One tint at most, so the colour is scaled once and no Link is dimmed
+ * twice (Req 28.17).
  */
 export function linkDimTint(
   instance: LinkInstance,
   dim: DimSource | undefined,
+  overhead?: OverheadDim,
 ): string | undefined {
-  if (dim === undefined || !dim.active) return undefined;
   const [a, b] = instance.sources.endpoints;
-  if (a === undefined || b === undefined) return undefined;
-  if (!isDimmed(dim, a.entityKey) || !isDimmed(dim, b.entityKey)) return undefined;
-  return dim.frameTintOf(a.entityKey);
+  if (a === undefined) return undefined;
+  if (
+    dim?.active === true &&
+    b !== undefined &&
+    isDimmed(dim, a.entityKey) &&
+    isDimmed(dim, b.entityKey)
+  ) {
+    return dim.frameTintOf(a.entityKey);
+  }
+  if (overhead === undefined || !overhead.active || overhead.kept.has(instance.key)) {
+    return undefined;
+  }
+  return overhead.frameTintOf(a.entityKey);
 }
 
 /** Scales the linear colour of each segment by its clamped dim factor, which keeps its hue. */

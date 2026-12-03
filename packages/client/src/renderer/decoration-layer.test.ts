@@ -77,6 +77,31 @@ describe("floorTileInstances", () => {
     expect(plain.every((t) => !t.perforated)).toBe(true);
   });
 
+  // hall-polish task 47.4 (Requirement 5, criteria 2 and 3): the floor of a Block_Aisle is
+  // neither a Cold_Aisle nor a Hot_Aisle, so it stays the plain tile.
+  it("keeps each Block_Aisle floor piece the plain tile without a tint or perforation", () => {
+    const zoned = fixedHall([
+      { id: "row-1", availabilityZone: "az-1", racks: [rack("rack-1")] },
+      { id: "row-2", availabilityZone: "az-1", racks: [rack("rack-2")] },
+      { id: "row-3", availabilityZone: "az-2", racks: [rack("rack-3")] },
+      { id: "row-4", availabilityZone: "az-2", racks: [rack("rack-4")] },
+    ]).geometry;
+    const blockAisle = zoned.blockAisles[0];
+    if (blockAisle === undefined) throw new Error("no Block_Aisle");
+    const tiles = floorTileInstances(zoned.decoration);
+    const inBlockAisle = tiles.filter((t) => {
+      const cx = (t.rect.minX + t.rect.maxX) / 2;
+      const cz = (t.rect.minZ + t.rect.maxZ) / 2;
+      const r = blockAisle.rect;
+      return cx > r.minX && cx < r.maxX && cz > r.minZ && cz < r.maxZ;
+    });
+    expect(inBlockAisle.length).toBeGreaterThan(0);
+    for (const t of inBlockAisle) {
+      expect(t.color).toBe(HALL_COLOURS.floorTile);
+      expect(t.perforated).toBe(false);
+    }
+  });
+
   it("gives no tiles for a floor without area", () => {
     const empty = { ...decoration, floor: { ...decoration.floor, rect: rect(0, 0, 0, 1) } };
     expect(floorTileInstances(empty)).toEqual([]);

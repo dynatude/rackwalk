@@ -121,6 +121,7 @@
 // so the Layout holds no Rack and no Equipment and thereby no Component and no Link (Req 9.36).
 import {
   COMPUTE_KINDS,
+  type ConnectionId,
   type DataHall,
   type DataHallId,
   type Entity,
@@ -998,6 +999,28 @@ function mapDataHall(
 }
 
 /**
+ * The Layout_Definition in effect for a Data_Hall (Req 3.17, 3.22): the first of `definitions` of
+ * the Cloud_Connection `connectionId` whose Cloud_Connection identifier and Region name give
+ * `dataHall`, or null. `mapLayout` and `racksPerRowOf` both use it, so the mapping and the served
+ * Racks_Per_Row cannot disagree (design choice 18).
+ */
+export function layoutDefinitionFor(
+  definitions: readonly LayoutDefinition[],
+  connectionId: ConnectionId,
+  dataHall: DataHallId,
+): LayoutDefinition | null {
+  for (const definition of definitions) {
+    if (
+      definition.connectionId === connectionId &&
+      dataHallId(definition.connectionId, definition.regionName) === dataHall
+    ) {
+      return definition;
+    }
+  }
+  return null;
+}
+
+/**
  * Maps the Inventory of one Cloud_Connection to its Layout: one Data_Hall per Region, with the
  * Equipment of every entity of a declared kind with Equipment in Rack_Slots of one Rack of an
  * allowed Row, applying the Layout_Definition of each Data_Hall that has one and keeping the
@@ -1008,7 +1031,9 @@ export function mapLayout(input: MapLayoutInput): MapLayoutResult {
   const { inventory } = input;
 
   // Each Layout_Definition applies to the Data_Hall it names, with its option values (Req 3.17,
-  // 3.22). The first definition that names a Data_Hall is the one in effect there.
+  // 3.22). The first definition that names a Data_Hall is the one in effect there
+  // (`layoutDefinitionFor`); this map holds the same choice for the Data_Halls that the mapping
+  // lacks.
   const definitions = new Map<DataHallId, LayoutDefinition>();
   for (const definition of input.layoutDefinitions) {
     if (definition.connectionId !== inventory.connectionId) {
@@ -1050,7 +1075,7 @@ export function mapLayout(input: MapLayoutInput): MapLayoutResult {
   const rePlaced: LayoutRePlaced[] = [];
   for (const regionName of regionNames) {
     const id = dataHallId(inventory.connectionId, regionName);
-    const definition = definitions.get(id) ?? null;
+    const definition = layoutDefinitionFor(input.layoutDefinitions, inventory.connectionId, id);
     const previous = previousHalls.get(id);
     const result = mapDataHall(
       definition === null

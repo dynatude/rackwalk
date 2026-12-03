@@ -4,19 +4,21 @@
 // has a front aisle segment and a rear aisle segment, each at least 1.2 metres wide and inside the
 // Walkable_Area bounds; and every Rack position is distinct.
 //
-// **Validates: Requirements 1.1, 1.9**
+// **Validates: Requirements 1.1, 1.9, 11.1, 11.16**
 //
 // Each case is a Data_Hall Layout of `arbDataHallLayout` (standalone Layouts and Layouts of
-// generated declarations, from zero Rows up), geometry options of `arbGeometryOptions` (omitted
-// fields and widths below the 1.2 m minimum included), and a permutation of the Layout's Rows, of
-// each Row's Racks, and of each Rack's placements. The property checks:
+// generated declarations, from zero Rows up, with Rows of up to five Availability_Zones and of
+// none, so zero to five Zone_Blocks with and without a Regional_Block), geometry options of
+// `arbGeometryOptions` (omitted fields, widths below the 1.2 m minimum, and Racks_Per_Row values
+// inside and outside 1 to 50 included), and a permutation of the Layout's Rows, of each Row's
+// Racks, and of each Rack's placements. Which side of its block a Row stands on and its index on
+// that side are Property 28's to check, not this file's. The property checks:
 //
 // - Determinism: `placeHall` on the same input twice, on a frozen deep clone, and on the permuted
 //   Layout (the same Layout listed in another order) gives deep-equal geometry, and it does not
 //   mutate its input.
 // - Requirement 1.1 (positions and Rack_Slots): every Row and every Rack of the Layout is placed
-//   once with its Layout values; Rows lie in their columns in `position` order, near wall first;
-//   the Racks of a Row stand side by side along +x in `position` order inside the Row's footprint,
+//   once with its Layout values, in exactly one block; the Racks of a Row stand side by side along +x in `position` order inside the Row's footprint,
 //   0.6 m wide, 1.2 m deep, 2.0 m tall, all facing the Row's front; every Equipment placement maps
 //   to exactly one Rack, its own, at the heights of its Rack_Slots (Rack_Slot 1 at the bottom on the
 //   plinth top at 0.08 m, each 1.80 / slotCount m tall, 2 mm off each end), 0.480 m wide between
@@ -26,7 +28,11 @@
 // - Requirement 1.9 (aisles): every Row has exactly one front and one rear aisle segment, along the
 //   Row's whole length on the side of its front or rear face, at least 1.2 m wide, inside the walls,
 //   and clear of every Row footprint, so inside the Walkable_Area; the cross aisle is too.
-// - Reachability: a graph search over the aisle rectangles and the cross aisle, joining two
+//   Requirement 11.16 (Block_Aisles): one Block_Aisle between each two neighbouring blocks, between
+//   those blocks in hall order, at least 1.2 m along the hall, from side wall to side wall, split
+//   into its near, crossing, and far parts, and inside the Walkable_Area.
+// - Reachability: a graph search over the aisle rectangles, the Block_Aisles, and the cross
+//   aisle, joining two
 //   rectangles that overlap or share an edge segment, reaches every aisle from the rectangle that
 //   holds the Hall_Entrance.
 // - The Hall_Entrance (design choice 12): at the camera height of 1.6 m, in the Walkable_Area, on the
@@ -200,31 +206,18 @@ function checkPositions(hall: DataHall, g: HallGeometry): void {
   expect(g.racks.size).toBe(racks.length);
   expect(g.equipment.size).toBe(placements.length);
 
-  // Rows fill their columns in position order: (column, index) rises with the position, and the
-  // indices of each column count from 0 without gaps, near wall first.
+  // Every Row is placed with its Layout values and listed in exactly one block, its own.
   const placedRows: RowPlacement[] = rows.map((row) => {
     const placed = g.rows.get(row.id);
     expect(placed, `Row ${row.id}`).toBeDefined();
     if (placed === undefined) throw new Error("unreachable");
     expect(placed.position).toBe(row.position);
     expect(placed.availabilityZone).toBe(row.availabilityZone);
+    const holding = g.blocks.filter((b) => b.near.includes(row.id) || b.far.includes(row.id));
+    expect(holding.map((b) => b.id)).toEqual([placed.block]);
     return placed;
   });
-  const nextIndex = [0, 0];
-  let lastColumn = 0;
-  for (const placed of placedRows) {
-    expect(placed.column).toBeGreaterThanOrEqual(lastColumn);
-    lastColumn = placed.column;
-    expect(placed.indexInColumn).toBe(nextIndex[placed.column]);
-    nextIndex[placed.column] = placed.indexInColumn + 1;
-  }
-  for (const a of placedRows) {
-    for (const b of placedRows) {
-      if (a.column === b.column && a.indexInColumn < b.indexInColumn) {
-        expect(a.footprint.maxZ).toBeLessThan(b.footprint.minZ);
-      }
-    }
-  }
+  expect(g.blocks.reduce((n, b) => n + b.near.length + b.far.length, 0)).toBe(rows.length);
 
   for (const [r, row] of rows.entries()) {
     const placedRow = placedRows[r];
@@ -376,6 +369,27 @@ function checkAisles(hall: DataHall, g: HallGeometry): void {
   }
   expect(rectWidthX(g.crossAisle)).toBeGreaterThanOrEqual(MIN_AISLE_WIDTH - EPS);
   checkInWalkableArea(g, g.crossAisle, "cross aisle");
+
+  // Requirement 11.16: one Block_Aisle between each two neighbouring blocks, wall to wall.
+  expect(g.blockAisles.length).toBe(Math.max(0, g.blocks.length - 1));
+  for (const [i, aisle] of g.blockAisles.entries()) {
+    const label = `Block_Aisle ${i}`;
+    expect(aisle.between).toEqual([g.blocks[i]?.id, g.blocks[i + 1]?.id]);
+    const r = aisle.rect;
+    expect(rectDepthZ(r), `${label} width`).toBeGreaterThanOrEqual(MIN_AISLE_WIDTH - EPS);
+    expect(near(r.minX, g.bounds.minX) && near(r.maxX, g.bounds.maxX), `${label} length`).toBe(
+      true,
+    );
+    // The near, crossing, and far parts follow one another across the hall and make up the rect.
+    const parts = [aisle.near, aisle.crossing, aisle.far];
+    expect(near(aisle.near.minX, r.minX) && near(aisle.far.maxX, r.maxX), label).toBe(true);
+    expect(near(aisle.near.maxX, aisle.crossing.minX), label).toBe(true);
+    expect(near(aisle.crossing.maxX, aisle.far.minX), label).toBe(true);
+    expect(near(aisle.crossing.minX, g.crossAisle.minX), label).toBe(true);
+    expect(near(aisle.crossing.maxX, g.crossAisle.maxX), label).toBe(true);
+    for (const p of parts) expect(near(p.minZ, r.minZ) && near(p.maxZ, r.maxZ), label).toBe(true);
+    checkInWalkableArea(g, r, label);
+  }
 }
 
 /** The Hall_Entrance at 1.6 m on the cross aisle, and every aisle reachable from it. */
@@ -389,7 +403,11 @@ function checkEntranceAndReachability(g: HallGeometry): void {
   expect(floor.z).toBeLessThanOrEqual(rectCenter(g.bounds).z + EPS);
   expect(headingDirection(heading).z).toBeGreaterThan(0.99);
 
-  const walkways: Rect[] = [g.crossAisle, ...g.aisles.map((a) => a.rect)];
+  const walkways: Rect[] = [
+    g.crossAisle,
+    ...g.aisles.map((a) => a.rect),
+    ...g.blockAisles.map((a) => a.rect),
+  ];
   const start = walkways.findIndex((r) => rectContains(r, floor));
   expect(start).toBeGreaterThanOrEqual(0);
   const reached = new Set<number>([start]);
@@ -406,6 +424,9 @@ function checkEntranceAndReachability(g: HallGeometry): void {
   }
   const unreached = g.aisles.filter((_, k) => !reached.has(k + 1));
   expect(unreached.map((a) => `${a.face} aisle of ${a.row}`)).toEqual([]);
+  const firstBlockAisle = 1 + g.aisles.length;
+  const unreachedBlockAisles = g.blockAisles.filter((_, k) => !reached.has(firstBlockAisle + k));
+  expect(unreachedBlockAisles.map((a) => a.between.join(" | "))).toEqual([]);
 }
 
 // ---------------------------------------------------------------------------------------------

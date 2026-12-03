@@ -1,5 +1,7 @@
 // The Position_Readout in the top bar (hall-polish tasks.md, task 21.4; Requirement 10,
-// criteria 14 and 15), built from `position-readout-model.ts`.
+// criteria 14 and 15), built from `position-readout-model.ts`. The line names the block or the
+// Block_Aisle before the place (hall-polish task 45.1, design choice 34); the throttle compares the
+// whole text, so a change of block alone also updates the readout within 250 ms.
 //
 // `PositionReadoutController` holds the shown readout. `bootstrap.ts` calls `cameraMoved` from
 // `NavigationController.onPoseChange` and `refresh` when the geometry, the current Data_Hall, or

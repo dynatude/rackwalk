@@ -9,9 +9,11 @@
 // atlases without glyphs, as in `lighting.test.ts`; no WebGL is needed, since nothing is drawn.
 import {
   COMPUTE_KINDS,
+  type ComponentKey,
   type EntityKey,
   type ExtensionDeclarationPublic,
   type KindName,
+  type LinkKey,
 } from "@rackwalk/contract";
 import {
   DataTexture,
@@ -22,17 +24,20 @@ import {
   type ShaderMaterial,
 } from "three";
 import { afterEach, describe, expect, it } from "vitest";
-import { fixedHall } from "../../test/support/fixed-hall.js";
+import { fixedComponent, fixedHall, fixedLink } from "../../test/support/fixed-hall.js";
 import { COMPUTE_CLIENT_PART } from "../extensions/compute/appearances.js";
 import { COMPUTE_THREE_PART } from "../extensions/compute/three-appearances.js";
-import { vec3 } from "../geometry/vec.js";
+import { routeLink } from "../geometry/link-route.js";
+import { type Vec3, vec3 } from "../geometry/vec.js";
 import { buildAppearanceRegistry } from "../render-model/appearances.js";
 import {
   REDUCED_DETAIL_ROWS,
   type ReducedDetailRow,
   type RenderSettings,
 } from "../render-model/draw-set.js";
-import { linkStyle } from "../render-model/link-instances.js";
+import { buildLinkInstances, linkDimTint, linkStyle } from "../render-model/link-instances.js";
+import type { OverheadDim } from "../render-model/overhead-dim.js";
+import { BlockMarkLayer } from "./block-mark-layer.js";
 import { hallCamera } from "./camera.js";
 import { DecorationLayer } from "./decoration-layer.js";
 import { EquipmentLayer } from "./equipment-layer.js";
@@ -239,5 +244,189 @@ describe("the Reduced_Detail_Mode table", () => {
   it("draws the Links as simple lines in the mode and as ribbons without it", () => {
     expect(linkStyle("appearance", true)).toMatchObject({ style: "pixel-line", worldWidth: 0 });
     expect(linkStyle("appearance", false).style).not.toBe("pixel-line");
+  });
+});
+
+// ---- The zone-block marks keep their rows (hall-polish task 46.1; Req 27.6; design choice 35) ----
+//
+// The Block_Marks, the Block_Tint on the Rack tops with the Row and zone names, and the Links
+// dimmed in the Overhead_View have no `ReducedDetailRow`: their instance data is the same with the
+// mode on and off. The strips take the floor's `LIGHTING` terms, which the `lighting` row sets to 0.
+
+describe("the zone-block rows of the Reduced_Detail_Mode table", () => {
+  const zoned = () =>
+    fixedHall(
+      ["az-1", "az-2", "az-3"].map((zone, i) => ({
+        id: `row-${i + 1}`,
+        availabilityZone: zone,
+        racks: [{ id: `rack-${i + 1}`, position: 1, slotCount: 20, placements: [] }],
+      })),
+    );
+  const overheadFrame = (reducedDetail: boolean): FrameContext => ({
+    camera: hallCamera({ position: vec3(0, 30, 0), heading: 0, pitch: -Math.PI / 2 }, 16 / 9, null),
+    time: 0,
+    delta: 16,
+    reducedDetail,
+  });
+
+  it("has no row for the marks, the Rack-top tint, or the Overhead_View dim", () => {
+    for (const row of REDUCED_DETAIL_ROWS) expect(row).not.toMatch(/block|top|overhead|dim/i);
+  });
+
+  it("keeps the strips, the floor names, and the Rack-top texts equal with the mode on and off", () => {
+    const glyphs: GlyphAtlases = { medium: emptyAtlas(), bold: emptyAtlas() };
+    const snapshot = (reducedDetail: boolean) => {
+      const layer = new BlockMarkLayer({ scene: new Scene(), glyphs, overheadView: () => true });
+      layer.setHall(zoned().geometry);
+      layer.update(overheadFrame(reducedDetail));
+      const strips = layer.stripMesh;
+      if (strips === null) throw new Error("no strips");
+      const attributes = Object.fromEntries(
+        Object.entries(strips.geometry.attributes).map(([name, a]) => [name, Array.from(a.array)]),
+      );
+      const result = {
+        count: strips.count,
+        matrices: Array.from(strips.instanceMatrix.array),
+        attributes,
+        names: layer.names,
+        rackTops: layer.rackTopTexts,
+        rackTopsVisible: layer.rackTopObject.visible,
+        nameVisible: layer.nameObject.visible,
+      };
+      layer.dispose();
+      return result;
+    };
+    const off = snapshot(false);
+    const on = snapshot(true);
+    expect(off.count).toBeGreaterThan(0);
+    expect(off.names.length).toBeGreaterThan(0);
+    expect(off.rackTops.length).toBeGreaterThan(0);
+    expect(on).toEqual(off);
+  });
+
+  it("gives the strips the floor's LIGHTING terms, which the mode sets to 0", () => {
+    const glyphs: GlyphAtlases = { medium: emptyAtlas(), bold: emptyAtlas() };
+    const layer = new BlockMarkLayer({ scene: new Scene(), glyphs });
+    layer.setHall(zoned().geometry);
+    const material = layer.stripMesh?.material as ShaderMaterial;
+    expect(material.uniforms.rwLighting).toBe(LIGHTING.uniforms.rwLighting);
+    setLightingStrength(0);
+    expect((material.uniforms.rwLighting as { value: number }).value).toBe(0);
+    layer.dispose();
+  });
+
+  it("keeps the Block_Tint on the Rack tops equal with the mode on and off", () => {
+    const glyphs: GlyphAtlases = { medium: emptyAtlas(), bold: emptyAtlas() };
+    const registry = buildAppearanceRegistry([COMPUTE_CLIENT_PART]).registry;
+    const snapshot = (reducedDetail: boolean) => {
+      const layer = new StaticHallLayer({
+        scene: new Scene(),
+        glyphs,
+        reducedMotion: () => false,
+        registry,
+        declarations: () => [],
+        overheadView: () => true,
+      });
+      const { state, geometry } = zoned();
+      layer.setHall(geometry, state);
+      layer.update(overheadFrame(reducedDetail));
+      const tops: number[][] = [];
+      layer.object.traverse((o: Object3D) => {
+        const attribute = o instanceof InstancedMesh ? o.geometry.getAttribute("topColour") : null;
+        if (attribute) tops.push(Array.from(attribute.array));
+      });
+      const result = { overheadTops: layer.overheadTops, tops };
+      layer.dispose();
+      return result;
+    };
+    const off = snapshot(false);
+    expect(off.overheadTops).toBe(true);
+    expect(off.tops.length).toBeGreaterThan(0);
+    expect(snapshot(true)).toEqual(off);
+  });
+
+  it("keeps the Overhead_View dim of each Link equal with the mode on and off", () => {
+    const e1 = "c1:host-1" as EntityKey;
+    const e2 = "c1:host-2" as EntityKey;
+    const [p1, p2, p3] = ["c1:port-1", "c1:port-2", "c1:port-3"] as ComponentKey[] as [
+      ComponentKey,
+      ComponentKey,
+      ComponentKey,
+    ];
+    const cableA = "c1:cable-a" as LinkKey;
+    const cableB = "c1:cable-b" as LinkKey;
+    const { state, geometry } = fixedHall(
+      [
+        {
+          id: "row-1",
+          racks: [{ id: "rack-1", position: 1, slotCount: 20, placements: [[e1, 10, 1]] }],
+        },
+        {
+          id: "row-2",
+          racks: [{ id: "rack-2", position: 1, slotCount: 20, placements: [[e2, 10, 1]] }],
+        },
+      ],
+      {
+        components: [
+          fixedComponent(p1, e1, "rear"),
+          fixedComponent(p2, e2, "rear"),
+          fixedComponent(p3, e1, "rear"),
+        ],
+        links: [fixedLink(cableA, p1, p2), fixedLink(cableB, p1, p3)],
+      },
+    );
+    const routes = new Map<LinkKey, readonly Vec3[]>();
+    for (const key of [cableA, cableB]) {
+      const link = state.links.get(key);
+      const points = link && routeLink(geometry, state, link, { route: "overhead-trays" });
+      if (points === undefined) throw new Error("no route");
+      routes.set(key, points);
+    }
+    const linkDecls: ExtensionDeclarationPublic[] = [
+      {
+        name: "net",
+        entityKinds: [],
+        equipmentKinds: [],
+        rackKinds: [],
+        componentKinds: [],
+        linkKinds: [
+          {
+            name: "Cable" as KindName,
+            route: "overhead-trays",
+            appearanceId: "cable",
+            fields: [],
+            features: [],
+          },
+        ],
+        associationKinds: [],
+        viewLayer: "Network",
+        operations: [],
+      },
+    ];
+    const registry = buildAppearanceRegistry([
+      { extension: "net", appearances: { link: [{ id: "cable", lineStyle: "patch" }] } },
+    ]).registry;
+    const overhead: OverheadDim = {
+      active: true,
+      kept: new Set([cableB]),
+      frameTintOf: (key) => (key === e1 ? "#506070" : "#708090"),
+    };
+    const tints = (reducedDetail: boolean) => {
+      const set = buildLinkInstances(state, routes, {
+        declarations: linkDecls,
+        registry,
+        reducedDetail,
+      });
+      return set.instances.map((instance) => [
+        instance.key,
+        linkDimTint(instance, undefined, overhead),
+      ]);
+    };
+    const off = tints(false);
+    expect(off).toEqual([
+      [cableA, "#506070"],
+      [cableB, undefined],
+    ]);
+    expect(tints(true)).toEqual(off);
   });
 });

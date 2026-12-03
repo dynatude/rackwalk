@@ -1,4 +1,4 @@
-import type { EntityKey } from "@rackwalk/contract";
+import type { EntityKey, RackId } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { cameraAt } from "../../test/support/arb/geometry.js";
 import { fixedHall } from "../../test/support/fixed-hall.js";
@@ -10,7 +10,10 @@ const mid = "c1:host-mid" as EntityKey;
 const high = "c1:host-high" as EntityKey;
 const gone = "c1:host-gone" as EntityKey;
 
-/** One Rack (x 3.0 to 3.6, front face at z = 3.0, facing -z) with Hosts in slots 2, 16, and 20. */
+/**
+ * One Rack (ending at the cross aisle, front face at z = 3.0, facing -z) with Hosts in slots 2,
+ * 16, and 20.
+ */
 function hall() {
   return fixedHall([
     {
@@ -31,10 +34,17 @@ function hall() {
   ]);
 }
 
-/** At eye height in the front aisle, facing the Rack's front. */
-const FACING = cameraAt(vec3(3.3, 1.6, 0.5), 0);
+/** The x of the Rack's centre line. */
+const RACK_X = (() => {
+  const rack = hall().geometry.racks.get("rack-1" as RackId);
+  if (rack === undefined) throw new Error("rack-1 is not placed");
+  return rack.frontFace.center.x;
+})();
+
+/** At eye height in the front aisle, in line with the Rack, facing the Rack's front. */
+const FACING = cameraAt(vec3(RACK_X, 1.6, 0.5), 0);
 /** At the same place, facing away from the Rack. */
-const AWAY = cameraAt(vec3(3.3, 1.6, 0.5), Math.PI);
+const AWAY = cameraAt(vec3(RACK_X, 1.6, 0.5), Math.PI);
 
 const changed = (...keys: EntityKey[]) => ({ equipment: new Set(keys) });
 

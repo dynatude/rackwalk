@@ -37,6 +37,7 @@ function stateOf(): DisplayedState {
   };
   const keys = [e1, e2, e3];
   const response: LayoutAndState = {
+    racksPerRow: 20,
     dataHall: {
       id: "c1:region-1" as DataHallId,
       connectionId: "c1" as ConnectionId,

@@ -483,6 +483,61 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
 - [x] 18. Final checkpoint - Ensure all tests pass
   - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order; the build comes first because typecheck and test use the build output of the workspace packages. Ensure all tests pass, ask the user if questions arise.
 
+- [x] 19. Derive the Racks_Per_Row in effect for a Data_Hall (design choice 18; `decisions.md` item 83)
+  - [x] 19.1 Extract `layoutDefinitionFor` and add `racksPerRowOf`
+    - `src/layout/map-layout.ts`: move the choice of the Layout_Definition in effect for a Data_Hall out of `mapLayout` into an exported pure `layoutDefinitionFor(definitions, connectionId, dataHallId)`, which returns the first Layout_Definition of the same Cloud_Connection whose Cloud_Connection identifier and Region name give the Data_Hall's identifier, or null; `mapLayout` calls it for each Data_Hall, so its result is unchanged and every existing Layout_Mapper test passes as it is
+    - `src/layout/options.ts`: an exported pure `racksPerRowOf(settings, connectionId, dataHallId)` that returns `withLayoutDefinitionOptions(settings.layoutOptions, layoutDefinitionFor(settings.layoutDefinitions, connectionId, dataHallId), settings.declarations).racksPerRow`: the Layout_Definition's value where `isAllowedRacksPerRow` accepts it, else the Backend_Configuration's value, else the default 20 that `resolveLayoutOptions` gives; import `WorldSettings` as a type only, so `options.ts` gains no runtime dependency on `src/sync/`
+    - Both the mapping and the served value go through `layoutDefinitionFor`, so they cannot disagree
+    - _Requirements: 3.8, 3.22, 8.2_
+  - [x] 19.2 Write unit tests for `racksPerRowOf`
+    - `src/layout/options.racks-per-row.test.ts`: 20 with no Backend_Configuration value and no Layout_Definition; the Backend_Configuration's value without a Layout_Definition; the Layout_Definition's value over both; a Layout_Definition value of 0 or 51 counts as not set; a Layout_Definition of another Cloud_Connection and one that names another Data_Hall are ignored; of two Layout_Definitions that name the Data_Hall, the first wins; `layoutDefinitionFor` returns the definition that `mapLayout` uses, checked by the Racks_Per_Row of the mapped Rows
+    - _Requirements: 3.22, 8.2_
+
+- [x] 20. Serve the Racks_Per_Row in effect with the hall data and keep it current (design choice 18; Properties 38 and 39)
+  - [x] 20.1 Extend the wire contract and fill the value in the hall data
+    - `packages/contract/src/wire.ts`: add `racksPerRow: number` as the first property of `LayoutAndState`, documented as the Racks_Per_Row in effect for the Data_Hall, 1 to 50 (Req 8.2); add the `HallChange` kind `{ change: "racks-per-row"; racksPerRow: number }` as the last member of the union, and extend the doc comment of the fixed order so that it ends "then the Capability_Set, then the Racks_Per_Row", so every existing change kind keeps its place (Req 8.8)
+    - `src/sync/diff.ts`: add `readonly racksPerRow: number` to `HallContents`, filled once per Data_Hall when `indexOf` builds the contents, from `racksPerRowOf(state.settings, state.connectionId, hall.id)` of task 19.1
+    - `src/hall-data/hall-data-service.ts`: `layoutAndStateOf` builds the response with `racksPerRow: contents.racksPerRow` as its first property, so the serialized JSON begins with `{"racksPerRow":`; the HallDataService's kept response and gzip copy hold it with no change to the memo
+    - The contract's `DataHall`, the Layout, the stored Previous_Layout, the `stored_layout` table, and `STORED_LAYOUT_SCHEMA_VERSION` keep their shape, and nothing is migrated
+    - Add `racksPerRow` to every backend test fixture that builds a `LayoutAndState` literal, so that `npm run typecheck` passes for the backend package
+    - The client's `RANK` table is an exhaustive `Record` of the change kinds, so client typecheck fails after this task until task 20.2 is done
+    - _Requirements: 8.2_
+  - [x] 20.2 Keep the client compiling with the new change kind
+    - `packages/client/src/state/apply-hall-part.ts`: give `"racks-per-row"` the rank 16 in `RANK` and set `RANK_COUNT` to 17; add a `case "racks-per-row"` to `applyChange` that stores `change.racksPerRow` in the displayed state and sets `ctx.changes.hall = true`
+    - `packages/client/src/state/displayed-state.ts`: add `racksPerRow: number` to `DisplayedState`, set from `response.racksPerRow` in `fromLayoutAndState`
+    - Add the value to every client test fixture and helper that builds a `LayoutAndState` or `DisplayedState` literal, and add `"racks-per-row"` after `"capability-set"` in the change-kind order of `test/support/state-diff.ts`, whose oracle emits the change where the Racks_Per_Row of the two states differs, so that `npm run typecheck` and the existing client tests pass
+    - This is the minimal follow-up for the contract change; the client draws nothing new from the value here. hall-view's zone-block tasks use it to fix the width of each side of the cross aisle (hall-view Requirement 11, criteria 20 to 22)
+    - _Requirements: 8.2, 8.8_
+  - [x] 20.3 Emit the `racks-per-row` change in `diff` and through the State_Sync
+    - `src/sync/diff.ts`: in the `hall` part of each Data_Hall, push `{ change: "racks-per-row", racksPerRow: is.racksPerRow }` after the `capability-set` change exactly when the Data_Hall is new in `next` (`was === undefined`) or `was.racksPerRow !== is.racksPerRow`, so a step that leaves the value unchanged adds no change (Req 8.8)
+    - `src/sync/state-sync.ts`: no new step is needed; the `definitions` step, which swaps the WorldSettings' `layoutDefinitions` and calls `recompute`, gives a `next` whose contents carry the new value, so the change travels in that step's one update; check that the HallDataService's kept response of a Data_Hall is dropped when its `hall` part carries the change, as it is for every other change
+    - `src/sync/project.ts`: no change is expected; check that a client without the Data_Hall open keeps nothing of the part but its `data-hall-health` change, so it never receives `racks-per-row` (Req 8.12, 8.13)
+    - Update the existing tests that expect the exact change list of a new Data_Hall's `hall` part (such as `src/sync/diff.test.ts`, `src/sync/state-sync.test.ts`, and the client-like replay of `src/hall-data/hall-data-service.test.ts`, which gains a `racks-per-row` case), so that they pass with the new change last
+    - _Requirements: 8.8, 8.12, 8.13_
+  - [x] 20.4 Extend the Layout_Definition generator
+    - `test/support/arb/layout.ts`: `arbLayoutDefinition` also generates Racks_Per_Row values outside 1 to 50 (0, negative, 51, and larger), Layout_Definitions of another Cloud_Connection, and two Layout_Definitions that name one Data_Hall with different values; the existing Layout_Mapper properties keep their inputs, because a value outside the range counts as not set and the first definition of a Data_Hall is the one in effect
+    - Extend `test/arb-layout.test.ts` so that it checks that each of these shapes is generated
+    - _Requirements: 3.22, 8.2_
+  - [x] 20.5 Write property test for the served Racks_Per_Row
+    - **Property 38: The served Racks_Per_Row is the one in effect for the mapping**
+    - `src/hall-data/hall-data-service.racks-per-row.property.test.ts`, tagged `Feature: hall-model, Property 38: The served Racks_Per_Row is the one in effect for the mapping`; generates Backend_Configuration values of Racks_Per_Row, set or absent, sets of Layout_Definitions from task 20.4, Inventories, and Previous_Layouts, builds the WorldState, and checks for every Data_Hall that `layoutAndStateOf(...).racksPerRow` equals the oracle (the first Layout_Definition of the same Cloud_Connection that names the Data_Hall where its value is a whole number from 1 to 50, else the configured value, else 20), computed in the test without `racksPerRowOf`, and that every Row of the Data_Hall's Layout holds at most that many Racks, each at a position from 1 to that number
+    - **Validates: Requirements 8.2, 3.8, 3.22**
+  - [x] 20.6 Write property test for the `racks-per-row` change
+    - **Property 39: A change of the Racks_Per_Row in effect reaches the hall part**
+    - `src/sync/diff.racks-per-row.property.test.ts`, tagged `Feature: hall-model, Property 39: A change of the Racks_Per_Row in effect reaches the hall part`; generates pairs of WorldStates of one Cloud_Connection related by a reducer step, the `definitions` step that replaces the Layout_Definitions among them, and checks that the `hall` part of each Data_Hall in `diff(prev, next)` holds a `racks-per-row` change exactly when the Data_Hall is new in `next` or its Racks_Per_Row in effect differs between the two states, that the change is the part's last change, and that the value it carries equals `layoutAndStateOf(next, id).racksPerRow`
+    - **Validates: Requirements 8.8**
+  - [x] 20.7 Extend the change generator of Property 35
+    - **Property 35: State_Sync scoping projection**
+    - `src/sync/project.property.test.ts` (task 9.10): `next` can also carry WorldSettings whose `layoutDefinitions` set another allowed Racks_Per_Row, an out-of-range one, or none for some Data_Halls, recomputed through `recompute`, so that the generated updates hold `racks-per-row` changes for open and for closed Data_Halls; the oracle is unchanged, and the test also checks that a client receives a `racks-per-row` change only in the `hall` part of a Data_Hall that it has open, and that some runs produce such a change
+    - **Validates: Requirements 8.12, 8.13, 8.14**
+  - [x] 20.8 Write example tests for the served value
+    - `src/hall-data/hall-data-service.racks-per-row.test.ts`: the serialized Layout and state, plain and gunzipped, begins with `{"racksPerRow":`; it is 20 without a Backend_Configuration value, the configured value without a Layout_Definition, and the Layout_Definition's value over both; after a `definitions` step that applies a Layout_Definition with another value, the HallDataService serves the new value and the update's `hall` part carries one `racks-per-row` change with it
+    - `src/storage/sqlite-storage.racks-per-row.test.ts`: a `stored_layout` row written in the form before this change, with the current schema version and no Racks_Per_Row, loads unchanged as the Previous_Layout, and the Layout and state served after it carries the Racks_Per_Row in effect
+    - _Requirements: 8.2, 8.8_
+
+- [x] 21. Final checkpoint - Ensure all tests pass
+  - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order, with no watch mode; the build comes first because typecheck and test use the build output of the workspace packages, and typecheck covers the client package, which task 20.2 keeps compiling. Ensure all tests pass, ask the user if questions arise.
+
 ## Notes
 
 - Tasks marked with `*` are optional and can be skipped for a faster MVP: every property, unit, and integration test, the test support those tests use (the fixture Extension in task 3.5 and the arbitraries in tasks 3.6, 4.4, 6.4, 7.4, 9.5, and 10.5), and the benchmark in task 17.3. An optional test needs the optional test-support tasks it builds on.
@@ -491,6 +546,7 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
 - Every command runs once: `npm test` is `vitest run`, and `npm run bench` is `vitest run` with the benchmark configuration. Both use the build output of the workspace packages, so `npm run build` runs first. `npm run start:example` starts a long-running server; run it in your own terminal, not from an automated step.
 - Requirement 1, criterion 27 is declared here (task 2.2 and the fixture Extension) and carried out by vm-operations, as the design states. Requirement 1, criterion 3 takes effect when administration adds saving, through the registration path of task 13.6.
 - Each task references the requirement criteria it implements, and checkpoints run the commands of `rackwalk-tech.md` once each.
+- Tasks 19 to 21 (added 2026-12-02) carry design choice 18 and Properties 38 and 39: the Racks_Per_Row in effect travels in the hall data (Requirement 8, criteria 2 and 8; `decisions.md` item 83). The value is derived from the WorldSettings and never stored. Task 20.2 is the client follow-up that the contract change needs for `npm run typecheck`; hall-view's zone-block tasks use the value that it stores in the client's hall state.
 
 ## Task Dependency Graph
 
@@ -542,7 +598,12 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
     { "id": 42, "tasks": ["16.4"] },
     { "id": 43, "tasks": ["16.7", "16.8", "17.1"] },
     { "id": 44, "tasks": ["17.2", "17.3"] },
-    { "id": 45, "tasks": ["18"] }
+    { "id": 45, "tasks": ["18"] },
+    { "id": 46, "tasks": ["19.1"] },
+    { "id": 47, "tasks": ["19.2", "20.1"] },
+    { "id": 48, "tasks": ["20.2", "20.3", "20.4"] },
+    { "id": 49, "tasks": ["20.5", "20.6", "20.7", "20.8"] },
+    { "id": 50, "tasks": ["21"] }
   ]
 }
 ```

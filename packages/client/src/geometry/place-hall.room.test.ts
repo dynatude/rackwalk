@@ -20,6 +20,7 @@ import {
   placeHall,
   RACK_HEIGHT,
   ROW_SIGN_OFFSET,
+  temperatureAisleKind,
 } from "./place-hall.js";
 import { headingDirection, type PlaneRect, type Rect } from "./vec.js";
 
@@ -43,21 +44,22 @@ function rack(row: number, position: number): Rack {
   };
 }
 
-function row(n: number, rackCount: number): Row {
+function row(n: number, rackCount: number, zone = "zone-a"): Row {
   return {
     id: `${HALL_ID}/row-${n}` as RowId,
     position: n,
-    availabilityZone: "zone-a",
+    availabilityZone: zone,
     racks: Array.from({ length: rackCount }, (_, k) => rack(n, k + 1)),
   };
 }
 
-// Six Rows: row-1 to row-3 in the near column, row-4 to row-6 in the far column; row-6 is empty.
+// Two Zone_Blocks. zone-a holds six Rows: row-1, row-3, and row-5 on the near side, row-2,
+// row-4, and row-6 on the far side; row-6 is empty. zone-b holds row-7, beyond one Block_Aisle.
 const hall: DataHall = {
   id: HALL_ID,
   connectionId: "sim" as ConnectionId,
   regionName: "region-1",
-  rows: [row(1, 3), row(2, 2), row(3, 4), row(4, 1), row(5, 2), row(6, 0)],
+  rows: [row(1, 3), row(2, 2), row(3, 4), row(4, 1), row(5, 2), row(6, 0), row(7, 2, "zone-b")],
 };
 
 const g: HallGeometry = placeHall(hall);
@@ -125,13 +127,13 @@ describe("placeHall room Decoration", () => {
   });
 
   it("stands a Cooling_Unit at the outer end of each Row with Racks, with the Row sign on its end face (5.7)", () => {
-    expect(d.coolingUnits.map((u) => u.row).sort()).toEqual([1, 2, 3, 4, 5].map(rowId).sort());
+    expect(d.coolingUnits.map((u) => u.row).sort()).toEqual([1, 2, 3, 4, 5, 7].map(rowId).sort());
     for (const unit of d.coolingUnits) {
       const placement = g.rows.get(unit.row);
       expect(placement).toBeDefined();
       if (placement === undefined) continue;
       const f = placement.footprint;
-      expect(unit.end).toBe(placement.column === 0 ? "start" : "end");
+      expect(unit.end).toBe(placement.side === "near" ? "start" : "end");
       if (unit.end === "start") expect(unit.box.max.x).toBe(f.minX);
       else expect(unit.box.min.x).toBe(f.maxX);
       expect([unit.box.min.z, unit.box.max.z]).toEqual([f.minZ, f.maxZ]);
@@ -149,23 +151,34 @@ describe("placeHall room Decoration", () => {
   });
 
   it("hangs an aisle sign at least 2.7 m high above each end of each Cold_Aisle and Hot_Aisle (5.4)", () => {
+    // Only neighbouring Rows on one side of one block pair up; row-7, alone in zone-b, and the
+    // Block_Aisle before it take no aisle sign.
     const aisles = d.temperatureAisles.map((a) => `${a.kind} ${a.rows.join(" ")}`).sort();
     expect(aisles).toEqual(
       [
-        `hot ${rowId(1)} ${rowId(2)}`,
-        `cold ${rowId(2)} ${rowId(3)}`,
-        `hot ${rowId(4)} ${rowId(5)}`,
-        `cold ${rowId(5)} ${rowId(6)}`,
+        `hot ${rowId(1)} ${rowId(3)}`,
+        `cold ${rowId(3)} ${rowId(5)}`,
+        `hot ${rowId(2)} ${rowId(4)}`,
+        `cold ${rowId(4)} ${rowId(6)}`,
       ].sort(),
     );
     const signs = d.aisleSigns.map((s) => `${s.title} ${s.end} ${s.rowNames.join(" ")}`).sort();
     const expected = [
-      ["Hot aisle", "row-1 row-2"],
-      ["Cold aisle", "row-2 row-3"],
-      ["Hot aisle", "row-4 row-5"],
-      ["Cold aisle", "row-5 row-6"],
+      ["Hot aisle", "row-1 row-3"],
+      ["Cold aisle", "row-3 row-5"],
+      ["Hot aisle", "row-2 row-4"],
+      ["Cold aisle", "row-4 row-6"],
     ].flatMap(([title, names]) => [`${title} start ${names}`, `${title} end ${names}`]);
     expect(signs).toEqual(expected.sort());
+    // Each kind is the one that temperatureAisleKind gives the shared aisle segment it covers.
+    for (const ta of d.temperatureAisles) {
+      const z = (ta.rect.minZ + ta.rect.maxZ) / 2;
+      const kinds = g.aisles
+        .filter((a) => close((a.rect.minZ + a.rect.maxZ) / 2, z))
+        .map(temperatureAisleKind);
+      expect(kinds.length).toBeGreaterThan(0);
+      for (const k of kinds) expect(k).toBe(ta.kind);
+    }
     for (const s of d.aisleSigns) {
       expect(s.title).toBe(s.kind === "cold" ? "Cold aisle" : "Hot aisle");
       expect(s.face.center.y - s.face.height / 2).toBeGreaterThanOrEqual(
@@ -175,7 +188,7 @@ describe("placeHall room Decoration", () => {
     }
   });
 
-  it("runs a Light_Fixture at least 2.7 m high along every front, rear, outer, and cross aisle (6.1)", () => {
+  it("runs a Light_Fixture at least 2.7 m high along every front, rear, outer, block, and cross aisle (6.1)", () => {
     for (const f of d.lightFixtures) {
       expect(f.from.y).toBeGreaterThanOrEqual(2.7);
       expect(f.box.min.y).toBeGreaterThanOrEqual(2.7);
@@ -185,8 +198,7 @@ describe("placeHall room Decoration", () => {
     for (const aisle of g.aisles) {
       const r = aisle.rect;
       const z = (r.minZ + r.maxZ) / 2;
-      const atWall = close(r.minZ, g.bounds.minZ) || close(r.maxZ, g.bounds.maxZ);
-      const kind = atWall ? "outer" : aisle.face;
+      const kind = aisle.kind === "shared" ? aisle.face : aisle.kind;
       const found = d.lightFixtures.some(
         (f) =>
           f.aisle === kind &&
@@ -200,6 +212,13 @@ describe("placeHall room Decoration", () => {
     }
     expect(missing).toEqual([]);
 
+    // One Block_Aisle, lit by one fixture on each side of the cross aisle.
+    expect(g.blockAisles).toHaveLength(1);
+    const block = d.lightFixtures.filter((f) => f.aisle === "block");
+    expect(block).toHaveLength(2);
+    const bz = g.blockAisles.map((b) => (b.rect.minZ + b.rect.maxZ) / 2)[0] ?? Number.NaN;
+    for (const f of block) expect(close(f.from.z, bz) && close(f.to.z, bz)).toBe(true);
+
     const cross = d.lightFixtures.filter((f) => f.aisle === "cross");
     expect(cross).toHaveLength(1);
     const cx = (g.crossAisle.minX + g.crossAisle.maxX) / 2;
@@ -207,6 +226,28 @@ describe("placeHall room Decoration", () => {
     expect(c !== undefined && close(c.from.x, cx) && close(c.to.x, cx)).toBe(true);
     expect(d.lightFixtures.some((f) => f.aisle === "front")).toBe(true);
     expect(d.lightFixtures.some((f) => f.aisle === "rear")).toBe(true);
+  });
+
+  it("gives the Block_Aisle between two zones no temperature aisle and no sign, only its two block Light_Fixtures (5.2, 5.4, 5.14, 6.1)", () => {
+    const twoZones: DataHall = {
+      ...hall,
+      rows: [row(1, 2), row(2, 2), row(3, 2), row(4, 2, "zone-b"), row(5, 2, "zone-b")],
+    };
+    const g2 = placeHall(twoZones);
+    const d2 = g2.decoration;
+    expect(g2.blockAisles).toHaveLength(1);
+    const br = g2.blockAisles[0]?.rect;
+    expect(br).toBeDefined();
+    if (br === undefined) return;
+    const insideZ = (z: number) => z > br.minZ + EPS && z < br.maxZ - EPS;
+    for (const ta of d2.temperatureAisles) {
+      expect(ta.rect.maxZ <= br.minZ + EPS || ta.rect.minZ >= br.maxZ - EPS).toBe(true);
+    }
+    for (const s of d2.aisleSigns) expect(insideZ(s.face.center.z)).toBe(false);
+    const block = d2.lightFixtures.filter((f) => f.aisle === "block");
+    expect(block).toHaveLength(2);
+    const bz = (br.minZ + br.maxZ) / 2;
+    for (const f of block) expect(close(f.from.z, bz) && close(f.to.z, bz)).toBe(true);
   });
 });
 

@@ -49,6 +49,8 @@ import {
   type BackendConfig,
   COMPUTE_KINDS,
   CORE_SETTING_RANGES,
+  type ConnectionId,
+  type DataHallId,
   type ExpectTrue,
   type KindName,
   type LayoutDefinition,
@@ -56,6 +58,8 @@ import {
 } from "@rackwalk/contract";
 import type { ExtensionRegistry, ResolvedDeclaration } from "../extensions/registry.js";
 import { isAllowedSlotCount } from "../extensions/validate-declarations.js";
+import type { WorldSettings } from "../sync/world-state.js";
+import { layoutDefinitionFor } from "./map-layout.js";
 
 /** The parts of the Backend_Configuration that the layout options read; a `BackendConfig` is one. */
 export interface LayoutOptionsConfig {
@@ -216,6 +220,25 @@ export function withLayoutDefinitionOptions(
     racksPerRow: definitionValue(set.racksPerRow, isAllowedRacksPerRow) ?? options.racksPerRow,
     rackKindSlots: Object.fromEntries(rackKindSlots),
   };
+}
+
+/**
+ * The Racks_Per_Row in effect for a Data_Hall (Req 3.22, 8.2; design choice 18): the value of the
+ * Layout_Definition in effect there where `isAllowedRacksPerRow` accepts it, else the
+ * Backend_Configuration's value, else the glossary default of 20, which `settings.layoutOptions`
+ * already holds (`resolveLayoutOptions`). The Layout_Definition is the one that `mapLayout` applies,
+ * chosen by the same `layoutDefinitionFor`, so the served value and the mapped Rows agree.
+ */
+export function racksPerRowOf(
+  settings: Pick<WorldSettings, "layoutOptions" | "layoutDefinitions" | "registry">,
+  connectionId: ConnectionId,
+  dataHall: DataHallId,
+): number {
+  return withLayoutDefinitionOptions(
+    settings.layoutOptions,
+    layoutDefinitionFor(settings.layoutDefinitions, connectionId, dataHall),
+    settings.registry.declarations,
+  ).racksPerRow;
 }
 
 /**

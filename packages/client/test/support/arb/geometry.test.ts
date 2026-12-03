@@ -17,11 +17,14 @@ import {
   vec3,
 } from "../../../src/geometry/vec.js";
 import {
+  arbAddedRow,
   arbCamera,
   arbDataHallLayout,
   arbFloorSample,
   arbGeometryOptions,
   arbHallGeometryCase,
+  arbLayoutPair,
+  arbPlacementInput,
   cameraAt,
   cameraBasis,
   canShowFace,
@@ -33,6 +36,7 @@ import {
   isPointInView,
   isPolylineInView,
   isSegmentInView,
+  longestRow,
 } from "./geometry.js";
 import { MAX_RACKS_PER_ROW } from "./hall-state.js";
 
@@ -128,6 +132,137 @@ describe("arbGeometryOptions", () => {
         if (w !== undefined) expect(Number.isFinite(w) && w >= 0).toBe(true);
       }
     }
+  });
+});
+
+/** The Rows of each block (zone name, or null for the Regional_Block), sorted by position. */
+function blocksOf(hall: DataHall): Map<string | null, number[]> {
+  const blocks = new Map<string | null, number[]>();
+  for (const row of hall.rows) {
+    const list = blocks.get(row.availabilityZone) ?? [];
+    list.push(row.position);
+    blocks.set(row.availabilityZone, list);
+  }
+  for (const list of blocks.values()) list.sort((a, b) => a - b);
+  return blocks;
+}
+
+function zoneCount(hall: DataHall): number {
+  return [...blocksOf(hall).keys()].filter((z) => z !== null).length;
+}
+
+/** Whether every zone's Rows hold consecutive positions among all Rows. */
+function isGrouped(hall: DataHall): boolean {
+  const order = [...hall.rows].sort((a, b) => a.position - b.position);
+  const seen = new Set<string | null>();
+  let last: string | null | undefined;
+  for (const row of order) {
+    if (row.availabilityZone !== last) {
+      if (seen.has(row.availabilityZone)) return false;
+      seen.add(row.availabilityZone);
+      last = row.availabilityZone;
+    }
+  }
+  return true;
+}
+
+function wholeAndDistinct(hall: DataHall): boolean {
+  const ps = hall.rows.map((r) => r.position);
+  return ps.every(Number.isInteger) && new Set(ps).size === ps.length;
+}
+
+describe("the zone-block arbitraries", () => {
+  it("draw every zone count from 0 to 5, both zone orders, and blocks of odd and even counts", () => {
+    const halls = fc.sample(arbDataHallLayout(), { numRuns: 600, seed: SAMPLE.seed });
+    const counts = new Set(halls.map(zoneCount));
+    for (let k = 0; k <= 5; k++) expect(counts.has(k)).toBe(true);
+    const rich = halls.filter((h) => zoneCount(h) >= 2);
+    expect(rich.some(isGrouped)).toBe(true);
+    expect(rich.some((h) => !isGrouped(h))).toBe(true);
+    for (const order of ["grouped", "interleaved"] as const) {
+      const drawn = fc.sample(arbDataHallLayout({ declared: false, zoneOrder: order }), {
+        numRuns: 100,
+        seed: SAMPLE.seed,
+      });
+      if (order === "grouped") expect(drawn.every(isGrouped)).toBe(true);
+      else expect(drawn.some((h) => !isGrouped(h))).toBe(true);
+    }
+    const sizes = halls.flatMap((h) => [...blocksOf(h).values()].map((b) => b.length));
+    expect(sizes.includes(1)).toBe(true);
+    expect(sizes.some((n) => n > 1 && n % 2 === 1)).toBe(true);
+    expect(sizes.some((n) => n % 2 === 0)).toBe(true);
+    expect(halls.flatMap((h) => h.rows).some((r) => r.availabilityZone === null)).toBe(true);
+  });
+
+  it("draw every kind of racksPerRow option", () => {
+    const values = fc
+      .sample(arbGeometryOptions(), { numRuns: 400, seed: SAMPLE.seed })
+      .map((o) => o.racksPerRow);
+    expect(values.includes(undefined)).toBe(true);
+    expect(values.includes(20)).toBe(true);
+    expect(values.includes(50)).toBe(true);
+    expect(values.includes(1)).toBe(true);
+    const defined = values.filter((v): v is number => v !== undefined);
+    expect(defined.some((v) => Number.isInteger(v) && v > 1 && v < 50 && v !== 20)).toBe(true);
+    expect(defined.some((v) => v < 1)).toBe(true);
+    expect(defined.some((v) => v > 50)).toBe(true);
+    expect(defined.some((v) => !Number.isInteger(v))).toBe(true);
+  });
+
+  it("draw placement inputs whose Racks_Per_Row holds the longest Row", () => {
+    fc.assert(
+      fc.property(arbPlacementInput(), ({ dataHall, racksPerRow }) => {
+        expect(Number.isInteger(racksPerRow)).toBe(true);
+        expect(racksPerRow).toBeGreaterThanOrEqual(Math.max(1, longestRow(dataHall)));
+        expect(racksPerRow).toBeLessThanOrEqual(50);
+      }),
+      SAMPLE,
+    );
+  });
+
+  it("add a Row in both modes with fresh identifiers and whole distinct positions", () => {
+    for (const mode of ["end-of-block", "any"] as const) {
+      fc.assert(
+        fc.property(
+          arbPlacementInput().chain(({ dataHall, racksPerRow }) =>
+            arbAddedRow(dataHall, mode, racksPerRow).map((c) => ({ c, racksPerRow })),
+          ),
+          ({ c: { before, after, row }, racksPerRow }) => {
+            expect(wholeAndDistinct(after)).toBe(true);
+            // End-of-block Rows may leave gaps in the positions; everything else stays valid.
+            const problems = layoutProblems(after).filter((p) => !p.startsWith("row positions"));
+            expect(problems).toEqual([]);
+            expect(before.rows.some((r) => r.id === row.id)).toBe(false);
+            expect(row.racks.length).toBeGreaterThanOrEqual(1);
+            expect(row.racks.length).toBeLessThanOrEqual(racksPerRow);
+            const moved = after.rows.filter((r) => r.id !== row.id);
+            moved.forEach((r, i) => {
+              const old = before.rows[i];
+              if (old === undefined) throw new Error("row lost");
+              expect(r.id).toBe(old.id);
+              if (mode === "end-of-block") expect(r.position).toBe(old.position);
+              else expect(r.position).toBe(old.position + (old.position >= row.position ? 1 : 0));
+              if (mode === "end-of-block" && r.availabilityZone === row.availabilityZone) {
+                expect(r.position).toBeLessThan(row.position);
+              }
+            });
+          },
+        ),
+        SAMPLE,
+      );
+    }
+  });
+
+  it("draw Layout pairs whose Rows fit within the given Racks_Per_Row", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 50 }).chain((n) => arbLayoutPair(n).map((pair) => ({ n, pair }))),
+        ({ n, pair }) => {
+          for (const hall of pair) expect(longestRow(hall)).toBeLessThanOrEqual(n);
+        },
+      ),
+      SAMPLE,
+    );
   });
 });
 

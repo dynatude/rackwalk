@@ -80,6 +80,8 @@ export interface PairIndexEntry {
 /** The displayed state of one open Data_Hall. */
 export interface DisplayedState {
   dataHallId: DataHallId;
+  /** The Racks_Per_Row in effect for the Data_Hall, 1 to 50 (hall-model Req 8.2). */
+  racksPerRow: number;
   /** The Rows, Racks, and placements of the Data_Hall, in the canonical order described above. */
   layout: DataHall;
   /** The placement of each Equipment item, by the key of the entity that it represents. */
@@ -301,6 +303,7 @@ export function fromLayoutAndState(response: LayoutAndState): DisplayedState {
 
   const state: DisplayedState = {
     dataHallId: layout.id,
+    racksPerRow: response.racksPerRow,
     layout,
     placements,
     entities,

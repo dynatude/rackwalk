@@ -6,12 +6,16 @@
 //   from 1 to 48, Equipment packed into consecutive Rack_Slots, and up to the Racks_Per_Row limit
 //   of 20 Racks in a Row. Rows and Racks are listed out of `position` order at times, as nothing
 //   in the contract promises that order. Some draws come from `arbLayoutAndState` (task 3.3), so
-//   the Layouts that the draw-set properties see are covered too.
-// - `arbGeometryOptions` draws the options of `placeHall`, including omitted fields and widths
-//   below the 1.2 m minimum, which `placeHall` raises.
+//   the Layouts that the draw-set properties see are covered too. The standalone Rows draw their
+//   zones from up to five names, with the zones interleaved by position or grouped (task 23.2).
+// - `arbGeometryOptions` draws the options of `placeHall`, including omitted fields, widths
+//   below the 1.2 m minimum, which `placeHall` raises, and Racks_Per_Row values in and out of range.
+// - `arbPlacementInput`, `arbAddedRow`, and `arbLayoutPair` draw the inputs of the zone-block
+//   properties (design.md, Testing Strategy; Properties 29, 30, and 32).
 // - `arbFloorSample` and `arbCamera` draw floor points and camera poses inside the Walkable_Area,
 //   on its edges, inside a Rack footprint, and outside the walls, with any heading and a pitch
-//   within ±60° (`arbPitch`, level often).
+//   within ±60° (`arbPitch`, level often). The aisle samples lie in the aisle segments, the cross
+//   aisle, and the Block_Aisles (task 24.3).
 // - The reference camera-view model decides, slowly and simply, whether a point, a box, a face
 //   rectangle, or a segment lies in the camera's view frustum, and whether a face is turned toward
 //   the camera. It shares no code with the production draw set (task 9.1); it uses only the
@@ -156,6 +160,8 @@ export interface DataHallLayoutOptions {
    * absent, generation is unchanged. The draws from `arbLayoutAndState` ignore it.
    */
   readonly maxStartHeight?: number;
+  /** The zone order of the standalone Layouts; absent, both are drawn. */
+  readonly zoneOrder?: ZoneOrder;
 }
 
 /** The Rack_Kinds of the standalone Layouts, each with the one Equipment_Kind that it holds. */
@@ -167,7 +173,15 @@ export const GEOMETRY_RACK_KINDS: readonly { rackKind: KindName; equipmentKind: 
   { rackKind: "Fixture_Rack" as KindName, equipmentKind: "Fixture_Equipment" as KindName },
 ];
 
-const ZONES = ["zone-a", "zone-b", "zone-c"] as const;
+/** The Availability_Zone names of the standalone Layouts: up to five zones in one hall. */
+export const ZONE_NAMES = ["zone-a", "zone-b", "zone-c", "zone-d", "zone-e"] as const;
+
+/**
+ * How the Rows of each zone are ordered by `position`: `interleaved`, where the Rows of one zone
+ * need not have neighbouring positions (as the Layout_Mapper's added Rows are), or `grouped`, the
+ * zones listed one after the other (as a Layout_Definition lists them).
+ */
+export type ZoneOrder = "interleaved" | "grouped";
 
 interface RackSpec {
   kind: number;
@@ -175,7 +189,8 @@ interface RackSpec {
 }
 
 interface RowSpec {
-  zone: string | null;
+  /** The index into the hall's zone names, or null for a Row without an Availability_Zone. */
+  zone: number | null;
   racks: RackSpec[];
   rotation: number;
   reverse: boolean;
@@ -184,9 +199,35 @@ interface RowSpec {
 interface HallSpec {
   slotCounts: number[];
   heights: number[];
+  /** How many of `ZONE_NAMES` the hall's Rows draw from, 0 to 5. */
+  zoneCount: number;
+  /** The rotation of `ZONE_NAMES` from which the hall takes its zone names. */
+  zoneOffset: number;
+  zoneOrder: ZoneOrder;
   rows: RowSpec[];
   rotation: number;
   reverse: boolean;
+}
+
+/** The zone name of a Row spec in a hall spec, or null. */
+function zoneOf(spec: HallSpec, row: RowSpec): string | null {
+  if (row.zone === null || spec.zoneCount === 0) return null;
+  const index = (spec.zoneOffset + (row.zone % spec.zoneCount)) % ZONE_NAMES.length;
+  return ZONE_NAMES[index] ?? null;
+}
+
+/** With `grouped`, the Row specs stably sorted so that each zone's Rows are adjacent. */
+function orderRowSpecs(spec: HallSpec): RowSpec[] {
+  if (spec.zoneOrder === "interleaved") return spec.rows;
+  const first = new Map<string | null, number>();
+  spec.rows.forEach((row, i) => {
+    const zone = zoneOf(spec, row);
+    if (!first.has(zone)) first.set(zone, i);
+  });
+  return spec.rows
+    .map((row, i) => ({ row, i, group: first.get(zoneOf(spec, row)) ?? 0 }))
+    .sort((a, b) => a.group - b.group || a.i - b.i)
+    .map(({ row }) => row);
 }
 
 /** `items` rotated left by `rotation` places, then reversed when `reverse` is set. */
@@ -200,7 +241,7 @@ function reorder<T>(items: readonly T[], rotation: number, reverse: boolean): T[
 function buildDataHall(spec: HallSpec, maxStartHeight?: number): DataHall {
   const kinds = GEOMETRY_RACK_KINDS;
   let serial = 0;
-  const rows: Row[] = spec.rows.map((rowSpec, r) => {
+  const rows: Row[] = orderRowSpecs(spec).map((rowSpec, r) => {
     const racks: Rack[] = rowSpec.racks.map((rackSpec, k) => {
       const kind = kinds[rackSpec.kind % kinds.length] ?? kinds[0];
       if (kind === undefined) throw new Error("no Rack_Kinds");
@@ -234,7 +275,7 @@ function buildDataHall(spec: HallSpec, maxStartHeight?: number): DataHall {
     return {
       id: `row-${r + 1}` as RowId,
       position: r + 1,
-      availabilityZone: rowSpec.zone,
+      availabilityZone: zoneOf(spec, rowSpec),
       racks: reorder(racks, rowSpec.rotation, rowSpec.reverse),
     };
   });
@@ -257,7 +298,7 @@ function arbStandaloneLayout(options: DataHallLayoutOptions): fc.Arbitrary<DataH
     }),
   });
   const rowSpec: fc.Arbitrary<RowSpec> = fc.record({
-    zone: fc.option(fc.constantFrom(...ZONES), { freq: 3, nil: null }),
+    zone: fc.option(fc.nat({ max: ZONE_NAMES.length - 1 }), { freq: 3, nil: null }),
     racks: fc.array(rackSpec, { minLength: 1, maxLength: maxRacks, size: "max" }),
     rotation: fc.nat({ max: 20 }),
     reverse: fc.boolean(),
@@ -270,6 +311,12 @@ function arbStandaloneLayout(options: DataHallLayoutOptions): fc.Arbitrary<DataH
         minLength: kindCount,
         maxLength: kindCount,
       }),
+      zoneCount: fc.nat({ max: ZONE_NAMES.length }),
+      zoneOffset: fc.nat({ max: ZONE_NAMES.length - 1 }),
+      zoneOrder:
+        options.zoneOrder === undefined
+          ? fc.constantFrom<ZoneOrder>("interleaved", "grouped")
+          : fc.constant(options.zoneOrder),
       rows: fc.array(rowSpec, {
         minLength: options.minRows ?? 0,
         maxLength: Math.max(options.minRows ?? 0, options.maxRows ?? 8),
@@ -393,18 +440,200 @@ const arbWidth = (defaultWidth: number, max: number): fc.Arbitrary<number> =>
     { weight: 1, arbitrary: millimetres(0, MIN_AISLE_WIDTH) },
   );
 
+/** The Racks_Per_Row range (`CORE_SETTING_RANGES.racksPerRow`) and its default. */
+export const RACKS_PER_ROW_MIN = 1;
+export const RACKS_PER_ROW_MAX = 50;
+export const RACKS_PER_ROW_DEFAULT = 20;
+
+/**
+ * Racks_Per_Row values: 1 to 50 with 20 and 50 often, and values below 1, above 50, and
+ * fractional, which `resolveOptions` replaces by 20.
+ */
+export function arbRacksPerRowOption(): fc.Arbitrary<number> {
+  return fc.oneof(
+    {
+      weight: 2,
+      arbitrary: fc.constantFrom(RACKS_PER_ROW_DEFAULT, RACKS_PER_ROW_MAX, RACKS_PER_ROW_MIN),
+    },
+    { weight: 4, arbitrary: fc.integer({ min: RACKS_PER_ROW_MIN, max: RACKS_PER_ROW_MAX }) },
+    { weight: 1, arbitrary: fc.integer({ min: -5, max: 0 }) },
+    { weight: 1, arbitrary: fc.integer({ min: 51, max: 200 }) },
+    {
+      weight: 1,
+      arbitrary: fc
+        .tuple(fc.integer({ min: 0, max: 50 }), fc.integer({ min: 1, max: 99 }))
+        .map(([n, f]) => n + f / 100),
+    },
+  );
+}
+
 /**
  * The options of `placeHall`, each field present or omitted, from 0 to 3 m for the aisles and from
- * 0 to 4 m for the cross aisle, with the minimum and the defaults drawn often.
+ * 0 to 4 m for the cross aisle, with the minimum and the defaults drawn often, and a Racks_Per_Row
+ * of `arbRacksPerRowOption`.
  */
 export function arbGeometryOptions(): fc.Arbitrary<Partial<GeometryOptions>> {
   return fc.record(
     {
       aisleWidth: arbWidth(DEFAULT_AISLE_WIDTH, 3),
       crossAisleWidth: arbWidth(DEFAULT_GEOMETRY_OPTIONS.crossAisleWidth, 4),
+      racksPerRow: arbRacksPerRowOption(),
     },
     { requiredKeys: [] },
   );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Placement inputs, added Rows, and Layout pairs (zone blocks, Properties 29, 30, and 32)
+// ---------------------------------------------------------------------------------------------
+
+/** A Layout and a whole Racks_Per_Row, from 1 to 50, that every Row of it fits within. */
+export interface PlacementInput {
+  dataHall: DataHall;
+  racksPerRow: number;
+}
+
+/** The number of Racks in the longest Row of the Layout; 0 without Rows. */
+export function longestRow(hall: DataHall): number {
+  return hall.rows.reduce((max, row) => Math.max(max, row.racks.length), 0);
+}
+
+/**
+ * A Layout and a Racks_Per_Row at least as large as its longest Row: that length, 20, and 50
+ * often, and any whole value between.
+ */
+export function arbPlacementInput(
+  options: DataHallLayoutOptions = {},
+): fc.Arbitrary<PlacementInput> {
+  return arbDataHallLayout(options).chain((dataHall) => {
+    const min = Math.max(RACKS_PER_ROW_MIN, longestRow(dataHall));
+    const often = [min, RACKS_PER_ROW_MAX, ...(min <= RACKS_PER_ROW_DEFAULT ? [20] : [])];
+    return fc
+      .oneof(fc.constantFrom(...often), fc.integer({ min, max: RACKS_PER_ROW_MAX }))
+      .map((racksPerRow) => ({ dataHall, racksPerRow }));
+  });
+}
+
+/**
+ * `end-of-block`: the added Row takes a position above every Row of its block and shifts no other
+ * position. `any`: it takes any position and shifts the Rows at and after it by one.
+ */
+export type AddedRowMode = "end-of-block" | "any";
+
+export interface AddedRowCase {
+  /** The Layout before the Row is added. */
+  before: DataHall;
+  /** The Layout with the Row added (listed last) and, in mode `any`, the later Rows shifted. */
+  after: DataHall;
+  /** The added Row. */
+  row: Row;
+}
+
+function idsOf(hall: DataHall): Set<string> {
+  const ids = new Set<string>();
+  for (const row of hall.rows) {
+    ids.add(row.id);
+    for (const rack of row.racks) {
+      ids.add(rack.id);
+      for (const p of rack.placements) ids.add(p.entityKey);
+    }
+  }
+  return ids;
+}
+
+/**
+ * One Row to add to `layout`, with fresh Row, Rack, and entity identifiers, 1 to `racksPerRow`
+ * Racks (default 20), and an Availability_Zone that is a zone of the Layout, a new zone, or none.
+ * Both modes keep every position whole and distinct.
+ */
+export function arbAddedRow(
+  layout: DataHall,
+  mode: AddedRowMode,
+  racksPerRow = RACKS_PER_ROW_DEFAULT,
+): fc.Arbitrary<AddedRowCase> {
+  const used = idsOf(layout);
+  let nonce = 1;
+  while (used.has(`row-added-${nonce}`)) nonce += 1;
+  const tag = `added-${nonce}`;
+  const zones = [
+    ...new Set(
+      layout.rows.flatMap((r) => (r.availabilityZone === null ? [] : [r.availabilityZone])),
+    ),
+  ];
+  let fresh = 1;
+  while (zones.includes(`zone-new-${fresh}`)) fresh += 1;
+  const zoneChoices: fc.Arbitrary<string | null>[] = [
+    fc.constant(`zone-new-${fresh}`),
+    fc.constant(null),
+  ];
+  if (zones.length > 0) zoneChoices.push(fc.constantFrom(...zones), fc.constantFrom(...zones));
+  const positions = layout.rows.map((r) => r.position);
+  const maxPos = positions.reduce((m, p) => Math.max(m, p), 0);
+  const kindCount = GEOMETRY_RACK_KINDS.length;
+  const rackSpec = fc.record({
+    kind: fc.nat({ max: kindCount - 1 }),
+    slotCount: fc.oneof(fc.constantFrom(20, 40, 1, 48), fc.integer({ min: 1, max: 48 })),
+    placements: fc.nat({ max: 3 }),
+  });
+  const maxRacks = Math.max(1, Math.min(RACKS_PER_ROW_MAX, Math.floor(racksPerRow)));
+  return fc
+    .record({
+      zone: fc.oneof(...zoneChoices),
+      racks: fc.array(rackSpec, { minLength: 1, maxLength: maxRacks }),
+      pick: fc.nat(),
+    })
+    .map(({ zone, racks, pick }) => {
+      let position: number;
+      if (mode === "end-of-block") {
+        const blockMax = layout.rows
+          .filter((r) => r.availabilityZone === zone)
+          .reduce((m, r) => Math.max(m, r.position), 0);
+        const free: number[] = [];
+        for (let p = blockMax + 1; p <= maxPos + 3; p++) if (!positions.includes(p)) free.push(p);
+        position = free[pick % free.length] ?? maxPos + 1;
+      } else {
+        position = 1 + (pick % (maxPos + 1));
+      }
+      const row: Row = {
+        id: `row-${tag}` as RowId,
+        position,
+        availabilityZone: zone,
+        racks: racks.map((spec, k): Rack => {
+          const kind = GEOMETRY_RACK_KINDS[spec.kind] ?? GEOMETRY_RACK_KINDS[0];
+          if (kind === undefined) throw new Error("no Rack_Kinds");
+          const count = Math.min(spec.placements, spec.slotCount);
+          return {
+            id: `rack-${tag}-${k + 1}` as RackId,
+            position: k + 1,
+            rackKind: kind.rackKind,
+            slotCount: spec.slotCount,
+            placements: Array.from({ length: count }, (_, s) => ({
+              entityKey: `${CONNECTION_ID}:${tag}-${k + 1}-${s + 1}` as EntityKey,
+              equipmentKind: kind.equipmentKind,
+              firstSlot: s + 1,
+              slotSpan: 1,
+            })),
+          };
+        }),
+      };
+      const shifted =
+        mode === "any"
+          ? layout.rows.map((r) =>
+              r.position >= position ? { ...r, position: r.position + 1 } : r,
+            )
+          : layout.rows;
+      return { before: layout, after: { ...layout, rows: [...shifted, row] }, row };
+    });
+}
+
+/** Two independent Layouts whose Rows each hold at most `racksPerRow` Racks (at most 20). */
+export function arbLayoutPair(
+  racksPerRow: number,
+  options: Omit<DataHallLayoutOptions, "maxRacksPerRow"> = {},
+): fc.Arbitrary<[DataHall, DataHall]> {
+  const maxRacksPerRow = Math.max(1, Math.min(MAX_RACKS_PER_ROW, Math.floor(racksPerRow)));
+  const layout = arbDataHallLayout({ ...options, maxRacksPerRow });
+  return fc.tuple(layout, layout);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -447,7 +676,11 @@ function pointOnBoundary(r: Rect, side: number, u: number): Vec2 {
 /** Floor points in and around the Walkable_Area of `geometry`, tagged with where they lie. */
 export function arbFloorSample(geometry: HallGeometry): fc.Arbitrary<FloorSample> {
   const { bounds } = geometry;
-  const walkways: Rect[] = [...geometry.aisles.map((a) => a.rect), geometry.crossAisle];
+  const walkways: Rect[] = [
+    ...geometry.aisles.map((a) => a.rect),
+    geometry.crossAisle,
+    ...geometry.blockAisles.map((b) => b.rect),
+  ];
   const options: fc.WeightedArbitrary<FloorSample>[] = [
     {
       weight: 4,

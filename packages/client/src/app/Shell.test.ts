@@ -545,8 +545,13 @@ describe("Guided_Walk (hall-polish Req 20.6 to 20.8)", () => {
     const state = client.store.displayed.value;
     if (geometry === null || state === null) throw new Error("No hall is drawn.");
     const speed = client.settings.get().walkingSpeed;
-    const legs = walkLegs(benchmarkWalk(geometry, state, { speed }));
+    const legs = walkLegs(benchmarkWalk(geometry, state, { speed }), geometry);
     if (legs.length < 2) throw new Error("The fixture hall's walk has fewer than two legs.");
+    // Each caption starts with the block part of the readout at its leg's start (task 45.2).
+    for (const l of legs) {
+      expect(l.block).not.toBe("");
+      expect(l.caption.startsWith(`${l.block}. `)).toBe(true);
+    }
     return legs;
   }
 

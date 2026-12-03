@@ -2,7 +2,12 @@
 // Requirement 3, criterion 3). Pure: no `three`, no DOM.
 //
 // Each Row has four viewpoints at the eye height of 1.6 m: the centre line of the front aisle and
-// of the rear aisle, each 0.5 m beyond either end Rack. From each viewpoint, sight lines run to
+// of the rear aisle, each 0.5 m beyond either end Rack. A face onto a Block_Aisle has that
+// Block_Aisle as its aisle, so its viewpoints stand on the Block_Aisle's centre line, 0.6 + 0.75 a
+// from the Row's centre line; a face onto an outer aisle or onto the aisle shared with a
+// neighbouring Row of its side stands on that aisle's centre line (zone blocks, task 25.4). The
+// viewpoints read `row.frontAisle` and `row.rearAisle`, which `placeHall` sets for every case.
+// From each viewpoint, sight lines run to
 // sample points across the visible half of the light band of every Rack_Beacon in that Row, and
 // each sight line is tested against every Rack box, every other beacon mast, every Cable_Tray,
 // the rises of the Links from the top caps into the Cable_Trays, and the Decoration (hall-polish
@@ -65,6 +70,13 @@ export interface SightLineLinks {
 const ARC_FRACTIONS: readonly number[] = [0, -0.25, 0.25, -0.5, 0.5, -0.75, 0.75, -0.95, 0.95];
 /** The fractions of the light band's height at which sample points are taken. */
 const BAND_FRACTIONS: readonly number[] = [0, 0.25, 0.5, 0.75, 1];
+
+/** The finer grid tried when no point of the coarse grid is reached: steps of 0.05 and 0.125. */
+const FINE_ARC_FRACTIONS: readonly number[] = Array.from(
+  { length: 39 },
+  (_, i) => -0.95 + i * 0.05,
+);
+const FINE_BAND_FRACTIONS: readonly number[] = Array.from({ length: 9 }, (_, i) => i * 0.125);
 
 /** `front` or `rear` names the aisle; `start` is the end at the smaller x, `end` the larger x. */
 export type BeaconViewpointName = "front-start" | "front-end" | "rear-start" | "rear-end";
@@ -403,6 +415,11 @@ function visibleBandPointAmong(blockers: Blockers, from: Vec3, rack: RackPlaceme
   for (const point of bandSamplePoints(from, rack)) {
     if (!blocked(others, from, point)) return point;
   }
+  // A grazing sight line can leave only a sliver of the band visible, which a Link rise a few
+  // millimetres wide can cover at one coarse sample point. A finer grid then finds the rest.
+  for (const point of bandSamplePoints(from, rack, FINE_ARC_FRACTIONS, FINE_BAND_FRACTIONS)) {
+    if (!blocked(others, from, point)) return point;
+  }
   return null;
 }
 
@@ -411,7 +428,12 @@ function visibleBandPointAmong(blockers: Blockers, from: Vec3, rack: RackPlaceme
  * arc, whose half-angle is acos(r / d) for a viewpoint at horizontal distance d, and across the
  * band's height. None when `from` stands inside the mast.
  */
-function bandSamplePoints(from: Vec3, rack: RackPlacement): Vec3[] {
+function bandSamplePoints(
+  from: Vec3,
+  rack: RackPlacement,
+  arcFractions: readonly number[] = ARC_FRACTIONS,
+  bandFractions: readonly number[] = BAND_FRACTIONS,
+): Vec3[] {
   const c = rack.beacon;
   const r = BEACON_RADIUS;
   const ux0 = from.x - c.x;
@@ -424,12 +446,12 @@ function bandSamplePoints(from: Vec3, rack: RackPlacement): Vec3[] {
   const bandBottom = c.y + (BEACON_BAND_BOTTOM_HEIGHT - BEACON_BASE_HEIGHT);
   const bandTop = c.y + (BEACON_TOP_HEIGHT - BEACON_BASE_HEIGHT);
   const points: Vec3[] = [];
-  for (const arc of ARC_FRACTIONS) {
+  for (const arc of arcFractions) {
     const phi = arc * halfArc;
     // The direction toward the viewer turned by phi about the vertical axis.
     const ox = Math.cos(phi) * ux - Math.sin(phi) * uz;
     const oz = Math.sin(phi) * ux + Math.cos(phi) * uz;
-    for (const band of BAND_FRACTIONS) {
+    for (const band of bandFractions) {
       points.push(vec3(c.x + r * ox, bandBottom + band * (bandTop - bandBottom), c.z + r * oz));
     }
   }

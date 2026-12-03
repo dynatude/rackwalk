@@ -222,6 +222,12 @@ export interface DataHallListResponse {
  * relationship only while the state holds both of its ends.
  */
 export interface LayoutAndState {
+  /**
+   * The Racks_Per_Row in effect for the Data_Hall, a whole number from 1 to 50 (Req 8.2): the
+   * value of the Layout_Definition in effect where it is allowed, else the Backend_Configuration's
+   * value, else the default 20. It is the limit that the Layout_Mapper applied to every Row.
+   */
+  racksPerRow: number;
   /** The Rows, Racks, and placements of the Data_Hall (Req 8.2). */
   dataHall: DataHall;
   /**
@@ -268,8 +274,8 @@ export interface LayoutAndState {
  * reference unresolved: additions and replacements of Rows, Racks, entities, placements,
  * Components, and Links, in that order; then the active Operations that started or changed and
  * those that ended (vm-operations Req 5.17); then removals of Links, Components, placements,
- * entities, Racks, and Rows, in that order; then Health_States, the Cloud_Connection_Status, and
- * the Capability_Set.
+ * entities, Racks, and Rows, in that order; then Health_States, the Cloud_Connection_Status,
+ * then the Capability_Set, then the Racks_Per_Row.
  */
 export type HallChange =
   | { change: "row"; row: WireRow }
@@ -297,7 +303,8 @@ export type HallChange =
   /** The Health_State of an entity, Component, or Link. */
   | { change: "item-health"; key: ItemKey; health: HealthEntry }
   | { change: "connection-status"; status: CloudConnectionStatus }
-  | { change: "capability-set"; capabilitySet: CapabilitySet };
+  | { change: "capability-set"; capabilitySet: CapabilitySet }
+  | { change: "racks-per-row"; racksPerRow: number };
 
 /** The kind of a HallChange. */
 export type HallChangeKind = HallChange["change"];

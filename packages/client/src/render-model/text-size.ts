@@ -7,6 +7,9 @@
  * Requirement 15, criterion 8 changes the pixel sizes through its field of view.
  */
 
+import { add3, dot3, scale3, sub3, type Vec3, viewBasis } from "../geometry/vec.js";
+import type { Camera } from "./draw-set.js";
+
 /** The vertical field of view and the drawing buffer height that project metres to pixels. */
 export interface ScreenProjection {
   /** Vertical field of view in degrees. */
@@ -84,6 +87,37 @@ export function labelOpacityAt(
   projection: ScreenProjection,
 ): number | null {
   return labelOpacity(screenPixels(emMetres, distanceMetres, projection));
+}
+
+/**
+ * The em height on screen, in drawing-buffer pixels, of a label lying in any plane (design
+ * choice 29): the length on screen of the em segment from `centre − up × em / 2` to
+ * `centre + up × em / 2`, projected through the draw-set `Camera` that picking also uses, so that
+ * the zoom applies through `camera.fovY`. `up` is the label's unit up direction in its plane. A
+ * segment with an end on or behind the camera's eye plane gives 0.
+ */
+export function projectedEmPixels(
+  camera: Camera,
+  viewportHeightPixels: number,
+  centre: Vec3,
+  up: Vec3,
+  emMetres: number,
+): number {
+  const { forward, right, up: viewUp } = viewBasis(camera.pose.heading, camera.pose.pitch);
+  const eye = camera.pose.position;
+  // Pixels per unit of tangent: the full height spans 2 tan(fovY / 2).
+  const scale = viewportHeightPixels / (2 * Math.tan(camera.fovY / 2));
+  const half = emMetres / 2;
+  const project = (sign: number): { x: number; y: number } | null => {
+    const rel = sub3(add3(centre, scale3(up, sign * half)), eye);
+    const depth = dot3(rel, forward);
+    if (!(depth > MIN_DISTANCE_METRES)) return null;
+    return { x: (dot3(rel, right) / depth) * scale, y: (dot3(rel, viewUp) / depth) * scale };
+  };
+  const top = project(1);
+  const bottom = project(-1);
+  if (top === null || bottom === null) return 0;
+  return Math.hypot(top.x - bottom.x, top.y - bottom.y);
 }
 
 /** World size of a part grown so that it shows at least `minPixels` at a distance. */

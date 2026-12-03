@@ -8,11 +8,14 @@
 //
 // Each case is a Layout of `arbDataHallLayout` (from zero Rows up, and with at least one Row) and
 // geometry options of `arbGeometryOptions`. The aisles are the front and rear aisle of every Row,
-// the cross aisle, the two outer aisles (the strips of the aisle width along the near and far
-// walls) and the two end aisles (the strips of the aisle width along the side walls). Each must be
+// the Block_Aisles (1.5 a), the cross aisle, the two outer aisles (the strips of the aisle width
+// along the near and far walls), the two strips of the aisle width along the side walls, and the
+// end aisle of each Row with Racks (a + 0.6 (R - r), from the side wall to its Cooling_Unit). Each must be
 // at least its width wide, inside the walls, free of every Cooling_Unit footprint, and walkable at
 // sampled points; a graph search over them, joining two rectangles that overlap or share an edge
-// segment, reaches every one from the rectangle that holds the Hall_Entrance.
+// segment, reaches every one from the rectangle that holds the Hall_Entrance. The same checks run
+// over zoned halls of `arbZonedDataHall` (task 39.4), whose Block_Aisles between zone blocks each
+// keep 1.5 a clear of Cooling_Units and stay reachable from the Hall_Entrance.
 //
 // Camera moves: from floor points in and around the hall, including points inside each
 // Cooling_Unit, `clampPose` and a sequence of `walkStep` calls in random directions, speeds, and
@@ -27,6 +30,7 @@ import {
   arbGeometryOptions,
   arbHeading,
 } from "../../test/support/arb/geometry.js";
+import { arbZonedDataHall } from "../../test/support/arb/zoned-hall.js";
 import { cielabChroma } from "../a11y/colour.js";
 import type { Movement } from "../input/key-map.js";
 import { clampPose, walkStep } from "../navigation/navigation-controller.js";
@@ -56,6 +60,13 @@ const arbLayout: fc.Arbitrary<DataHall> = fc.oneof(
 const arbGeometry: fc.Arbitrary<HallGeometry> = fc
   .tuple(arbLayout, arbGeometryOptions())
   .map(([hall, options]) => placeHall(hall, options));
+
+// Zoned halls (task 39.4): Rows of up to 14 zones in interleaved or grouped positions, so that the
+// geometry holds Block_Aisles between the zone blocks; the aisle widths come from
+// `arbGeometryOptions`, the Racks_Per_Row from the zoned Layout that every Row fits within.
+const arbZonedGeometry: fc.Arbitrary<HallGeometry> = fc
+  .tuple(arbZonedDataHall({ minRows: 2, maxRows: 16 }), arbGeometryOptions())
+  .map(([{ dataHall, racksPerRow }, options]) => placeHall(dataHall, { ...options, racksPerRow }));
 
 /** The footprint of a Cooling_Unit on the floor. */
 function footprintOf(g: HallGeometry, i: number): Rect {
@@ -120,13 +131,40 @@ interface NamedAisle {
 function aislesOf(g: HallGeometry): NamedAisle[] {
   const a = g.options.aisleWidth;
   const b = g.bounds;
+  const rows = [...g.rows.values()];
+  // R: the larger of Racks_Per_Row and the longest Row (design choice 31).
+  const R = Math.max(g.options.racksPerRow, ...rows.map((r) => r.racks.length));
+  // The end aisle of each Row with Racks: from the side wall to its Cooling_Unit, over the Row's
+  // band, a + 0.6 (R - r) wide.
+  const endAisles: NamedAisle[] = rows
+    .filter((r) => r.racks.length > 0)
+    .map((r) => {
+      const width = a + 0.6 * (R - r.racks.length);
+      const f = r.footprint;
+      return {
+        label: `end aisle of ${r.id}`,
+        rect:
+          r.side === "near"
+            ? rect(b.minX, f.minZ, b.minX + width, f.maxZ)
+            : rect(b.maxX - width, f.minZ, b.maxX, f.maxZ),
+        width,
+        across: "x" as const,
+      };
+    });
   return [
     ...g.aisles.map((s) => ({
       label: `${s.face} aisle of ${s.row}`,
       rect: s.rect,
-      width: a,
+      width: s.kind === "block" ? 1.5 * a : a,
       across: "z" as const,
     })),
+    ...g.blockAisles.map((x, i) => ({
+      label: `Block_Aisle ${i}`,
+      rect: x.rect,
+      width: 1.5 * a,
+      across: "z" as const,
+    })),
+    ...endAisles,
     {
       label: "near outer aisle",
       rect: rect(b.minX, b.minZ, b.maxX, b.minZ + a),
@@ -273,6 +311,20 @@ describe("Property 11: Cooling_Units keep the aisles, and low-chroma tints", () 
       }),
       RUNS,
     );
+  }, 120_000);
+
+  it("keeps every Block_Aisle of a zoned hall clear of Cooling_Units and reachable", () => {
+    let withBlockAisles = 0;
+    fc.assert(
+      fc.property(arbZonedGeometry, (g) => {
+        if (g.blockAisles.length > 0) withBlockAisles++;
+        checkUnitsPresent(g);
+        checkAisles(g);
+      }),
+      RUNS,
+    );
+    // Not vacuous: the zoned halls hold Block_Aisles in some cases.
+    expect(withBlockAisles).toBeGreaterThan(0);
   }, 120_000);
 
   it("keeps the camera out of every Cooling_Unit through clamps and walks", () => {

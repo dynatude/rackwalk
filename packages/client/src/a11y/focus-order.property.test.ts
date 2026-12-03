@@ -11,7 +11,10 @@
 // Each case is a set of public declarations (`arbPublicDeclarations`) and the Layout and state of
 // one Data_Hall over it (`arbLayoutAndState`); half the states are dangling, so some placements
 // name an entity that the state does not hold. The Rows, Racks, and placements are listed in a
-// random wire order before `fromLayoutAndState`, and the oracles read the wire state:
+// random wire order before `fromLayoutAndState`, and the oracles read the wire state. The
+// Layouts are the zone Layouts of task 23.2 (`arbZoneLayoutAndState`): up to five zones, grouped
+// or interleaved by Row position, so the Zone_Block order and the Row position order can differ;
+// the Equipment order follows the Row positions (decisions item 44):
 //
 // - Equipment order (9.2): the held entities of the placements, sorted by Row position, Rack
 //   position, and first Rack_Slot. Tab and Shift+Tab from no focus visit all of them, forwards or
@@ -31,7 +34,8 @@ import type { ComponentKey, EntityKey, LayoutAndState, Link, LinkKey } from "@ra
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { arbPublicDeclarations } from "../../test/support/arb/declarations.js";
-import { arbLayoutAndState, type Gen, pick } from "../../test/support/arb/hall-state.js";
+import { type Gen, pick } from "../../test/support/arb/hall-state.js";
+import { arbZoneLayoutAndState, blockOrderDiffers } from "../../test/support/arb/zone-order.js";
 import { type DisplayedState, fromLayoutAndState } from "../state/displayed-state.js";
 import {
   FocusModel,
@@ -402,7 +406,7 @@ function checkFocusSwitch(
 const arbCase = fc
   .boolean()
   .chain((dangling) =>
-    arbPublicDeclarations().chain((set) => arbLayoutAndState(set, { dangling })),
+    arbPublicDeclarations().chain((set) => arbZoneLayoutAndState(set, { dangling })),
   );
 
 describe("Property 21: Keyboard focus order and the Focus_Switch_Key restore", () => {
@@ -410,6 +414,9 @@ describe("Property 21: Keyboard focus order and the Focus_Switch_Key restore", (
     const covered = new Set<string>();
     fc.assert(
       fc.property(arbCase, fc.gen(), (generated, g) => {
+        if (expectedEquipmentOrder(generated).length >= 2 && blockOrderDiffers(generated)) {
+          covered.add("blocks out of position order");
+        }
         const wire = withShuffledLayout(g, generated);
         const displayed = fromLayoutAndState(wire);
         checkEquipmentWalk(g, displayed, wire, covered);
@@ -434,6 +441,7 @@ describe("Property 21: Keyboard focus order and the Focus_Switch_Key restore", (
       "restore entry target",
       "restore panel of entry",
       "restore canvas",
+      "blocks out of position order",
     ]) {
       expect([...covered], outcome).toContain(outcome);
     }

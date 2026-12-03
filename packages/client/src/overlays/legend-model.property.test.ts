@@ -1,7 +1,12 @@
 // Property 20: The Legend equals the drawable cues (hall-polish design.md, Correctness Properties;
 // tasks.md, task 22.2).
 //
-// **Validates: Requirements 4.14, 12.2, 12.3, 12.5, 12.6**
+// **Validates: Requirements 4.14, 12.2, 12.3, 12.4, 12.5, 12.6**
+//
+// Task 45.5 extends the property to the blocks: some cases take the Rows and the blocks of a
+// zoned Data_Hall (`arbZonedDataHall` laid out by `placeHall`), and the `block` group, after
+// `aisle`, holds exactly one Block_Mark entry per block in hall order, whose tint is
+// `blockTintOf` of that block and whose name holds the block's name (`blockText`).
 //
 // For all appearance registries built from client parts (`arbClientPart`: the real Compute,
 // Network, and Generic parts and generated parts with Quantity_Gauges, traffic marks, and
@@ -46,6 +51,8 @@ import {
   UNKNOWN_COLOR_BY_MODE_IDS,
 } from "../../test/support/arb/client-parts.js";
 import { arbPublicDeclarations } from "../../test/support/arb/declarations.js";
+import { arbZonedDataHall } from "../../test/support/arb/zoned-hall.js";
+import { DEFAULT_AISLE_WIDTH, placeHall } from "../geometry/place-hall.js";
 import { POWER_INDICATORS, POWER_STATES } from "../panels/panel-content.js";
 import {
   buildAppearanceRegistry,
@@ -58,6 +65,8 @@ import {
   resolveAppearance,
   resolveRackLook,
 } from "../render-model/appearances.js";
+import { BLOCK_OUTLINE_WIDTH } from "../render-model/block-marks.js";
+import { blockTintOf } from "../render-model/block-tint.js";
 import {
   AVAILABILITY_ZONE_TINTS,
   availabilityZoneTints,
@@ -91,6 +100,7 @@ import { CUE_GLYPHS } from "../render-model/state-cues.js";
 import { gaugeOutlinePixels } from "../render-model/text-size.js";
 import {
   LEGEND_GROUPS,
+  type LegendBlock,
   type LegendEntry,
   type LegendGroup,
   type LegendRow,
@@ -98,6 +108,7 @@ import {
 } from "./legend-model.js";
 import { kindLabel } from "./overlay-text.js";
 import { HALL_COLOURS, HEALTH_COLOURS } from "./palette.js";
+import { blockText } from "./position-readout-model.js";
 
 const RUNS = { numRuns: 150 };
 
@@ -184,26 +195,50 @@ interface Case {
   readonly enabled: readonly string[] | undefined;
   readonly capabilities: CapabilitySet;
   readonly rows: LegendRow[] | undefined;
+  /** The blocks of the open Data_Hall in hall order; undefined when none are passed. */
+  readonly blocks: readonly LegendBlock[] | undefined;
 }
 
-const arbCase: fc.Arbitrary<Case> = fc.record({
-  parts: fc.array(arbClientPart, { maxLength: 5 }),
-  declarations: arbDeclarations,
-  stored: fc.oneof(
-    { weight: 1, arbitrary: fc.constant(undefined) },
-    { weight: 6, arbitrary: fc.constantFrom<string>(...COLOR_BY_MODES) },
-    { weight: 1, arbitrary: fc.constantFrom(...UNKNOWN_COLOR_BY_MODE_IDS) },
-  ),
-  enabled: fc.option(fc.subarray(EXTENSION_POOL), { nil: undefined }),
-  capabilities: fc.subarray(["vm-activity", "other-feature"] as FeatureId[]),
-  rows: arbRows,
-});
+/** The Rows and the blocks of a zoned Data_Hall, as `app/Shell.tsx` passes them. */
+const arbZonedRowsAndBlocks: fc.Arbitrary<{ rows: LegendRow[]; blocks: LegendBlock[] }> =
+  arbZonedDataHall({ maxRows: 16 }).map(({ dataHall, racksPerRow }) => {
+    const geometry = placeHall(dataHall, { aisleWidth: DEFAULT_AISLE_WIDTH, racksPerRow });
+    return {
+      rows: [...geometry.rows.values()].map((r) => ({ availabilityZone: r.availabilityZone })),
+      blocks: geometry.blocks,
+    };
+  });
+
+/** Either independent Rows without blocks, or the Rows and blocks of one zoned Data_Hall. */
+const arbRowsAndBlocks: fc.Arbitrary<{
+  rows: LegendRow[] | undefined;
+  blocks: readonly LegendBlock[] | undefined;
+}> = fc.oneof(
+  arbRows.map((rows) => ({ rows, blocks: undefined })),
+  arbZonedRowsAndBlocks,
+);
+
+const arbCase: fc.Arbitrary<Case> = fc
+  .record({
+    parts: fc.array(arbClientPart, { maxLength: 5 }),
+    declarations: arbDeclarations,
+    stored: fc.oneof(
+      { weight: 1, arbitrary: fc.constant(undefined) },
+      { weight: 6, arbitrary: fc.constantFrom<string>(...COLOR_BY_MODES) },
+      { weight: 1, arbitrary: fc.constantFrom(...UNKNOWN_COLOR_BY_MODE_IDS) },
+    ),
+    enabled: fc.option(fc.subarray(EXTENSION_POOL), { nil: undefined }),
+    capabilities: fc.subarray(["vm-activity", "other-feature"] as FeatureId[]),
+    hall: arbRowsAndBlocks,
+  })
+  .map(({ hall, ...rest }) => ({ ...rest, rows: hall.rows, blocks: hall.blocks }));
 
 interface Setup {
   readonly declarations: readonly ExtensionDeclarationPublic[];
   readonly registry: ReturnType<typeof buildAppearanceRegistry>["registry"];
   readonly colorBy: ResolvedColorBy;
   readonly rows: LegendRow[] | undefined;
+  readonly blocks: readonly LegendBlock[] | undefined;
 }
 
 function setup(c: Case): Setup {
@@ -214,8 +249,12 @@ function setup(c: Case): Setup {
     c.enabled ?? registry.extensions,
     c.capabilities,
   );
-  return { declarations: c.declarations, registry, colorBy, rows: c.rows };
+  return { declarations: c.declarations, registry, colorBy, rows: c.rows, blocks: c.blocks };
 }
+
+/** The Legend entries of a setup, with its Rows and blocks. */
+const entriesOf = (s: Setup): LegendEntry[] =>
+  legendModel(s.declarations, s.registry, s.colorBy, s.rows, s.blocks);
 
 // ---- The reference -----------------------------------------------------------------------------
 
@@ -270,7 +309,7 @@ function boundary(scale: QuantityScale, s: number): number {
 }
 
 function reference(setupValue: Setup): Expected[] {
-  const { declarations: decls, registry, colorBy, rows } = setupValue;
+  const { declarations: decls, registry, colorBy, rows, blocks } = setupValue;
   const out: Expected[] = [];
   const equipmentKinds = kindsOf(decls, (d) => d.equipmentKinds);
 
@@ -453,6 +492,22 @@ function reference(setupValue: Setup): Expected[] {
     },
   );
 
+  // One Block_Mark per block in hall order, tinted as the floor, Rack tops, and map draw it.
+  const blockZoneTints = availabilityZoneTints(rows ?? []);
+  for (const block of blocks ?? []) {
+    out.push({
+      group: "block",
+      sampleId: `block:${block.id}`,
+      sample: {
+        kind: "block-mark",
+        tint: blockTintOf(block, blockZoneTints),
+        outlineWidth: BLOCK_OUTLINE_WIDTH,
+        floor: HALL_COLOURS.floorTile,
+      },
+      nameHas: [blockText(block)],
+    });
+  }
+
   // The highlight styles; Association_Kinds, then Link_Kinds, of each declaration take the ranks.
   const highlight = (id: string, style: unknown, nameHas: readonly string[] = []): Expected => ({
     group: "highlight",
@@ -568,11 +623,13 @@ const sortedCues = (entries: readonly { sampleId: string; sample: unknown }[]) =
 
 function checkGroup(group: LegendGroup, c: Case): void {
   const s = setup(c);
-  const actual = legendModel(s.declarations, s.registry, s.colorBy, s.rows).filter(
-    (e) => e.group === group,
-  );
+  const actual = entriesOf(s).filter((e) => e.group === group);
   const expected = reference(s).filter((e) => e.group === group);
   expect(sortedCues(actual)).toEqual(sortedCues(expected));
+  // The blocks keep hall order.
+  if (group === "block") {
+    expect(actual.map((e) => e.sampleId)).toEqual(expected.map((e) => e.sampleId));
+  }
   for (const e of expected) {
     const entry = actual.find((a) => a.sampleId === e.sampleId);
     for (const text of e.nameHas) expect(entry?.name).toContain(text);
@@ -619,9 +676,7 @@ function checkQuantityPalette(c: Case): void {
   const { mode } = s.colorBy;
   const scale = mode.scale;
   const steps = stepsOfScale(scale);
-  const entries = legendModel(s.declarations, s.registry, s.colorBy, s.rows).filter(
-    (e) => e.group === "palette",
-  );
+  const entries = entriesOf(s).filter((e) => e.group === "palette");
   const neutral = entries.at(-1);
   expect(neutral?.sampleId).toBe("palette:neutral");
   const stepEntries = entries.slice(0, -1);
@@ -702,7 +757,7 @@ describe("Property 20: The Legend equals the drawable cues", () => {
     fc.assert(
       fc.property(arbCase, (c) => {
         const s = setup(c);
-        const entries = legendModel(s.declarations, s.registry, s.colorBy, s.rows);
+        const entries = entriesOf(s);
         for (const entry of entries) expect(entry.name.trim().length).toBeGreaterThan(0);
         expect(new Set(entries.map((e) => e.sampleId)).size).toBe(entries.length);
         const ranks = entries.map((e) => LEGEND_GROUPS.indexOf(e.group));

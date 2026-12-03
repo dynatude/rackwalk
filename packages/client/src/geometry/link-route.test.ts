@@ -105,6 +105,7 @@ function layoutAndState(
   links: Link[],
 ): LayoutAndState {
   return {
+    racksPerRow: 20,
     dataHall: {
       id: "c1:region-1" as DataHallId,
       connectionId: "c1" as ConnectionId,
@@ -127,7 +128,8 @@ function layoutAndState(
   };
 }
 
-// Two Rows: Row 1 in the near column with two Hosts, Row 2 in the far column with a Switch.
+// Two Rows: Row 1 with two Hosts in the Zone_Block of az-1, Row 2 with a Switch in the
+// Regional_Block behind it; each stands on the near side of its block.
 const response = layoutAndState(
   [
     {
@@ -221,10 +223,11 @@ describe("routeLink", () => {
 
 // ---- Task 4.8: Link routing through the Cable_Trays (Requirement 10, criteria 7 and 8) --------
 //
-// A hall of four Rows of 20 Racks each, two Rows per column. Rows r1 and r2 fill the near column
-// (r1 at the near wall, facing -z; r2 behind it, facing +z), Rows r3 and r4 the far column in the
-// same z bands. Rack 1 of a near-column Row and Rack 20 of a far-column Row stand at the outer
-// ends, about 13 m from the Hall_Entrance on the cross aisle.
+// A hall of four Rows of 20 Racks each in two blocks (design choice 30). Rows r1 and r2 form the
+// Zone_Block of az-1 at the near wall: r1 on its near side, r2 on its far side, in the same z
+// band, both facing -z. Rows r3 and r4 form the Zone_Block of az-2 beyond a Block_Aisle, r3 on
+// the near side and r4 on the far side. Rack 1 of a near-side Row and Rack 20 of a far-side Row
+// stand at the outer ends, about 13 m from the cross aisle.
 
 /** The default Component_Draw_Distance (glossary), in metres. */
 const DEFAULT_COMPONENT_DRAW_DISTANCE = 10;
@@ -236,8 +239,8 @@ const r3 = "r3" as RowId;
 const r4 = "r4" as RowId;
 const h1 = "c1:h1" as EntityKey; // r1, Rack 1 (outer end)
 const h1b = "c1:h1b" as EntityKey; // r1, Rack 10
-const h2 = "c1:h2" as EntityKey; // r2, Rack 1 (outer end)
-const h3 = "c1:h3" as EntityKey; // r3, Rack 20 (outer end)
+const h2 = "c1:h2" as EntityKey; // r2, Rack 20 (outer end)
+const h3 = "c1:h3" as EntityKey; // r3, Rack 1 (outer end)
 const h4 = "c1:h4" as EntityKey; // r4, Rack 20 (outer end)
 
 function fullRow(id: RowId, position: number, hosts: Record<number, EntityKey>): Row {
@@ -250,8 +253,8 @@ function fullRow(id: RowId, position: number, hosts: Record<number, EntityKey>):
 
 const hallRows: Row[] = [
   fullRow(r1, 1, { 1: h1, 10: h1b }),
-  fullRow(r2, 2, { 1: h2 }),
-  fullRow(r3, 3, { 20: h3 }),
+  fullRow(r2, 2, { 20: h2 }),
+  fullRow(r3, 3, { 1: h3 }),
   fullRow(r4, 4, { 20: h4 }),
 ];
 const hallEntities = [h1, h1b, h2, h3, h4].map((key) => entity(key, "Host"));
@@ -267,9 +270,9 @@ const hallLinks: Link[] = [
   cable("c1:row-rear", "c1:h1-r0", "c1:h1b-r0"),
   cable("c1:row-front-rear", "c1:h1-f0", "c1:h1b-r0"),
   cable("c1:same-equipment", "c1:h1-f0", "c1:h1-r0"),
-  cable("c1:same-column", "c1:h1-r0", "c1:h2-r0"),
-  cable("c1:cross-column", "c1:h1-f0", "c1:h4-r0"),
-  cable("c1:cross-same-band", "c1:h1-r0", "c1:h3-f0"),
+  cable("c1:both-sides", "c1:h1-r0", "c1:h2-r0"),
+  cable("c1:across-blocks", "c1:h1-f0", "c1:h4-r0"),
+  cable("c1:between-blocks", "c1:h1-r0", "c1:h3-f0"),
 ];
 const hallResponse = layoutAndState(hallRows, hallEntities, hallComponents, hallLinks);
 const hall = {
@@ -486,11 +489,25 @@ function checkRoute(g: HallGeometry, s: DisplayedState, linkKey: string): Checke
 describe("routeLink through the Cable_Trays (Requirement 10, criteria 7 and 8)", () => {
   const { geometry: g, state: s } = hall;
 
-  it("lays out the four Rows in two columns, so the cross tray joins Rows in different z bands", () => {
-    const zOf = (row: RowId) => defined(g.rows.get(row), row).tray.from.z;
-    expect(zOf(r1)).toBe(zOf(r3));
-    expect(zOf(r2)).toBe(zOf(r4));
-    expect(zOf(r1)).not.toBe(zOf(r2));
+  it("lays out the four Rows in two blocks, each with one Row on either side, so the cross tray joins the blocks", () => {
+    const placed = (row: RowId) => defined(g.rows.get(row), row);
+    const zOf = (row: RowId) => placed(row).tray.from.z;
+    expect([r1, r2, r3, r4].map((row) => placed(row).side)).toEqual(["near", "far", "near", "far"]);
+    expect(placed(r1).block).toBe(placed(r2).block);
+    expect(placed(r3).block).toBe(placed(r4).block);
+    expect(placed(r1).block).not.toBe(placed(r3).block);
+    expect(zOf(r1)).toBe(zOf(r2));
+    expect(zOf(r3)).toBe(zOf(r4));
+    expect(zOf(r1)).toBeLessThan(zOf(r3));
+    // The cross tray runs along the spine through the Block_Aisle between the two blocks.
+    const cross = defined(
+      g.cableTrays.find((t) => t.kind === "cross"),
+      "cross tray",
+    );
+    const aisle = defined(g.blockAisles[0], "Block_Aisle");
+    expect(g.blockAisles).toHaveLength(1);
+    expect(cross.box.min.z).toBeLessThan(aisle.rect.minZ);
+    expect(cross.box.max.z).toBeGreaterThan(aisle.rect.maxZ);
   });
 
   it("raises a Link within one Row into that Row's tray and lowers it at the other Component", () => {
@@ -528,38 +545,42 @@ describe("routeLink through the Cable_Trays (Requirement 10, criteria 7 and 8)",
     for (const p of run) expect(within(p, rowA.tray.box)).toBe(true);
   });
 
-  it("routes a Link between two Rows of one column through the cross tray between them", () => {
-    const { run, holders, rowA, rowB, cross } = checkRoute(g, s, "c1:same-column");
+  it("routes a Link between the two sides of one block via the cross tray's spine", () => {
+    const { run, holders, rowA, rowB, cross } = checkRoute(g, s, "c1:both-sides");
     expect([rowA.id, rowB.id]).toEqual([r1, r2]);
-    // Along r1's tray to the cross tray's lane, along it, then along r2's tray.
-    expect(holders).toEqual([[r1], ["cross"], [r2]]);
-    const lane = laneOf("c1:same-column", TRAY_LANES_ACROSS, TRAY_LAYERS);
-    const x = trayLane(cross, lane).from.x;
-    const y = trayLane(cross, lane).from.y;
-    expect(run).toContainEqual(vec3(x, y, trayLane(rowA.tray, lane).from.z));
-    expect(run).toContainEqual(vec3(x, y, trayLane(rowB.tray, lane).from.z));
-  });
-
-  it("routes a Link between Rows of different columns through both Row trays and the cross tray", () => {
-    const { run, holders, rowA, rowB, cross } = checkRoute(g, s, "c1:cross-column");
-    expect([rowA.id, rowB.id]).toEqual([r1, r4]);
-    expect(holders).toEqual([[r1], ["cross"], [r4]]);
-    expect(run.filter((p) => within(p, cross.box))).toHaveLength(2);
-  });
-
-  it("routes a Link between Rows in the same z band of both columns via the cross tray's spine", () => {
-    const { run, holders, rowA, rowB, cross } = checkRoute(g, s, "c1:cross-same-band");
-    expect([rowA.id, rowB.id]).toEqual([r1, r3]);
-    // r1's tray meets r3's tray at the cross tray; the route turns there without running along it.
-    expect(holders).toEqual([[r1], [r3]]);
-    const lane = laneOf("c1:cross-same-band", TRAY_LANES_ACROSS, TRAY_LAYERS);
+    // r1's tray meets r2's tray at the cross tray; the route turns there without running along it.
+    expect(holders).toEqual([[r1], [r2]]);
+    const lane = laneOf("c1:both-sides", TRAY_LANES_ACROSS, TRAY_LAYERS);
     const turn = trayLane(cross, lane).from;
     expect(run).toContainEqual(vec3(turn.x, turn.y, trayLane(rowA.tray, lane).from.z));
     expect(run.some((p) => within(p, cross.box))).toBe(true);
   });
 
+  it("routes a Link between two blocks along the cross tray through the Block_Aisle", () => {
+    const { run, holders, rowA, rowB, cross } = checkRoute(g, s, "c1:between-blocks");
+    expect([rowA.id, rowB.id]).toEqual([r1, r3]);
+    // Along r1's tray to the cross tray's lane, along it, then along r3's tray.
+    expect(holders).toEqual([[r1], ["cross"], [r3]]);
+    const lane = laneOf("c1:between-blocks", TRAY_LANES_ACROSS, TRAY_LAYERS);
+    const { x, y } = trayLane(cross, lane).from;
+    const zA = trayLane(rowA.tray, lane).from.z;
+    const zB = trayLane(rowB.tray, lane).from.z;
+    expect(run).toContainEqual(vec3(x, y, zA));
+    expect(run).toContainEqual(vec3(x, y, zB));
+    const aisle = defined(g.blockAisles[0], "Block_Aisle");
+    expect(zA).toBeLessThan(aisle.rect.minZ);
+    expect(zB).toBeGreaterThan(aisle.rect.maxZ);
+  });
+
+  it("routes a Link between the near side of one block and the far side of another through both Row trays and the cross tray", () => {
+    const { run, holders, rowA, rowB, cross } = checkRoute(g, s, "c1:across-blocks");
+    expect([rowA.id, rowB.id]).toEqual([r1, r4]);
+    expect(holders).toEqual([[r1], ["cross"], [r4]]);
+    expect(run.filter((p) => within(p, cross.box))).toHaveLength(2);
+  });
+
   it("reverses the route when the Link's endpoints are swapped", () => {
-    const l = defined(s.links.get("c1:cross-column" as LinkKey), "link");
+    const l = defined(s.links.get("c1:across-blocks" as LinkKey), "link");
     const forward = defined(routeLink(g, s, l, overhead), "forward route");
     const swapped: Link = { ...l, endpoints: [l.endpoints[1], l.endpoints[0]] };
     expect(routeLink(g, s, swapped, overhead)).toEqual([...forward].reverse());
@@ -570,7 +591,7 @@ describe("routeLink through the Cable_Trays (Requirement 10, criteria 7 and 8)",
     // are the geometry, the state, the Link, and the Link_Kind's route.
     expect(routeLink.length).toBe(4);
 
-    const l = defined(s.links.get("c1:cross-column" as LinkKey), "link");
+    const l = defined(s.links.get("c1:across-blocks" as LinkKey), "link");
     const a = defined(componentPosition(g, s, l.endpoints[0]), "endpoint 0");
     const b = defined(componentPosition(g, s, l.endpoints[1]), "endpoint 1");
     // From the Hall_Entrance both Components lie beyond the default Component_Draw_Distance, so
@@ -581,7 +602,7 @@ describe("routeLink through the Cable_Trays (Requirement 10, criteria 7 and 8)",
 
     const geometryBefore = structuredClone(g);
     const stateBefore = structuredClone(s);
-    const route = checkRoute(g, s, "c1:cross-column").route;
+    const route = checkRoute(g, s, "c1:across-blocks").route;
     expect(route[0]).toEqual(a);
     expect(route[route.length - 1]).toEqual(b);
 
@@ -613,7 +634,7 @@ describe("routeLink through the Cable_Trays (Requirement 10, criteria 7 and 8)",
 
 describe("laneOf (hall-polish design choice 9)", () => {
   it("gives a lane within the counts from the key alone", () => {
-    for (const key of ["c1:row-rear", "c1:same-column", "", "c1:é"]) {
+    for (const key of ["c1:row-rear", "c1:both-sides", "", "c1:é"]) {
       const lane = laneOf(key, TRAY_LANES_ACROSS, TRAY_LAYERS);
       expect(Number.isInteger(lane.across) && Number.isInteger(lane.layer)).toBe(true);
       expect(lane.across).toBeGreaterThanOrEqual(0);

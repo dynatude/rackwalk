@@ -190,9 +190,13 @@ describe("diff: the Data_Hall list and the hall contents", () => {
       "item-health",
       "connection-status",
       "capability-set",
+      "racks-per-row",
     ] as const) {
       expect(kinds).toContain(kind);
     }
+    // A new Data_Hall's part ends with the Racks_Per_Row in effect, here the default (Req 8.8).
+    expect(part?.changes.at(-1)).toEqual({ change: "racks-per-row", racksPerRow: 20 });
+    expect(kinds.indexOf("capability-set")).toBeLessThan(kinds.indexOf("racks-per-row"));
     // Additions come in the order Rows, Racks, entities, placements (HallChange).
     expect(kinds.indexOf("row")).toBeLessThan(kinds.indexOf("rack"));
     expect(kinds.indexOf("rack")).toBeLessThan(kinds.indexOf("entity"));

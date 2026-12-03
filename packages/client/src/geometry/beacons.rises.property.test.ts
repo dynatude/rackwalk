@@ -7,17 +7,16 @@
 //
 // **Validates: Requirements 2.13**
 //
-// The Layouts and Links come from `arbLinkSet`, with Components on both faces and Links within one
-// Row and across Rows; half of the cases have every Row filled with empty Racks to the
-// Racks_Per_Row limit of 20, the hardest case for a far beacon. The routes are those of
+// The Layouts and Links come from `arbLinkSet`, over the zone Layouts of task 23.2, with Components
+// on both faces and Links within one Row and across Rows. The Racks_Per_Row and the aisle widths
+// come from `arbBeaconCase`, the generators of hall-view Property 2: half of the cases have every
+// Row filled with empty Racks to a Racks_Per_Row of up to 50, the hardest case for a far beacon. The routes are those of
 // `routeLink` over the geometry of the drawn options, and the rises are counted at the drawn Link
 // width (`LINK_RISE_WIDTH`). The pair count and the rise count are checked so that the property
 // cannot pass by checking nothing.
-import type { DataHall, Rack, RackId } from "@rackwalk/contract";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { arbGeometryOptions } from "../../test/support/arb/geometry.js";
-import { MAX_RACKS_PER_ROW } from "../../test/support/arb/hall-state.js";
+import { arbBeaconCase } from "../../test/support/arb/beacon-cases.js";
 import { arbLinkSet, type LinkSetCase } from "../../test/support/arb/links.js";
 import { fromLayoutAndState } from "../state/displayed-state.js";
 import { checkBeaconSightLines, linkRiseBoxes } from "./beacons.js";
@@ -30,38 +29,10 @@ const TEST_TIMEOUT_MS = 180_000;
 const EPS = 1e-9;
 const overhead = { route: "overhead-trays" } as const;
 
-/** The Layout with every Row that holds Racks filled to `MAX_RACKS_PER_ROW` empty Racks. */
-function fillRows(hall: DataHall): DataHall {
-  return {
-    ...hall,
-    rows: hall.rows.map((row) => {
-      const [first] = row.racks;
-      if (first === undefined) return row;
-      const filler: Rack[] = [];
-      const top = Math.max(...row.racks.map((r) => r.position));
-      for (let position = top + 1; position <= MAX_RACKS_PER_ROW; position++) {
-        filler.push({
-          id: `${row.id}-fill-${position}` as RackId,
-          position,
-          rackKind: first.rackKind,
-          slotCount: first.slotCount,
-          placements: [],
-        });
-      }
-      return { ...row, racks: [...row.racks, ...filler] };
-    }),
-  };
-}
-
-const arbCase: fc.Arbitrary<LinkSetCase> = fc.oneof(
-  { weight: 1, arbitrary: arbLinkSet(24) },
-  {
-    weight: 1,
-    arbitrary: arbLinkSet(24).map((c) => ({
-      ...c,
-      response: { ...c.response, dataHall: fillRows(c.response.dataHall) },
-    })),
-  },
+const arbCase = arbBeaconCase<LinkSetCase>(
+  arbLinkSet(24),
+  (c) => c.response.dataHall,
+  (c, dataHall) => ({ ...c, response: { ...c.response, dataHall } }),
 );
 
 /** Every box of a Rack's parts other than its Rack_Beacon, with the Equipment it holds. */
@@ -84,7 +55,7 @@ describe("Feature: hall-polish, Property 5: Beacon sight lines hold with the new
       let rises = 0;
       let runsWithFullRow = 0;
       fc.assert(
-        fc.property(arbCase, arbGeometryOptions(), (c, options) => {
+        fc.property(arbCase, ({ input: c, options, racksPerRow, filled }) => {
           const g = placeHall(c.response.dataHall, options);
           const s = fromLayoutAndState(c.response);
 
@@ -113,13 +84,11 @@ describe("Feature: hall-polish, Property 5: Beacon sight lines hold with the new
             c.response.dataHall.rows.reduce((sum, row) => sum + 4 * row.racks.length, 0),
           );
           pairs += report.checked;
-          if (c.response.dataHall.rows.some((r) => r.racks.length === MAX_RACKS_PER_ROW)) {
-            runsWithFullRow += 1;
-          }
+          if (filled && racksPerRow >= 20) runsWithFullRow += 1;
         }),
         { numRuns: NUM_RUNS },
       );
-      expect(runsWithFullRow).toBeGreaterThanOrEqual(NUM_RUNS / 4);
+      expect(runsWithFullRow).toBeGreaterThanOrEqual(NUM_RUNS / 5);
       expect(rises).toBeGreaterThan(NUM_RUNS);
       expect(pairs).toBeGreaterThan(NUM_RUNS * 4 * 5);
     },

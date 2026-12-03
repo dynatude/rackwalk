@@ -428,6 +428,236 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
     - _Requirements: 2.6_
   - [x] 21.4 Checkpoint - Ensure all tests pass
     - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order. Ensure all tests pass, ask the user if questions arise.
+
+- [x] 22. Confirm the hall-model prerequisite of the zone blocks (Requirement 11; design choices 29 to 31)
+  - Prerequisite: the zone-block tasks 23 to 29 depend on hall-model tasks 19 and 20 (`.kiro/specs/hall-model/tasks.md`; hall-model design choice 18): `LayoutAndState.racksPerRow` and the `{ change: "racks-per-row" }` HallChange (hall-model task 20.1), `DisplayedState.racksPerRow`, set by `fromLayoutAndState` and by `applyHallPart`, which also sets the change set's `hall` flag (hall-model task 20.2), and the `racks-per-row` change in `packages/client/test/support/state-diff.ts` (hall-model task 20.2). The Task Dependency Graph starts the zone-block waves with this task
+  - Check that these exist in `packages/contract/src/wire.ts`, `packages/client/src/state/displayed-state.ts`, `packages/client/src/state/apply-hall-part.ts`, and `packages/client/test/support/state-diff.ts`. Where hall-model tasks 19 and 20 are not done, stop and ask the user instead of adding the fields here, because they belong to hall-model
+  - Check that `arbLayoutAndState` in `packages/client/test/support/arb/hall-state.ts` passes the `racksPerRow` it draws on as `LayoutAndState.racksPerRow` (design, Testing Strategy); where it does not yet, make that one change, which is hall-view test support
+  - Run `npm run build` and `npm run typecheck` once each and confirm that both pass before task 23 starts
+  - _Requirements: 11.20, 11.22_
+
+- [x] 23. Assign the Rows of a Data_Hall to zone blocks (`geometry/blocks.ts`)
+  - [x] 23.1 Implement `assignBlocks`
+    - New `packages/client/src/geometry/blocks.ts`: the branded `BlockId` (`zone:` followed by the zone name, or `regional`), `BlockKind`, and `BlockAssignment` as the design's Data Models give them, and the pure `assignBlocks(rows)` of design choice 29
+    - Sort the Rows by `position`, then by identifier in code-unit order, with the one `byPositionThenId` that `placeHall` already uses (export it from `geometry/place-hall.ts` or move it to `blocks.ts` and import it there, so both orders come from one comparison)
+    - Walk the sorted Rows: a Row whose `availabilityZone` is a string joins the Zone_Block of that exact string, which is created at its first Row; a Row whose `availabilityZone` is null joins the Regional_Block. With k Zone_Blocks, insert the Regional_Block, where it exists, at index ceil(k / 2) of the Zone_Block list
+    - `assignBlocks` reads only `id`, `position`, and `availabilityZone` of each Row and never changes the Layout; the module imports neither `three` nor the DOM (design choice 3)
+    - Nothing calls it yet, so the build stays green; task 24.2 uses it in `placeHall`
+    - _Requirements: 11.1, 11.3, 11.4, 11.5_
+  - [x] 23.2 Extend the geometry arbitraries for zones and Racks_Per_Row
+    - `packages/client/test/support/arb/geometry.ts`, as the design's Testing Strategy lists them:
+      - `arbDataHallLayout` draws its Rows' zones from up to five names, so k runs from 0 to 5 and both parities of ceil(k / 2) occur. It keeps null zones often and gains a `zoneOrder` choice between zones interleaved by position and zones listed one after the other. Blocks of one Row, of an odd count, and of an even count all occur, and a far side with one Row fewer is common
+      - `arbGeometryOptions` gains `racksPerRow`, present or omitted, drawn from 1 to 50 with 20 and 50 often. It also draws values below 1, above 50, and fractional values, which `resolveOptions` replaces by 20
+      - `arbPlacementInput()` draws a Layout and a Racks_Per_Row at least as large as its longest Row
+      - `arbAddedRow(layout, mode)` draws one Row to add, with a fresh identifier, one to Racks_Per_Row Racks, and an Availability_Zone that is a zone of the Layout, a new zone, or none. With `mode: "end-of-block"` its position is above every Row of its block. With `mode: "any"` it takes any position and shifts the Rows at and after it by one. Both modes keep positions whole and distinct
+      - `arbLayoutPair(racksPerRow)` draws two independent Layouts whose Rows fit within that Racks_Per_Row
+    - `packages/client/test/support/arb/geometry.test.ts`: check that each new shape is generated: every k from 0 to 5, both `zoneOrder` choices, blocks of odd and even counts, every kind of `racksPerRow`, both `arbAddedRow` modes with whole distinct positions, and `arbLayoutPair` Rows within the given Racks_Per_Row
+    - _Requirements: 11.1, 11.15, 11.17, 11.18, 11.22_
+  - [ ]* 23.3 Write property test for block assignment
+    - `packages/client/src/geometry/blocks.property.test.ts`, tagged `Feature: hall-view, Property 26: Block assignment follows the zones, the positions, and the middle`. The oracle groups and sorts the Rows directly, without `assignBlocks`. This task checks the assignment clauses; task 24.6 adds the clause on the placed Row spans to the same file
+    - **Property 26: Block assignment follows the zones, the positions, and the middle**
+    - **Validates: Requirements 11.1, 11.3, 11.4, 11.5**
+  - [ ]* 23.4 Write unit tests for `assignBlocks`
+    - `packages/client/src/geometry/blocks.test.ts`: k = 0, 1, 2, and 3 Zone_Blocks, each with and without a Row without an Availability_Zone; the example of design choice 30 (zone-a Rows 1, 3, 4; zone-b Rows 2, 5; Row 6 without a zone) gives zone-a, the Regional_Block, and zone-b; a zone named `regional` and an empty zone name are their own Zone_Blocks (`zone:regional`, `zone:`); the Layout is unchanged afterwards
+    - _Requirements: 11.1, 11.3, 11.4, 11.5_
+
+- [x] 24. Rewrite `placeHall` for the zone blocks (design choices 11, 12, 30, and 31)
+  - [x] 24.1 Add `GeometryOptions.racksPerRow`
+    - `packages/client/src/geometry/place-hall.ts`: `racksPerRow: number` in `GeometryOptions` and 20 in `DEFAULT_GEOMETRY_OPTIONS`. `resolveOptions` keeps a whole number within `CORE_SETTING_RANGES.racksPerRow` of `@rackwalk/contract` (1 to 50) and puts 20 in place of an absent, non-finite, fractional, or out-of-range value (design choice 31; Error Handling, "Racks_Per_Row absent, out of range, or exceeded")
+    - The resolved value lands in `geometry.options`, so the `reuseOptions` comparison of `rePlaceHall` sees a change of it
+    - The placement is unchanged by this sub-task, so every existing test still passes
+    - _Requirements: 11.20, 11.22_
+  - [x] 24.2 Place the blocks, the Rows, the aisles, the Walkable_Area, the Cable_Trays, and the Hall_Entrance
+    - Types in `place-hall.ts`, as the design's Data Models give them: `HallSide`, `AisleKind`, `BlockPlacement`, `BlockAisle`, `HallGeometry.blocks` and `blockAisles`, `AisleSegment.kind`, and `RowPlacement.block`, `side`, `indexInBlock`, and `indexOnSide` in place of `column` and `indexInColumn`; the lookup `blockOfRow(geometry, row)`; remove `nearColumnEnd`
+    - Across the hall (design choice 30): R is the larger of `options.racksPerRow` and the Rack count of the longest Row, which is the defensive widening of design choice 31. Each side is S = a + 0.6 + 0.6 R wide; the near side runs from x = 0 to S, the cross aisle from S to S + c, and the far side to 2 S + c, with the spine at S + c / 2. Each Row's inner end is at the cross aisle, its Cooling_Unit (`placeCoolingUnit`, by `side`) at its outer end, and its end aisle to the side wall a + 0.6 (R − r) wide. A Row without Racks has a zero-length footprint at the cross aisle and no Cooling_Unit
+    - Along the hall: the blocks of `assignBlocks` start at z_0 = a, and z_(b+1) = z_b + L_b + g with g = 1.5 a (`BLOCK_AISLE_FACTOR`). The far wall stands at Z = z_(B−1) + L_(B−1) + a, and at Z = a for a Data_Hall without Rows. Row i of a block stands on the near side when i is even and on the far side when i is odd, with index j = floor(i / 2) on its side, its footprint from z_b + j (D + a), facing −z when j is even and +z when j is odd
+    - The aisles: the front aisle and the rear aisle of every Row with its `kind` (`shared`, `outer`, or `block`) as design choice 30 lists them, including the outer aisle and the open Row band of a far side that holds one Row fewer. Each Block_Aisle runs from side wall to side wall with its `near`, `far`, and `crossing` parts and `between` (the block nearer the Hall_Entrance first). Also the floor `band` of each block between the centre lines of the Block_Aisles around it, the `outline` a / 2 inside the side walls and a / 2 beyond `rowsSpan`, and `crossEntries`
+    - The Walkable_Area: `bounds` from x = 0 to 2 S + c and from z = 0 to Z, and `obstacles` from the Row footprints with their Cooling_Units; `isWalkable` and `clampToWalkable` keep their code
+    - The Cable_Trays: each Row's tray over its centre line from its outer end to the spine, and the cross tray along the spine from z_0 + D / 2 to the centre line of the last Row band, through every block and every Block_Aisle, so every Row tray meets it
+    - The Hall_Entrance at (S + c / 2, 1.6, a / 2) with heading 0 and pitch 0 (design choice 12); the door stays on the spine in the wall behind it. Until task 25.1, `placeDecoration` receives the Rows of each side of each block as one of its Row lists
+    - Rewrite the file header, which describes two columns, for the blocks
+    - Keep `npm run build` and `npm run typecheck` green: replace every read of `column`, `indexInColumn`, and `nearColumnEnd` in `packages/client/src` and `packages/client/test` by the new fields with the smallest change that compiles, such as `side === "near"` for column 0. Tasks 25 to 27 change what each reader does. Task 28 updates the assertions that hold today's arrangement, so until then only the tests that task 28 lists may fail
+    - _Requirements: 1.8, 1.9, 10.11, 11.1, 11.2, 11.6, 11.7, 11.8, 11.9, 11.10, 11.11, 11.16, 11.20, 11.21, 11.22_
+  - [x] 24.3 Add the Block_Aisles to the floor sample arbitrary
+    - `packages/client/test/support/arb/geometry.ts`: `arbFloorSample` takes the Block_Aisles of `HallGeometry.blockAisles` as walkways besides the aisle segments and the cross aisle (design, Testing Strategy)
+    - _Requirements: 11.19_
+  - [x] 24.4 Restate Property 1 for the blocks
+    - `packages/client/src/geometry/place-hall.validity.property.test.ts`, tagged `Feature: hall-view, Property 1: Hall geometry is deterministic and valid`: the generators draw zones and Racks_Per_Row from task 23.2; the column order and `indexInColumn` checks leave this file, because Property 28 (task 24.8) checks the side and `indexOnSide`; `checkAisles` gains the Block_Aisles. This sub-task replaces assertions of an existing test, so it is not optional
+    - **Property 1: Hall geometry is deterministic and valid**
+    - **Validates: Requirements 1.1, 1.9, 11.1, 11.16**
+  - [ ]* 24.5 Write unit tests for the block placement
+    - `packages/client/src/geometry/place-hall.blocks.test.ts`, with the examples of the design's Testing Strategy:
+      - The default widths: a 4.5 m Block_Aisle, 15.6 m sides, and a floor 33.6 m wide, or 69.6 m at a Racks_Per_Row of 50. The Hall_Entrance is on the spine, half an aisle width from the wall behind it
+      - The example plan of design choice 30: the sides and facings of Rows 1, 3, 4, 6, 2, and 5, L = 5.4 m for zone-a, and the far side's Row 3 with an outer aisle and an open Row band behind it
+      - `resolveOptions` replaces 0, 51, 2.5, and an absent value by 20
+      - A Row longer than Racks_Per_Row widens both sides and does not cross the cross aisle
+      - A Data_Hall without Rows has its far wall at z = a
+    - _Requirements: 1.8, 11.6, 11.7, 11.8, 11.20, 11.21_
+  - [ ]* 24.6 Add the placed-span clause to the Property 26 test
+    - `packages/client/src/geometry/blocks.property.test.ts`: the Row spans of the placed blocks follow one another along the hall in the order of `assignBlocks`, from the wall behind the Hall_Entrance
+    - **Property 26: Block assignment follows the zones, the positions, and the middle**
+    - **Validates: Requirements 11.4**
+  - [ ]* 24.7 Write property test for the block partition and the Block_Aisles
+    - `packages/client/src/geometry/place-hall.bands.property.test.ts`
+    - **Property 27: The blocks partition the Rows and the floor, with a Block_Aisle between each two**
+    - **Validates: Requirements 11.2, 11.8, 11.15**
+  - [ ]* 24.8 Write property test for side, facing, and aisles
+    - `packages/client/src/geometry/place-hall.sides.property.test.ts`
+    - **Property 28: Side, facing, and aisles follow the order within the block**
+    - **Validates: Requirements 11.6, 11.7, 11.9**
+  - [ ]* 24.9 Write property test for a Row added at the end of its block
+    - `packages/client/src/geometry/place-hall.stability-sides.property.test.ts`; inputs from `arbPlacementInput` and `arbAddedRow(layout, "end-of-block")`
+    - **Property 29: A Row added at the end of its block moves no Row to the other side or turns it**
+    - **Validates: Requirements 11.17**
+  - [ ]* 24.10 Write property test for the shift of the other blocks
+    - `packages/client/src/geometry/place-hall.stability-shift.property.test.ts`; inputs from `arbPlacementInput` and `arbAddedRow(layout, "any")`. The oracle compares each block's placements before and after by the translation that its first Row's footprint gives, within 1e-9 m, without `assignBlocks` or `placeHall` in the expected values
+    - **Property 30: Every other block keeps its geometry up to one shift along the hall**
+    - **Validates: Requirements 11.18**
+  - [ ]* 24.11 Write property test for walkable, reachable aisles
+    - `packages/client/src/geometry/place-hall.reachability.property.test.ts`; uses `arbFloorSample` of task 24.3
+    - **Property 31: Every aisle and every Block_Aisle is walkable and reachable from the Hall_Entrance**
+    - **Validates: Requirements 1.9, 11.10, 11.19**
+  - [ ]* 24.12 Write property test for the fixed cross aisle and side walls
+    - `packages/client/src/geometry/place-hall.width.property.test.ts`; inputs from `arbLayoutPair(racksPerRow)`
+    - **Property 32: Racks_Per_Row fixes the cross aisle and the side walls**
+    - **Validates: Requirements 11.20, 11.21, 11.22**
+
+- [x] 25. Recompute the readers of the hall geometry (design, "Readers of the hall geometry" and "Hall geometry interfaces for hall-polish")
+  - [x] 25.1 Place the decoration over the sides of each block
+    - `packages/client/src/geometry/place-hall.ts`, `placeDecoration`: take the Rows of each side of each block in place of the Rows of each column. The Cooling_Units keep their `end` (`start` on the near side, `end` on the far side). The Cold_Aisles and Hot_Aisles (`TemperatureAisle`) and their aisle signs pair only neighbouring Rows on one side of one block, never across a Block_Aisle or an outer aisle
+    - The Light_Fixtures: add the `LightedAisleKind` `block` and one Light_Fixture of that kind along the centre line of each Block_Aisle on each side of the cross aisle, and none along a Block_Aisle for the Rows beside it. The cross fixture runs the length of the spine
+    - The floor, the ceiling, and the walls cover the new `bounds`, and the door stays on the spine in the wall behind the Hall_Entrance
+    - This task gives hall-polish its geometry inputs (hall-polish Requirement 5, criteria 2 to 4 and 14; Requirement 6, criterion 1). The drawing rules stay hall-polish's
+    - Keep every exhaustive switch over `LightedAisleKind` compiling, such as those in `renderer/lighting.ts` and `renderer/decoration-layer.ts`, which otherwise need no change
+    - _Requirements: 11.7, 11.8_
+  - [x] 25.2 Check the routes of the Links through the cross tray
+    - `packages/client/src/geometry/link-route.ts`: no code change is expected, because the cross tray of task 24.2 still meets every Row tray at the spine. Rewrite the comments that name columns. Confirm that a Link between two blocks runs along the spine from one Row tray's z to the other's, and that `link-route.lanes.property.test.ts` (hall-polish Requirement 8, criterion 3) passes unchanged
+    - _Requirements: 10.7, 10.8, 11.11_
+  - [ ]* 25.3 Write property test for the cross Cable_Tray
+    - `packages/client/src/geometry/link-route.cross-tray.property.test.ts`
+    - **Property 33: The cross Cable_Tray joins every Row tray through every block**
+    - **Validates: Requirements 10.8, 11.11**
+  - [x] 25.4 Check the beacon sight lines and restate Property 2
+    - `packages/client/src/geometry/beacons.ts`: no code change is expected beyond the comments. The viewpoints stand on each face's aisle centre line, which for a face onto a Block_Aisle is the Block_Aisle's centre line, 0.6 + 0.75 a from the Row's centre line (design choice 11)
+    - `packages/client/src/geometry/beacons.visibility.property.test.ts`, tagged `Feature: hall-view, Property 2: Every Rack_Beacon in a Row is visible from either end`: generate zone Layouts and Racks_Per_Row from task 23.2, so faces onto Block_Aisles and the 1.2 m minimum aisle width occur. `beacons.rises.property.test.ts` runs on the same generators. This sub-task replaces the inputs of an existing test, so it is not optional
+    - **Property 2: Every Rack_Beacon in a Row is visible from either end**
+    - **Validates: Requirements 3.3**
+  - [x] 25.5 Check the Hall_Entrance, the door, the Walkable_Area, the Floor_Guide, the camera, and the View_Link poses
+    - `packages/client/src/navigation/navigation-controller.ts`: the camera starts at the Hall_Entrance on the spine, the Arrival_Transition runs from behind the door, and the clamp after a Layout change keeps the pitch (Requirement 6, criterion 9). The clamp covers a change that shifts a block under the camera and a change of Racks_Per_Row that moves the side walls. The Overhead_View reads the new `bounds`
+    - `packages/client/src/navigation/floor-guide.ts`: the Floor_Guide's corner graph is built from the obstacles of the new geometry, with about 220 corners for 55 Rows, and its paths reach every Block_Aisle
+    - `packages/client/src/renderer/camera.ts`: the far plane follows the hall's diagonal, about 135 m at the scale target
+    - `packages/client/src/overlays/view-link.ts`: opening a View_Link places the camera at its hall coordinates in the geometry of the moment, clamped into the Walkable_Area, with the named Hall_Item or Group_Entity selected, whatever arrangement was in effect when it was written (Requirement 11, criterion 14; decisions item 50)
+    - No code change is expected; change a module only where it still assumes two columns
+    - _Requirements: 1.8, 2.3, 6.9, 11.10, 11.14, 11.19_
+  - [ ]* 25.6 Write example tests for the entrance, the clamp, the Floor_Guide, and the View_Link poses
+    - `packages/client/src/overlays/view-link.blocks.test.ts`: a View_Link written under the two-column arrangement opens at its coordinates in the block geometry, clamped into the Walkable_Area, with its item selected
+    - `packages/client/src/navigation/navigation-controller.blocks.test.ts`: the Hall_Entrance and the door are on the spine; a Row added near the Hall_Entrance that shifts the block under the camera, and a `racks-per-row` change, both leave the camera in the Walkable_Area with its pitch; a Floor_Guide path reaches a Row in the last block through the Block_Aisles
+    - _Requirements: 1.8, 6.9, 11.14, 11.19_
+  - [x] 25.7 Walk the Benchmark_Walk and the Guided_Walk over the blocks
+    - `packages/client/src/bench/benchmark-walk.ts`: take the outer end of the walked Row from `row.side`, the smaller x on the near side and the larger x on the far side (design choice 26). The cross-aisle leg runs under the cross Cable_Tray through every block and every Block_Aisle to the far end. The return runs along the far outer aisle, the end aisle at x = a / 2 on the near side, and the near outer aisle, and passes every Block_Aisle where it meets the side wall. Every leg stays in the Walkable_Area at every aisle width, and the loop lasts at least 60 seconds
+    - The Guided_Walk walks the same loop through `walkLegs` and `legCaption`, and the captions keep their text (hall-polish Requirement 20, criterion 6)
+    - _Requirements: 8.1, 11.10_
+  - [x] 25.8 Order the Position_Readout model by side and block
+    - `packages/client/src/overlays/position-readout-model.ts`: `columnRows` becomes the Rows of one side in hall order (block index, then `indexOnSide`), and `byHallOrder` sorts by side, block index, and `indexOnSide`. The naming of the block and of the Block_Aisle stays hall-polish's (hall-polish Requirement 10, criteria 14, 19, and 20), which reads `blocks`, `blockAisles`, and `blockOfRow`
+    - _Requirements: 11.6, 11.10_
+  - [x] 25.9 Add the Block_Aisles to the static hall render model
+    - `packages/client/src/render-model/static-hall.ts`: add the aisle strips of the near and far parts of each Block_Aisle. The crossing part is the cross aisle's strip. The Row signs keep their text and move with their Row, and `NO_AVAILABILITY_ZONE_TEXT` stays exported for task 27.1
+    - _Requirements: 1.3, 1.9, 11.8_
+  - [x] 25.10 Pass Racks_Per_Row from the displayed state to the geometry
+    - `packages/client/src/renderer/hall-renderer.ts`: `#geometryOptions(state)` adds `racksPerRow: state.racksPerRow`
+    - `packages/client/src/renderer/hall-change-plan.ts`: on each change set, compare `state.racksPerRow` with `geometry.options.racksPerRow` and re-place the geometry when they differ, as for a Layout change, without re-placing on the change set's `hall` flag alone (design choice 31)
+    - _Requirements: 6.1, 6.2, 11.20, 11.22_
+  - [ ]* 25.11 Write example tests for the Racks_Per_Row change
+    - `packages/client/src/renderer/hall-change-plan.racks-per-row.test.ts`: a `racks-per-row` change re-places the geometry and moves the side walls; a `hall`-flag change of the Data_Hall's Health_State alone does not re-place; a `DisplayedState` without the value places with 20
+    - _Requirements: 11.20, 11.22_
+  - [x] 25.12 Keep the Next_Issue and Tab orders on the Row positions
+    - `packages/client/src/navigation/next-issue.ts` and `packages/client/src/a11y/focus-order.ts` need no code change, because their orders follow the Row positions of the Layout, not the blocks (decisions item 44)
+    - Restate Property 8 in `packages/client/src/navigation/next-issue.property.test.ts` and Property 21 in `packages/client/src/a11y/focus-order.property.test.ts` with the zone Layouts of task 23.2. Both include a Layout whose zones are interleaved by position, so the block order and the position order differ. These sub-tasks replace the inputs of existing tests, so they are not optional
+    - **Property 8: Next_Issue ordering, facing, and wrap**
+    - **Property 21: Keyboard focus order and the Focus_Switch_Key restore**
+    - **Validates: Requirements 2.8, 4.22, 9.2, 9.7, 9.8, 9.14**
+  - [x] 25.13 Check the size of the floor at the scale target and report it with the bounds of Requirement 8
+    - `packages/client/src/geometry/place-hall.scale.test.ts`: 55 Rows in three Zone_Blocks and the Regional_Block at the default options give a floor 33.6 m wide and at most 129.3 m deep. The depth equals Z = (Σ n_b)(D + a) + a + 0.5 a (B − 1). The floor is 69.6 m wide at a Racks_Per_Row of 50, where the longest Row aisle, 33.6 m, stays below the 40 m maximum of the Component_Draw_Distance (design choice 27). Correct any comment in `settings/settings.ts` that gives the old aisle length
+    - `packages/client/src/bench/bench-mode.ts`: add the floor's width and depth and the loop length of the Benchmark_Walk to `window.__rackwalkBench`. `packages/backend/bench/client/benchmark-walk.walk.ts` prints them with the results, so each measurement of Requirement 8, criteria 1 to 3 records the block geometry it ran on. The bounds keep their text
+    - _Requirements: 8.1, 8.2, 8.3_
+
+- [x] 26. Keep `rePlaceHall` equal to `placeHall` over the blocks
+  - [x] 26.1 Rewrite the re-placement notes for the blocks
+    - `packages/client/src/geometry/re-place-hall.ts`: rewrite the header comment, which names the moves "along its column" and "a longer Row widens its column". A Row added to block b leaves the blocks before b in place while b keeps its index. It moves every later block by one translation when L_b changes, and it can move one Zone_Block from beyond the Regional_Block to before it when a new Zone_Block makes ceil(k / 2) grow (decisions item 45). No Row widens a side, and a change of `options.racksPerRow` moves the frame and every Row
+    - Confirm that the second pass finds the moved Rows through `keepsEquipment` with no new case. Change code only where a result differs from `placeHall(dataHall, options)`
+    - _Requirements: 6.1, 6.2, 8.3, 11.18, 11.20_
+  - [ ]* 26.2 Write unit tests for re-placement over the blocks
+    - `packages/client/src/geometry/re-place-hall.blocks.test.ts`: a Row added near the Hall_Entrance shifts every later block; a new Zone_Block moves one Zone_Block from beyond the Regional_Block to before it; a change of `racksPerRow` moves the frame and every Row; each result equals `placeHall(dataHall, options)`
+    - _Requirements: 6.1, 6.2, 11.18, 11.20_
+
+- [x] 27. Draw the block outlines on the Overview_Map
+  - [x] 27.1 Implement `blockOutlines`
+    - `packages/client/src/overlays/overview-map-model.ts`: the `BlockOutline` type of the design and the pure `blockOutlines(geometry)`, one outline per block of `geometry.blocks` in hall order, with `BlockPlacement.outline` as its rectangle
+    - The label is the Availability_Zone name, or `NO_AVAILABILITY_ZONE_TEXT` ("No Availability Zone") of `render-model/static-hall.ts` for the Regional_Block. The `labelLayout` lies in the cross aisle, rotated 90 degrees to run along the hall from `outline.minZ + a`, at the largest size up to `BLOCK_LABEL_MAX_SIZE` = 1.0 m that fits within the cross aisle less `LABEL_MARGIN` on each side and within the outline's length
+    - A block whose Rows hold no Rack still gets its outline and label, and the map's view grows with `bounds`
+    - _Requirements: 11.12_
+  - [x] 27.2 Draw the outlines and their names
+    - `packages/client/src/overlays/OverviewMap.tsx`: draw each outline as an unfilled rectangle with a stroke of 0.1 m in the dash-dot pattern `BLOCK_OUTLINE_DASH` = "0.9 0.25 0.1 0.25", and its label as text in metres on an opaque chip of the map background. Give each outline a `<title>` with its label and list it in the map's accessible description
+    - The Block_Tint and its contrast are hall-polish's (hall-polish Requirement 28, criterion 20)
+    - _Requirements: 9.6, 11.12, 11.13_
+  - [ ]* 27.3 Write property test for the block outlines
+    - `packages/client/src/overlays/overview-map-model.blocks.property.test.ts`
+    - **Property 34: Each block has one outline and name on the Overview_Map**
+    - **Validates: Requirements 11.12**
+  - [ ]* 27.4 Write DOM tests for the block outlines
+    - `packages/client/src/overlays/OverviewMap.blocks.test.ts` under happy-dom (`// @vitest-environment happy-dom`):
+      - The outline's dash pattern differs from every Rack_Kind outline stroke: solid, double, dashed "0.16 0.08", dotted, and thick
+      - It also differs from every mark path style: the corner brackets, the chevrons, the change bar "0.12 0.08", and the Filter zigzag
+      - The Regional_Block's label is "No Availability Zone", and each outline carries its `<title>`
+      - `axe-core` passes on the map
+    - _Requirements: 11.12, 11.13_
+
+- [x] 28. Update the tests and baselines that hold today's arrangement (design, "Tests and baselines that hold today's arrangement")
+  - [x] 28.1 Restate the geometry tests for the blocks
+    - `src/geometry/place-hall.test.ts`: "lays the Rows out in two columns around one cross aisle", the facing test, the Cable_Tray test (now with the cross tray through every block), and the default-options test, whose cross aisle position and floor size followed `nearColumnEnd` and now follow Racks_Per_Row
+    - `src/geometry/place-hall.room.test.ts`: the Cooling_Unit end by `side` in place of `placement.column`, and the one cross Light_Fixture, now joined by the Block_Aisle fixtures
+    - `src/geometry/place-hall.cooling.property.test.ts`, `src/geometry/place-hall.decoration.property.test.ts`, `src/geometry/place-hall.clamp.property.test.ts` (Property 5), and `src/geometry/place-hall.agreement.property.test.ts`: their walkways gain the Block_Aisles, the end-aisle width becomes a + 0.6 (R − r), and the Cold_Aisle and Hot_Aisle pairs are those of one side of one block. These files carry hall-polish properties that hall-polish restates; this task changes only the geometry they expect
+    - _Requirements: 1.9, 2.3, 6.9, 11.7, 11.8, 11.21_
+  - [x] 28.2 Restate the re-placement, Link route, and beacon tests
+    - `src/geometry/re-place-hall.test.ts`: its edits that widened a column become edits that shift later blocks, plus a change of `racksPerRow` that moves the frame
+    - `src/geometry/link-route.test.ts`: "lays out the four Rows in two columns" and the routes between columns and in the same z band of both columns become routes between the two sides of one block and between blocks
+    - `src/geometry/beacons.test.ts` and `src/geometry/beacons.decoration.test.ts`: recompute the viewpoint coordinates and the hall cases with wide aisles, and add faces onto Block_Aisles
+    - _Requirements: 3.3, 10.8, 11.11, 11.18_
+  - [x] 28.3 Restate the bench and overlay tests
+    - `src/bench/benchmark-walk.test.ts`: the cases "in the near column" and "in the far column" become the near and the far side; the cross-aisle leg runs through the Block_Aisles; the Guided_Walk captions of `walkLegs` keep their text
+    - `src/overlays/position-readout-model.test.ts` and `src/overlays/PositionReadout.test.ts`: the cross-aisle and end-aisle cases built on columns
+    - `src/overlays/overview-map-model.test.ts` and `src/overlays/OverviewMap.test.ts`: the view box, which grows with the fixed side widths
+    - _Requirements: 8.1, 11.12, 11.20_
+  - [x] 28.4 Restate the test support and the preservation structure checks
+    - `test/support/fixed-hall.ts`: the fixture halls gain zones and `racksPerRow`
+    - `test/support/arb/geometry.test.ts`: task 23.2 extended it; confirm that it passes with the geometry of task 24.2
+    - `test/low-equipment-visible.preservation.property.test.ts`: the checks that `column`, `indexInColumn`, and the cross aisle width are preserved become checks of `block`, `side`, `indexInBlock`, and `indexOnSide`, and of the Hall_Entrance on the cross aisle. This sub-task leaves the digests to task 28.6
+    - _Requirements: 1.8, 11.1, 11.6_
+  - [x] 28.5 Recompute the hard-coded coordinates
+    - `src/navigation/pick.test.ts`, `src/navigation/off-screen.test.ts`, `src/navigation/navigation-controller.test.ts`, `src/navigation/face-panel.test.ts`, `src/render-model/draw-set.test.ts`, `src/render-model/component-instances.test.ts`, `src/render-model/static-hall.test.ts`, `src/renderer/highlight-layer.test.ts`, `src/renderer/hall-change-plan.test.ts`, and `src/renderer/floor-guide-layer.test.ts` hold camera positions or expected points in today's arrangement. Check each file. Most build a one-Row or two-Row hall, whose Racks move along x to the fixed side widths. Update the expected points and camera poses where they move, and derive them from the geometry instead of literals where the test allows
+    - _Requirements: 4.1, 5.1, 10.1, 10.6, 11.20_
+  - [x] 28.6 Re-record the low-equipment digest baseline, after inspecting the change
+    - `test/support/low-equipment-baseline.json`, written by `test/low-equipment-visible.preservation.property.test.ts`. Start only after tasks 24 to 27 and 28.1 to 28.5 are done, with every other client test passing
+    - Run the file once without the variable and note which case IDs fail. Then check the failures before recording anything; never accept a new digest unchecked:
+      - Print the canonical JSON (`test/support/digest.ts`) of several failing cases of each group, once from the commit before task 24.2 and once on the current code, and diff the two
+      - Each difference must be a placement that the blocks move on purpose: a Row translated along the hall, Racks moved along x to the fixed side widths, a Block_Aisle, or a changed floor or bounds
+      - A changed Rack_Slot height, face size, Component area, pitch, or anything else that design choices 29 to 31 do not explain is a defect. Fix it in the code and do not record it
+    - Then save a copy of the file, record every group once with `RACKWALK_RECORD_BASELINE` set to `1` for that one test file (in pwsh, `$env:RACKWALK_RECORD_BASELINE = "1"`, then run `npx vitest run packages/client/test/low-equipment-visible.preservation.property.test.ts` from the workspace root, then `Remove-Item Env:RACKWALK_RECORD_BASELINE`). Review the JSON diff: the seed stays the same, and only the case IDs noted above change
+    - Extend the `about` text in the test file to name this revision: hall-view task 28.6 re-recorded every group once for the zone blocks of Requirement 11 (design choices 29 to 31; decisions items 43 to 53), which move the Rows along the hall and fix the side widths on purpose. Run the file once more without the variable and confirm that it passes
+    - _Requirements: 11.1, 11.20_
+  - [x] 28.7 Re-record the component-labels digest baseline where it changed, after inspecting the change
+    - `test/support/component-labels-baseline.json`, written by `test/component-labels-and-markers.preservation.property.test.ts`. Run the file once without the variable. Its digests leave out `center`, `size`, and the label frame, so it may pass unchanged. In that case keep the file and its `about` text as they are
+    - Where cases fail, inspect them as task 28.6 states before recording anything; never accept a new digest unchecked. Each difference must be explained by the block placement and must leave the label text, the label colour, the health, the icon, and the appearance unchanged. Fix any other difference in the code
+    - Then record once with `RACKWALK_RECORD_BASELINE=1` for that one test file, review the JSON diff, extend the `about` text in the test file to name hall-view task 28.7 and the zone blocks, and run the file once more without the variable
+    - _Requirements: 10.4, 11.1_
+  - [x] 28.8 Check the camera poses of the browser suites
+    - `test/browser/hall-patterns.browser.ts`, `test/browser/draw-calls.browser.ts`, `test/browser/see-through.browser.ts`, `test/browser/hall-shading.browser.ts`, and `test/browser/keyboard-focus.browser.ts` place cameras in fixed halls. Check each pose against the new geometry of `test/support/fixed-hall.ts`, and update each pose that no longer faces what the test expects
+    - Where the Playwright browsers are installed, run `npm run test:browser --workspace=@rackwalk/client` once (never in watch mode). If a suite compares images, inspect each changed image and accept only the differences that the block arrangement explains; never update an image unchecked. `npm test` does not run these suites
+    - _Requirements: 3.3, 9.7, 9.10_
+
+- [x] 29. Final checkpoint - Ensure all tests pass after the zone blocks
+  - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` once each, in that order, never in watch mode. Ensure all tests pass, ask the user if questions arise.
+
 ## Notes
 
 - Tasks marked with `*` are optional and can be skipped for a faster MVP: every property, unit, DOM, integration, and browser-mode test. The test support that those tests use (the arbitraries and the test-only diff in tasks 3.3 and 4.4) is not optional, because the bench path and later tests also rely on it; it never reaches the build output.
@@ -437,6 +667,11 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
 - The Vite bundle is built by the client's own `build` script, not by the root `npm run build`, until the user confirms a steering update (design, "Backend and contract changes this spec requires"). Task 2.1 also adds `**/vite.config.ts` to the Biome globs, which needs the same confirmation.
 - Running the client benchmark on the Reference_Hardware and in Edge, Firefox, and Safari is a measurement that a person makes with the script of task 19.4. Once those runs are done, the spike code can be deleted as `rendering-spike.md` states.
 - The Rackwalk_Settings live in `localStorage` until access-and-audit moves them to the Rackwalk_Backend (design choice 8). Front_Panels and Rear_Panels are read-only until vm-operations adds Operation controls.
+- The zone-block tasks 22 to 29 (Requirement 11) need hall-model tasks 19 and 20 first, for `LayoutAndState.racksPerRow`, the `racks-per-row` HallChange, and `DisplayedState.racksPerRow`. Task 22 checks for them and is the first zone-block wave in the graph below.
+- From task 24.2 to task 28, `npm run build` and `npm run typecheck` pass. The only tests that may fail are those that task 28 lists, because they assert the two-column arrangement. Task 29 is the first checkpoint after the rewrite at which every test passes.
+- Restating Properties 1, 2, 8, and 21 (tasks 24.4, 25.4, and 25.12) and updating existing tests (task 28) change tests that already exist, so those tasks are not optional. The new property and example tests of tasks 23 to 27 are marked `*`.
+- A digest baseline or browser image is never re-recorded unchecked. Tasks 28.6 to 28.8 compare the outputs behind each changed digest or image with the ones before, and they record only the changes that the block arrangement explains.
+- A person re-runs the client benchmark of task 19.4 on the block geometry on the Reference_Hardware and in the other browsers. Task 25.13 makes its report state the floor it ran on.
 
 ## Task Dependency Graph
 
@@ -465,7 +700,17 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
     { "id": 19, "tasks": ["20"] },
     { "id": 20, "tasks": ["21.1", "21.3"] },
     { "id": 21, "tasks": ["21.2"] },
-    { "id": 22, "tasks": ["21.4"] }
+    { "id": 22, "tasks": ["21.4"] },
+    { "id": 23, "tasks": ["22"] },
+    { "id": 24, "tasks": ["23.1", "23.2"] },
+    { "id": 25, "tasks": ["23.3", "23.4", "24.1"] },
+    { "id": 26, "tasks": ["24.2"] },
+    { "id": 27, "tasks": ["24.3", "24.4", "24.5", "24.6"] },
+    { "id": 28, "tasks": ["24.7", "24.8", "24.9", "24.10", "24.11", "24.12", "25.1", "25.2", "25.4", "25.5", "25.7", "25.8", "25.9", "25.10", "25.12", "26.1", "27.1"] },
+    { "id": 29, "tasks": ["25.3", "25.6", "25.11", "25.13", "26.2", "27.2", "27.3"] },
+    { "id": 30, "tasks": ["27.4", "28.1", "28.2", "28.3", "28.4"] },
+    { "id": 31, "tasks": ["28.5", "28.6", "28.7", "28.8"] },
+    { "id": 32, "tasks": ["29"] }
   ]
 }
 ```

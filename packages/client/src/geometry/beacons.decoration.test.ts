@@ -22,6 +22,7 @@ import type {
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { arbDataHallLayout, arbGeometryOptions } from "../../test/support/arb/geometry.js";
+import { arbZonedDataHall } from "../../test/support/arb/zoned-hall.js";
 import { beaconViewpoints, segmentCrossesPlate } from "./beacons.js";
 import {
   BEACON_BAND_BOTTOM_HEIGHT,
@@ -146,7 +147,11 @@ function racksOf(prefix: string, count: number): Rack[] {
   }));
 }
 
-function hallOf(rowSizes: number[]): DataHall {
+/**
+ * A hall whose Rows, in position order, fill Availability_Zones of `rowsPerZone` Rows each, so
+ * each zone becomes one Zone_Block with Rows on both sides of the cross aisle (design choice 30).
+ */
+function hallOf(rowSizes: number[], rowsPerZone: number): DataHall {
   return {
     id: "conn:region-1" as DataHallId,
     connectionId: "conn" as ConnectionId,
@@ -154,35 +159,58 @@ function hallOf(rowSizes: number[]): DataHall {
     rows: rowSizes.map((size, i) => ({
       id: `row-${i + 1}` as RowId,
       position: i + 1,
-      availabilityZone: `zone-${i + 1}`,
+      availabilityZone: `zone-${Math.floor(i / rowsPerZone) + 1}`,
       racks: racksOf(`r${i + 1}`, size),
     })),
   };
 }
 
-const EXAMPLES: readonly { name: string; rows: number[]; options?: Partial<GeometryOptions> }[] = [
-  { name: "one Rack", rows: [1] },
-  { name: "three short Rows", rows: [3, 1, 2] },
-  { name: "full Rows, 1.2 m aisles", rows: [20, 20, 20, 7], options: { aisleWidth: 1.2 } },
-  { name: "full Rows, default aisles", rows: [20, 20, 20, 7] },
+const EXAMPLES: readonly {
+  name: string;
+  rows: number[];
+  rowsPerZone: number;
+  options?: Partial<GeometryOptions>;
+}[] = [
+  { name: "one Rack", rows: [1], rowsPerZone: 1 },
+  { name: "three short Rows", rows: [3, 1, 2], rowsPerZone: 3 },
+  {
+    name: "full Rows, 1.2 m aisles",
+    rows: [20, 20, 20, 7],
+    rowsPerZone: 4,
+    options: { aisleWidth: 1.2 },
+  },
+  { name: "full Rows, default aisles", rows: [20, 20, 20, 7], rowsPerZone: 4 },
   {
     name: "full Rows, wide aisles",
     rows: [20, 20, 20, 7],
-    options: { aisleWidth: 3, crossAisleWidth: 5 },
+    rowsPerZone: 4,
+    options: { aisleWidth: 4.5, crossAisleWidth: 5 },
   },
-  { name: "many Rows", rows: [20, 12, 20, 5, 20, 20, 1, 20, 9, 20] },
+  { name: "many Rows", rows: [20, 12, 20, 5, 20, 20, 1, 20, 9, 20], rowsPerZone: 3 },
 ];
 
 describe("Requirement 5, criterion 13: the Decoration blocks no beacon sight line", () => {
   for (const example of EXAMPLES) {
     it(`holds for the example hall with ${example.name}`, () => {
-      const g = placeHall(hallOf(example.rows), example.options);
+      const g = placeHall(hallOf(example.rows, example.rowsPerZone), example.options);
       const d = g.decoration;
       // The hall holds every kind of Decoration item, so the check is not empty.
       expect(d.lightFixtures.length).toBeGreaterThan(0);
       expect(d.coolingUnits.length).toBeGreaterThan(0);
-      // A hall of one Rack has no aisle signs; every other example has them.
+      // A hall of one Rack has no aisle signs; every other example has them, because a side of
+      // one of its blocks holds two Rows.
       if (example.rows.length > 1) expect(d.aisleSigns.length).toBeGreaterThan(0);
+      // The hall of many Rows has four blocks, so some viewpoints stand on Block_Aisles.
+      if (example.name === "many Rows") {
+        expect(g.blockAisles).toHaveLength(3);
+        // Each Block_Aisle has its two `block` Light_Fixtures among the Decoration items.
+        expect(d.lightFixtures.filter((f) => f.aisle === "block")).toHaveLength(6);
+        expect(
+          [...g.rows.values()].some(
+            (row) => row.frontAisle.kind === "block" || row.rearAisle.kind === "block",
+          ),
+        ).toBe(true);
+      }
       const { blocked, sightLines } = decorationBlocks(g);
       expect(blocked).toEqual([]);
       const pairs = example.rows.reduce((sum, n) => sum + 4 * n, 0);
@@ -194,15 +222,32 @@ describe("Requirement 5, criterion 13: the Decoration blocks no beacon sight lin
     "holds for generated Layouts and geometry options",
     () => {
       let sightLinesInAll = 0;
+      let blockFixtures = 0;
+      // Half the halls are zoned, so that Block_Aisles and their `block` Light_Fixtures occur.
+      const arbHall = fc.oneof(
+        fc.tuple(arbDataHallLayout(), arbGeometryOptions()).map(([hall, options]) => ({
+          hall,
+          options,
+        })),
+        fc
+          .tuple(arbZonedDataHall({ maxRows: 12 }), arbGeometryOptions())
+          .map(([{ dataHall, racksPerRow }, options]) => ({
+            hall: dataHall,
+            options: { ...options, racksPerRow },
+          })),
+      );
       fc.assert(
-        fc.property(arbDataHallLayout(), arbGeometryOptions(), (hall, options) => {
-          const { blocked, sightLines } = decorationBlocks(placeHall(hall, options));
+        fc.property(arbHall, ({ hall, options }) => {
+          const g = placeHall(hall, options);
+          const { blocked, sightLines } = decorationBlocks(g);
           expect(blocked).toEqual([]);
           sightLinesInAll += sightLines;
+          blockFixtures += g.decoration.lightFixtures.filter((f) => f.aisle === "block").length;
         }),
         { numRuns: NUM_RUNS },
       );
       expect(sightLinesInAll).toBeGreaterThan(NUM_RUNS * 4 * ARC_FRACTIONS.length);
+      expect(blockFixtures, "block Light_Fixtures among the Decoration items").toBeGreaterThan(0);
     },
     TEST_TIMEOUT_MS,
   );

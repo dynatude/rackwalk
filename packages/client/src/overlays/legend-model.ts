@@ -32,6 +32,8 @@
 // - The Availability_Zone palette names the zones of the given Rows in name order with their tints,
 //   or, without Rows, the twelve tints by their order.
 // - The Cold_Aisle and Hot_Aisle cues are always listed: they depend on no declaration.
+// - The `block` group lists one Block_Mark per block of the open Data_Hall, in hall order, with
+//   the tint of `blockTintOf` over the zone tints of the given Rows (design choice 34).
 // - The gauges follow what is drawn: an appearance whose gauges have no drawn gauge area
 //   (`gaugesDrawn`, the rule of `equipment-instances.ts`) lists none, and every gauge on the
 //   mode's field is listed. The first takes `gauge:<appearance>:<field>`, the n-th from the second
@@ -42,6 +44,7 @@ import {
   type KindName,
   SEVERITY_ORDER,
 } from "@rackwalk/contract";
+import type { BlockPlacement } from "../geometry/place-hall.js";
 import { POWER_INDICATORS, POWER_STATES, type PowerIndicator } from "../panels/panel-content.js";
 import {
   type AppearanceRegistry,
@@ -58,6 +61,8 @@ import {
   resolveAppearance,
   resolveRackLook,
 } from "../render-model/appearances.js";
+import { BLOCK_OUTLINE_WIDTH } from "../render-model/block-marks.js";
+import { type BlockTint, blockTintOf } from "../render-model/block-tint.js";
 import {
   AVAILABILITY_ZONE_TINTS,
   availabilityZoneTints,
@@ -100,6 +105,7 @@ import {
 import { GAUGE_OUTLINE_MIN_PIXELS } from "../render-model/text-size.js";
 import { kindLabel } from "./overlay-text.js";
 import { HALL_COLOURS, HEALTH_COLOURS } from "./palette.js";
+import { blockText } from "./position-readout-model.js";
 
 /** The groups of the Legend, in the order that `legendModel` lists them. */
 export const LEGEND_GROUPS = [
@@ -110,6 +116,7 @@ export const LEGEND_GROUPS = [
   "link",
   "rack",
   "aisle",
+  "block",
   "highlight",
   "gauge",
   "palette",
@@ -151,6 +158,15 @@ export type LegendSample =
       readonly colour: string;
       readonly perforated: boolean;
     }
+  | {
+      /** A block's Block_Mark: its Block_Tint over the floor (design choice 34). */
+      readonly kind: "block-mark";
+      readonly tint: BlockTint;
+      /** `BLOCK_OUTLINE_WIDTH`, the width of the floor outline strips, in metres. */
+      readonly outlineWidth: number;
+      /** The plain floor tile colour that the outline and the name lie on. */
+      readonly floor: string;
+    }
   | { readonly kind: "highlight"; readonly style: HighlightStyle }
   | {
       readonly kind: "gauge";
@@ -171,6 +187,9 @@ export interface LegendEntry {
 
 /** A Row as the Availability_Zone palette reads it. */
 export type LegendRow = { readonly availabilityZone: string | null };
+
+/** A block of the open Data_Hall as the `block` group reads it. */
+export type LegendBlock = Pick<BlockPlacement, "id" | "kind" | "availabilityZone">;
 
 // ---- Kinds -------------------------------------------------------------------------------------
 
@@ -541,6 +560,36 @@ const AISLE_ENTRIES: readonly LegendEntry[] = Object.freeze([
   },
 ]);
 
+/**
+ * One Block_Mark entry per block, in hall order, with the Block_Tint that the floor, the Rack
+ * tops, and the Overview_Map draw from (design choice 34). The zone tints come from the Rows, as
+ * `blockTints` reads them.
+ */
+function blockEntries(
+  blocks: readonly LegendBlock[] | undefined,
+  rows: readonly LegendRow[],
+): LegendEntry[] {
+  if (blocks === undefined || blocks.length === 0) return [];
+  const zoneTints = availabilityZoneTints(rows);
+  return blocks.map((block): LegendEntry => {
+    const tint = blockTintOf(block, zoneTints);
+    const regional = block.kind === "regional" || block.availabilityZone === null;
+    return {
+      group: "block",
+      sampleId: `block:${block.id}`,
+      name: `${blockText(block)}: outline and name on the floor in ${
+        regional ? "neutral grey" : "this tint"
+      }, and the tops of its racks seen from above`,
+      sample: {
+        kind: "block-mark",
+        tint,
+        outlineWidth: BLOCK_OUTLINE_WIDTH,
+        floor: HALL_COLOURS.floorTile,
+      },
+    };
+  });
+}
+
 function highlightEntries(decls: readonly ExtensionDeclarationPublic[]): LegendEntry[] {
   const entry = (id: string, name: string, style: HighlightStyle): LegendEntry => ({
     group: "highlight",
@@ -679,14 +728,17 @@ function paletteEntries(
 /**
  * The Legend entries for the declarations of the enabled Extensions, the appearance registry, and
  * the active Color_By_Mode, in the order of `LEGEND_GROUPS`; see the file header. `rows` are the
- * Rows of the open Data_Hall, which name the zones of the Availability_Zone palette.
+ * Rows of the open Data_Hall, which name the zones of the Availability_Zone palette and the zone
+ * tints of the blocks; `blocks` are its blocks in hall order, one `block` entry each.
  */
 export function legendModel(
   decls: readonly ExtensionDeclarationPublic[],
   registry: AppearanceRegistry,
   colorBy: ResolvedColorBy,
   rows?: Iterable<LegendRow>,
+  blocks?: readonly LegendBlock[],
 ): LegendEntry[] {
+  const rowList = rows === undefined ? undefined : [...rows];
   const { equipment, power } = equipmentEntries(decls, registry);
   return [
     ...healthEntries(decls),
@@ -696,8 +748,9 @@ export function legendModel(
     ...linkEntries(decls, registry),
     ...rackEntries(decls, registry),
     ...AISLE_ENTRIES,
+    ...blockEntries(blocks, rowList ?? []),
     ...highlightEntries(decls),
     ...gaugeEntries(decls, registry, colorBy),
-    ...paletteEntries(colorBy, rows),
+    ...paletteEntries(colorBy, rowList),
   ];
 }

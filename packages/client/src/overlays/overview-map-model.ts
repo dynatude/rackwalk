@@ -43,6 +43,7 @@ import type {
   RackId,
   RackKindPublic,
 } from "@rackwalk/contract";
+import type { BlockId } from "../geometry/blocks.js";
 import {
   clampToWalkable,
   type HallGeometry,
@@ -59,6 +60,7 @@ import {
   resolveAppearance,
 } from "../render-model/appearances.js";
 import { CHANGE_PULSE_MAX } from "../render-model/change-pulse.js";
+import { NO_AVAILABILITY_ZONE_TEXT } from "../render-model/static-hall.js";
 import type { AssociationResult } from "../selection/associations.js";
 import { type DisplayedState, isEquipmentResolved } from "../state/displayed-state.js";
 
@@ -473,6 +475,69 @@ export function cellLabelLayout(footprint: Rect, text: string): LabelLayout {
     fontSize: Math.floor(fontSize * 1000) / 1000,
     rotate,
   };
+}
+
+// ---- Block outlines ---------------------------------------------------------------------------
+
+/** The largest font size of a block's label, in metres. */
+export const BLOCK_LABEL_MAX_SIZE = 1.0;
+/** The stroke width of a block outline, in metres. */
+export const BLOCK_OUTLINE_WIDTH = 0.1;
+/**
+ * The dash-dot pattern of a block outline, in metres: no Rack_Kind outline and no mark uses it
+ * (Requirement 11, criterion 13).
+ */
+export const BLOCK_OUTLINE_DASH = "0.9 0.25 0.1 0.25";
+/**
+ * The padding of the opaque chip behind a block label, in metres, on each side of the text. It
+ * equals `LABEL_MARGIN`, so the chip stays within the cross aisle and the outline.
+ */
+export const BLOCK_LABEL_CHIP_PADDING: number = LABEL_MARGIN;
+
+/** The outline and name of one block on the Overview_Map (Requirement 11, criteria 12 and 13). */
+export interface BlockOutline {
+  block: BlockId;
+  /** `BlockPlacement.outline`: a / 2 inside the side walls, a / 2 beyond the block's Row span. */
+  rect: Rect;
+  /** The Availability_Zone name, or `NO_AVAILABILITY_ZONE_TEXT` for the Regional_Block. */
+  label: string;
+  /** In the cross aisle, rotated 90 degrees to run along the hall from `rect.minZ + a`. */
+  labelLayout: LabelLayout;
+}
+
+/**
+ * One outline per block of the geometry, in hall order. The label is centred across the cross
+ * aisle and starts `a` (the aisle width) after the outline's near edge, at the largest size up to
+ * `BLOCK_LABEL_MAX_SIZE` that fits within the cross aisle less `LABEL_MARGIN` on each side and
+ * within the rest of the outline's length. A block whose Rows hold no Rack still gets one.
+ */
+export function blockOutlines(
+  geometry: Pick<HallGeometry, "blocks" | "crossAisle" | "options">,
+): BlockOutline[] {
+  const a = geometry.options.aisleWidth;
+  const { crossAisle } = geometry;
+  const across = Math.max(crossAisle.maxX - crossAisle.minX - 2 * LABEL_MARGIN, 0);
+  const centreX = (crossAisle.minX + crossAisle.maxX) / 2;
+  return geometry.blocks.map((block) => {
+    const rect = block.outline;
+    const label = block.availabilityZone ?? NO_AVAILABILITY_ZONE_TEXT;
+    const start = rect.minZ + a;
+    const along = Math.max(rect.maxZ - start - LABEL_MARGIN, 0);
+    const chars = Math.max(label.length, 1);
+    const size = Math.min(BLOCK_LABEL_MAX_SIZE, across, along / (chars * LABEL_CHAR_WIDTH));
+    const fontSize = Math.floor(size * 1000) / 1000;
+    return {
+      block: block.id,
+      rect,
+      label,
+      labelLayout: {
+        x: centreX,
+        y: start + (chars * LABEL_CHAR_WIDTH * fontSize) / 2,
+        fontSize,
+        rotate: 90,
+      },
+    };
+  });
 }
 
 /** The distances of the marks from the Rack's front and rear edges, in metres. */

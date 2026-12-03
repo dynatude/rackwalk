@@ -15,6 +15,7 @@ import { type Vec3, vec3 } from "../geometry/vec.js";
 import { HEALTH_COLOURS } from "../overlays/palette.js";
 import { srgbHexToLinear } from "../renderer/glyph-layout.js";
 import { buildAppearanceRegistry, EMPTY_APPEARANCE_REGISTRY } from "./appearances.js";
+import type { DimSource } from "./dim.js";
 import {
   associationStyle,
   PATTERN_UNIT,
@@ -43,6 +44,7 @@ import {
   linkBeadLit,
   linkBrightness,
   linkDashed,
+  linkDimTint,
   linkInstance,
   linkPatternLit,
   linkSegmentArray,
@@ -51,6 +53,7 @@ import {
   SEGMENT_OFFSETS,
   scaledLinearColour,
 } from "./link-instances.js";
+import type { OverheadDim } from "./overhead-dim.js";
 
 const e1 = "c1:host-1" as EntityKey;
 const e2 = "c1:host-2" as EntityKey;
@@ -746,5 +749,77 @@ describe("Link beads (network-topology design choice 22)", () => {
     );
     expect(LINK_BEAD_GLSL).toContain("spacing * (floor(along / spacing) + 0.5)");
     expect(LINK_BEAD_GLSL).toContain("return linkPatternLit(p, dashed, along);");
+  });
+});
+
+// ---- linkDimTint with the Overhead_View (hall-polish task 43.5; Req 28.15 to 28.17) -----------
+
+describe("linkDimTint with the Overhead_View", () => {
+  const FILTER_TINT: Record<string, string> = { [e1]: "#203040", [e2]: "#405060" };
+  const OVERHEAD_TINT: Record<string, string> = { [e1]: "#506070", [e2]: "#708090" };
+
+  const filter = (active: boolean, dimmed: readonly EntityKey[]): DimSource => ({
+    active,
+    dimmed: new Set(dimmed),
+    matchingRacks: new Set(),
+    matching: 0,
+    frameTintOf: (key) => FILTER_TINT[key] ?? "#000000",
+  });
+  const overhead = (active: boolean, kept: readonly LinkKey[] = []): OverheadDim => ({
+    active,
+    kept: new Set(kept),
+    frameTintOf: (key) => OVERHEAD_TINT[key] ?? "#000000",
+  });
+
+  const cable = (health?: HealthEntry) => {
+    const { state, routes } = hall();
+    if (health !== undefined) state.health.items[cableA] = health;
+    const instance = linkInstance(state, cableA, routes.get(cableA) ?? [], context());
+    if (instance === undefined) throw new Error("no instance");
+    return { instance, routes, state };
+  };
+
+  it("keeps the Filter results with no OverheadDim and with an inactive one", () => {
+    const { instance } = cable();
+    const cases: [DimSource | undefined, string | undefined][] = [
+      [undefined, undefined],
+      [filter(false, [e1, e2]), undefined],
+      [filter(true, [e1]), undefined],
+      [filter(true, [e2]), undefined],
+      [filter(true, [e1, e2]), FILTER_TINT[e1]],
+    ];
+    for (const [dim, expected] of cases) {
+      expect(linkDimTint(instance, dim)).toBe(expected);
+      expect(linkDimTint(instance, dim, overhead(false))).toBe(expected);
+    }
+  });
+
+  it("dims a Link that is not kept against its first Component's Rack, and leaves a kept one", () => {
+    const { instance } = cable();
+    expect(linkDimTint(instance, undefined, overhead(true))).toBe(OVERHEAD_TINT[e1]);
+    expect(linkDimTint(instance, filter(true, [e1]), overhead(true))).toBe(OVERHEAD_TINT[e1]);
+    expect(linkDimTint(instance, undefined, overhead(true, [cableA]))).toBeUndefined();
+    expect(linkDimTint(instance, filter(false, []), overhead(true, [cableA]))).toBeUndefined();
+  });
+
+  it("gives a Filter-dimmed Link the Filter's tint alone, kept and Critical or not", () => {
+    const { instance } = cable(CRITICAL);
+    const dim = filter(true, [e1, e2]);
+    expect(linkDimTint(instance, dim, overhead(true, [cableA]))).toBe(FILTER_TINT[e1]);
+    expect(linkDimTint(instance, dim, overhead(true))).toBe(FILTER_TINT[e1]);
+  });
+
+  it("scales a Link's colour once where both dims apply", () => {
+    const { state, routes } = cable();
+    const set = buildLinkInstances(state, routes, context());
+    const dim = filter(true, [e1, e2]);
+    const filterOnly = Array.from(linkSegmentArray(set, undefined, dim));
+    expect(Array.from(linkSegmentArray(set, undefined, dim, overhead(true)))).toEqual(filterOnly);
+    expect(filterOnly).not.toEqual(Array.from(linkSegmentArray(set)));
+    // Kept Links are drawn at full strength while the Overhead_View is active.
+    const kept = overhead(true, [cableA, cableB]);
+    expect(Array.from(linkSegmentArray(set, undefined, undefined, kept))).toEqual(
+      Array.from(linkSegmentArray(set)),
+    );
   });
 });

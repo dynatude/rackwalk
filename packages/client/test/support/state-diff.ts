@@ -58,6 +58,7 @@ export const HALL_CHANGE_ORDER: readonly HallChangeKind[] = [
   "item-health",
   "connection-status",
   "capability-set",
+  "racks-per-row",
 ];
 
 /** The rank of a change kind in `HALL_CHANGE_ORDER`. */
@@ -82,6 +83,7 @@ export interface HallTables {
   itemHealth: Map<ItemKey, HealthEntry>;
   connectionStatus: CloudConnectionStatus;
   capabilitySet: CapabilitySet;
+  racksPerRow: number;
 }
 
 /** The key of a pair relationship: its Association_Kind and both ends, holder first. */
@@ -110,6 +112,7 @@ export function tablesOf(state: LayoutAndState): HallTables {
     itemHealth: entriesOf(state.health.items),
     connectionStatus: state.connectionStatus,
     capabilitySet: state.capabilitySet,
+    racksPerRow: state.racksPerRow,
   };
   for (const { racks, ...row } of state.dataHall.rows) {
     tables.rows.set(row.id, row);
@@ -266,6 +269,9 @@ export function diffLayoutAndState(before: LayoutAndState, after: LayoutAndState
   }
   if (!sameJson(was.capabilitySet, is.capabilitySet)) {
     changes.push({ change: "capability-set", capabilitySet: is.capabilitySet });
+  }
+  if (was.racksPerRow !== is.racksPerRow) {
+    changes.push({ change: "racks-per-row", racksPerRow: is.racksPerRow });
   }
 
   const added = [...is.associations.keys()]

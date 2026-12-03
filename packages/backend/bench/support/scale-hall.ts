@@ -64,7 +64,9 @@
 // its default of 60 seconds. So 500 Switches, 46,550 Network_Ports, 80,000 Virtual_Interfaces,
 // 23,275 Network_Cables, 4,000 Networks, and 20,000 resources, split by type into 12,000
 // Generic_Resources in at least 300 Generic_Racks and 8,000 Storage_Resources in at least 200
-// Storage_Racks, below the network scale of Assumption 7 where `ALL_SCALE` says why. Its rounds
+// Storage_Racks, below the network scale of Assumption 7 where `ALL_SCALE` says why. Its Rows
+// therefore hold five Availability_Zones, and the 2,000 resources without a zone fill Rows without
+// one, so the Data_Hall has five Zone_Blocks and the Regional_Block (hall-polish task 46.4). Its rounds
 // turn 250 VMs to fault, 250 Network_Ports to `linkState` Down, 250 Virtual_Interfaces to
 // `connectionState` Disconnected, and 250 Generic_Resources to warning. The `virtual-switch`
 // profile (network-topology design choice 24; Requirement 11, criterion 29) enables the

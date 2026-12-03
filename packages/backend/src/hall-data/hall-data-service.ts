@@ -183,6 +183,8 @@ export function layoutAndStateOf(state: WorldState, id: DataHallId): LayoutAndSt
   };
 
   return {
+    // First, so the serialized JSON begins with `{"racksPerRow":` (Req 8.2).
+    racksPerRow: contents.racksPerRow,
     dataHall,
     entities: sortedValues(contents.entities).map(toWireEntity),
     components: sortedValues(contents.components).map(toWireComponent),

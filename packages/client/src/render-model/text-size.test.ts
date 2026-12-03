@@ -8,6 +8,7 @@ import {
   labelOpacityAt,
   ledWorldSize,
   pixelsPerMetre,
+  projectedEmPixels,
   REFERENCE_PROJECTION,
   type ScreenProjection,
   screenPixels,
@@ -91,5 +92,42 @@ describe("gaugeOutlinePixels", () => {
     expect(gaugeOutlinePixels(1, true)).toBe(2);
     expect(gaugeOutlinePixels(3, true)).toBe(3);
     expect(gaugeOutlinePixels(1, false)).toBe(1);
+  });
+});
+
+describe("projectedEmPixels", () => {
+  const camera = (fovDegrees: number) => ({
+    pose: { position: { x: 0, y: 1.6, z: 0 }, heading: 0, pitch: 0 },
+    fovY: (fovDegrees * Math.PI) / 180,
+    aspect: 16 / 9,
+    near: 0.05,
+    far: 500,
+  });
+  const centre = { x: 0, y: 1.6, z: 7 };
+  const up = { x: 0, y: 1, z: 0 };
+
+  it("agrees with the em measure of labelOpacityAt for a label facing the camera", () => {
+    const px = projectedEmPixels(camera(60), 1080, centre, up, 0.056);
+    expect(px).toBeCloseTo(screenPixels(0.056, 7, REFERENCE_PROJECTION), 2);
+  });
+
+  it("scales with the zoom of the field of view", () => {
+    const wide = projectedEmPixels(camera(60), 1080, centre, up, 0.056);
+    const zoomed = projectedEmPixels(camera(30), 1080, centre, up, 0.056);
+    expect(zoomed / wide).toBeCloseTo(Math.tan(Math.PI / 6) / Math.tan(Math.PI / 12), 3);
+  });
+
+  it("gives 0 for a label behind the camera and shrinks a label lying flat", () => {
+    expect(projectedEmPixels(camera(60), 1080, { x: 0, y: 1.6, z: -7 }, up, 0.3)).toBe(0);
+    const flat = projectedEmPixels(
+      camera(60),
+      1080,
+      { x: 0, y: 0, z: 7 },
+      { x: 0, y: 0, z: 1 },
+      0.3,
+    );
+    const facing = projectedEmPixels(camera(60), 1080, { x: 0, y: 0, z: 7 }, up, 0.3);
+    expect(flat).toBeGreaterThan(0);
+    expect(flat).toBeLessThan(facing);
   });
 });

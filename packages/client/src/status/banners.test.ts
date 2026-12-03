@@ -160,6 +160,7 @@ describe("bannersOf and statusesOf", () => {
     expect(statusesOf(undefined).size).toBe(0);
     const s = status({ readRequestsFailing: true });
     const state = fromLayoutAndState({
+      racksPerRow: 20,
       dataHall: { id: "conn-a:r1" as DataHallId, connectionId: A, regionName: "r1", rows: [] },
       entities: [],
       components: [],

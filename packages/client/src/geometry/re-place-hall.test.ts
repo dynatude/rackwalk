@@ -268,6 +268,94 @@ describe("rePlaceHall", () => {
     expect(result.movedEquipment.size).toBe(0);
   });
 
+  it("shifts every later block by one translation when a Row added to a block lengthens it", () => {
+    const racksOf = (row: string, count: number): Rack[] =>
+      Array.from({ length: count }, (_, i) => ({
+        id: `${row}-rack-${i + 1}` as RackId,
+        position: i + 1,
+        rackKind: NEW_KIND.rackKind,
+        slotCount: 20,
+        placements: [
+          {
+            entityKey: `${row}-e${i + 1}` as EntityKey,
+            equipmentKind: NEW_KIND.equipmentKind,
+            firstSlot: 1,
+            slotSpan: 1,
+          },
+        ],
+      }));
+    const rowOf = (id: string, position: number, zone: string, racks: number): Row => ({
+      id: id as RowId,
+      position,
+      availabilityZone: zone,
+      racks: racksOf(id, racks),
+    });
+    // Block zone-a holds a and b, one on each side; block zone-b holds c and d beyond it.
+    const before: DataHall = {
+      id: "c1:r1" as DataHall["id"],
+      connectionId: "c1" as DataHall["connectionId"],
+      regionName: "r1",
+      rows: [
+        rowOf("a", 1, "zone-a", 3),
+        rowOf("b", 2, "zone-a", 2),
+        rowOf("c", 3, "zone-b", 4),
+        rowOf("d", 4, "zone-b", 1),
+      ],
+    };
+    // A third Row of zone-a goes to the near side behind a, which lengthens block zone-a by one
+    // Row band and one aisle: 1.2 + a.
+    const after: DataHall = { ...before, rows: [...before.rows, rowOf("e", 5, "zone-a", 2)] };
+    const previous = placeHall(before);
+    const result = rePlaceHall(previous, after, { rows: ["e" as RowId], racks: [] });
+    expect(result.geometry).toStrictEqual(placeHall(after));
+    expect(result.frameMoved).toBe(true);
+    const shift = 1.2 + previous.options.aisleWidth;
+    for (const id of ["c", "d"] as RowId[]) {
+      expect(result.movedRows.has(id)).toBe(true);
+      const was = previous.rows.get(id);
+      const now = result.geometry.rows.get(id);
+      expect(now?.footprint.minZ).toBeCloseTo((was?.footprint.minZ ?? 0) + shift, 9);
+      expect(now?.footprint.minX).toBe(was?.footprint.minX);
+      for (const rack of was?.racks ?? []) {
+        expect(result.movedRacks.has(rack)).toBe(true);
+        const z0 = previous.racks.get(rack)?.footprint.minZ ?? 0;
+        expect(result.geometry.racks.get(rack)?.footprint.minZ).toBeCloseTo(z0 + shift, 9);
+      }
+    }
+    // The Racks and Equipment of block zone-a stay where they were.
+    for (const id of ["a", "b"] as RowId[]) {
+      for (const rack of previous.rows.get(id)?.racks ?? []) {
+        expect(result.movedRacks.has(rack)).toBe(false);
+        expect(result.geometry.racks.get(rack)).toBe(previous.racks.get(rack));
+      }
+    }
+    expect([...result.movedEquipment].every((key) => !/^[ab]-/.test(key))).toBe(true);
+  });
+
+  it("moves the frame and every Row when Racks_Per_Row changes", () => {
+    const hall = edit(
+      {
+        id: "c1:r1" as DataHall["id"],
+        connectionId: "c1" as DataHall["connectionId"],
+        regionName: "r1",
+        rows: [],
+      },
+      [
+        { kind: "addRow", position: 1, racks: 2 },
+        { kind: "addRow", position: 2, racks: 3 },
+      ],
+    );
+    const previous = placeHall(hall);
+    expect(previous.options.racksPerRow).toBe(20);
+    const result = rePlaceHall(previous, hall, { rows: [], racks: [] }, { racksPerRow: 10 });
+    expect(result.geometry).toStrictEqual(placeHall(hall, { racksPerRow: 10 }));
+    expect(result.frameMoved).toBe(true);
+    // Each side narrows from a + 0.6 + 0.6 × 20 to a + 0.6 + 0.6 × 10: 6 m, so 12 m in all.
+    expect(previous.bounds.maxX - result.geometry.bounds.maxX).toBeCloseTo(12, 9);
+    expect(result.movedRows).toEqual(new Set(previous.rows.keys()));
+    expect(result.movedRacks).toEqual(new Set(previous.racks.keys()));
+  });
+
   it("compares the face furniture table by identity and moves only the frame", () => {
     const hall = edit(
       {

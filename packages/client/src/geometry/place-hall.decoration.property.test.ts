@@ -4,7 +4,7 @@
 // box keeps at least 1.5 metres from every Equipment face into the aisle in front of it; and every
 // Decoration colour has a CIEDE2000 colour difference of at least 20 from each Health_State colour.
 //
-// **Validates: Requirements 1.6, 1.7, 1.8**
+// **Validates: Requirements 1.6, 1.7, 1.8, 28.9**
 //
 // Each case is a Layout of `arbDataHallLayout` (from zero Rows up, and with at least one Row),
 // geometry options of `arbGeometryOptions`, the geometry `placeHall` makes of them, and the
@@ -34,6 +34,15 @@
 // drawn on (the ceiling seen from below, the emissive Light_Fixtures as they are, every other one
 // on every box face, which includes its base colour on the faces along z), keeps a CIEDE2000
 // difference of at least 20 from each Health_State colour.
+//
+// Zoned halls and the marks (task 41.8; Req 28.9, design choice 29): half the halls are zoned
+// Layouts of `arbZonedDataHall`, so that the blocks interleave and the `block` Light_Fixtures of the
+// Block_Aisles are among the Decoration solids. Each such hall also lays out its Block_Mark strips,
+// floor names, and Rack-top texts (`blockMarkLayout`, `rackTopLayout`), and a fifth sort of ray
+// aims at a point of one mark, from a camera on the floor at eye height (Overhead_View inactive) or
+// from 6 to 30 m above the floor (Overhead_View active). Such a ray passes every clause above, and
+// gives the same pick as the same geometry with no marks drawn: the geometry without its blocks,
+// of which no mark is laid out.
 import type { EntityKey, HealthState, PanelFace } from "@rackwalk/contract";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
@@ -48,8 +57,11 @@ import {
   DECORATION_COLOURS,
   type HallPaletteEntry,
 } from "../../test/support/arb/hall-palette.js";
+import { arbZonedDataHall } from "../../test/support/arb/zoned-hall.js";
 import { perspectiveViewProjection } from "../../test/support/fixed-hall.js";
+import { fixedAtlasLayout } from "../../test/support/glyph-atlas.js";
 import { ciede2000, labOf } from "../a11y/colour.js";
+import { OVERHEAD_MAX_HEIGHT, OVERHEAD_MIN_HEIGHT } from "../navigation/navigation-controller.js";
 import {
   type DrawnItems,
   type PickScreen,
@@ -57,7 +69,10 @@ import {
   pickPointer,
 } from "../navigation/pick.js";
 import { HEALTH_COLOURS } from "../overlays/palette.js";
+import { blockMarkLayout, rackTopLayout } from "../render-model/block-marks.js";
+import { blockTints } from "../render-model/block-tint.js";
 import { CUBE_FACES, onScreenColour, type ShadedFace } from "../render-model/shading.js";
+import { atlasTextMeasure, type TextLabel } from "../renderer/glyph-layout.js";
 import { type DisplayedState, fromLayoutAndState } from "../state/displayed-state.js";
 import {
   BETWEEN_POSTS_WIDTH,
@@ -103,10 +118,74 @@ interface Solid {
   box: Box3;
 }
 
+/** Where a mark lies: a strip rectangle on the floor, or the em box of a floor or Rack-top text. */
+type MarkKind = "strip" | "floor name" | "Rack-top text";
+
+interface Mark {
+  kind: MarkKind;
+  label: string;
+  /** The point of the mark at the fractions (u, v), each in [0, 1], of its rectangle. */
+  at(u: number, v: number): Vec3;
+}
+
 interface Hall {
   geometry: HallGeometry;
   state: DisplayedState;
   solids: Solid[];
+  marks: Mark[];
+}
+
+const measure = atlasTextMeasure(fixedAtlasLayout());
+
+/** The lift of the marks above the surface they lie on, as the block-mark layer draws them. */
+const STRIP_LIFT = 0.002;
+const TEXT_LIFT = 0.003;
+
+function textMark(kind: MarkKind, label: string, text: TextLabel): Mark {
+  const extent = measure.extent(text.text, text.height, text.align ?? "center");
+  const scale = text.widthScale ?? 1;
+  const { center, right, up } = text.frame;
+  return {
+    kind,
+    label,
+    at: (u, v) =>
+      add3(
+        add3(center, vec3(0, TEXT_LIFT, 0)),
+        add3(
+          scale3(right, scale * (extent.left + u * (extent.right - extent.left))),
+          scale3(up, (v - 0.5) * text.height),
+        ),
+      ),
+  };
+}
+
+/** The Block_Mark strips, floor names, and Rack-top texts of the geometry. */
+function marksOf(g: HallGeometry): Mark[] {
+  const tints = blockTints(g);
+  const layout = blockMarkLayout(g, tints, measure);
+  return [
+    ...layout.strips.map(
+      (s, i): Mark => ({
+        kind: "strip",
+        label: `strip ${i} of ${s.block}`,
+        at: (u, v) =>
+          vec3(
+            s.rect.minX + u * (s.rect.maxX - s.rect.minX),
+            STRIP_LIFT,
+            s.rect.minZ + v * (s.rect.maxZ - s.rect.minZ),
+          ),
+      }),
+    ),
+    ...layout.names.map((n) => textMark("floor name", `${n.place} name of ${n.block}`, n.label)),
+    ...rackTopLayout(g, tints, measure).map((t) =>
+      textMark("Rack-top text", `Rack-top text ${t.side} of ${t.row}`, t.label),
+    ),
+  ];
+}
+
+/** The same geometry with no marks drawn: without blocks, so that no mark is laid out. */
+function withoutMarks(g: HallGeometry): HallGeometry {
+  return { ...g, blocks: [] };
 }
 
 function boxOfPoints(points: readonly Vec3[]): Box3 {
@@ -162,17 +241,34 @@ function decorationSolids(d: Decoration): Solid[] {
   ];
 }
 
-const arbHall: fc.Arbitrary<Hall> = fc
+function hallOf(response: ReturnType<typeof standaloneLayoutAndState>, g: HallGeometry): Hall {
+  return {
+    geometry: g,
+    state: fromLayoutAndState(response),
+    solids: decorationSolids(g.decoration),
+    marks: marksOf(g),
+  };
+}
+
+const arbPlainHall: fc.Arbitrary<Hall> = fc
   .tuple(fc.oneof(arbDataHallLayout(), arbDataHallLayout({ minRows: 1 })), arbGeometryOptions())
   .map(([hall, options]) => {
     const response = standaloneLayoutAndState(hall);
-    const geometry = placeHall(response.dataHall, options);
-    return {
-      geometry,
-      state: fromLayoutAndState(response),
-      solids: decorationSolids(geometry.decoration),
-    };
+    return hallOf(response, placeHall(response.dataHall, options));
   });
+
+/**
+ * A zoned hall: the entities and state of `standaloneLayoutAndState`, with the zoned Layout itself
+ * (its Availability_Zones and Row positions), which that helper does not keep.
+ */
+const arbZonedHall: fc.Arbitrary<Hall> = fc
+  .tuple(arbZonedDataHall({ maxRows: 12 }), arbGeometryOptions())
+  .map(([{ dataHall, racksPerRow }, options]) => {
+    const response = { ...standaloneLayoutAndState(dataHall), dataHall };
+    return hallOf(response, placeHall(dataHall, { ...options, racksPerRow }));
+  });
+
+const arbHall: fc.Arbitrary<Hall> = fc.oneof(arbPlainHall, arbZonedHall);
 
 /** The same geometry without any Decoration. */
 function withoutDecoration(g: HallGeometry): HallGeometry {
@@ -237,7 +333,7 @@ function strictlyInside(b: Box3, p: Vec3): boolean {
 // Pointer rays
 // ---------------------------------------------------------------------------------------------
 
-type RayKind = "direct" | "through-equipment" | "through-floor" | "random";
+type RayKind = "direct" | "through-equipment" | "through-floor" | "random" | "mark";
 
 interface FaceTarget {
   entityKey: EntityKey;
@@ -251,6 +347,7 @@ interface RayCase {
   ray: Ray;
   solid?: Solid;
   target?: FaceTarget;
+  mark?: { mark: Mark; overhead: boolean };
 }
 
 const fraction = fc.integer({ min: 1, max: 999 }).map((n) => n / 1000);
@@ -304,7 +401,11 @@ function arbRayCase(hall: Hall): fc.Arbitrary<RayCase> {
     .map(([sample, y]) => vec3(sample.point.x, y, sample.point.z));
   const solidPoint = arbSolidPoint(hall.solids);
   const raised = hall.solids.filter((s) => s.box.max.y > EPS);
-  const walkways: Rect[] = [...g.aisles.map((a) => a.rect), g.crossAisle];
+  const walkways: Rect[] = [
+    ...g.aisles.map((a) => a.rect),
+    ...g.blockAisles.map((a) => a.rect),
+    g.crossAisle,
+  ];
   const options: fc.Arbitrary<RayCase>[] = [
     fc.tuple(camera, solidPoint).map(([origin, { solid, point }]) => ({
       kind: "direct" as const,
@@ -335,6 +436,31 @@ function arbRayCase(hall: Hall): fc.Arbitrary<RayCase> {
             s,
           ),
           solid,
+        })),
+    );
+  }
+  if (hall.marks.length > 0) {
+    // The Overhead_View inactive (a camera at eye height) or active (6 to 30 m above the floor).
+    const overheadCamera = fc
+      .tuple(
+        arbFloorSample(g),
+        fc.integer({ min: OVERHEAD_MIN_HEIGHT * 100, max: OVERHEAD_MAX_HEIGHT * 100 }),
+      )
+      .map(([sample, cm]) => vec3(sample.point.x, cm / 100, sample.point.z));
+    options.push(
+      fc
+        .tuple(
+          fc.boolean(),
+          camera,
+          overheadCamera,
+          fc.constantFrom(...hall.marks),
+          fraction,
+          fraction,
+        )
+        .map(([overhead, eye, above, mark, u, v]) => ({
+          kind: "mark" as const,
+          ray: rayTo(overhead ? above : eye, mark.at(u, v)),
+          mark: { mark, overhead },
         })),
     );
   }
@@ -437,6 +563,10 @@ interface Coverage {
   behindEquipment: number;
   behindFloor: number;
   onlyDecoration: number;
+  /** Rays through a `block` Light_Fixture. */
+  blockFixtures: number;
+  /** Mark rays by mark kind and Overhead_View, as `${kind} ${overhead}`. */
+  marks: Map<string, number>;
 }
 
 function checkRay(hall: Hall, rc: RayCase, coverage: Coverage): void {
@@ -449,6 +579,20 @@ function checkRay(hall: Hall, rc: RayCase, coverage: Coverage): void {
   expect(result, `${label}: same as without Decoration`).toEqual(
     pick(withoutDecoration(g), state, ray),
   );
+  if (rc.solid?.label.startsWith("Light_Fixture") && rc.solid.label.endsWith("(block)")) {
+    coverage.blockFixtures += 1;
+  }
+
+  // A ray that meets a mark gives the same pick as with no marks drawn (Req 28.9).
+  if (rc.mark !== undefined) {
+    const { mark, overhead } = rc.mark;
+    const markLabel = `${label} to ${mark.label}, Overhead_View ${overhead ? "active" : "inactive"}`;
+    expect(result, `${markLabel}: same as with no marks drawn`).toEqual(
+      pick(withoutMarks(g), state, ray),
+    );
+    const key = `${mark.kind} ${overhead}`;
+    coverage.marks.set(key, (coverage.marks.get(key) ?? 0) + 1);
+  }
 
   // No Decoration surface is returned.
   if (result !== undefined) {
@@ -567,9 +711,18 @@ function checkColour(entry: HallPaletteEntry, health: HealthState): void {
 
 describe("Property 2: Decoration pick-through, clearance, and difference", () => {
   it("passes every pointer pick through Decoration to the Hall_Item or the floor point behind", () => {
-    const coverage: Coverage = { behindEquipment: 0, behindFloor: 0, onlyDecoration: 0 };
+    const coverage: Coverage = {
+      behindEquipment: 0,
+      behindFloor: 0,
+      onlyDecoration: 0,
+      blockFixtures: 0,
+      marks: new Map(),
+    };
     fc.assert(
       fc.property(arbPickCase, ({ hall, rays }) => {
+        // "No marks drawn" lays out no mark.
+        const bare = withoutMarks(hall.geometry);
+        expect(marksOf(bare), "marks of the geometry without blocks").toEqual([]);
         for (const rc of rays) {
           // The rays aim at the Equipment faces of this hall (see `arbPickCase`).
           if (rc.target !== undefined) {
@@ -586,6 +739,15 @@ describe("Property 2: Decoration pick-through, clearance, and difference", () =>
     expect(coverage.behindEquipment).toBeGreaterThan(0);
     expect(coverage.behindFloor).toBeGreaterThan(0);
     expect(coverage.onlyDecoration).toBeGreaterThan(0);
+    expect(coverage.blockFixtures, "rays through block Light_Fixtures").toBeGreaterThan(0);
+    for (const kind of ["strip", "floor name", "Rack-top text"] satisfies MarkKind[]) {
+      for (const overhead of [false, true]) {
+        expect(
+          coverage.marks.get(`${kind} ${overhead}`) ?? 0,
+          `${kind} rays, Overhead_View ${overhead ? "active" : "inactive"}`,
+        ).toBeGreaterThan(0);
+      }
+    }
   }, 120_000);
 
   it("keeps every Decoration solid out of the 1.5 m in front of every Equipment face", () => {

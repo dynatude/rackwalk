@@ -43,7 +43,11 @@ export interface DimSource extends Dimming {
   frameTintOf(entityKey: EntityKey): string;
 }
 
-/** The `DimSource` of `dimming` over `geometry`, with the Rack_Looks of `rackLookOf`. */
+/**
+ * The `DimSource` of `dimming` over `geometry`, with the Rack_Looks of `rackLookOf`. Its
+ * `frameTintOf` resolves the frame tint whether or not a Filter is active, so the Overhead_View dim
+ * (`OverheadDim.frameTintOf`, hall-polish Req 28.15) can take it with `NO_DIMMING`.
+ */
 export function dimSourceOf(
   dimming: Dimming,
   geometry: Pick<HallGeometry, "equipment" | "racks">,

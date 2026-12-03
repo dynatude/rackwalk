@@ -211,7 +211,10 @@ const BASELINE_ABOUT =
   "RACKWALK_RECORD_BASELINE=1 before the fix; never re-record after it. The spec hall-polish " +
   "re-recorded it once with RACKWALK_RECORD_BASELINE=1 for its Rack_Frame geometry and the " +
   "0.480 m Equipment face (decisions item 16), and once more for the Cooling_Units at the outer " +
-  "Row ends (task 8.2, decisions item 28), which move every Rack along x on purpose.";
+  "Row ends (task 8.2, decisions item 28), which move every Rack along x on purpose. Hall-view " +
+  "task 28.7 re-recorded it once for the zone blocks of Requirement 11 (design choices 29 to " +
+  "31; decisions items 43 to 53), which move the Rows along the hall, fix the side widths, and " +
+  "set each Row's facing from its order within its block on purpose.";
 
 interface BaselineFs {
   readFile(path: URL, encoding: "utf8"): Promise<string>;
@@ -762,8 +765,29 @@ describe("Property 4: Preservation - Every position reader agrees with the drawn
       const seen = { expected: 0, single: 0, beyond: 0, reducedBeyond: 0 };
       const arbDrawCase = arbReaderCase().chain((c) => {
         const placed = placedComponents(c);
-        const near =
+        const faceCounts = new Map<string, number>();
+        for (const p of placed) {
+          const id = `${p.entityKey}|${p.panelFace}`;
+          faceCounts.set(id, (faceCounts.get(id) ?? 0) + 1);
+        }
+        // Weight the target toward on-layer Components that are alone on their
+        // face, so that single Components are drawn in most runs.
+        const lone = placed.filter(
+          (p) =>
+            faceCounts.get(`${p.entityKey}|${p.panelFace}`) === 1 &&
+            kindOn(c.declarations, c.layersOn, p.kind),
+        );
+        const arbTarget =
           placed.length === 0
+            ? undefined
+            : lone.length === 0
+              ? fc.constantFrom(...placed)
+              : fc.oneof(
+                  { weight: 3, arbitrary: fc.constantFrom(...lone) },
+                  { weight: 1, arbitrary: fc.constantFrom(...placed) },
+                );
+        const near =
+          arbTarget === undefined
             ? arbCamera(c.geometry)
             : fc.oneof(
                 { weight: 1, arbitrary: arbCamera(c.geometry) },
@@ -771,7 +795,7 @@ describe("Property 4: Preservation - Every position reader agrees with the drawn
                   weight: 3,
                   arbitrary: fc
                     .record({
-                      target: fc.constantFrom(...placed),
+                      target: arbTarget,
                       out: fc.integer({ min: 100, max: 12_000 }).map((n) => n / 1000),
                       lateral: fc.integer({ min: -2000, max: 2000 }).map((n) => n / 1000),
                       lens: arbLens(),

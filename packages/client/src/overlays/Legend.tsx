@@ -65,8 +65,11 @@ import {
 export interface LegendProps {
   store: AppStore;
   registry: AppearanceRegistry;
-  /** The geometry of the open Data_Hall, whose Rows name the Availability_Zone tints. */
-  geometry?: Pick<HallGeometry, "rows"> | null;
+  /**
+   * The geometry of the open Data_Hall: its Rows name the Availability_Zone tints, and its blocks,
+   * in hall order, give the `block` entries.
+   */
+  geometry?: (Pick<HallGeometry, "rows"> & Partial<Pick<HallGeometry, "blocks">>) | null;
   /** The active Color_By_Mode; absent: None. */
   colorBy?: ResolvedColorBy;
   /** Whether the entries are open. */
@@ -97,6 +100,8 @@ function groupHeading(group: LegendGroup, colorBy: ResolvedColorBy): string {
       return "Racks";
     case "aisle":
       return "Aisles";
+    case "block":
+      return "Zone blocks";
     case "highlight":
       return "Highlights";
     case "gauge":
@@ -546,6 +551,36 @@ function Sample({ sample, id }: { sample: LegendSample; id: string }): JSX.Eleme
           />
         </Svg>
       );
+    case "block-mark": {
+      // A floor-coloured square with a border in the `outline` tone and "Aa" in the `name` tone
+      // (design choice 34). The border width is the outline strip width at 20 px per metre.
+      const side = H - 2;
+      const border = Math.max(1.5, sample.outlineWidth * 20);
+      const x = (W - side) / 2;
+      return (
+        <Svg>
+          <rect
+            x={x + border / 2}
+            y={1 + border / 2}
+            width={side - border}
+            height={side - border}
+            fill={sample.floor}
+            stroke={sample.tint.outline}
+            stroke-width={border}
+          />
+          <text
+            x={W / 2}
+            y={mid + 4}
+            font-size={11}
+            font-weight={700}
+            text-anchor="middle"
+            fill={sample.tint.name}
+          >
+            Aa
+          </text>
+        </Svg>
+      );
+    }
     case "highlight":
       return <HighlightSample style={sample.style} />;
     case "gauge": {
@@ -617,7 +652,7 @@ export function Legend({
 }: LegendProps): JSX.Element {
   const decls = store.declarations.value;
   const entries = useMemo(
-    () => legendModel(decls, registry, colorBy, geometry?.rows.values()),
+    () => legendModel(decls, registry, colorBy, geometry?.rows.values(), geometry?.blocks),
     [decls, registry, colorBy, geometry],
   );
   const groups: { group: LegendGroup; entries: LegendEntry[] }[] = [];

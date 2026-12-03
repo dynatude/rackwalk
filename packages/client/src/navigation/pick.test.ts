@@ -154,8 +154,9 @@ describe("pickRay (smoke)", () => {
 // ---- The main hall ------------------------------------------------------------------------------
 //
 // The main hall has 1.2 m aisles (the minimum width), set explicitly in `mainHall`.
-// Rows 1 and 2 share the near column, so their rear faces share one aisle (z 2.4 to 3.6); Row 3
-// is empty. Every Rack has 16 Rack_Slots of 1.80 / 16 = 0.1125 m above the 0.08 m plinth
+// All three Rows are in one Zone_Block. Rows 1 and 2 are first and third in the block, so both
+// stand on the near side, ending at the cross aisle, and their rear faces share one aisle (z 2.4
+// to 3.6); the empty Row 3 is second and takes the far side. Every Rack has 16 Rack_Slots of 1.80 / 16 = 0.1125 m above the 0.08 m plinth
 // (hall-polish design choice 11).
 // - Row 1: Rack B (position 1) holds h2 in slot 1, h1 in slot 2, and the 3-slot item m in slots
 //   4 to 6; slot 3 and slots 7 to 16 are empty. Rack A (position 2) holds a1 in slot 1; its slot 3
@@ -191,6 +192,8 @@ const ROWS: FixedRow[] = [
       { id: "A", position: 2, slotCount: 16, placements: [[a1, 1, 1]] },
     ],
   },
+  // Second in the block, so on the far side: Row 2 comes third and stands behind Row 1.
+  { id: "row-3", racks: [] },
   {
     id: "row-2",
     racks: [
@@ -205,7 +208,6 @@ const ROWS: FixedRow[] = [
       },
     ],
   },
-  { id: "row-3", racks: [] },
 ];
 
 function mainHall() {
@@ -413,14 +415,14 @@ describe("pickRay: Equipment on the facing face", () => {
   });
 
   it("picks nothing through a Rack's side or top, and hides what lies behind", () => {
-    // From the end of Row 1, through its Cooling_Unit (x 1.2 to 1.8, which a pick passes), into
-    // the side of Rack B, on a line that goes on to cs1 in Rack C. The line meets the side of
-    // Rack B at z = 2.1 and the rear plane of Rack C at its centre line, x = 2.7, inside the
-    // opening between the posts.
-    const side = vec3(1.2, slotY(1), 1.1);
+    // From the outer end of Row 1, through its Cooling_Unit (the 0.6 m before Rack B, which a
+    // pick passes), into the side of Rack B, on a line that goes on to cs1 in Rack C. The line
+    // meets the side of Rack B at z = 2.1 and the rear plane of Rack C at its centre line, 0.9 m
+    // along x from Rack B's outer side, inside the opening between the posts.
+    const x0 = rackB.box.min.x;
+    const side = vec3(x0 - 0.6, slotY(1), 1.1);
     const direction = vec3(0.6, 0, 1);
-    expect(rackB.box.min.x).toBeCloseTo(1.8, 9);
-    expect(rackC.rearFace.center.x).toBeCloseTo(2.7, 9);
+    expect(rackC.rearFace.center.x - x0).toBeCloseTo(0.9, 9);
     expect(pick(hall, { camera: side, ray: { origin: side, direction } })).toBeUndefined();
     const beyond = rayAt({ origin: side, direction }, 1.9);
     expect(pick(hall, { camera: beyond, ray: { origin: beyond, direction } })).toMatchObject({

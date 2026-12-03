@@ -41,7 +41,8 @@ function row(n: number): FixedRow {
   };
 }
 
-// Four Rows: row-1 and row-2 in the near column, row-3 and row-4 in the far column.
+// Four Rows in one block: row-1 and row-3 on the near side, row-2 and row-4 on the far side
+// (Requirement 11, criterion 6), so the cross aisle passes the ends of row-1 and row-2.
 const { geometry } = fixedHall([row(1), row(2), row(3), row(4)]);
 const centre = (r: Rect): Vec2 => ({ x: (r.minX + r.maxX) / 2, z: (r.minZ + r.maxZ) / 2 });
 const rowOf = (n: number) => {
@@ -106,16 +107,16 @@ describe("PositionReadout (Req 10.14, 10.15)", () => {
   it("shows the Region and the place for each kind of aisle", () => {
     const t = harness();
     const cases: [Vec2, string][] = [
-      [CROSS, "region-1 · Cross aisle between row-1 and row-3"],
-      [OUTER, "region-1 · Outer aisle beside row-1"],
-      [END, "region-1 · End aisle by row-1"],
+      [CROSS, "region-1 · Zone az-1 · Cross aisle between row-1 and row-2"],
+      [OUTER, "region-1 · Zone az-1 · Outer aisle beside row-1"],
+      [END, "region-1 · Zone az-1 · End aisle by row-1"],
     ];
     const aisles = geometry.decoration.temperatureAisles;
     expect(aisles.length).toBeGreaterThan(0);
     for (const aisle of aisles) {
       const [a, b] = aisle.rows.map((id) => id.split("/").at(-1));
       const name = aisle.kind === "cold" ? "Cold aisle" : "Hot aisle";
-      cases.push([centre(aisle.rect), `region-1 · ${name} between ${a} and ${b}`]);
+      cases.push([centre(aisle.rect), `region-1 · Zone az-1 · ${name} between ${a} and ${b}`]);
     }
     for (const [p, text] of cases) {
       t.moveTo(p);
@@ -129,7 +130,7 @@ describe("PositionReadout (Req 10.14, 10.15)", () => {
     expect(POSITION_READOUT_THROTTLE_MS).toBeLessThanOrEqual(250);
     t.moveTo(OUTER);
     update(() => t.controller.cameraMoved());
-    expect(shown(t.root)).toBe("region-1 · Outer aisle beside row-1");
+    expect(shown(t.root)).toBe("region-1 · Zone az-1 · Outer aisle beside row-1");
     expect([...t.pending.values()].map((timer) => timer.ms)).toEqual([
       POSITION_READOUT_THROTTLE_MS,
     ]);
@@ -138,16 +139,16 @@ describe("PositionReadout (Req 10.14, 10.15)", () => {
     update(() => t.controller.cameraMoved());
     t.moveTo(CROSS);
     update(() => t.controller.cameraMoved());
-    expect(shown(t.root)).toBe("region-1 · Outer aisle beside row-1");
+    expect(shown(t.root)).toBe("region-1 · Zone az-1 · Outer aisle beside row-1");
     t.runTimers();
-    expect(shown(t.root)).toBe("region-1 · Cross aisle between row-1 and row-3");
+    expect(shown(t.root)).toBe("region-1 · Zone az-1 · Cross aisle between row-1 and row-2");
     // A quiet period ends the throttle; the next move shows at once.
     expect(t.pending.size).toBe(1);
     t.runTimers();
     expect(t.pending.size).toBe(0);
     t.moveTo(END);
     update(() => t.controller.cameraMoved());
-    expect(shown(t.root)).toBe("region-1 · End aisle by row-1");
+    expect(shown(t.root)).toBe("region-1 · Zone az-1 · End aisle by row-1");
     t.controller.dispose();
     expect(t.pending.size).toBe(0);
   });
@@ -158,7 +159,7 @@ describe("PositionReadout (Req 10.14, 10.15)", () => {
     update(() => t.controller.announce());
     const live = t.root.querySelector('[role="status"]');
     expect(live?.textContent?.trim()).toBe(
-      "Position: region-1, Cross aisle between row-1 and row-3.",
+      "Position: region-1, Zone az-1, Cross aisle between row-1 and row-2.",
     );
     expect(document.activeElement).toBe(document.body);
 

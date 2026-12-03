@@ -1051,12 +1051,14 @@ describe("NavigationController Guided_Walk", () => {
     const motion: [NavigationAnimation, boolean][] = [];
     nav.onMotionChange((animation, on) => motion.push([animation, on]));
     const walk = benchmarkWalk(geometry, state, { speed: all.walkingSpeed });
-    return { nav, clock, timers, captions, motion, walk, legs: walkLegs(walk) };
+    return { nav, clock, timers, captions, motion, walk, legs: walkLegs(walk, geometry) };
   }
 
   it("walks the Benchmark_Walk loop at the walking speed with a caption per leg, again and again", () => {
     const { nav, clock, captions, motion, walk, legs } = guided();
     expect(legs.length).toBeGreaterThan(3);
+    // One zone block: every caption carries its block prefix (hall-polish task 45.2).
+    for (const l of legs) expect(l.caption.startsWith("Zone az-1. ")).toBe(true);
     expect(nav.startGuidedWalk()).toBe(true);
     expect(nav.guidedWalking).toBe(true);
     expect(motion).toContainEqual(["guided-walk", true]);

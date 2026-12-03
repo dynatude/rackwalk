@@ -59,6 +59,7 @@ function listOf(...ids: DataHallId[]): DataHallListResponse {
 function layoutAndState(id: DataHallId): LayoutAndState {
   const healthy: HealthEntry = { state: "Healthy" };
   return {
+    racksPerRow: 20,
     dataHall: { id, connectionId: conn, regionName: id.slice(3), rows: [] },
     entities: [
       {

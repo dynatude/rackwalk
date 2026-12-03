@@ -3,9 +3,11 @@
 // to 4; decisions item 51, option A). Pure: no `three`, no DOM.
 //
 // The Cable_Trays (`HallGeometry.cableTrays`) are one `row` tray over the centre line of each Row,
-// from the Row's outer end to the centre of the cross aisle, and one `cross` tray along the centre
-// of the cross aisle that joins the trays of every Row. Every Row tray meets the cross tray at the
-// cross aisle's centre line (the "spine"), so the trays form one connected network.
+// from the Row's outer end to the centre of the cross aisle (the "spine"), and one `cross` tray
+// along the spine, from the centre line of the first block's first Row band to that of the last
+// block's last Row band, through every block and Block_Aisle (`HallGeometry.blocks`,
+// `blockAisles`). The Row trays of both sides of every block meet the cross tray at the spine, so
+// the trays form one connected network (hall-view Requirement 11, criterion 11).
 //
 // Lanes. `laneOf(linkKey, lanesAcross, layers)` gives a lane `{ across, layer }` from a hash of the
 // Link key alone. In every Cable_Tray a Link takes the tray lane `laneOf(key, TRAY_LANES_ACROSS,
@@ -28,8 +30,9 @@
 //    e. across the top cap, at that height, to below the tray lane's position across the Row tray,
 //    f. straight up, within the tray's width, into the tray lane's layer (decisions item 51);
 // 2. along the tray lane of A's Row tray: to B's riser when B is in the same Row; otherwise to the
-//    cross tray's lane at the spine, along that lane to the lane of B's Row tray, and along that
-//    lane to B's riser (hall-view Requirement 10, criterion 8);
+//    cross tray's lane at the spine, along that lane from the z of A's Row tray lane to the z of
+//    B's, whether B's Row is on the other side of the same block or in another block, and along
+//    B's Row tray lane to B's riser (hall-view Requirement 10, criterion 8);
 // 3. the riser of B, reversed, down to B's position.
 // A run along a face stays at its own Component's height, within its own Equipment item's Rack_Slots,
 // so no Link runs across the face of another Equipment item (Requirement 8, criterion 2).

@@ -3,6 +3,7 @@ import {
   type EntityKey,
   type ExtensionDeclarationPublic,
   type KindName,
+  type RackId,
 } from "@rackwalk/contract";
 import {
   Box3,
@@ -61,23 +62,32 @@ const DECLARATIONS: ExtensionDeclarationPublic[] = [
   },
 ];
 
+const ROWS: Parameters<typeof fixedHall>[0] = [
+  {
+    id: "row-1",
+    racks: [
+      {
+        id: "rack-1",
+        position: 1,
+        slotCount: 20,
+        placements: [
+          [host, 16, 1],
+          [vm, 17, 1],
+        ],
+      },
+    ],
+  },
+];
+
+/** The camera: in the front aisle, 1.8 m to the -x side of the Rack, facing its front faces. */
+const CAMERA_X = (() => {
+  const rack = fixedHall(ROWS).geometry.racks.get("rack-1" as RackId);
+  if (rack === undefined) throw new Error("rack-1 is not placed");
+  return rack.frontFace.center.x - 1.8;
+})();
+
 function setup(reducedMotion = false, settings: { colorBy?: ResolvedColorBy } = {}) {
-  const { state, geometry } = fixedHall([
-    {
-      id: "row-1",
-      racks: [
-        {
-          id: "rack-1",
-          position: 1,
-          slotCount: 20,
-          placements: [
-            [host, 16, 1],
-            [vm, 17, 1],
-          ],
-        },
-      ],
-    },
-  ]);
+  const { state, geometry } = fixedHall(ROWS);
   for (const [key, kind] of [
     [host, COMPUTE_KINDS.hostServer],
     [vm, COMPUTE_KINDS.vmServer],
@@ -111,7 +121,7 @@ function meshes(layer: EquipmentLayer): InstancedMesh[] {
 }
 
 function frame(time: number): FrameContext {
-  return { camera: cameraAt(vec3(1.5, 1.6, 0.2), 0), time, delta: 16, reducedDetail: false };
+  return { camera: cameraAt(vec3(CAMERA_X, 1.6, 0.2), 0), time, delta: 16, reducedDetail: false };
 }
 
 /** The drawn instance counts of every mesh in the layer, by mesh order. */

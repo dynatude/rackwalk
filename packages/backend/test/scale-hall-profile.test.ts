@@ -15,7 +15,8 @@
 // The `all` profile (hall-polish tasks.md, task 34.5; decisions item 47) is checked on its
 // configuration, and its counts and change round on the full world: the configuration passes
 // `validateConfig`, a Simulated_Adapter generates the world from it once, and the test counts the
-// full read and builds one round of `ScaleChanges` from it. No backend starts.
+// full read and builds one round of `ScaleChanges` from it. No backend starts. Task 46.4 adds the
+// zone counts behind the five Zone_Blocks and the Regional_Block.
 //
 // **Validates: Requirements 27.1** (hall-polish)
 import {
@@ -539,6 +540,35 @@ describe("the all profile", () => {
     expect(
       raw.entities.filter((entity) => entity.fields[NETWORK_FIELDS.represents] !== undefined),
     ).toHaveLength(0);
+  });
+
+  it("places five Zone_Blocks and the Regional_Block: five zones, and 2,000 resources without one (task 46.4)", () => {
+    const withoutZone = (zone: string | undefined) => zone === undefined || zone === "none";
+    const equipmentEntities = raw.entities.filter(
+      ({ kind }) =>
+        kind === COMPUTE_KINDS.host ||
+        kind === COMPUTE_KINDS.vm ||
+        kind === GENERIC_KINDS.storageResource,
+    );
+    const zoned = [...equipmentEntities, ...raw.fallbackResources]
+      .map(({ availabilityZone }) => availabilityZone)
+      .filter((zone): zone is string => !withoutZone(zone));
+    expect(new Set(zoned).size).toBe(5);
+    // Every Host and VM has a zone; the Generic counts put 2,000 resources in no zone.
+    for (const kind of [COMPUTE_KINDS.host, COMPUTE_KINDS.vm]) {
+      const zones = new Set(
+        raw.entities.filter((entity) => entity.kind === kind).map((e) => e.availabilityZone),
+      );
+      expect(zones.size).toBe(5);
+      expect([...zones].some(withoutZone)).toBe(false);
+    }
+    const unzonedResources =
+      raw.fallbackResources.filter(({ availabilityZone }) => withoutZone(availabilityZone)).length +
+      raw.entities.filter(
+        (entity) =>
+          entity.kind === GENERIC_KINDS.storageResource && withoutZone(entity.availabilityZone),
+      ).length;
+    expect(unzonedResources).toBe(2_000);
   });
 
   it("mixes the three Extensions in each change round: 250 VMs, Network_Ports, Virtual_Interfaces, and Generic_Resources", () => {
