@@ -16,6 +16,9 @@
 // - The client secret authenticates at the token endpoint with `client_secret_basic` where the
 //   Identity_Provider lists it, or lists no method (the OpenID Connect Discovery default), and
 //   with `client_secret_post` otherwise. The secret is revealed only inside that request.
+// - The end-session URL is `buildEndSessionUrl` with `id_token_hint` and
+//   `post_logout_redirect_uri`, except for an Amazon Cognito user pool issuer, whose `/logout`
+//   endpoint needs `client_id` and `logout_uri` instead (`isCognitoUserPoolIssuer`).
 // - The groups come from the ID token claim that `groupsClaim` names; the displayed name from the
 //   first claim of `displayNameClaims` that holds a non-empty string, else the subject.
 // - An `error` in the callback, an error response of the token endpoint, and a failed check of
@@ -117,7 +120,9 @@ export interface IdentityProviderClient {
   completeSignIn(input: CompleteSignInInput): Promise<SignInCompletion>;
   /**
    * The RP-initiated logout URL where the Identity_Provider offers one, else `undefined`, also
-   * where the Identity_Provider cannot be discovered. Never throws.
+   * where the Identity_Provider cannot be discovered. For a Cognito user pool issuer the URL
+   * carries `client_id` and `logout_uri` in place of `id_token_hint` and
+   * `post_logout_redirect_uri`. Never throws.
    */
   endSessionUrl(input: EndSessionInput): Promise<string | undefined>;
 }
@@ -214,6 +219,52 @@ export function groupsFromClaims(claims: IdTokenClaims, groupsClaim: string): st
     }
   }
   return groups;
+}
+
+// The host of a Cognito user pool issuer; `URL` gives the host in lower case.
+const COGNITO_USER_POOL_HOST = /^cognito-idp\.[a-z0-9-]+\.amazonaws\.com$/;
+// One path segment, the pool id, with at most one trailing slash.
+const COGNITO_USER_POOL_PATH = /^\/[^/]+\/?$/;
+
+/**
+ * Whether an issuer is an Amazon Cognito user pool: an `https` URL with the host
+ * `cognito-idp.<region>.amazonaws.com`, no port, credentials, query, or fragment, and a path of
+ * one segment, the pool id. The host is compared in lower case. Pure; false for no URL.
+ */
+export function isCognitoUserPoolIssuer(issuer: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(issuer);
+  } catch {
+    return false;
+  }
+  return (
+    url.protocol === "https:" &&
+    url.port === "" &&
+    url.username === "" &&
+    url.password === "" &&
+    url.search === "" &&
+    url.hash === "" &&
+    COGNITO_USER_POOL_HOST.test(url.hostname) &&
+    COGNITO_USER_POOL_PATH.test(url.pathname)
+  );
+}
+
+/**
+ * Cognito's sign-out URL: the end-session endpoint with `client_id` and `logout_uri`.
+ * [Cognito's `/logout` endpoint](https://docs.aws.amazon.com/cognito/latest/developerguide/logout-endpoint.html)
+ * ignores `id_token_hint` and `post_logout_redirect_uri` and, without `logout_uri`, sends the
+ * browser to its sign-in page. Pure; throws where the endpoint is no URL.
+ */
+export function cognitoLogoutUrl(
+  endSessionEndpoint: string,
+  clientId: string,
+  logoutUri: string,
+): string {
+  const url = new URL(endSessionEndpoint);
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("logout_uri", logoutUri);
+  return url.href;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -336,10 +387,14 @@ export class OpenIdClient implements IdentityProviderClient {
 
   async endSessionUrl(input: EndSessionInput): Promise<string | undefined> {
     const configuration = await this.#discover();
-    if (configuration?.serverMetadata().end_session_endpoint === undefined) {
+    const endpoint = configuration?.serverMetadata().end_session_endpoint;
+    if (configuration === undefined || endpoint === undefined) {
       return undefined;
     }
     try {
+      if (isCognitoUserPoolIssuer(this.#settings.issuer)) {
+        return cognitoLogoutUrl(endpoint, this.#settings.clientId, input.postLogoutRedirectUri);
+      }
       return oidc.buildEndSessionUrl(configuration, {
         id_token_hint: input.idTokenHint.reveal(),
         post_logout_redirect_uri: input.postLogoutRedirectUri,

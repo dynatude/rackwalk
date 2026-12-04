@@ -17,6 +17,7 @@
     "lint": "biome check",
     "bench": "npm run bench --workspace=@rackwalk/backend",
     "bench:client": "npm run bench:client --workspace=@rackwalk/backend",
+    "start:simulated": "npm run build && npm run build --workspace=@rackwalk/client && npm run start:simulated --workspace=@rackwalk/backend",
     "start:example": "npm run build && npm run build --workspace=@rackwalk/client && npm run start --workspace=@rackwalk/backend -- --config config/example.simulated.json"
   },
   "devDependencies": {

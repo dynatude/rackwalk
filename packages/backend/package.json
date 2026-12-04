@@ -8,6 +8,7 @@
   "scripts": {
     "build": "tsc -b",
     "start": "node dist/main.js",
+    "start:simulated": "node dev/start-simulated.ts",
     "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
     "test": "vitest run",
     "bench": "vitest run --config vitest.bench.config.ts",

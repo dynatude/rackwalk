@@ -1399,6 +1399,18 @@
         "chatSessionId": "sess_4f003feb-fd79-4d03-9e0c-1352dc4466c4",
         "timestamp": 1795813652580
       }
+    ],
+    "8.11 Send Cognito's own sign-out parameters where the issuer is a Cognito user pool": [
+      {
+        "executionId": "ec2a8aaa-8e01-4bde-b1da-9da3fe7eac7a",
+        "chatSessionId": "sess_9c1f4c8b-b929-41f1-a782-a809995b9a5f",
+        "timestamp": 1796378230628
+      },
+      {
+        "executionId": "ec2a8aaa-8e01-4bde-b1da-9da3fe7eac7a",
+        "chatSessionId": "sess_9c1f4c8b-b929-41f1-a782-a809995b9a5f",
+        "timestamp": 1796378694846
+      }
     ]
   }
 }

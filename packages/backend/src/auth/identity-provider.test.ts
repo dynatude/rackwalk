@@ -1,5 +1,5 @@
-// Unit tests of OpenIdClient against the in-process test issuer (access-and-audit task 8.8;
-// design choice 1; Req 1.3, 1.6).
+// Unit tests of OpenIdClient against the in-process test issuer (access-and-audit tasks 8.8 and
+// 8.11; design choice 1; Req 1.3, 1.6, 1.8).
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   createTestIssuer,
@@ -7,8 +7,9 @@ import {
   type TestIssuer,
   type TestIssuerUser,
 } from "../../test/support/test-issuer.js";
-import { SecretValue } from "../config/secrets.js";
+import { SecretText, SecretValue } from "../config/secrets.js";
 import {
+  isCognitoUserPoolIssuer,
   OpenIdClient,
   type PendingSignIn,
   PROVIDER_REASON_MAX_LENGTH,
@@ -249,5 +250,120 @@ describe("OpenIdClient discovery", () => {
     const starts = await Promise.all([begin(), begin(), begin()]);
     expect(starts.map((start) => start.authorizationUrl.length > 0)).toEqual([true, true, true]);
     expect(issuer.requestsTo("discovery")).toHaveLength(1);
+  });
+});
+
+// Task 8.11: Cognito's own sign-out parameters (design choice 1; Req 1.8).
+describe("OpenIdClient.endSessionUrl", () => {
+  const SIGNED_OUT = "https://rackwalk.test/auth/signed-out";
+  const ID_TOKEN = "header.payload.signature";
+  const COGNITO_ISSUER = "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_AbC123xyz";
+  const COGNITO_LOGOUT = "https://rackwalk-ops.auth.us-east-1.amazoncognito.com/logout";
+
+  async function endSessionUrlFor(
+    issuerUrl: string,
+    endSessionEndpoint?: string | null,
+  ): Promise<string | undefined> {
+    const testIssuer = await createTestIssuer({
+      issuer: issuerUrl,
+      ...(endSessionEndpoint === undefined ? {} : { endSessionEndpoint }),
+    });
+    const testClient = new OpenIdClient({
+      settings: {
+        issuer: testIssuer.issuer,
+        clientId: testIssuer.clientId,
+        scopes: ["openid"],
+        groupsClaim: "groups",
+        displayNameClaims: ["name"],
+      },
+      clientSecret: new SecretValue(testIssuer.clientSecret),
+      allowInsecureRequestsForTests: issuerUrl.startsWith("http:"),
+      fetchForTests: testIssuer.fetch,
+    });
+    return testClient.endSessionUrl({
+      idTokenHint: new SecretText(ID_TOKEN),
+      postLogoutRedirectUri: SIGNED_OUT,
+    });
+  }
+
+  function expectStandardForm(url: string | undefined, endpoint: string): void {
+    if (url === undefined) throw new Error("Expected an end-session URL.");
+    const parsed = new URL(url);
+    expect(`${parsed.origin}${parsed.pathname}`).toBe(endpoint);
+    expect(parsed.searchParams.get("id_token_hint")).toBe(ID_TOKEN);
+    expect(parsed.searchParams.get("post_logout_redirect_uri")).toBe(SIGNED_OUT);
+    expect(parsed.searchParams.has("logout_uri")).toBe(false);
+  }
+
+  it("gives a Cognito user pool issuer client_id and logout_uri and no id_token_hint", async () => {
+    const url = await endSessionUrlFor(COGNITO_ISSUER, COGNITO_LOGOUT);
+    if (url === undefined) throw new Error("Expected an end-session URL.");
+    const parsed = new URL(url);
+
+    expect(`${parsed.origin}${parsed.pathname}`).toBe(COGNITO_LOGOUT);
+    expect(parsed.searchParams.get("client_id")).toBe("rackwalk");
+    expect(parsed.searchParams.get("logout_uri")).toBe(SIGNED_OUT);
+    expect(parsed.searchParams.has("id_token_hint")).toBe(false);
+    expect(parsed.searchParams.has("post_logout_redirect_uri")).toBe(false);
+    expect(url).not.toContain(ID_TOKEN);
+  });
+
+  it("keeps id_token_hint and post_logout_redirect_uri for other issuers", async () => {
+    expectStandardForm(
+      await client.endSessionUrl({
+        idTokenHint: new SecretText(ID_TOKEN),
+        postLogoutRedirectUri: SIGNED_OUT,
+      }),
+      `${issuer.issuer}/logout`,
+    );
+  });
+
+  it("keeps the standard form for issuers that only resemble Cognito", async () => {
+    const lookalike = "https://cognito-idp.us-east-1.amazonaws.com.example.com/us-east-1_AbC123xyz";
+    expectStandardForm(await endSessionUrlFor(lookalike), `${lookalike}/logout`);
+
+    const insecure = "http://cognito-idp.us-east-1.amazonaws.com/us-east-1_AbC123xyz";
+    expectStandardForm(await endSessionUrlFor(insecure), `${insecure}/logout`);
+  });
+
+  it("answers undefined where the Cognito discovery lists no end-session endpoint", async () => {
+    expect(await endSessionUrlFor(COGNITO_ISSUER, null)).toBeUndefined();
+  });
+
+  it("answers undefined, without throwing, where discovery fails", async () => {
+    issuer.failNextDiscoveries(1);
+    await expect(
+      client.endSessionUrl({
+        idTokenHint: new SecretText(ID_TOKEN),
+        postLogoutRedirectUri: SIGNED_OUT,
+      }),
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe("isCognitoUserPoolIssuer", () => {
+  it("accepts a user pool URL, in any letter case of the host and with a trailing slash", () => {
+    expect(
+      isCognitoUserPoolIssuer("https://cognito-idp.eu-west-2.amazonaws.com/eu-west-2_Xy"),
+    ).toBe(true);
+    expect(
+      isCognitoUserPoolIssuer("https://COGNITO-IDP.us-east-1.AmazonAWS.com/us-east-1_Xy/"),
+    ).toBe(true);
+  });
+
+  it("rejects other schemes, hosts, ports, and paths", () => {
+    for (const issuerUrl of [
+      "http://cognito-idp.us-east-1.amazonaws.com/us-east-1_Xy",
+      "https://cognito-idp.us-east-1.amazonaws.com.example.com/us-east-1_Xy",
+      "https://evil-cognito-idp.us-east-1.amazonaws.com/us-east-1_Xy",
+      "https://cognito-idp.us-east-1.amazonaws.com:8443/us-east-1_Xy",
+      "https://cognito-idp.us-east-1.amazonaws.com/",
+      "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_Xy/extra",
+      "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_Xy?x=1",
+      "https://issuer.test/realms/ops",
+      "not a url",
+    ]) {
+      expect(isCognitoUserPoolIssuer(issuerUrl), issuerUrl).toBe(false);
+    }
   });
 });

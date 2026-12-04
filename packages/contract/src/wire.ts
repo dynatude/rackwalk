@@ -209,6 +209,11 @@ export interface DataHallSummary {
   /** The name of the Cloud_Connection, which a `data-hall-list` part sends again when it changes (Req 8.9). */
   connectionName: string;
   health: HealthState;
+  /**
+   * Present, and true, only for a Data_Hall of the read-only demo Cloud_Connection shown in a
+   * Personal_Workspace (personal-workspaces design choice 6). Absent in the Workspace_Mode Shared.
+   */
+  demo?: true;
 }
 
 /** The response of the Data_Hall list route (Req 8.1, 8.23). */

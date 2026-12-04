@@ -37,6 +37,11 @@ export interface TestIssuerOptions {
   readonly issuer?: string;
   readonly clientId?: string;
   readonly clientSecret?: string;
+  /**
+   * The discovered `end_session_endpoint`: default `<issuer>/logout`; `null` leaves it out of the
+   * discovery document.
+   */
+  readonly endSessionEndpoint?: string | null;
 }
 
 export interface TestIssuer {
@@ -80,14 +85,15 @@ export async function createTestIssuer(options: TestIssuerOptions = {}): Promise
     authorization: `${issuer}/authorize`,
     token: `${issuer}/token`,
     jwks: `${issuer}/jwks`,
-    endSession: `${issuer}/logout`,
   };
+  const endSessionEndpoint =
+    options.endSessionEndpoint === undefined ? `${issuer}/logout` : options.endSessionEndpoint;
   const metadata = {
     issuer,
     authorization_endpoint: endpoints.authorization,
     token_endpoint: endpoints.token,
     jwks_uri: endpoints.jwks,
-    end_session_endpoint: endpoints.endSession,
+    ...(endSessionEndpoint === null ? {} : { end_session_endpoint: endSessionEndpoint }),
     response_types_supported: ["code"],
     subject_types_supported: ["public"],
     id_token_signing_alg_values_supported: ["RS256"],

@@ -28,8 +28,10 @@
 // - `POST /auth/sign-out` (`session`; the gate's Origin check applies). Ends the Session, which
 //   writes the `sign-out` Audit_Entry and invalidates the cookie (Req 1.8, 4.1), clears the
 //   cookie, and answers `{ redirectTo }`: the Identity_Provider's end-session URL with
-//   `post_logout_redirect_uri` set to `/auth/signed-out`, or `/auth/signed-out` itself where the
-//   Identity_Provider offers none.
+//   `post_logout_redirect_uri` set to `/auth/signed-out` (for an Amazon Cognito user pool
+//   issuer, `client_id` and `logout_uri` set to `/auth/signed-out` instead, with no
+//   `id_token_hint`; design choice 1), or `/auth/signed-out` itself where the Identity_Provider
+//   offers none.
 // - `GET /auth/signed-out` (`public`). The signed-out page.
 //
 // An Audit_Entry that cannot be written is logged by its event type only; the sign-in goes on, as

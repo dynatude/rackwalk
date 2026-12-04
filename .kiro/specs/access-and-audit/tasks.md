@@ -242,6 +242,11 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
     - `sign-in-routes.test.ts` against the fake Identity_Provider: the redirect and the sign-in cookie; a callback whose `state` differs from the cookie fails without a token exchange; a pending sign-in is single-use; groups mapping to no Role give the denial page and a `sign-in-failed` entry with that reason; a success sets the Session cookie attributes and redirects to the safe return path; sign-out answers the end-session URL or `/auth/signed-out`
     - `pages.test.ts`: inserted text is HTML-escaped and the denial page asks the person to contact an Administrator
     - _Requirements: 1.3, 1.5, 1.6, 1.8, 4.1, 4.5_
+  - [x] 8.11 Send Cognito's own sign-out parameters where the issuer is a Cognito user pool
+    - In `packages/backend/src/auth/identity-provider.ts`, `endSessionUrl` checks whether the configured issuer is a Cognito user pool: an `https` URL with host `cognito-idp.<region>.amazonaws.com` and a path of one segment, the pool id. For such an issuer it returns the discovered `end_session_endpoint` with the query parameters `client_id` (the configured client id) and `logout_uri` (`input.postLogoutRedirectUri`) and no `id_token_hint`. Every other issuer keeps `buildEndSessionUrl` with `id_token_hint` and `post_logout_redirect_uri`. A missing `end_session_endpoint` or a failed discovery still returns `undefined`, and the method still never throws (design choice 1)
+    - Unit tests in `packages/backend/src/auth/identity-provider.test.ts`: a Cognito user pool issuer gets `client_id` and `logout_uri` on the discovered endpoint and no `id_token_hint` or `post_logout_redirect_uri`; a non-Cognito issuer keeps the standard parameters; a host that only resembles Cognito (for example `cognito-idp.us-east-1.amazonaws.com.example.com`, or an `http` URL) keeps the standard form
+    - Update the code comment in `packages/backend/src/auth/sign-in-routes.ts` that describes the sign-out answer so it mentions the Cognito form
+    - _Requirements: 1.8_
   - [x] 8.10 Write unit tests for the Session, settings, and Cloud_Identity routes
     - `session-routes.test.ts`: `GET /api/session` for a Member and an Administrator, the activity report moves the idle deadline, `PUT /api/settings` stores valid settings and answers 400 for invalid or oversized ones, and every response carries `no-store`
     - `cloud-identity/routes.test.ts`: the simulated flow connects at once with its name and entry; a `choose` step with several roles; a failed flow leaves the vault unchanged and sends the reason; an unreadable Cloud_Sign_In secret names the Secret_Reference; a callback from another Session finds nothing; disconnect removes the credentials and writes its entry
@@ -351,7 +356,7 @@ Commands follow `rackwalk-tech.md` and always run once: `npm install`, `npm run 
     { "id": 8, "tasks": ["7.2", "7.7", "8.1"] },
     { "id": 9, "tasks": ["7.4", "7.6", "8.2", "8.4"] },
     { "id": 10, "tasks": ["7.3", "7.8", "8.5", "8.6", "8.7", "8.8", "8.9"] },
-    { "id": 11, "tasks": ["7.9", "8.10"] },
+    { "id": 11, "tasks": ["7.9", "8.10", "8.11"] },
     { "id": 12, "tasks": ["9.1"] },
     { "id": 13, "tasks": ["9.2", "9.3"] },
     { "id": 14, "tasks": ["9.4", "9.5", "9.6", "9.7", "9.8"] },
