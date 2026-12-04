@@ -21,6 +21,7 @@
 import { dirname } from "node:path";
 import { DEFAULT_ADAPTER_CONSTRUCTORS, DEFAULT_CLOUD_SIGN_IN_FLOWS } from "./adapters/factory.js";
 import {
+  entraAppProductionAdapters,
   PRODUCTION_ADAPTER_CONSTRUCTORS,
   PRODUCTION_CLOUD_SIGN_IN_FLOWS,
 } from "./adapters/production-adapters.js";
@@ -60,6 +61,9 @@ async function main(): Promise<void> {
     // Cloud_Connection can name `aws` and `azure` (administration Req 2.1).
     adapterConstructors: { ...DEFAULT_ADAPTER_CONSTRUCTORS, ...PRODUCTION_ADAPTER_CONSTRUCTORS },
     cloudSignInFlows: { ...DEFAULT_CLOUD_SIGN_IN_FLOWS, ...PRODUCTION_CLOUD_SIGN_IN_FLOWS },
+    // Where the Backend_Configuration names the Rackwalk_Entra_App, Azure reads and signs in
+    // through it (keyless-connections design choices 12 and 13).
+    entraAppAdapters: entraAppProductionAdapters,
   });
   if (!created.ok) {
     writeError(startupFaultReport(created.faults));

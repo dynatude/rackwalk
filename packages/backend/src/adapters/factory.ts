@@ -38,6 +38,8 @@
 // flow's `descriptor`, or `null` where the Cloud_Connection has no flow, whatever the constructed
 // adapter reports itself. A Rackwalk_Client therefore never offers a Cloud_Sign_In that the
 // Rackwalk_Backend cannot run.
+
+import type { TokenCredential } from "@azure/identity";
 import type {
   CloudAdapter,
   CloudAdapterType,
@@ -63,6 +65,32 @@ export interface CredentialSource {
   current(): Readonly<Record<string, SecretValue>> | undefined;
 }
 
+/**
+ * A source that announces each change of the Reading_Cloud_Identity of a Quick_Connect
+ * Cloud_Connection (keyless-connections design choice 7), so that a provider client drops its
+ * cached credentials and SDK clients before the next request.
+ */
+export interface ReaderChanges {
+  /** Calls `listener` at each change of reader; the answer ends the subscription. */
+  subscribe(listener: () => void): () => void;
+}
+
+/** The AWS read source of a Quick_Connect Cloud_Connection: the reader's role credentials. */
+export type ReaderCredentialSource = CredentialSource & ReaderChanges;
+
+/** The Azure read credential of a Quick_Connect Cloud_Connection: the reader's ARM token. */
+export type ReaderTokenCredential = TokenCredential & ReaderChanges;
+
+/**
+ * The read sources of Quick_Connect Cloud_Connections, which the readers shell
+ * (`inventory/quick-connect-readers.ts`) gives: each asks the vault for the Reading_Cloud_Identity's
+ * current credentials at each call and copies none.
+ */
+export interface ReaderSources {
+  aws(connectionId: ConnectionId): ReaderCredentialSource;
+  azure(connectionId: ConnectionId): ReaderTokenCredential;
+}
+
 /** What every adapter constructor receives beside its Cloud_Connection. */
 export interface AdapterContext {
   /** The Extension_Registry, which holds the enabled Extensions only. */
@@ -74,6 +102,18 @@ export interface AdapterContext {
   readonly onSinkError?: (error: unknown) => void;
   /** The credentials of the adapter's own Cloud_Connection, where the caller holds them. */
   readonly credentials?: CredentialSource;
+  /**
+   * The deployment's ExternalId (the ExternalIdStore's `get`), which the AWS Production_Adapter
+   * sends with the `AssumeRole` of a saved Cloud_Connection (keyless-connections criterion 2.15).
+   * It is called only for a saved Cloud_Connection with a `roleArn`; none by default.
+   */
+  readonly deploymentExternalId?: () => string;
+  /**
+   * The read sources of Quick_Connect Cloud_Connections (keyless-connections design choice 7),
+   * which the AWS and Azure registrations use in place of `credentials` for a Quick_Connect
+   * Cloud_Connection; none by default.
+   */
+  readonly readerSources?: ReaderSources;
 }
 
 /** Creates the Cloud_Adapter of one Cloud_Connection of the constructor's adapter type. */

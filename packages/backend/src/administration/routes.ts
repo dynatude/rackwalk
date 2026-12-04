@@ -15,6 +15,9 @@
 //   - DELETE `connection`: delete; 204 (Req 1.6).
 //   - POST `testNew` and `testExisting`: test without saving; 200 with the `AdminTestResult`,
 //     whose `ok: false` carries the provider error (Req 1.5).
+//   - GET `connectionSetup`: the `ConnectionSetupView` (keyless-connections design choice 16).
+//   - POST `connectionDrafts`: open a ConnectionDraft of the requesting Session; 201 with the
+//     `ConnectionDraftCreated` (keyless-connections design choice 5).
 // - `manage-layout-definitions` and `manage-topology-definitions`:
 //   - POST `layoutUpload` / `topologyUpload`: the file as the request body, read as text whatever
 //     its media type, so the parser reports line and column (Req 3.2, 5.3); 200 with the
@@ -169,6 +172,8 @@ export interface AdminRoutesOptions {
     | "applyTopology"
     | "exportTopology"
     | "records"
+    | "connectionSetup"
+    | "createDraft"
   >;
 }
 
@@ -258,6 +263,26 @@ export async function registerAdminRoutes(
         values: request.body,
       });
       return result.ok ? ok(reply, 200).send(result.value) : sendAdminError(reply, result.error);
+    },
+  );
+
+  app.get(
+    ADMIN_ROUTES.connectionSetup,
+    { ...emptyBody, config: { access: CONNECTIONS_ACCESS } },
+    async (request, reply) => {
+      if (request.session === undefined) return unauthenticated(reply);
+      return ok(reply, 200).send(administration.connectionSetup());
+    },
+  );
+
+  app.post(
+    ADMIN_ROUTES.connectionDrafts,
+    { ...jsonBody, config: { access: CONNECTIONS_ACCESS } },
+    async (request, reply) => {
+      const session = request.session;
+      if (session === undefined) return unauthenticated(reply);
+      const result = administration.createDraft(request.body, session.key);
+      return result.ok ? ok(reply, 201).send(result.value) : sendAdminError(reply, result.error);
     },
   );
 
@@ -383,9 +408,17 @@ export async function registerAdminRoutes(
 // Helpers
 // ---------------------------------------------------------------------------------------------
 
-/** The Administrator of a request, as its Audit_Entries record them (Req 4.1). */
+/**
+ * The Administrator of a request, as its Audit_Entries record them (Req 4.1), with the Session
+ * whose ConnectionDrafts the request may name (keyless-connections design choice 5).
+ */
 function actorOf(session: Session, request: FastifyRequest): AdminActor {
-  return { user: session.identity, role: session.role, clientIp: request.ip };
+  return {
+    user: session.identity,
+    role: session.role,
+    clientIp: request.ip,
+    session: { key: session.key, userId: session.userId },
+  };
 }
 
 /** The uploaded file text; a request without a body uploads an empty file. */

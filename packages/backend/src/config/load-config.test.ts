@@ -15,8 +15,10 @@ import {
   DEFAULT_CONFIG_FILE,
   loadConfig,
   parseConfigText,
+  resolveEntraApp,
   stripJsonComments,
 } from "./load-config.js";
+import { SecretResolver } from "./secrets.js";
 
 const SECRET = "hunter2-credential-value";
 
@@ -172,6 +174,90 @@ describe("loadConfig", () => {
     if (!result.ok) {
       expect(result.faults.map(({ type }) => type)).toEqual(["plain-text-credential"]);
       expect(JSON.stringify(result.faults)).not.toContain(SECRET);
+    }
+  });
+});
+
+describe("resolveEntraApp", () => {
+  const PEM =
+    "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nBBB\n-----END PRIVATE KEY-----";
+  const secrets = new SecretResolver({ env: { ENTRA_PEM: PEM, ENTRA_SECRET: SECRET } });
+
+  it("gives no app for a configuration without the section", async () => {
+    expect(await resolveEntraApp({}, secrets)).toEqual({ ok: true, entraApp: undefined });
+    expect(await resolveEntraApp({ connectionKinds: { azure: {} } }, secrets)).toEqual({
+      ok: true,
+      entraApp: undefined,
+    });
+  });
+
+  it("resolves the certificate and the client secret into redacted values", async () => {
+    const certificate = await resolveEntraApp(
+      {
+        connectionKinds: {
+          azure: {
+            entraApp: { clientId: "app", certificate: { secretRef: { env: "ENTRA_PEM" } } },
+          },
+        },
+      },
+      secrets,
+    );
+    expect(certificate.ok && certificate.entraApp?.clientId).toBe("app");
+    const cert = certificate.ok ? certificate.entraApp?.credential : undefined;
+    expect(cert?.kind === "certificate" && cert.pem.reveal()).toBe(PEM);
+    expect(JSON.stringify(certificate)).not.toContain("PRIVATE KEY");
+
+    const secret = await resolveEntraApp(
+      {
+        connectionKinds: {
+          azure: {
+            entraApp: { clientId: "app", clientSecret: { secretRef: { env: "ENTRA_SECRET" } } },
+          },
+        },
+      },
+      secrets,
+    );
+    const given = secret.ok ? secret.entraApp?.credential : undefined;
+    expect(given?.kind === "client-secret" && given.secret.reveal()).toBe(SECRET);
+    expect(JSON.stringify(secret)).not.toContain(SECRET);
+  });
+
+  it("aborts on a plain-text value with the setting name", async () => {
+    const result = await resolveEntraApp(
+      {
+        connectionKinds: {
+          azure: { entraApp: { clientId: "app", clientSecret: { plainText: true } } },
+        },
+      },
+      secrets,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      fault: {
+        type: "plain-text-credential",
+        setting: "connectionKinds.azure.entraApp.clientSecret",
+      },
+    });
+  });
+
+  it("aborts on an unreadable Secret_Reference, naming the reference", async () => {
+    const result = await resolveEntraApp(
+      {
+        connectionKinds: {
+          azure: {
+            entraApp: { clientId: "app", certificate: { secretRef: { env: "UNSET_PEM" } } },
+          },
+        },
+      },
+      secrets,
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.fault).toMatchObject({
+        type: "entra-app-credential-unreadable",
+        setting: "connectionKinds.azure.entraApp.certificate",
+      });
+      expect(result.fault.message).toContain('environment variable "UNSET_PEM"');
     }
   });
 });

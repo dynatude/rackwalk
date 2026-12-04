@@ -46,7 +46,14 @@
 //   `Network Out Total` of each virtual machine, and `BytesReceivedRate` and `BytesSentRate` of
 //   each network interface, the byte counts turned into bits per second.
 //
-// Authentication acquires an ARM token with the service principal (Req 1.4, 2.2).
+// Authentication acquires an ARM token with the credential of the read mode (Req 1.4, 2.2;
+// keyless-connections design choice 12), `AzureReadAuth`:
+// - `service-principal`: the Cloud_Connection's own `tenantId`, `clientId`, and `clientSecret`,
+//   read from its `CredentialSource` at each request (Stored_Key and configured Cloud_Connections);
+// - `entra-app`: the Rackwalk_Entra_App's client credentials in the Cloud_Connection's tenant
+//   (Always_On). Before an administrator of the tenant gives admin consent, Entra ID issues no
+//   token, and the problem of the authentication error names the admin consent link;
+// - `reader`: a token credential of a Reading_Cloud_Identity (Quick_Connect).
 //
 // Errors. `classifyReadError` maps an ARM `AuthorizationFailed` answer to a refused read (Req 2.25),
 // an identity error, a 401 answer, and missing credentials to an authentication error, a 429 answer
@@ -62,7 +69,7 @@ import { ComputeManagementClient } from "@azure/arm-compute";
 import { ResourceGraphClient } from "@azure/arm-resourcegraph";
 import { MicrosoftResourceHealth } from "@azure/arm-resourcehealth";
 import { ResourceManagementClient } from "@azure/arm-resources";
-import { ClientSecretCredential } from "@azure/identity";
+import { ClientSecretCredential, type TokenCredential } from "@azure/identity";
 import { MetricsClient } from "@azure/monitor-query-metrics";
 import {
   ACTIVITY_FEATURES,
@@ -89,7 +96,7 @@ import {
   zoneOrRegion,
 } from "@rackwalk/contract";
 import type { SecretValue } from "../../config/secrets.js";
-import type { CredentialSource } from "../factory.js";
+import type { CredentialSource, ReaderChanges } from "../factory.js";
 import type {
   ActivityTargets,
   ClassifiedOperationError,
@@ -102,6 +109,7 @@ import {
   OperationCredentialsError,
   SuspendedPowerOffError,
 } from "../vm-operation-support.js";
+import type { EntraAppCredentials } from "./entra-app.js";
 import { isAzureIsolationGroup } from "./network-tags.js";
 import { AZURE_PENDING_TRANSITIONS, type AzurePendingTransitions } from "./pending-transitions.js";
 import { azureInstanceViewState, azurePowerState } from "./power-state.js";
@@ -357,28 +365,27 @@ export interface AzureMetricsBatchApi {
   ): Promise<readonly AzureMetricsResult[]>;
 }
 
-/** What the SDK clients are built from. Holds credential values: never log it. */
+/**
+ * What the SDK clients are built from: a ready token credential of the read mode (keyless-
+ * connections design choice 12) and the subscription. Never log it.
+ */
 export interface AzureApiInput {
-  readonly tenantId: string;
-  readonly clientId: string;
-  readonly clientSecret: string;
+  /** The credential of the read mode: a service principal, the Rackwalk_Entra_App, or a reader. */
+  readonly credential: TokenCredential;
   readonly subscriptionId: string;
   /** The ARM endpoint, without a trailing slash. */
   readonly endpoint: string;
   /** The ARM token scope of the endpoint. */
   readonly scope: string;
+  /** The token scope of the `metrics:getBatch` requests. */
+  readonly metricsScope: string;
   /** The Microsoft Entra ID authority host of the endpoint's cloud. */
   readonly authorityHost: string;
 }
 
-/** Builds the real SDK clients and the service principal credential. */
+/** Builds the real SDK clients from the credential of the read mode. */
 export function createAzureSdkApis(input: AzureApiInput): AzureApis {
-  const credential = new ClientSecretCredential(
-    input.tenantId,
-    input.clientId,
-    input.clientSecret,
-    { authorityHost: input.authorityHost },
-  );
+  const credential = input.credential;
   const options = { endpoint: input.endpoint, credentials: { scopes: [input.scope] } };
   return {
     credential,
@@ -392,9 +399,10 @@ export function createAzureSdkApis(input: AzureApiInput): AzureApis {
       endpoint: input.endpoint,
       scope: input.scope,
     }),
-    // The batch endpoint accepts a token of the ARM audience, the SDK's default scope.
+    // The batch endpoint accepts a token of the ARM audience, the scope of the service principal
+    // and the Rackwalk_Entra_App (keyless-connections criterion 3.13).
     metrics: (endpoint) =>
-      new MetricsClient(endpoint, credential, { credentials: { scopes: [input.scope] } }),
+      new MetricsClient(endpoint, credential, { credentials: { scopes: [input.metricsScope] } }),
   };
 }
 
@@ -1202,6 +1210,13 @@ const RATE_LIMIT_CODES: ReadonlySet<string> = new Set([
   "SubscriptionRequestsThrottled",
 ]);
 
+/** Whether `error` is an error of `@azure/identity`, such as a refused token request. */
+function isIdentityError(error: unknown): boolean {
+  const name =
+    typeof error === "object" && error !== null ? (error as { name?: unknown }).name : undefined;
+  return typeof name === "string" && IDENTITY_ERROR_NAMES.has(name);
+}
+
 /** The status, code, and retry header of an ARM error, read by shape. */
 function restErrorParts(
   error: unknown,
@@ -1410,10 +1425,144 @@ function isNotFound(error: unknown): boolean {
 
 const CREDENTIAL_SETTINGS = ["tenantId", "clientId", "clientSecret", "subscriptionId"] as const;
 
-/** The constructor input of an `AzureClient`. */
-export interface AzureClientInput {
-  /** The Cloud_Connection's read credentials, read at each request (Req 2.7). */
-  readonly credentials: CredentialSource;
+/** The token scope of a Reading_Cloud_Identity's `metrics:getBatch` requests (design choice 9). */
+export const AZURE_METRICS_SCOPE = "https://metrics.monitor.azure.com/.default";
+
+/** The Entra ID error codes that mean Entra ID issues no token of the asked scope. */
+const SCOPED_TOKEN_REFUSAL_CODES = new Set([
+  "invalid_scope",
+  "invalid_resource",
+  "consent_required",
+]);
+
+/** The Entra ID error descriptions that mean the same (consent missing, resource unknown). */
+const SCOPED_TOKEN_REFUSAL_DESCRIPTIONS = /AADSTS(?:65001|500011)\b/;
+
+/**
+ * The error code of a refused token request of another scope (design choice 9): Entra ID's
+ * `error` where it is `invalid_scope`, `invalid_resource`, or `consent_required`, otherwise the
+ * `AADSTS65001` or `AADSTS500011` code that the reason (which holds the description) names;
+ * `undefined` where the request failed in another way.
+ */
+export function azureScopedTokenRefusal(answer: {
+  readonly reason: string;
+  readonly error?: string | undefined;
+}): string | undefined {
+  if (answer.error !== undefined && SCOPED_TOKEN_REFUSAL_CODES.has(answer.error)) {
+    return answer.error;
+  }
+  return SCOPED_TOKEN_REFUSAL_DESCRIPTIONS.exec(answer.reason)?.[0];
+}
+
+/**
+ * Entra ID issues no Azure Monitor metrics token for the Reading_Cloud_Identity (design choice 9).
+ * The message names the identity and is safe to show to Administrators.
+ */
+export class AzureMetricsTokenRefusedError extends Error {
+  override readonly name = "AzureMetricsTokenRefusedError";
+  readonly code: string;
+  constructor(identity: string, code: string) {
+    super(
+      `Microsoft Entra ID issues no Azure Monitor metrics token to Rackwalk's app for ${identity}. ` +
+        "A Quick_Connect Cloud_Connection on Azure reads no Activity_Values.",
+    );
+    this.code = code;
+  }
+}
+
+/** The reader's credential gave no Azure Monitor metrics token, for another reason. */
+class AzureMetricsTokenMissingError extends Error {
+  override readonly name = "AzureMetricsTokenMissingError";
+}
+
+/**
+ * How an `AzureClient` authenticates its reads (keyless-connections design choice 12):
+ * - `service-principal`: the Cloud_Connection's `tenantId`, `clientId`, `clientSecret`, and
+ *   `subscriptionId`, read from the `CredentialSource` at each request (Req 2.7);
+ * - `entra-app`: the Rackwalk_Entra_App's client credentials in `tenantId`, reading
+ *   `subscriptionId`; `app` is `undefined` where the Backend_Configuration names no
+ *   Rackwalk_Entra_App, and then every read fails as an authentication error. Where `tenantId`
+ *   or `subscriptionId` is not given, the client reads it from `credentials` at each request,
+ *   which hold the saved Always_On read credentials of the same names (keyless-connections
+ *   design choice 3);
+ * - `reader`: the token credential of a Reading_Cloud_Identity, reading `subscriptionId`.
+ */
+export type AzureReadAuth =
+  | { readonly kind: "service-principal"; readonly credentials: CredentialSource }
+  | {
+      readonly kind: "entra-app";
+      readonly app: EntraAppCredentials | undefined;
+      readonly tenantId: string | undefined;
+      readonly subscriptionId: string | undefined;
+      readonly credentials?: CredentialSource;
+    }
+  | {
+      readonly kind: "reader";
+      readonly credential: TokenCredential;
+      readonly subscriptionId: string;
+      /**
+       * Announces each change of the Reading_Cloud_Identity; the client then drops its SDK
+       * clients, and the tokens that they cache, before the next request (design choice 7).
+       */
+      readonly subscribe?: ReaderChanges["subscribe"];
+    };
+
+/**
+ * The tenant or subscription of the `entra-app` read mode: the given value, else the saved read
+ * credential of the same name; `undefined` where neither is a non-empty string.
+ */
+export function entraAppValue(
+  auth: Extract<AzureReadAuth, { kind: "entra-app" }>,
+  name: "tenantId" | "subscriptionId",
+): string | undefined {
+  const value = auth[name] ?? auth.credentials?.current()?.[name]?.reveal().trim();
+  return value === undefined || value === "" ? undefined : value;
+}
+
+/** The read mode of an Always_On Cloud_Connection without a Rackwalk_Entra_App to read through. */
+export class AzureEntraAppMissingError extends Error {
+  override readonly name = "AzureEntraAppMissingError";
+  constructor() {
+    super(
+      "The Backend_Configuration names no Rackwalk_Entra_App, through which this Always_On Cloud_Connection reads",
+    );
+  }
+}
+
+/** The constructor input of an `AzureClient`: `auth`, or `credentials` for a service principal. */
+export type AzureClientInput = AzureClientOptions &
+  (
+    | { readonly auth: AzureReadAuth; readonly credentials?: never }
+    | {
+        /** The Cloud_Connection's service principal, read at each request (Req 2.7). */
+        readonly credentials: CredentialSource;
+        readonly auth?: never;
+      }
+  );
+
+/** The service principal of a Cloud_Connection, revealed. Holds a secret: never log it. */
+export interface AzureServicePrincipal {
+  readonly tenantId: string;
+  readonly clientId: string;
+  readonly clientSecret: string;
+  /** The Microsoft Entra ID authority host of the endpoint's cloud. */
+  readonly authorityHost: string;
+}
+
+/** The `ClientSecretCredential` of a service principal. */
+export function azureServicePrincipalCredential(sp: AzureServicePrincipal): TokenCredential {
+  return new ClientSecretCredential(sp.tenantId, sp.clientId, sp.clientSecret, {
+    authorityHost: sp.authorityHost,
+  });
+}
+
+/** The settings of an `AzureClient` apart from its read mode. */
+export interface AzureClientOptions {
+  /**
+   * Builds the credential of the `service-principal` mode. Default
+   * `azureServicePrincipalCredential`; tests pass one that records the values.
+   */
+  readonly servicePrincipalCredential?: (sp: AzureServicePrincipal) => TokenCredential;
   /** The Cloud_Connection's endpoint; the public ARM endpoint where unset. */
   readonly endpoint?: string | undefined;
   /** The clock of the provider order of a read on request. Default the system clock. */
@@ -1431,18 +1580,20 @@ export interface AzureClientInput {
 export class AzureClient
   implements ProviderClient, AzureResourceReadClient, AzureNetworkReadClient
 {
-  readonly #credentials: CredentialSource;
+  readonly #auth: AzureReadAuth;
   readonly #endpoint: ReturnType<typeof azureEndpoint>;
   readonly #clock: Clock;
   readonly #createApis: (input: AzureApiInput) => AzureApis;
   readonly #pending: AzurePendingTransitions;
+  readonly #servicePrincipalCredential: (sp: AzureServicePrincipal) => TokenCredential;
   /**
-   * The APIs of the credential values they were built from, the subscription they read, and the
-   * `metrics:getBatch` client of each regional endpoint built so far.
+   * The APIs of the source they were built from (the service principal's credential values, or
+   * the read mode itself), the subscription they read, and the `metrics:getBatch` client of each
+   * regional endpoint built so far.
    */
   #built:
     | {
-        values: Readonly<Record<string, SecretValue>>;
+        source: unknown;
         apis: AzureApis;
         subscriptionId: string;
         metrics: Map<string, AzureMetricsBatchApi>;
@@ -1450,13 +1601,35 @@ export class AzureClient
     | undefined;
   /** The sizes of each location that answered. */
   readonly #sizes = new Map<string, ReadonlyMap<string, AzureVmSize>>();
+  /**
+   * Reader mode: the metrics token answer for the current Reading_Cloud_Identity, a refusal or
+   * the expiry of the token issued, dropped at each change of reader (design choice 9).
+   */
+  #metricsToken:
+    | { readonly refused: AzureMetricsTokenRefusedError }
+    | { readonly until: number }
+    | undefined;
+  /** Counts the changes of reader, so that an answer of an earlier reader is not kept. */
+  #readerChanges = 0;
 
   constructor(input: AzureClientInput) {
-    this.#credentials = input.credentials;
+    this.#auth =
+      input.auth !== undefined
+        ? input.auth
+        : { kind: "service-principal", credentials: input.credentials };
     this.#endpoint = azureEndpoint(input.endpoint);
     this.#clock = input.clock ?? SYSTEM_CLOCK;
     this.#createApis = input.createApis ?? createAzureSdkApis;
     this.#pending = input.pendingTransitions ?? AZURE_PENDING_TRANSITIONS;
+    this.#servicePrincipalCredential =
+      input.servicePrincipalCredential ?? azureServicePrincipalCredential;
+    if (this.#auth.kind === "reader") {
+      this.#auth.subscribe?.(() => {
+        this.#built = undefined;
+        this.#metricsToken = undefined;
+        this.#readerChanges++;
+      });
+    }
   }
 
   /** Whether a VM Operation is between the requests of the VM (Req 2.17). */
@@ -1476,12 +1649,13 @@ export class AzureClient
         return {
           outcome: "authentication-error",
           problem:
+            this.#consentProblem() ??
             "Microsoft Entra ID gave no Azure Resource Manager token for the service principal",
         };
       }
       return { outcome: "ok" };
     } catch (error) {
-      const classified = classifyAzureError(error);
+      const classified = this.classifyReadError(error);
       if (classified === undefined) {
         return {
           outcome: "provider-error",
@@ -1711,12 +1885,17 @@ export class AzureClient
    * the batches of `azureActivityBatches`, at most `AZURE_BATCHES_IN_FLIGHT` at once. One item per
    * resource with at least one value; the values are measured, not stepped. Reads nothing where
    * `targets.features` holds neither activity feature. A failed request rejects with the SDK's
-   * error, which `classifyReadError` classifies (HTTP 529 as a rate-limit response).
+   * error, which `classifyReadError` classifies (HTTP 529 as a rate-limit response). In reader
+   * mode the Reading_Cloud_Identity's metrics token is checked first (`#checkMetricsToken`), and a
+   * refusal rejects with `AzureMetricsTokenRefusedError` before any request.
    */
   async readActivity(targets: ActivityTargets): Promise<RawActivity[]> {
     const batches = azureActivityBatches(targets);
     if (batches.length === 0) {
       return [];
+    }
+    if (this.#auth.kind === "reader") {
+      await this.#checkMetricsToken(this.#auth.credential);
     }
     const period = azureActivityPeriod(this.#clock.now());
     const options: AzureMetricsQueryOptions = {
@@ -1746,8 +1925,81 @@ export class AzureClient
     return results.flat();
   }
 
+  /**
+   * `classifyAzureError`, except that under the Rackwalk_Entra_App a token that Entra ID refused
+   * gives the problem that names the tenant's admin consent link (keyless-connections criterion
+   * 2.21), and a missing Rackwalk_Entra_App gives an authentication error that says so.
+   */
   classifyReadError(error: unknown): ClassifiedReadError | undefined {
-    return classifyAzureError(error);
+    if (error instanceof AzureEntraAppMissingError) {
+      return { outcome: "authentication-error", problem: error.message };
+    }
+    if (error instanceof AzureMetricsTokenRefusedError) {
+      return { outcome: "provider-error", problem: `${error.message} (${error.code})` };
+    }
+    if (error instanceof AzureMetricsTokenMissingError) {
+      return { outcome: "provider-error", problem: error.message };
+    }
+    const classified = classifyAzureError(error);
+    const consent = this.#consentProblem();
+    if (
+      consent !== undefined &&
+      classified?.outcome === "authentication-error" &&
+      isIdentityError(error)
+    ) {
+      return { outcome: "authentication-error", problem: consent };
+    }
+    return classified;
+  }
+
+  /**
+   * Reader mode (design choice 9): asks the reader's credential for an Azure Monitor metrics
+   * token, which the readers shell gets through the vault's `tokenFor`, unless the current
+   * Reading_Cloud_Identity was refused one or holds one that has not expired. A refusal is kept
+   * until the reader changes, so that Entra ID is not asked again before then.
+   */
+  async #checkMetricsToken(credential: TokenCredential): Promise<void> {
+    const kept = this.#metricsToken;
+    if (kept !== undefined && "refused" in kept) {
+      throw kept.refused;
+    }
+    if (kept !== undefined && kept.until > this.#clock.now()) {
+      return;
+    }
+    const changes = this.#readerChanges;
+    let token: Awaited<ReturnType<TokenCredential["getToken"]>>;
+    try {
+      token = await credential.getToken(AZURE_METRICS_SCOPE);
+    } catch (error) {
+      if (error instanceof AzureMetricsTokenRefusedError && changes === this.#readerChanges) {
+        this.#metricsToken = { refused: error };
+      }
+      throw error;
+    }
+    if (token === null) {
+      throw new AzureMetricsTokenMissingError(
+        "Microsoft Entra ID gave no Azure Monitor metrics token for the Reading_Cloud_Identity",
+      );
+    }
+    if (changes === this.#readerChanges) {
+      this.#metricsToken = { until: token.expiresOnTimestamp };
+    }
+  }
+
+  /**
+   * Under the Rackwalk_Entra_App with a tenant, the problem of a refused token: the app has no
+   * service principal in the tenant until an administrator of the tenant gives admin consent.
+   */
+  #consentProblem(): string | undefined {
+    const auth = this.#auth;
+    if (auth.kind !== "entra-app" || auth.app === undefined) return undefined;
+    const tenantId = entraAppValue(auth, "tenantId");
+    if (tenantId === undefined) return undefined;
+    const link = auth.app.adminConsentUrl(tenantId, this.#endpoint.authorityHost);
+    return (
+      `Microsoft Entra ID gave Rackwalk's app no token for the tenant ${tenantId}. ` +
+      `An administrator of the tenant gives admin consent at ${link}`
+    );
   }
 
   classifyOperationError(error: unknown): ClassifiedOperationError {
@@ -1759,27 +2011,84 @@ export class AzureClient
    * `AzureCredentialsMissingError` where a read credential is missing.
    */
   #apis(): AzureApis {
-    const values = this.#credentials.current();
-    if (this.#built !== undefined && this.#built.values === values) {
+    const auth = this.#auth;
+    // The values of a credential source can change at each request; the other modes are fixed.
+    const source =
+      auth.kind === "service-principal"
+        ? auth.credentials.current()
+        : auth.kind === "entra-app" && auth.credentials !== undefined
+          ? auth.credentials.current()
+          : auth;
+    if (this.#built !== undefined && this.#built.source === source) {
       return this.#built.apis;
     }
-    const missing = CREDENTIAL_SETTINGS.find((setting) => values?.[setting] === undefined);
-    if (values === undefined || missing !== undefined) {
-      throw new AzureCredentialsMissingError(missing ?? CREDENTIAL_SETTINGS[0]);
-    }
-    const reveal = (setting: (typeof CREDENTIAL_SETTINGS)[number]): string =>
-      (values[setting] as SecretValue).reveal();
-    const subscriptionId = reveal("subscriptionId");
+    const { credential, subscriptionId, metricsScope } = this.#readCredential(auth);
     const apis = this.#createApis({
-      tenantId: reveal("tenantId"),
-      clientId: reveal("clientId"),
-      clientSecret: reveal("clientSecret"),
+      credential,
       subscriptionId,
+      metricsScope,
       ...this.#endpoint,
     });
-    this.#built = { values, apis, subscriptionId, metrics: new Map() };
+    this.#built = { source, apis, subscriptionId, metrics: new Map() };
     this.#sizes.clear();
     return apis;
+  }
+
+  /** The credential, the subscription, and the metrics scope of the read mode. */
+  #readCredential(auth: AzureReadAuth): {
+    credential: TokenCredential;
+    subscriptionId: string;
+    metricsScope: string;
+  } {
+    switch (auth.kind) {
+      case "service-principal": {
+        const values = auth.credentials.current();
+        const missing = CREDENTIAL_SETTINGS.find((setting) => values?.[setting] === undefined);
+        if (values === undefined || missing !== undefined) {
+          throw new AzureCredentialsMissingError(missing ?? CREDENTIAL_SETTINGS[0]);
+        }
+        const reveal = (setting: (typeof CREDENTIAL_SETTINGS)[number]): string =>
+          (values[setting] as SecretValue).reveal();
+        return {
+          credential: this.#servicePrincipalCredential({
+            tenantId: reveal("tenantId"),
+            clientId: reveal("clientId"),
+            clientSecret: reveal("clientSecret"),
+            authorityHost: this.#endpoint.authorityHost,
+          }),
+          subscriptionId: reveal("subscriptionId"),
+          metricsScope: this.#endpoint.scope,
+        };
+      }
+      case "entra-app": {
+        if (auth.app === undefined) {
+          throw new AzureEntraAppMissingError();
+        }
+        const tenantId = entraAppValue(auth, "tenantId");
+        if (tenantId === undefined) {
+          throw new AzureCredentialsMissingError("tenantId");
+        }
+        const subscriptionId = entraAppValue(auth, "subscriptionId");
+        if (subscriptionId === undefined) {
+          throw new AzureCredentialsMissingError("subscriptionId");
+        }
+        return {
+          credential: auth.app.forTenant(tenantId, this.#endpoint.authorityHost),
+          subscriptionId,
+          // Always_On keeps the metrics scope of the service principal (criterion 3.13).
+          metricsScope: this.#endpoint.scope,
+        };
+      }
+      case "reader":
+        if (auth.subscriptionId === "") {
+          throw new AzureCredentialsMissingError("subscriptionId");
+        }
+        return {
+          credential: auth.credential,
+          subscriptionId: auth.subscriptionId,
+          metricsScope: AZURE_METRICS_SCOPE,
+        };
+    }
   }
 
   /** The `metrics:getBatch` client of a regional endpoint, for the current APIs. */

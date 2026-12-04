@@ -15,21 +15,25 @@ import {
 } from "@rackwalk/contract";
 import Fastify, { type FastifyInstance, type LightMyRequestResponse } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
+import { FakeTime } from "../../../test/support/fake-runtime.js";
 import {
   createTestSessions,
   type TestSession,
   type TestSessions,
 } from "../../../test/support/test-session.js";
-import { SYSTEM_CLOCK, SYSTEM_TIMERS } from "../../adapters/runtime.js";
+import { type Clock, SYSTEM_CLOCK, SYSTEM_TIMERS, type Timers } from "../../adapters/runtime.js";
 import { SecretResolver } from "../../config/secrets.js";
 import type { ConnectionRuntime } from "../../inventory/inventory-service.js";
 import { registerAccessGate } from "../gate.js";
 import { escapeHtml } from "../pages.js";
 import { SessionClients, type SessionSocket } from "../session-clients.js";
 import { CloudCredentials } from "./credentials.js";
+import type { DevicePoller } from "./device-poller.js";
+import { ConnectionDraftStore } from "./drafts.js";
 import type { CloudSignInContext, CloudSignInFlow, CloudSignInStep } from "./flow.js";
 import {
   CLOUD_SIGN_IN_TEXTS,
+  type CloudIdentityRoutesDrafts,
   connectedMessage,
   flowErrorReason,
   registerCloudIdentityRoutes,
@@ -52,6 +56,7 @@ const FAILING = "failing-cloud" as ConnectionId;
 const THROWING = "throwing-cloud" as ConnectionId;
 const SECRETS = "secret-cloud" as ConnectionId;
 const NO_FLOW = "read-only" as ConnectionId;
+const DEVICE = "device-cloud" as ConnectionId;
 
 const SCRIPTED_DESCRIPTOR: CloudSignInDescriptor = Object.freeze({
   method: "provider",
@@ -147,6 +152,69 @@ const THROWING_FLOW: CloudSignInFlow = Object.freeze({
   callback: async (): Promise<CloudSignInStep> => ({ kind: "failed", reason: "unused" }),
 });
 
+const DEVICE_URL = "https://provider.test/device?user_code=WXYZ-1234";
+const DEVICE_USER_CODE = "WXYZ-1234";
+const DEVICE_INTERVAL_MS = 5_000;
+
+/**
+ * A device-grant sign-in (keyless-connections design choice 2): `begin` answers a `device` step
+ * that expires `expiresInMs` after it; each `poll` takes the next answer of `answers` (`pending`
+ * by default), where `roles` answers a choice of the two roles; `choose` connects.
+ */
+class DeviceFlow implements CloudSignInFlow {
+  readonly descriptor = SCRIPTED_DESCRIPTOR;
+  readonly answers: ("pending" | "roles")[] = [];
+  polls = 0;
+  expiresInMs = 600_000;
+
+  readonly clock: Clock;
+
+  constructor(clock: Clock) {
+    this.clock = clock;
+  }
+
+  #device(flowState: unknown): CloudSignInStep {
+    return {
+      kind: "device",
+      url: DEVICE_URL,
+      userCode: DEVICE_USER_CODE,
+      intervalMs: DEVICE_INTERVAL_MS,
+      expiresAt: (flowState as { expiresAt: number }).expiresAt,
+      flowState,
+    };
+  }
+
+  async begin(): Promise<CloudSignInStep> {
+    return this.#device({
+      deviceCode: "device-code-1",
+      expiresAt: this.clock.now() + this.expiresInMs,
+    });
+  }
+
+  async callback(): Promise<CloudSignInStep> {
+    return { kind: "failed", reason: "unused" };
+  }
+
+  async poll(_ctx: CloudSignInContext, flowState: unknown): Promise<CloudSignInStep> {
+    this.polls += 1;
+    if (this.answers.shift() === "roles") return { kind: "choose", choices: ROLES, flowState };
+    return this.#device(flowState);
+  }
+
+  async choose(
+    _ctx: CloudSignInContext,
+    _flowState: unknown,
+    choiceId: string,
+  ): Promise<CloudSignInStep> {
+    return {
+      kind: "connected",
+      identityName: `device/${choiceId}`,
+      credentials: new CloudCredentials({ token: `rwSecret-device-token-${choiceId}` }),
+      renewable: false,
+    };
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Harness
 // ---------------------------------------------------------------------------------------------
@@ -184,6 +252,14 @@ interface Harness {
   /** The session messages that each Session's socket received, parsed. */
   readonly messages: Map<string, Record<string, unknown>[]>;
   readonly env: Record<string, string | undefined>;
+  readonly device: DeviceFlow;
+  readonly devicePoller: DevicePoller;
+}
+
+interface HarnessOptions {
+  /** The clock and timers of the routes; the system ones by default. */
+  readonly time?: Clock & Timers;
+  readonly drafts?: CloudIdentityRoutesDrafts;
 }
 
 const opened: FastifyInstance[] = [];
@@ -192,8 +268,9 @@ afterEach(async () => {
   for (const app of opened.splice(0)) await app.close();
 });
 
-async function harness(): Promise<Harness> {
+async function harness(options: HarnessOptions = {}): Promise<Harness> {
   const scripted = new ScriptedFlow();
+  const device = new DeviceFlow(options.time ?? SYSTEM_CLOCK);
   const entries = new Map<ConnectionId, ConnectionEntry>([
     [
       SIM,
@@ -238,6 +315,10 @@ async function harness(): Promise<Harness> {
       },
     ],
     [NO_FLOW, { connection: cloudConnection(NO_FLOW, "Read-only"), flow: null }],
+    [
+      DEVICE,
+      { connection: cloudConnection(DEVICE, "Device cloud"), flow: device, settings: NO_SETTINGS },
+    ],
   ]);
   const env: Record<string, string | undefined> = {};
 
@@ -280,7 +361,9 @@ async function harness(): Promise<Harness> {
     audit: sessions.audit,
     publicUrl: PUBLIC_URL,
   });
-  await registerCloudIdentityRoutes(app, {
+  const { devicePoller } = await registerCloudIdentityRoutes(app, {
+    ...(options.time === undefined ? {} : { clock: options.time, timers: options.time }),
+    ...(options.drafts === undefined ? {} : { drafts: options.drafts }),
     connections: {
       connection: (id) => {
         const entry = entries.get(id);
@@ -305,6 +388,8 @@ async function harness(): Promise<Harness> {
     scripted,
     messages,
     env,
+    device,
+    devicePoller,
   };
 }
 
@@ -738,5 +823,137 @@ describe("DELETE /api/cloud-identities/:connectionId", () => {
     });
     expect(crossOrigin.statusCode).toBe(403);
     expect(stateFor(h, member, SIM)?.state).toBe("connected");
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The device step and drafts (keyless-connections task 12.2; design choices 2 and 5)
+// ---------------------------------------------------------------------------------------------
+
+/** Lets settled promises be handled. */
+async function flush(): Promise<void> {
+  for (let round = 0; round < 5; round += 1) {
+    await new Promise<void>((done) => setImmediate(done));
+  }
+}
+
+function progressOf(h: Harness, session: TestSession): Record<string, unknown>[] {
+  return messagesOf(h, session).filter(({ type }) => type === "cloud-sign-in-progress");
+}
+
+describe("a Cloud_Sign_In with a device step", () => {
+  it("answers a 302 to the verification URL and sends the user code to the Session's sockets", async () => {
+    const time = new FakeTime(Date.now());
+    const h = await harness({ time });
+    const member = h.sessions.start("Member");
+    const response = await start(h, member, DEVICE);
+    expect(response.statusCode).toBe(302);
+    expect(response.headers.location).toBe(DEVICE_URL);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(messagesOf(h, member)).toStrictEqual([
+      {
+        type: "cloud-sign-in-progress",
+        connectionId: DEVICE,
+        stage: "approve",
+        userCode: DEVICE_USER_CODE,
+        expiresAt: time.now() + 600_000,
+      },
+    ]);
+    expect(h.devicePoller.size).toBe(1);
+    expect(entries(h)).toStrictEqual([]);
+  });
+
+  it("offers a polled choice in the opener and answers a JSON choice with 204", async () => {
+    const time = new FakeTime(Date.now());
+    const h = await harness({ time });
+    const member = h.sessions.start("Member");
+    h.device.answers.push("roles");
+    expect((await start(h, member, DEVICE)).statusCode).toBe(302);
+    time.advance(DEVICE_INTERVAL_MS);
+    await flush();
+    const choice = progressOf(h, member).find(({ stage }) => stage === "choose");
+    expect(choice).toStrictEqual({
+      type: "cloud-sign-in-progress",
+      connectionId: DEVICE,
+      stage: "choose",
+      pendingId: expect.any(String),
+      choices: ROLES,
+    });
+    expect(h.devicePoller.size).toBe(0);
+
+    const chosen = await h.app.inject({
+      method: "POST",
+      url: AUTH_PATHS.cloudSignInChoose,
+      headers: {
+        cookie: member.cookie,
+        origin: PUBLIC_URL,
+        accept: "application/json",
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      payload: new URLSearchParams({
+        pendingId: String(choice?.pendingId),
+        choice: "role-reader",
+      }).toString(),
+    });
+    expect(chosen.statusCode).toBe(204);
+    expect(chosen.body).toBe("");
+    expect(messagesOf(h, member).at(-1)).toStrictEqual({
+      type: "cloud-sign-in-result",
+      connectionId: DEVICE,
+      outcome: "connected",
+    });
+    expect(stateFor(h, member, DEVICE)).toMatchObject({
+      state: "connected",
+      identityName: "device/role-reader",
+    });
+    expect(entries(h)).toMatchObject([
+      { eventType: "cloud-sign-in", cloudIdentity: "device/role-reader", outcome: "Succeeded" },
+    ]);
+  });
+
+  it("stops polling once the pending Cloud_Sign_In expires", async () => {
+    const time = new FakeTime(Date.now());
+    const h = await harness({ time });
+    const member = h.sessions.start("Member");
+    // The approval expires after 12 seconds: polls at 5 and 10 seconds, none after.
+    h.device.expiresInMs = 12_000;
+    expect((await start(h, member, DEVICE)).statusCode).toBe(302);
+    for (let step = 0; step < 6; step += 1) {
+      time.advance(DEVICE_INTERVAL_MS);
+      await flush();
+    }
+    expect(h.device.polls).toBe(2);
+    expect(h.devicePoller.size).toBe(0);
+    expect(stateFor(h, member, DEVICE)?.state).toBe("none");
+  });
+});
+
+describe("GET /auth/cloud/drafts/:draftId/start", () => {
+  it("runs the flow for the Session's own draft and refuses another Session's draft", async () => {
+    const time = new FakeTime(Date.now());
+    const store = new ConnectionDraftStore({ clock: time, timers: time, flowFor: () => undefined });
+    // The drafts' flow is the harness's scripted flow, known once the harness exists.
+    let draftFlow: CloudSignInFlow | undefined;
+    const h = await harness({ time, drafts: { store, flowFor: () => draftFlow } });
+    draftFlow = h.scripted;
+    const owner = h.sessions.start("Administrator");
+    const other = h.sessions.start("Administrator");
+    const draft = store.open(owner.session.key, {
+      connectionId: "draft-connection" as ConnectionId,
+      connectionKind: "quick-connect",
+      adapterType: "azure",
+      name: "New subscription",
+    });
+    const url = AUTH_PATHS.cloudSignInDraftStart.replace(":draftId", draft.draftId);
+
+    const refused = await h.app.inject({ method: "GET", url, headers: { cookie: other.cookie } });
+    expect(refused.statusCode).toBe(404);
+    expect(refused.body).toContain(escapeHtml(CLOUD_SIGN_IN_TEXTS.unknownDraft));
+    expect(h.scripted.calls).toStrictEqual([]);
+    expect(messagesOf(h, other)).toStrictEqual([]);
+
+    const accepted = await h.app.inject({ method: "GET", url, headers: { cookie: owner.cookie } });
+    expect(stateOf(accepted)).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(h.scripted.calls.map(({ step }) => step)).toStrictEqual(["begin"]);
   });
 });

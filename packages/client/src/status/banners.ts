@@ -32,9 +32,27 @@ export interface ConnectionRef {
   dataHalls: DataHallId[];
 }
 
+/** Why a Stale_Indicator shows when it is not only the age of the data (design choice 8). */
+export type StaleReason = "no-reader";
+
+/**
+ * The text of the `no-reader` reason, which the Stale_Indicator and the AccountPanel show
+ * (keyless-connections design choice 8, criterion 2.12).
+ */
+export const NO_READER_TEXT = "Nobody who can read this account is connected.";
+
+/** The label of the control beside the `no-reader` reason that starts the Cloud_Sign_In. */
+export const NO_READER_CONNECT_LABEL = "Connect";
+
 /** The Stale_Indicator of one Cloud_Connection, with the time of its last successful refresh. */
 export interface StaleIndicator extends ConnectionRef {
   lastRefresh: LastRefresh;
+  /**
+   * Present only for a Quick_Connect Cloud_Connection in the No_Reader state: nobody who can read
+   * the account is connected (keyless-connections design choice 8, criterion 2.12). Absent for
+   * every other status, so their model stays as it was.
+   */
+  reason?: StaleReason;
 }
 
 /**
@@ -97,7 +115,8 @@ export function unavailableText(connectionName: string): string {
 /**
  * The indicators and banners at the estimated server time `serverNow`, each list in order of
  * Cloud_Connection name and then identifier:
- * - a Stale_Indicator for each Cloud_Connection for which `isStale` holds (Req 6.4, 6.8);
+ * - a Stale_Indicator for each Cloud_Connection for which `isStale` holds (Req 6.4, 6.8), or whose
+ *   status carries `noReader`, then with `reason: "no-reader"` (keyless-connections Req 2.12);
  * - a refresh notice for each other Cloud_Connection whose read requests are failing or that has
  *   had no successful refresh yet (Req 7.1; design choice 19);
  * - an Unavailable_Banner for each Cloud_Connection marked Unavailable (Req 7.2, 7.3).
@@ -115,7 +134,11 @@ export function bannerModel(
       continue;
     }
     const lastRefresh = lastRefreshOf(status);
-    if (isStale(status, serverNow)) {
+    if (status.noReader === true) {
+      // Shown at once, because the reason is known; never the Unavailable_Banner on its own
+      // account (keyless-connections design choice 8).
+      model.staleIndicators.push({ ...ref, lastRefresh, reason: "no-reader" });
+    } else if (isStale(status, serverNow)) {
       model.staleIndicators.push({ ...ref, lastRefresh });
     } else if (status.readRequestsFailing || status.lastSuccessfulRefresh === null) {
       model.refreshNotices.push({

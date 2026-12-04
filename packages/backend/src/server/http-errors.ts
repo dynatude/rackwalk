@@ -121,7 +121,9 @@ export interface AdminErrorResponse {
  * (design choice 6); an apply or export naming no Data_Hall is a 404 with the Cloud_Connection
  * identifier and the Region name (Req 3.19, 5.10); a failed audit write (Req 4.2) and a missing
  * credential key, which only the Backend_Configuration can supply, are 503s; and a change that
- * failed after its Audit_Entry and was rolled back (Req 4.3) is a 500 with its reason. Each field
+ * failed after its Audit_Entry and was rolled back (Req 4.3) is a 500 with its reason. Of the
+ * keyless-connections kinds, a refused stored key and a Connection_Kind that is not offered are
+ * 400s, and a missing ConnectionDraft or ownership check is a 409, like an expired upload. Each field
  * is copied by name, so nothing else of the error reaches the body.
  */
 export function adminErrorResponse(error: AdminError): AdminErrorResponse {
@@ -138,8 +140,13 @@ export function adminErrorResponse(error: AdminError): AdminErrorResponse {
           })),
         },
       };
+    case "stored-keys-refused":
+    case "kind-not-offered":
+      return { statusCode: 400, body: { ...httpErrorBody(400, error.message), kind: error.kind } };
     case "defined-in-configuration":
     case "upload-not-found":
+    case "draft-not-found":
+    case "ownership-not-verified":
       return { statusCode: 409, body: { ...httpErrorBody(409, error.message), kind: error.kind } };
     case "not-found":
       return { statusCode: 404, body: { ...httpErrorBody(404, error.message), kind: error.kind } };

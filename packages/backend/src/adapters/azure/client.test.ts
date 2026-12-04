@@ -1,3 +1,4 @@
+import { ClientSecretCredential } from "@azure/identity";
 import type { ItemKey, ProviderId } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { SecretValue } from "../../config/secrets.js";
@@ -152,12 +153,13 @@ describe("AzureClient.authenticate", () => {
     expect(await client.authenticate()).toEqual({ outcome: "ok" });
     expect(fake.calls.scopes).toEqual(["https://management.azure.com/.default"]);
     expect(fake.calls.built[0]).toMatchObject({
-      tenantId: "tenant",
-      clientId: "client",
-      clientSecret: SECRET,
       subscriptionId: SUB,
       endpoint: AZURE_PUBLIC_ARM_ENDPOINT,
+      // The service principal keeps today's scopes, the metrics scope included (Req 3.13).
+      scope: "https://management.azure.com/.default",
+      metricsScope: "https://management.azure.com/.default",
     });
+    expect(fake.calls.built[0]?.credential).toBeInstanceOf(ClientSecretCredential);
   });
 
   it("reports a rejected service principal as an authentication error without the secret", async () => {
@@ -196,7 +198,8 @@ describe("AzureClient.authenticate", () => {
     await client.authenticate();
     held.set(values("rotated"));
     await client.authenticate();
-    expect(fake.calls.built.map((input) => input.clientSecret)).toEqual([SECRET, "rotated"]);
+    expect(fake.calls.built).toHaveLength(2);
+    expect(fake.calls.built[1]?.credential).not.toBe(fake.calls.built[0]?.credential);
   });
 });
 

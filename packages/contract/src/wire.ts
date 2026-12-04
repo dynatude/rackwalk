@@ -12,8 +12,10 @@
 import { z } from "zod";
 import {
   CLOUD_IDENTITIES_MESSAGE_TYPE,
+  CLOUD_SIGN_IN_PROGRESS_MESSAGE_TYPE,
   CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
   type CloudIdentitiesMessage,
+  type CloudSignInProgressMessage,
   type CloudSignInResultMessage,
 } from "./access.js";
 import type { CapabilitySet } from "./capability.js";
@@ -577,6 +579,8 @@ export interface OpenDataHallsAck {
  * acknowledgement (`isOpenDataHallsAck`) and the session messages of access-and-audit, which carry
  * the Cloud_Identity status of the Session (`isCloudIdentitiesMessage`, access-and-audit Req 3.9)
  * and the result of a Cloud_Sign_In (`isCloudSignInResultMessage`, access-and-audit Req 3.11),
+ * the progress of a Cloud_Sign_In that waits at the provider (`isCloudSignInProgressMessage`,
+ * keyless-connections design choice 2),
  * and the status change of one of the Session's Operations (`isOperationUpdateMessage`,
  * vm-operations Req 5.22).
  */
@@ -585,6 +589,7 @@ export type StateSyncServerMessage =
   | OpenDataHallsAck
   | CloudIdentitiesMessage
   | CloudSignInResultMessage
+  | CloudSignInProgressMessage
   | OperationUpdateMessage;
 
 /** Whether a server message is the acknowledgement of an `OpenDataHallsMessage`. */
@@ -604,6 +609,16 @@ export function isCloudSignInResultMessage(
   message: StateSyncServerMessage,
 ): message is CloudSignInResultMessage {
   return "type" in message && message.type === CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE;
+}
+
+/**
+ * Whether a server message carries the progress of a Cloud_Sign_In that waits at the provider
+ * (keyless-connections design choice 2).
+ */
+export function isCloudSignInProgressMessage(
+  message: StateSyncServerMessage,
+): message is CloudSignInProgressMessage {
+  return "type" in message && message.type === CLOUD_SIGN_IN_PROGRESS_MESSAGE_TYPE;
 }
 
 /** Whether a server message carries the status change of one Operation (vm-operations Req 5.22). */
@@ -644,19 +659,27 @@ type ServerMessageTypesDiffer = ExpectTrue<
     OpenDataHallsAck["type"],
     CloudIdentitiesMessage["type"],
     CloudSignInResultMessage["type"],
+    CloudSignInProgressMessage["type"],
     OperationUpdateMessage["type"],
   ] extends [
     Exclude<
       OpenDataHallsAck["type"],
       | CloudIdentitiesMessage["type"]
       | CloudSignInResultMessage["type"]
+      | CloudSignInProgressMessage["type"]
       | OperationUpdateMessage["type"]
     >,
     Exclude<
       CloudIdentitiesMessage["type"],
-      CloudSignInResultMessage["type"] | OperationUpdateMessage["type"]
+      | CloudSignInResultMessage["type"]
+      | CloudSignInProgressMessage["type"]
+      | OperationUpdateMessage["type"]
     >,
-    Exclude<CloudSignInResultMessage["type"], OperationUpdateMessage["type"]>,
+    Exclude<
+      CloudSignInResultMessage["type"],
+      CloudSignInProgressMessage["type"] | OperationUpdateMessage["type"]
+    >,
+    Exclude<CloudSignInProgressMessage["type"], OperationUpdateMessage["type"]>,
     OperationUpdateMessage["type"],
   ]
     ? true

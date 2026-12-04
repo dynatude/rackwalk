@@ -63,10 +63,23 @@ function name(commonName: string): Buffer {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Makes a self-signed certificate and its private key (file header). */
-export function selfSignedCertificate(now: number = Date.now()): SelfSignedCertificate {
-  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const signatureAlgorithm = sequence(oid("1.2.840.10045.4.3.2"));
+/**
+ * Makes a self-signed certificate and its private key (file header). With `keyType` `"rsa"`, the
+ * key is RSA 2048 signed with sha256WithRSAEncryption, as an Entra app certificate is
+ * (keyless-connections tasks.md, task 4.2).
+ */
+export function selfSignedCertificate(
+  now: number = Date.now(),
+  keyType: "ec" | "rsa" = "ec",
+): SelfSignedCertificate {
+  const { publicKey, privateKey } =
+    keyType === "rsa"
+      ? generateKeyPairSync("rsa", { modulusLength: 2048 })
+      : generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const signatureAlgorithm =
+    keyType === "rsa"
+      ? sequence(oid("1.2.840.113549.1.1.11"), Buffer.from([0x05, 0x00]))
+      : sequence(oid("1.2.840.10045.4.3.2"));
   // A positive serial number of 16 bytes whose first byte is not zero.
   const serial = randomBytes(16);
   serial[0] = ((serial[0] ?? 0) & 0x7f) | 0x40;

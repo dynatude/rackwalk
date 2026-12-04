@@ -12,7 +12,10 @@
 // client reads the `CredentialSource` before each request, so values that the Inventory_Service
 // reads again apply to the next request. For a `roleArn` it calls STS `AssumeRole` through the
 // Rackwalk_Backend's own AWS identity (the SDK's default credential chain) and keeps the temporary
-// credentials until five minutes before they expire. No value is logged or put in a message.
+// credentials until five minutes before they expire. The `AssumeRole` input comes from
+// `assumeRoleInput` (keyless-connections design choices 10 and 11): a saved Cloud_Connection sends
+// the deployment's ExternalId and `rackwalk-<id>`, a Backend_Configuration one `rackwalk-read`.
+// No value is logged or put in a message.
 //
 // Reads.
 // - `authenticate` sends `DescribeRegions`, a read-only call. A refusal for lack of permission
@@ -101,6 +104,7 @@ import {
   type AwsResourceList,
   type AwsResourceReadClient,
   COMPUTE_KINDS,
+  type ConnectionId,
   type ErrorCategory,
   type IncompleteResourceRegion,
   type ItemKey,
@@ -117,7 +121,7 @@ import {
   tagEntries,
   zoneOrRegion,
 } from "@rackwalk/contract";
-import type { CredentialSource } from "../factory.js";
+import type { CredentialSource, ReaderChanges } from "../factory.js";
 import type {
   ActivityTargets,
   ClassifiedOperationError,
@@ -130,6 +134,7 @@ import {
   OperationCredentialsError,
   SuspendedPowerOffError,
 } from "../vm-operation-support.js";
+import { type AssumeRoleOrigin, assumeRoleInput } from "./assume-role-input.js";
 import { AWS_ISOLATION_GROUP_TAG_KEY, awsInterfaceRecordOf } from "./network-tags.js";
 import { awsInstanceIsVm, awsPowerState } from "./power-state.js";
 import { type AwsStatusInput, awsStatus } from "./status.js";
@@ -702,13 +707,33 @@ export interface AwsClientInput {
    * `AssumeRole`). Default `us-east-1`.
    */
   readonly homeRegion?: string;
+  /**
+   * Where the Cloud_Connection comes from, which decides the `AssumeRole` input
+   * (`assumeRoleInput`; keyless-connections criteria 2.15 and 3.4), and the deployment's ExternalId
+   * that a saved Cloud_Connection sends. Absent means a Backend_Configuration Cloud_Connection.
+   */
+  readonly assumeRole?: AwsAssumeRoleInput;
+}
+
+/** The parts of an `AwsClientInput` that decide the `AssumeRole` input. */
+export interface AwsAssumeRoleInput {
+  readonly origin: AssumeRoleOrigin;
+  /** The ExternalIdStore's `get`; needed for a saved Cloud_Connection with a `roleArn`. */
+  readonly deploymentExternalId?: () => string;
 }
 
 /** The time before their expiration at which assumed-role credentials are renewed. */
 const RENEW_BEFORE_MS = 5 * 60 * 1_000;
 
-/** The name of the role session of the read client. */
-const ROLE_SESSION_NAME = "rackwalk-read";
+/**
+ * The origin of a client constructed without `assumeRole`: a Backend_Configuration
+ * Cloud_Connection, whose role session name is `CONFIGURED_ROLE_SESSION_NAME` and whose identifier the input
+ * does not use.
+ */
+const CONFIGURED_ORIGIN: AssumeRoleOrigin = Object.freeze({
+  kind: "configured",
+  id: "" as ConnectionId,
+});
 
 /** The most instance types that one `DescribeInstanceTypes` request may name. */
 const INSTANCE_TYPES_PER_REQUEST = 100;
@@ -746,6 +771,7 @@ export class AwsClient implements ProviderClient, AwsResourceReadClient, AwsNetw
   readonly #sdk: AwsSdk;
   readonly #clock: Clock;
   readonly #homeRegion: string;
+  readonly #assumeRoleOf: AwsAssumeRoleInput;
   #resolved: ResolvedCredentials | undefined;
   #pending: { values: CredentialValues; promise: Promise<ResolvedCredentials> } | undefined;
   /** The EC2 client of each Region, for the credentials in `#resolved`. */
@@ -762,6 +788,32 @@ export class AwsClient implements ProviderClient, AwsResourceReadClient, AwsNetw
     this.#sdk = input.sdk ?? AWS_SDK;
     this.#clock = input.clock ?? SYSTEM_CLOCK;
     this.#homeRegion = input.homeRegion ?? "us-east-1";
+    this.#assumeRoleOf = input.assumeRole ?? { origin: CONFIGURED_ORIGIN };
+    // A Quick_Connect reader source announces each change of reader: the resolved credentials
+    // and the SDK clients built for them go before the next request (keyless-connections
+    // design choice 7).
+    const changes = input.credentials as Partial<ReaderChanges>;
+    if (typeof changes.subscribe === "function") {
+      changes.subscribe(() => {
+        this.#dropResolved();
+        this.#resolved = undefined;
+        this.#pending = undefined;
+      });
+    }
+  }
+
+  /** Destroys and drops the SDK clients built for the resolved credentials. */
+  #dropResolved(): void {
+    for (const client of [
+      ...this.#clients.values(),
+      ...this.#explorers.values(),
+      ...this.#cloudWatches.values(),
+    ]) {
+      client.destroy?.();
+    }
+    this.#clients = new Map();
+    this.#explorers = new Map();
+    this.#cloudWatches = new Map();
   }
 
   async authenticate(): Promise<AuthResult> {
@@ -1360,16 +1412,7 @@ export class AwsClient implements ProviderClient, AwsResourceReadClient, AwsNetw
   async #current(): Promise<ResolvedCredentials> {
     const resolved = await this.#credentials();
     if (this.#resolved !== resolved) {
-      for (const client of [
-        ...this.#clients.values(),
-        ...this.#explorers.values(),
-        ...this.#cloudWatches.values(),
-      ]) {
-        client.destroy?.();
-      }
-      this.#clients = new Map();
-      this.#explorers = new Map();
-      this.#cloudWatches = new Map();
+      this.#dropResolved();
       this.#resolved = resolved;
     }
     return resolved;
@@ -1419,7 +1462,7 @@ export class AwsClient implements ProviderClient, AwsResourceReadClient, AwsNetw
     }
     // Requests that run at once share one AssumeRole.
     if (this.#pending?.values !== values) {
-      const promise = this.#assumeRole(values, roleArn);
+      const promise = this.#assumeRole(values);
       this.#pending = { values, promise };
       promise.then(
         () => this.#clearPending(promise),
@@ -1435,13 +1478,20 @@ export class AwsClient implements ProviderClient, AwsResourceReadClient, AwsNetw
     }
   }
 
-  async #assumeRole(values: CredentialValues, roleArn: string): Promise<ResolvedCredentials> {
+  async #assumeRole(values: CredentialValues): Promise<ResolvedCredentials> {
+    // The caller found a `roleArn`, so the input is defined. A saved Cloud_Connection without the
+    // deployment's ExternalId is a wiring fault, which throws through as it is.
+    const { origin, deploymentExternalId } = this.#assumeRoleOf;
+    const input = assumeRoleInput(origin, values, deploymentExternalId);
+    if (input === undefined) {
+      throw new AwsCredentialError("missing");
+    }
     const sts = this.#sdk.sts(this.#homeRegion);
     let output: { Credentials?: AssumedCredentials };
     try {
-      output = (await sts.send(
-        new AssumeRoleCommand({ RoleArn: roleArn, RoleSessionName: ROLE_SESSION_NAME }),
-      )) as { Credentials?: AssumedCredentials };
+      output = (await sts.send(new AssumeRoleCommand({ ...input }))) as {
+        Credentials?: AssumedCredentials;
+      };
     } catch (error) {
       throw new AwsCredentialError("assume-role-failed", error);
     } finally {

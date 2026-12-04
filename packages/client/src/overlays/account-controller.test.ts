@@ -2,14 +2,13 @@ import type { CloudIdentityStatus, ConnectionId } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import {
   CLOUD_SIGN_IN_CLIENT_TEXTS,
-  type DisconnectFetch,
   POPUP_CLOSED_GRACE_MS,
   POPUP_POLL_INTERVAL_MS,
   type PopupTimers,
   type SessionMessage,
 } from "../access/cloud-sign-in.js";
 import { BackendHttpError, type SentResponse } from "../transport/backend-client.js";
-import { createAccountController, signOutTarget } from "./account-controller.js";
+import { type AccountFetch, createAccountController, signOutTarget } from "./account-controller.js";
 
 const BASE = "https://rackwalk.example.com";
 const LAB = "lab" as ConnectionId;
@@ -70,7 +69,7 @@ function fakeTimers() {
 function setup(
   options: {
     popup?: { closed: boolean } | null;
-    fetch?: DisconnectFetch;
+    fetch?: AccountFetch;
     post?: () => Promise<SentResponse>;
   } = {},
 ) {

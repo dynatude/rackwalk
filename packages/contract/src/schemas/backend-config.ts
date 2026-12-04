@@ -22,6 +22,7 @@ import { z } from "zod";
 import {
   ACTIVITY_INTERVAL_DEFAULT_SECONDS,
   type CloudAdapterType,
+  CONNECTION_KINDS,
   type SecretReference,
 } from "../connection.js";
 import { HEALTH_RULE_SUMMARY_MAX_LENGTH, HEALTH_RULE_SUMMARY_MIN_LENGTH } from "../extension.js";
@@ -575,6 +576,8 @@ export const adminAwsCloudSignInSchema = z.strictObject({
         .string({ error: "The AWS accountId must be 12 digits" })
         .regex(/^\d{12}$/, { error: "The AWS accountId must be 12 digits" })
         .optional(),
+      /** The role of a Quick_Connect Cloud_Connection (keyless-connections design choice 3). */
+      roleName: nonBlank("The AWS roleName").optional(),
     })
     .optional(),
   credentials: z.strictObject({ clientSecret: adminSecretValueSchema.optional() }).optional(),
@@ -600,10 +603,27 @@ export const adminAzureCloudSignInSchema = z.strictObject({
     .strictObject({
       tenantId: nonBlank("The Cloud_Sign_In tenantId").optional(),
       clientId: nonBlank("The Cloud_Sign_In clientId").optional(),
+      /** The subscription of a Quick_Connect Cloud_Connection (keyless-connections design choice 3). */
+      subscriptionId: nonBlank("The Cloud_Sign_In subscriptionId").optional(),
     })
     .optional(),
   credentials: z.strictObject({ clientSecret: adminSecretValueSchema.optional() }).optional(),
 });
+
+/**
+ * The fields of an AWS or Azure admin request that keyless-connections adds (design choices 3
+ * and 5): the Connection_Kind, absent meaning `stored-key` so that the requests of before keep
+ * their meaning, and the ConnectionDraft whose Cloud_Sign_In the create request takes over. Both
+ * stay absent where the request gives none, so a request without them parses as before.
+ */
+const adminKeylessShape = {
+  connectionKind: z
+    .enum(CONNECTION_KINDS, {
+      error: `connectionKind must be one of ${CONNECTION_KINDS.join(", ")}`,
+    })
+    .optional(),
+  draftId: nonBlank("A ConnectionDraft identifier").optional(),
+};
 
 /**
  * A create or change request for a Cloud_Connection (administration design choice 4). The
@@ -631,6 +651,7 @@ export const adminConnectionRequestSchema = z.discriminatedUnion(
     }),
     z.strictObject({
       ...adminRequestShape,
+      ...adminKeylessShape,
       adapterType: z.literal("aws"),
       credentials: adminAwsCredentialsSchema.optional(),
       cloudSignIn: adminAwsCloudSignInSchema.optional(),
@@ -639,6 +660,7 @@ export const adminConnectionRequestSchema = z.discriminatedUnion(
     }),
     z.strictObject({
       ...adminRequestShape,
+      ...adminKeylessShape,
       adapterType: z.literal("azure"),
       endpoint: webUrl("The Azure endpoint").optional(),
       credentials: adminAzureCredentialsSchema.optional(),
@@ -967,6 +989,58 @@ export const secretStoreConfigSchema = z.strictObject({
 });
 
 // ---------------------------------------------------------------------------------------------
+// Connection_Kinds (keyless-connections design choice 4)
+// ---------------------------------------------------------------------------------------------
+
+/** The values of the Stored_Keys_Setting; absent means `allowed` (keyless-connections Req 3.5). */
+export const STORED_KEYS_SETTINGS = ["allowed", "refused"] as const;
+
+/**
+ * Always_On on AWS (keyless-connections Req 2.14): the ARN of the Rackwalk_AWS_Role, which the
+ * trust policy names, and the S3 URL of the published Reader_Template. The ConfigLoader checks the
+ * ARN pattern and the S3 URL form and names the setting on failure.
+ */
+export const connectionKindsAwsConfigSchema = z.strictObject({
+  rackwalkRoleArn: text("connectionKinds.aws.rackwalkRoleArn"),
+  readerTemplateUrl: text("connectionKinds.aws.readerTemplateUrl"),
+});
+
+/** The issue message of a Rackwalk_Entra_App that names both credentials or neither. */
+export const ENTRA_APP_CREDENTIAL_MESSAGE =
+  "connectionKinds.azure.entraApp needs exactly one of certificate and clientSecret";
+
+/**
+ * The Rackwalk_Entra_App (keyless-connections Req 2.18, 2.20): its client ID, and exactly one
+ * credential, a certificate (a PEM with the certificate and its private key) or a client secret,
+ * each a Secret_Reference. A plain-text value parses to the plain-text marker, for which the
+ * ConfigLoader aborts startup.
+ */
+export const entraAppConfigSchema = z
+  .strictObject({
+    clientId: text("connectionKinds.azure.entraApp.clientId"),
+    certificate: credentialConfigSchema.optional(),
+    clientSecret: credentialConfigSchema.optional(),
+  })
+  .refine((app) => (app.certificate === undefined) !== (app.clientSecret === undefined), {
+    error: ENTRA_APP_CREDENTIAL_MESSAGE,
+  });
+
+/**
+ * The `connectionKinds` section of the Backend_Configuration (keyless-connections design choice
+ * 4): the Stored_Keys_Setting, Always_On on AWS, and the Rackwalk_Entra_App. Strict, so a
+ * misspelled setting inside it is refused.
+ */
+export const connectionKindsConfigSchema = z.strictObject({
+  storedKeys: z
+    .enum(STORED_KEYS_SETTINGS, {
+      error: `connectionKinds.storedKeys must be one of ${STORED_KEYS_SETTINGS.join(", ")}`,
+    })
+    .optional(),
+  aws: connectionKindsAwsConfigSchema.optional(),
+  azure: z.strictObject({ entraApp: entraAppConfigSchema.optional() }).optional(),
+});
+
+// ---------------------------------------------------------------------------------------------
 // The Backend_Configuration
 // ---------------------------------------------------------------------------------------------
 
@@ -994,6 +1068,8 @@ export const backendConfigSchema = z.strictObject({
   access: accessConfigSchema.optional(),
   /** The Audit_Log output (access-and-audit Req 5.6). */
   audit: auditConfigSchema.optional(),
+  /** The Connection_Kinds that the deployment offers (keyless-connections design choice 4). */
+  connectionKinds: connectionKindsConfigSchema.optional(),
 });
 
 /** The Backend_Configuration as the file gives it, before defaults. */
@@ -1052,6 +1128,15 @@ export type AuditConfig = z.output<typeof auditConfigSchema>;
 
 /** The audit output: a file or the standard output. */
 export type AuditOutputConfig = z.output<typeof auditOutputConfigSchema>;
+
+/** The `connectionKinds` section. */
+export type ConnectionKindsConfig = z.output<typeof connectionKindsConfigSchema>;
+
+/** The Rackwalk_Entra_App settings. */
+export type EntraAppConfig = z.output<typeof entraAppConfigSchema>;
+
+/** The Stored_Keys_Setting. */
+export type StoredKeysSetting = (typeof STORED_KEYS_SETTINGS)[number];
 
 // ---------------------------------------------------------------------------------------------
 // Compile-time checks

@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import {
   COMPUTE_KINDS,
   type ConnectionId,
+  type ConnectionKindsConfig,
   type LayoutDefinition,
   type SecretReference,
 } from "@rackwalk/contract";
@@ -15,7 +16,10 @@ import { fakeAdapterRuntime } from "../../test/support/fake-runtime.js";
 import { MemoryAuditOutput } from "../../test/support/memory-audit-output.js";
 import { type AdapterConstructors, simulatedAdapterConstructor } from "../adapters/factory.js";
 import { createAuditLog } from "../audit/audit-log.js";
-import type { SessionKey } from "../auth/session-store.js";
+import { CloudCredentials } from "../auth/cloud-identity/credentials.js";
+import { ConnectionDraftStore } from "../auth/cloud-identity/drafts.js";
+import { CloudIdentityVault } from "../auth/cloud-identity/vault.js";
+import type { SessionKey, UserId } from "../auth/session-store.js";
 import { SecretResolver } from "../config/secrets.js";
 import { startupFaultReport, validateConfig } from "../config/validate-config.js";
 import { computeExtension } from "../extensions/compute.js";
@@ -98,6 +102,29 @@ class StorageDown extends Error {
  * An `aws` adapter type for the tests that save an AWS Cloud_Connection: the Simulated_Adapter
  * under the AWS Cloud_Connection, so nothing contacts AWS.
  */
+/** The Simulated_Adapter under an AWS or Azure Cloud_Connection, so nothing contacts the cloud. */
+const simulatedUnder: NonNullable<AdapterConstructors["aws"]> = (connection, context) =>
+  simulatedAdapterConstructor(
+    {
+      ...connection,
+      simSettings: {
+        seed: 3,
+        hideHosts: false,
+        regionCount: 1,
+        availabilityZonesPerRegion: 1,
+        hostsPerAvailabilityZone: 1,
+        vmsPerAvailabilityZone: 1,
+        extensionCounts: {},
+      },
+    },
+    context,
+  );
+/** ws and zure adapter types over the Simulated_Adapter. */
+const FAKE_CLOUDS: AdapterConstructors = {
+  simulated: simulatedAdapterConstructor,
+  aws: simulatedUnder,
+  azure: simulatedUnder,
+};
 const FAKE_AWS: AdapterConstructors = {
   simulated: simulatedAdapterConstructor,
   aws: (connection, context) =>
@@ -119,7 +146,12 @@ const FAKE_AWS: AdapterConstructors = {
 };
 
 async function harness(
-  options: { constructors?: AdapterConstructors; inventoryConstructors?: AdapterConstructors } = {},
+  options: {
+    constructors?: AdapterConstructors;
+    inventoryConstructors?: AdapterConstructors;
+    connectionKinds?: ConnectionKindsConfig;
+    deploymentExternalId?: () => string;
+  } = {},
 ) {
   const loaded = validateConfig(
     withAccessAndAudit({
@@ -174,6 +206,13 @@ async function harness(
   const output = new MemoryAuditOutput();
   await output.open();
   const audit = createAuditLog({ output, clock: time });
+  const drafts = new ConnectionDraftStore({ clock: time, timers: time, flowFor: () => undefined });
+  const vault = new CloudIdentityVault({
+    clock: time,
+    timers: time,
+    connections: () => [],
+    flowFor: () => undefined,
+  });
   const settings = {
     registry: config.registry,
     layoutOptions: resolveLayoutOptions({
@@ -202,8 +241,27 @@ async function harness(
     refreshInterval: config.refreshInterval,
     runtime,
     ...(options.constructors !== undefined ? { constructors: options.constructors } : {}),
+    ...(options.connectionKinds !== undefined ? { connectionKinds: options.connectionKinds } : {}),
+    ...(options.deploymentExternalId !== undefined
+      ? { deploymentExternalId: options.deploymentExternalId }
+      : {}),
+    drafts,
+    vault,
+    publicUrl: "https://rackwalk.example.com/",
   });
-  return { service, store, storage, definitions, inventory, sync, emissions, output, time };
+  return {
+    service,
+    store,
+    storage,
+    definitions,
+    inventory,
+    sync,
+    emissions,
+    output,
+    time,
+    drafts,
+    vault,
+  };
 }
 
 type Harness = Awaited<ReturnType<typeof harness>>;
@@ -664,5 +722,680 @@ describe("AdministrationService Layout_Definitions", () => {
     expect(h.sync.state(id)?.settings.layoutDefinitions).toEqual(
       h.definitions.layoutDefinitions(id),
     );
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Validation by Connection_Kind (keyless-connections task 14.1; design choices 3, 4, 10, 13)
+// ---------------------------------------------------------------------------------------------
+
+const AWS_ALWAYS_ON_SETUP = {
+  aws: {
+    rackwalkRoleArn: "arn:aws:iam::123456789012:role/rackwalk-backend",
+    readerTemplateUrl: "https://bucket.s3.us-east-1.amazonaws.com/rackwalk-reader.template.json",
+  },
+} as ConnectionKindsConfig;
+const ENTRA_APP_SETUP = {
+  azure: {
+    entraApp: {
+      clientId: "00000000-0000-0000-0000-000000000000",
+      clientSecret: { secretRef: { env: "RACKWALK_ENTRA_SECRET" } },
+    },
+  },
+} as ConnectionKindsConfig;
+const AWS_SIGN_IN = {
+  options: {
+    region: "eu-west-1",
+    issuerUrl: "https://example.awsapps.com/start",
+    accountId: "123456789012",
+  },
+};
+const ROLE_ARN = "arn:aws:iam::123456789012:role/RackwalkReader";
+
+/** The Administrator with the Session whose ConnectionDrafts a request may name. */
+const SESSION_ACTOR: AdminActor = {
+  ...ACTOR,
+  session: { key: SESSION, userId: "admin-1-user" as UserId },
+};
+
+/** Opens an AWS Quick_Connect draft of SESSION and completes its `setup-aws` sign-in. */
+function completedAwsDraft(h: Harness, token = "aws-identity-token"): string {
+  const opened = h.service.createDraft(
+    {
+      adapterType: "aws",
+      connectionKind: "quick-connect",
+      name: "Quick",
+      region: AWS_SIGN_IN.options.region,
+      issuerUrl: AWS_SIGN_IN.options.issuerUrl,
+    },
+    SESSION,
+  );
+  if (!opened.ok) throw new Error(JSON.stringify(opened.error));
+  h.drafts.complete(SESSION, opened.value.draftId, {
+    kind: "setup",
+    identity: {
+      identityName: "ada@example.com",
+      credentials: new CloudCredentials(token),
+      renewable: false,
+    },
+    selection: { accountId: "123456789012", roleName: "ReadOnly" },
+  });
+  return opened.value.draftId;
+}
+
+/** The issues of an invalid request; fails the test where the request was not rejected so. */
+function issuesOf(result: { ok: boolean; error?: unknown }): { path?: unknown; message: string }[] {
+  const error = result.error as { kind?: string; issues?: { path?: unknown; message: string }[] };
+  expect(error?.kind).toBe("invalid-request");
+  return error.issues ?? [];
+}
+
+describe("AdministrationService validation by Connection_Kind", () => {
+  it("saves an AWS Always_On Cloud_Connection with the roleArn as its only read credential", async () => {
+    const h = await harness({
+      constructors: FAKE_AWS,
+      inventoryConstructors: FAKE_AWS,
+      connectionKinds: AWS_ALWAYS_ON_SETUP,
+    });
+    const created = await h.service.create(
+      {
+        adapterType: "aws",
+        connectionKind: "always-on",
+        name: "Always on",
+        credentials: { roleArn: ROLE_ARN },
+        cloudSignIn: AWS_SIGN_IN,
+      },
+      ACTOR,
+    );
+    if (!created.ok) throw new Error(JSON.stringify(created.error));
+    await h.service.idle();
+    expect(created.value.connection).toMatchObject({
+      connectionKind: "always-on",
+      credentialNames: ["roleArn"],
+    });
+    expect(h.store.get(created.value.connection.id)?.connection.connectionKind).toBe("always-on");
+  });
+
+  it("refuses AWS Always_On where the deployment does not set it up, and Azure keyless kinds without the Rackwalk_Entra_App", async () => {
+    const h = await harness();
+    const aws = await h.service.create(
+      {
+        adapterType: "aws",
+        connectionKind: "always-on",
+        name: "Always on",
+        credentials: { roleArn: ROLE_ARN },
+        cloudSignIn: AWS_SIGN_IN,
+      },
+      ACTOR,
+    );
+    expect(aws.ok ? undefined : aws.error.kind).toBe("kind-not-offered");
+    for (const connectionKind of ["quick-connect", "always-on"]) {
+      const azure = await h.service.create(
+        { adapterType: "azure", connectionKind, name: "Azure" },
+        ACTOR,
+      );
+      expect(azure.ok ? undefined : azure.error.kind).toBe("kind-not-offered");
+    }
+    expect(h.store.load().connections).toEqual([]);
+  });
+
+  it("checks the roleArn of AWS Always_On and refuses an access key there", async () => {
+    const h = await harness({ connectionKinds: AWS_ALWAYS_ON_SETUP });
+    const badArn = await h.service.create(
+      {
+        adapterType: "aws",
+        connectionKind: "always-on",
+        name: "Always on",
+        credentials: { roleArn: "arn:aws:iam::12345:user/someone" },
+        cloudSignIn: AWS_SIGN_IN,
+      },
+      ACTOR,
+    );
+    expect(issuesOf(badArn).map((issue) => issue.path)).toEqual([["credentials", "roleArn"]]);
+    const accessKey = await h.service.create(
+      {
+        adapterType: "aws",
+        connectionKind: "always-on",
+        name: "Always on",
+        credentials: { accessKeyId: "AKIAEXAMPLE", secretAccessKey: SECRET },
+        cloudSignIn: AWS_SIGN_IN,
+      },
+      ACTOR,
+    );
+    expect(issuesOf(accessKey).map((issue) => issue.path)).toEqual([
+      ["credentials", "accessKeyId"],
+      ["credentials", "secretAccessKey"],
+      ["credentials", "roleArn"],
+    ]);
+  });
+
+  it("demands a completed draft of AWS Quick_Connect, no key, and refuses a credential there", async () => {
+    const h = await harness();
+    const quick = await h.service.create(
+      {
+        adapterType: "aws",
+        connectionKind: "quick-connect",
+        name: "Quick",
+        cloudSignIn: { options: { ...AWS_SIGN_IN.options, roleName: "ReadOnly" } },
+      },
+      SESSION_ACTOR,
+    );
+    expect(quick.ok ? undefined : quick.error.kind).toBe("draft-not-found");
+    const draftId = completedAwsDraft(h);
+    const withKey = await h.service.create(
+      {
+        adapterType: "aws",
+        connectionKind: "quick-connect",
+        draftId,
+        credentials: { roleArn: ROLE_ARN },
+      },
+      SESSION_ACTOR,
+    );
+    expect(issuesOf(withKey).map((issue) => issue.path)).toEqual([["credentials", "roleArn"]]);
+  });
+
+  it("drops clientId from the Azure Cloud_Sign_In settings exactly where the Rackwalk_Entra_App is named", async () => {
+    const body = {
+      adapterType: "azure",
+      credentials: {
+        tenantId: "tenant",
+        clientId: "client",
+        clientSecret: SECRET,
+        subscriptionId: "subscription",
+      },
+      cloudSignIn: { options: { tenantId: "tenant" } },
+    };
+    const withApp = await (await harness({ connectionKinds: ENTRA_APP_SETUP })).service.create(
+      body,
+      ACTOR,
+    );
+    expect(issuesOf(withApp).map((issue) => issue.path)).toEqual([["name"]]);
+    const withoutApp = await (await harness()).service.create(body, ACTOR);
+    expect(issuesOf(withoutApp).map((issue) => issue.path)).toEqual([
+      ["name"],
+      ["cloudSignIn", "options", "clientId"],
+    ]);
+  });
+
+  it("needs the tenant and subscription of Azure Quick_Connect and Always_On", async () => {
+    const h = await harness({ connectionKinds: ENTRA_APP_SETUP });
+    // Azure Quick_Connect takes its tenant and subscription from its draft.
+    const quick = await h.service.create(
+      { adapterType: "azure", connectionKind: "quick-connect", name: "Quick" },
+      ACTOR,
+    );
+    expect(quick.ok ? undefined : quick.error.kind).toBe("draft-not-found");
+    const alwaysOn = await h.service.create(
+      {
+        adapterType: "azure",
+        connectionKind: "always-on",
+        name: "Always on",
+        credentials: { tenantId: "tenant", clientSecret: SECRET },
+        cloudSignIn: { options: { tenantId: "tenant" } },
+      },
+      ACTOR,
+    );
+    expect(issuesOf(alwaysOn).map((issue) => issue.path)).toEqual([
+      ["credentials", "clientSecret"],
+      ["credentials", "subscriptionId"],
+    ]);
+  });
+
+  it("drops the stored credentials that a new Connection_Kind does not hold", async () => {
+    const h = await harness({
+      constructors: FAKE_AWS,
+      inventoryConstructors: FAKE_AWS,
+      connectionKinds: AWS_ALWAYS_ON_SETUP,
+    });
+    const created = await h.service.create(
+      {
+        adapterType: "aws",
+        name: "Keyed",
+        credentials: { accessKeyId: "AKIAEXAMPLE", secretAccessKey: SECRET },
+        cloudSignIn: AWS_SIGN_IN,
+      },
+      ACTOR,
+    );
+    if (!created.ok) throw new Error(JSON.stringify(created.error));
+    await h.service.idle();
+    const id = created.value.connection.id;
+    expect(created.value.connection.connectionKind).toBe("stored-key");
+
+    const quick = await h.service.change(
+      id,
+      {
+        adapterType: "aws",
+        connectionKind: "quick-connect",
+        cloudSignIn: { options: { roleName: "ReadOnly" } },
+      },
+      ACTOR,
+    );
+    if (!quick.ok) throw new Error(JSON.stringify(quick.error));
+    await h.service.idle();
+    expect(quick.value.connection).toMatchObject({
+      connectionKind: "quick-connect",
+      credentialNames: [],
+    });
+    expect(h.storage.loadCredentials(id)).toEqual([]);
+
+    const alwaysOn = await h.service.change(
+      id,
+      { adapterType: "aws", connectionKind: "always-on", credentials: { roleArn: ROLE_ARN } },
+      ACTOR,
+    );
+    if (!alwaysOn.ok) throw new Error(JSON.stringify(alwaysOn.error));
+    await h.service.idle();
+    expect(alwaysOn.value.connection).toMatchObject({
+      connectionKind: "always-on",
+      credentialNames: ["roleArn"],
+    });
+  });
+
+  it("tests an AWS Cloud_Connection as a saved one, with the deployment's ExternalId", async () => {
+    const seen: { kind: string | undefined; externalId: string | undefined }[] = [];
+    const recording: AdapterConstructors = {
+      ...FAKE_AWS,
+      aws: (connection, context) => {
+        seen.push({
+          kind: connection.connectionKind,
+          externalId: context.deploymentExternalId?.(),
+        });
+        return (FAKE_AWS.aws as NonNullable<AdapterConstructors["aws"]>)(connection, context);
+      },
+    };
+    const h = await harness({
+      constructors: recording,
+      connectionKinds: AWS_ALWAYS_ON_SETUP,
+      deploymentExternalId: () => "external-id-of-the-deployment",
+    });
+    const tested = await h.service.test({
+      values: {
+        adapterType: "aws",
+        connectionKind: "always-on",
+        name: "Always on",
+        credentials: { roleArn: ROLE_ARN },
+        cloudSignIn: AWS_SIGN_IN,
+      },
+    });
+    expect(tested.ok).toBe(true);
+    expect(seen).toEqual([{ kind: "always-on", externalId: "external-id-of-the-deployment" }]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The Stored_Keys_Setting (keyless-connections task 14.2; design choice 14)
+// ---------------------------------------------------------------------------------------------
+
+describe("AdministrationService Stored_Keys_Setting", () => {
+  const REFUSED = { storedKeys: "refused" } as ConnectionKindsConfig;
+  const AZURE_KEY = {
+    adapterType: "azure",
+    name: "Azure key",
+    credentials: {
+      tenantId: "11111111-1111-1111-1111-111111111111",
+      clientId: "22222222-2222-2222-2222-222222222222",
+      clientSecret: SECRET,
+      subscriptionId: "33333333-3333-3333-3333-333333333333",
+    },
+    cloudSignIn: {
+      options: {
+        tenantId: "11111111-1111-1111-1111-111111111111",
+        clientId: "22222222-2222-2222-2222-222222222222",
+      },
+    },
+  };
+  const AWS_KEY = {
+    adapterType: "aws",
+    name: "AWS key",
+    credentials: { accessKeyId: "AKIAEXAMPLE", secretAccessKey: SECRET },
+    cloudSignIn: AWS_SIGN_IN,
+  };
+
+  it("rejects a create with an AWS access key or an Azure client secret, before any Audit_Entry", async () => {
+    const h = await harness({ connectionKinds: REFUSED });
+    for (const body of [AWS_KEY, AZURE_KEY]) {
+      const result = await h.service.create(body, ACTOR);
+      expect(result.ok ? undefined : result.error).toEqual({
+        kind: "stored-keys-refused",
+        message: "This deployment does not accept stored keys.",
+      });
+    }
+    const tested = await h.service.test({ values: AWS_KEY });
+    expect(tested.ok ? undefined : tested.error.kind).toBe("stored-keys-refused");
+    expect(h.store.load().connections).toEqual([]);
+    expect(h.output.entries).toEqual([]);
+  });
+
+  it("saves a roleArn, and rejects a change that adds an access key to it", async () => {
+    const h = await harness({
+      constructors: FAKE_AWS,
+      inventoryConstructors: FAKE_AWS,
+      connectionKinds: REFUSED,
+    });
+    const created = await h.service.create(
+      {
+        adapterType: "aws",
+        name: "Role",
+        credentials: { roleArn: ROLE_ARN },
+        cloudSignIn: AWS_SIGN_IN,
+      },
+      ACTOR,
+    );
+    if (!created.ok) throw new Error(JSON.stringify(created.error));
+    await h.service.idle();
+    const id = created.value.connection.id;
+    expect(h.service.connections().find((view) => view.id === id)?.storedKeysRefused).toBe(
+      undefined,
+    );
+    const entries = h.output.entries.length;
+    const changed = await h.service.change(
+      id,
+      { adapterType: "aws", credentials: { accessKeyId: "AKIAEXAMPLE", secretAccessKey: SECRET } },
+      ACTOR,
+    );
+    expect(changed.ok ? undefined : changed.error.kind).toBe("stored-keys-refused");
+    expect(h.store.get(id)?.view.credentialNames).toEqual(["roleArn"]);
+    expect(h.output.entries.length).toBe(entries);
+  });
+
+  it("allows stored keys where the setting is absent", async () => {
+    const h = await harness();
+    const result = await h.service.create(AWS_KEY, ACTOR);
+    expect(result.ok ? undefined : result.error.kind).not.toBe("stored-keys-refused");
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// ConnectionDrafts, Quick_Connect saves, the Azure ownership check, and the connection setup
+// (keyless-connections task 14.3; design choices 5, 12, and 16)
+// ---------------------------------------------------------------------------------------------
+
+describe("AdministrationService ConnectionDrafts and the Azure ownership check", () => {
+  const TENANT = "AAAAAAAA-1111-1111-1111-111111111111";
+  const SUBSCRIPTION = "33333333-3333-3333-3333-333333333333";
+  const BOTH_SETUPS = {
+    aws: AWS_ALWAYS_ON_SETUP.aws,
+    azure: ENTRA_APP_SETUP.azure,
+  } as ConnectionKindsConfig;
+
+  function alwaysOnBody(draftId: string | undefined, subscriptionId = SUBSCRIPTION) {
+    return {
+      adapterType: "azure",
+      connectionKind: "always-on",
+      name: "Azure always on",
+      credentials: { tenantId: TENANT.toLowerCase(), subscriptionId },
+      cloudSignIn: { options: { tenantId: TENANT.toLowerCase() } },
+      ...(draftId !== undefined ? { draftId } : {}),
+    };
+  }
+
+  /** Opens an Azure Always_On draft of SESSION and completes its ownership check. */
+  function verifiedDraft(h: Harness, session = SESSION): { draftId: string; connectionId: string } {
+    const opened = h.service.createDraft(
+      {
+        adapterType: "azure",
+        connectionKind: "always-on",
+        name: "Azure always on",
+        tenantId: TENANT,
+        subscriptionId: SUBSCRIPTION,
+      },
+      session,
+    );
+    if (!opened.ok) throw new Error(JSON.stringify(opened.error));
+    h.drafts.complete(session, opened.value.draftId, {
+      kind: "ownership",
+      tenantId: TENANT,
+      subscriptionId: SUBSCRIPTION,
+      identityName: "ada@example.com",
+    });
+    return opened.value;
+  }
+
+  it("gives the ConnectionSetupView of the deployment", async () => {
+    const h = await harness({
+      connectionKinds: BOTH_SETUPS,
+      deploymentExternalId: () => "external-id-of-the-deployment",
+    });
+    const view = h.service.connectionSetup();
+    expect(view.storedKeysAllowed).toBe(true);
+    expect(view.aws.alwaysOn).toMatchObject({
+      rackwalkRoleArn: "arn:aws:iam::123456789012:role/rackwalk-backend",
+      externalId: "external-id-of-the-deployment",
+    });
+    expect(view.aws.alwaysOn?.quickCreateLink).toContain(
+      "param_ExternalId=external-id-of-the-deployment",
+    );
+    expect(view.aws.alwaysOn?.trustPolicy).toContain("external-id-of-the-deployment");
+    expect(view.aws.alwaysOn?.readPolicy).toContain("ec2:Describe");
+    expect(view.azure.entraApp).toEqual({
+      clientId: "00000000-0000-0000-0000-000000000000",
+      redirectUri: "https://rackwalk.example.com/auth/cloud/callback",
+    });
+    expect(JSON.stringify(view)).not.toContain("RACKWALK_ENTRA_SECRET");
+
+    const plain = await harness({ connectionKinds: { storedKeys: "refused" } });
+    expect(plain.service.connectionSetup()).toEqual({
+      storedKeysAllowed: false,
+      aws: { alwaysOn: null },
+      azure: { entraApp: null },
+    });
+  });
+
+  it("opens a draft of the Session with an identifier that stays used, and refuses one that needs no sign-in", async () => {
+    const h = await harness();
+    const opened = h.service.createDraft(
+      {
+        adapterType: "aws",
+        connectionKind: "quick-connect",
+        name: "Quick",
+        region: "eu-west-1",
+        issuerUrl: "https://example.awsapps.com/start",
+      },
+      SESSION,
+    );
+    if (!opened.ok) throw new Error(JSON.stringify(opened.error));
+    const { draftId, connectionId } = opened.value;
+    expect(h.store.isUsed(connectionId)).toBe(true);
+    expect(h.drafts.find(SESSION, draftId)?.connectionId).toBe(connectionId);
+    expect(h.drafts.find(OTHER_SESSION, draftId)).toBeUndefined();
+    expect(h.output.entries).toEqual([]);
+
+    const missing = h.service.createDraft(
+      { adapterType: "aws", connectionKind: "quick-connect", name: "Quick" },
+      SESSION,
+    );
+    expect(issuesOf(missing).map((issue) => issue.path)).toEqual([["region"], ["issuerUrl"]]);
+    const storedKey = h.service.createDraft(
+      { adapterType: "aws", connectionKind: "stored-key", name: "Keyed" },
+      SESSION,
+    );
+    expect(issuesOf(storedKey).map((issue) => issue.path)).toEqual([["connectionKind"]]);
+    const azure = h.service.createDraft(
+      { adapterType: "azure", connectionKind: "quick-connect", name: "Azure" },
+      SESSION,
+    );
+    expect(azure.ok ? undefined : azure.error.kind).toBe("kind-not-offered");
+  });
+
+  it("saves AWS Quick_Connect from its draft, connects the draft's Cloud_Identity, and audits in order", async () => {
+    const h = await harness({ constructors: FAKE_CLOUDS, inventoryConstructors: FAKE_CLOUDS });
+    const draftId = completedAwsDraft(h);
+    const connectionId = h.drafts.find(SESSION, draftId)?.connectionId;
+    const created = await h.service.create(
+      { adapterType: "aws", connectionKind: "quick-connect", draftId },
+      SESSION_ACTOR,
+    );
+    if (!created.ok) throw new Error(JSON.stringify(created.error));
+    await h.service.idle();
+
+    const view = created.value.connection;
+    expect(view).toMatchObject({
+      id: connectionId,
+      name: "Quick",
+      connectionKind: "quick-connect",
+      credentialNames: [],
+    });
+    expect(view.cloudSignIn?.options).toEqual({
+      region: "eu-west-1",
+      issuerUrl: "https://example.awsapps.com/start",
+      accountId: "123456789012",
+      roleName: "ReadOnly",
+    });
+    expect(h.storage.loadCredentials(view.id)).toEqual([]);
+    expect(h.vault.readerCredentials(SESSION, view.id)?.reveal()).toBe("aws-identity-token");
+    expect(h.output.entries).toMatchObject([
+      { eventType: "cloud-connection-created", outcome: "Accepted" },
+      { eventType: "cloud-sign-in", outcome: "Succeeded", cloudIdentity: "ada@example.com" },
+    ]);
+    expect(h.output.lines.join("")).not.toContain("aws-identity-token");
+    // The draft was taken over, so it saves nothing a second time.
+    expect(h.drafts.find(SESSION, draftId)).toBeUndefined();
+    const again = await h.service.create(
+      { adapterType: "aws", connectionKind: "quick-connect", draftId },
+      SESSION_ACTOR,
+    );
+    expect(again.ok ? undefined : again.error.kind).toBe("draft-not-found");
+  });
+
+  it("finds no draft of another Session, and none for a request without a Session", async () => {
+    const h = await harness({ constructors: FAKE_CLOUDS, inventoryConstructors: FAKE_CLOUDS });
+    const draftId = completedAwsDraft(h);
+    const other: AdminActor = {
+      ...ACTOR,
+      session: { key: OTHER_SESSION, userId: "someone-else" as UserId },
+    };
+    for (const actor of [other, ACTOR]) {
+      const result = await h.service.create(
+        { adapterType: "aws", connectionKind: "quick-connect", draftId },
+        actor,
+      );
+      expect(result.ok ? undefined : result.error.kind).toBe("draft-not-found");
+    }
+    expect(h.store.load().connections).toEqual([]);
+    expect(h.output.entries).toEqual([]);
+  });
+
+  it("refuses an Azure Quick_Connect selection that cannot read the whole subscription", async () => {
+    const h = await harness({
+      constructors: FAKE_CLOUDS,
+      inventoryConstructors: FAKE_CLOUDS,
+      connectionKinds: ENTRA_APP_SETUP,
+    });
+    const opened = h.service.createDraft(
+      { adapterType: "azure", connectionKind: "quick-connect", name: "Azure quick" },
+      SESSION,
+    );
+    if (!opened.ok) throw new Error(JSON.stringify(opened.error));
+    const complete = (qualifies: boolean) =>
+      h.drafts.complete(SESSION, opened.value.draftId, {
+        kind: "setup",
+        identity: {
+          identityName: "ada@example.com",
+          credentials: new CloudCredentials(`azure-token-${qualifies}`),
+          renewable: true,
+        },
+        selection: { tenantId: TENANT, subscriptionId: SUBSCRIPTION, qualifies },
+      });
+    const body = {
+      adapterType: "azure",
+      connectionKind: "quick-connect",
+      draftId: opened.value.draftId,
+    };
+
+    complete(false);
+    const refused = await h.service.create(body, SESSION_ACTOR);
+    expect(issuesOf(refused)).toEqual([
+      {
+        path: ["draftId"],
+        message:
+          "Your sign-in cannot read the whole subscription, so Rackwalk could not read it through you.",
+      },
+    ]);
+    expect(h.store.load().connections).toEqual([]);
+    expect(h.output.entries).toEqual([]);
+
+    complete(true);
+    const created = await h.service.create(body, SESSION_ACTOR);
+    if (!created.ok) throw new Error(JSON.stringify(created.error));
+    await h.service.idle();
+    expect(created.value.connection).toMatchObject({
+      id: opened.value.connectionId,
+      connectionKind: "quick-connect",
+      credentialNames: [],
+      cloudSignIn: { options: { tenantId: TENANT, subscriptionId: SUBSCRIPTION } },
+    });
+  });
+
+  it("saves Azure Always_On only with a matching ownership check of the Session, not older than 10 minutes", async () => {
+    const h = await harness({
+      constructors: FAKE_CLOUDS,
+      inventoryConstructors: FAKE_CLOUDS,
+      connectionKinds: ENTRA_APP_SETUP,
+    });
+    const unverified = await h.service.create(alwaysOnBody(undefined), SESSION_ACTOR);
+    expect(unverified.ok ? undefined : unverified.error.kind).toBe("ownership-not-verified");
+
+    const wrongSubscription = verifiedDraft(h);
+    const mismatch = await h.service.create(
+      alwaysOnBody(wrongSubscription.draftId, "44444444-4444-4444-4444-444444444444"),
+      SESSION_ACTOR,
+    );
+    expect(mismatch.ok ? undefined : mismatch.error.kind).toBe("ownership-not-verified");
+
+    const otherSession = verifiedDraft(h, OTHER_SESSION);
+    const foreign = await h.service.create(alwaysOnBody(otherSession.draftId), SESSION_ACTOR);
+    expect(foreign.ok ? undefined : foreign.error.kind).toBe("ownership-not-verified");
+
+    const stale = verifiedDraft(h);
+    h.time.advance(10 * 60_000);
+    const expired = await h.service.create(alwaysOnBody(stale.draftId), SESSION_ACTOR);
+    expect(expired.ok ? undefined : expired.error.kind).toBe("ownership-not-verified");
+    expect(h.store.load().connections).toEqual([]);
+    expect(h.output.entries).toEqual([]);
+
+    // The tenant is compared without regard to letter case.
+    const fresh = verifiedDraft(h);
+    const created = await h.service.create(alwaysOnBody(fresh.draftId), SESSION_ACTOR);
+    if (!created.ok) throw new Error(JSON.stringify(created.error));
+    await h.service.idle();
+    expect(created.value.connection).toMatchObject({
+      id: fresh.connectionId,
+      connectionKind: "always-on",
+      credentialNames: ["subscriptionId", "tenantId"],
+    });
+    expect(h.drafts.find(SESSION, fresh.draftId)).toBeUndefined();
+  });
+
+  it("needs the ownership check for a change of the Azure Always_On subscription, not for a rename", async () => {
+    const h = await harness({
+      constructors: FAKE_CLOUDS,
+      inventoryConstructors: FAKE_CLOUDS,
+      connectionKinds: ENTRA_APP_SETUP,
+    });
+    const created = await h.service.create(alwaysOnBody(verifiedDraft(h).draftId), SESSION_ACTOR);
+    if (!created.ok) throw new Error(JSON.stringify(created.error));
+    await h.service.idle();
+    const id = created.value.connection.id;
+
+    const renamed = await h.service.change(
+      id,
+      { adapterType: "azure", name: "Renamed", credentials: { tenantId: TENANT } },
+      SESSION_ACTOR,
+    );
+    if (!renamed.ok) throw new Error(JSON.stringify(renamed.error));
+    await h.service.idle();
+
+    const entries = h.output.entries.length;
+    const moved = await h.service.change(
+      id,
+      {
+        adapterType: "azure",
+        credentials: { subscriptionId: "44444444-4444-4444-4444-444444444444" },
+      },
+      SESSION_ACTOR,
+    );
+    expect(moved.ok ? undefined : moved.error.kind).toBe("ownership-not-verified");
+    expect(h.output.entries.length).toBe(entries);
+    expect(h.store.get(id)?.view.name).toBe("Renamed");
   });
 });

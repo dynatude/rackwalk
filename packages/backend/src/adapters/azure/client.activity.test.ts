@@ -21,7 +21,13 @@ import {
 } from "../../../test/support/mock-azure-client.js";
 import { SecretValue } from "../../config/secrets.js";
 import type { ActivityComponent } from "../production-adapter.js";
-import { AzureClient, azureActivityPeriod } from "./client.js";
+import {
+  AZURE_METRICS_SCOPE,
+  AzureClient,
+  AzureMetricsTokenRefusedError,
+  azureActivityPeriod,
+  azureScopedTokenRefusal,
+} from "./client.js";
 
 const SP = Object.freeze({
   current: () => ({
@@ -284,5 +290,97 @@ describe("AzureClient.readActivity grouping, periods, and errors (task 30.3)", (
       outcome: "rate-limited",
       retryPeriod: 12_000,
     });
+  });
+});
+
+describe("AzureClient.readActivity under a Reading_Cloud_Identity (keyless-connections task 13.7)", () => {
+  const compute: ComputeItems = {
+    regions: [],
+    availabilityZones: [],
+    entities: [vm("eastus", 0)],
+  };
+  const features = [ACTIVITY_FEATURES.vmActivity];
+
+  /** A reader credential that answers the metrics scope with `answer` and counts the asks. */
+  function reader(answer: () => Promise<{ token: string; expiresOnTimestamp: number } | null>) {
+    const asked: string[] = [];
+    const listeners: (() => void)[] = [];
+    const credential = {
+      getToken: async (scopes: string | string[]) => {
+        const scope = typeof scopes === "string" ? scopes : (scopes[0] ?? "");
+        if (scope === AZURE_METRICS_SCOPE) asked.push(scope);
+        return scope === AZURE_METRICS_SCOPE
+          ? answer()
+          : { token: "arm", expiresOnTimestamp: NOW + 3_600_000 };
+      },
+    };
+    const mock = mockAzureApis({ vms: [] });
+    const client = new AzureClient({
+      auth: {
+        kind: "reader",
+        credential,
+        subscriptionId: AZURE_MOCK_SUBSCRIPTION,
+        subscribe: (listener) => {
+          listeners.push(listener);
+          return () => {};
+        },
+      },
+      createApis: mock.createApis,
+      clock,
+    });
+    const changeReader = () => {
+      for (const listener of listeners) listener();
+    };
+    return { client, mock, asked, changeReader };
+  }
+
+  it("reads with the metrics token issued, and asks again only after it expires", async () => {
+    const { client, mock, asked } = reader(async () => ({
+      token: "metrics",
+      expiresOnTimestamp: NOW + 3_600_000,
+    }));
+    await client.readActivity({ compute, features });
+    await client.readActivity({ compute, features });
+    expect(asked).toEqual([AZURE_METRICS_SCOPE]);
+    expect(mock.requestsOf("metrics.queryResources")).toHaveLength(2);
+  });
+
+  it("keeps a refusal until the reader changes, with the problem and the error code", async () => {
+    const { client, mock, asked, changeReader } = reader(async () => {
+      throw new AzureMetricsTokenRefusedError("ana@contoso.com", "invalid_resource");
+    });
+
+    const refused = await client.readActivity({ compute, features }).catch((e: unknown) => e);
+    expect(client.classifyReadError(refused)).toEqual({
+      outcome: "provider-error",
+      problem:
+        "Microsoft Entra ID issues no Azure Monitor metrics token to Rackwalk's app for ana@contoso.com. A Quick_Connect Cloud_Connection on Azure reads no Activity_Values. (invalid_resource)",
+    });
+    expect(mock.requestsOf("metrics.queryResources")).toEqual([]);
+
+    // No second request to Entra ID before the reader changes.
+    await expect(client.readActivity({ compute, features })).rejects.toBe(refused);
+    expect(asked).toHaveLength(1);
+
+    changeReader();
+    await client.readActivity({ compute, features }).catch(() => undefined);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("recognizes the Entra ID refusals of a token of another scope", () => {
+    expect(azureScopedTokenRefusal({ reason: "x", error: "invalid_scope" })).toBe("invalid_scope");
+    expect(azureScopedTokenRefusal({ reason: "x", error: "consent_required" })).toBe(
+      "consent_required",
+    );
+    expect(
+      azureScopedTokenRefusal({
+        reason: "failed: AADSTS65001: no consent",
+        error: "invalid_grant",
+      }),
+    ).toBe("AADSTS65001");
+    expect(azureScopedTokenRefusal({ reason: "failed: AADSTS500011: not found" })).toBe(
+      "AADSTS500011",
+    );
+    expect(azureScopedTokenRefusal({ reason: "could not be reached" })).toBeUndefined();
   });
 });

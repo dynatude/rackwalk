@@ -129,6 +129,16 @@ export interface CloudSignInSettings {
   credentials: Record<string, SecretReference>;
 }
 
+/**
+ * The Connection_Kinds of a saved AWS or Azure Cloud_Connection (keyless-connections design,
+ * choice 3): Quick_Connect reads with the Cloud_Identity of a signed-in User, Always_On reads
+ * through a role or app without a stored key, and Stored_Key reads with a stored long-lived key.
+ * A saved row from before the fix reads as `stored-key`.
+ */
+export const CONNECTION_KINDS = ["quick-connect", "always-on", "stored-key"] as const;
+
+export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
+
 /** The loaded form of one Cloud_Connection. */
 export interface CloudConnection {
   /** Given once, never changed, never given to another Cloud_Connection (Req 1.29, 1.30). */
@@ -166,6 +176,12 @@ export interface CloudConnection {
    * among them counts as a credential of the Cloud_Connection (access-and-audit Req 3.12).
    */
   cloudSignIn?: CloudSignInSettings;
+  /**
+   * The Connection_Kind, present exactly for a saved AWS or Azure Cloud_Connection
+   * (keyless-connections criterion 2.5). Absent for a Backend_Configuration Cloud_Connection and a
+   * simulated one, so their loaded form stays as before the fix (criteria 3.5, 3.12).
+   */
+  connectionKind?: ConnectionKind;
 }
 
 /** The refresh and availability status of one Cloud_Connection, sent to Rackwalk_Clients (Req 8.7). */
@@ -195,6 +211,13 @@ export interface CloudConnectionStatus {
    * Req 26.18). Absent only in a status from a build before hall-polish.
    */
   activityIntervalSeconds?: number;
+  /**
+   * Present, and true, only while a Quick_Connect Cloud_Connection is in the No_Reader state: no
+   * Session holds a Qualifying_Cloud_Identity, so no read is sent (keyless-connections
+   * criterion 2.12; design choice 8). Absent for every other status, which therefore stays the same
+   * as before the fix.
+   */
+  noReader?: true;
 }
 
 // ---------------------------------------------------------------------------------------------

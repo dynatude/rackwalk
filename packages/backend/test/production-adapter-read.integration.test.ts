@@ -339,6 +339,7 @@ const AZURE: Provider = {
             credentials: context.credentials ?? NO_CREDENTIALS,
             endpoint: connection.endpoint,
             createApis: fake.mock.createApis,
+            servicePrincipalCredential: fake.mock.servicePrincipalCredential,
             clock: context.runtime.clock,
           }),
           cloudSignIn: AZURE_CLOUD_SIGN_IN,
@@ -353,12 +354,14 @@ const AZURE: Provider = {
   refusedRegion: undefined,
   credentialsUsed: (fake) =>
     fake.kind === "azure"
-      ? fake.mock.built.flatMap((input) => [
-          input.tenantId,
-          input.clientId,
-          input.clientSecret,
-          input.subscriptionId,
-        ])
+      ? [
+          ...fake.mock.servicePrincipals.flatMap((sp) => [
+            sp.tenantId,
+            sp.clientId,
+            sp.clientSecret,
+          ]),
+          ...fake.mock.built.map((input) => input.subscriptionId),
+        ]
       : [],
 };
 

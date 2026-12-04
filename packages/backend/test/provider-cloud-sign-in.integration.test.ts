@@ -11,13 +11,23 @@
 // Cloud_Sign_In as the popup would: the start route, the browser step at the fake
 // (`fake.signIn`), the callback route, and, for several AWS roles, the choose form.
 //
-// Covered: each flow's redirect carries PKCE S256 and the pending `state`; a single AWS role
-// connects with the role in the name; several roles ask the User to choose (Req 2.21); no role
-// fails with the message (Req 2.22); a refused code fails and leaves the vault unchanged; renewal
-// uses the refresh token; and no `SessionInfo`, Cloud_Identity status, or popup page carries a
-// token or a key. The fake's clock is the backend's fake clock, so credential expiry and the
-// vault's renewal time agree. HTTP and the socket run on real time, and the test waits on real
-// events only, never a fixed sleep.
+// The AWS Cloud_Sign_In is the device authorization grant (keyless-connections tasks.md, task
+// 10.3; design choices 1 and 2): the start route answers the popup with a 302 to the fake's
+// verification URL and sends the user code in a `cloud-sign-in-progress` message, the test plays
+// the User at the fake (`approveDevice` or `denyDevice`), and the DevicePoller polls `CreateToken`
+// on the backend's fake timers; several roles come back as a `cloud-sign-in-progress` choice that
+// the opener posts with `Accept: application/json` (204), and the result arrives as
+// `cloud-sign-in-result`.
+//
+// Covered: the Azure redirect carries PKCE S256 and the pending `state`; the AWS start sends the
+// user code and no authorization-code redirect; a single AWS role connects with the role in the
+// name; several roles ask the User to choose (Req 2.21); no role fails with the message (Req
+// 2.22); a refused Azure code and a denied AWS approval fail and leave the vault unchanged;
+// renewal uses the refresh token (criterion 3.2); and no `SessionInfo`, Cloud_Identity status,
+// socket message, or popup page carries a token or a key. The fake's clock is the backend's fake
+// clock, so credential expiry, the device approval's expiry, and the vault's renewal time agree.
+// HTTP and the socket run on real time, and the test waits on real events only, never a fixed
+// sleep.
 import {
   ACCESS_ROUTES,
   AUTH_PATHS,
@@ -29,6 +39,7 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import {
+  AWS_SIGN_IN_CANCELLED_REASON,
   AwsCloudCredentials,
   awsIdentityName,
   createAwsCloudSignInFlow,
@@ -97,9 +108,10 @@ const AWS: Provider = {
     issuerUrl: "https://example.awsapps.com/start",
     accountId: ACCOUNT,
   },
-  flow: (fake) =>
+  flow: (fake, time) =>
     createAwsCloudSignInFlow({
       endpoints: { oidc: fake.awsOidcEndpoint, portal: fake.awsPortalEndpoint },
+      clock: time,
     }),
   prepare: (fake) => {
     fake.config.aws.rolesByAccount[ACCOUNT] = ["PowerUser"];
@@ -296,10 +308,15 @@ async function choose(
   user: SignedInUser,
   pendingId: string,
   choice: string,
+  headers: Readonly<Record<string, string>> = {},
 ): Promise<{ status: number; body: string }> {
   const response = await fetch(`${run.url}${AUTH_PATHS.cloudSignInChoose}`, {
     method: "POST",
-    headers: { ...user.headers, "content-type": "application/x-www-form-urlencoded" },
+    headers: {
+      ...user.headers,
+      "content-type": "application/x-www-form-urlencoded",
+      ...headers,
+    },
     body: new URLSearchParams({ pendingId, choice }).toString(),
     redirect: "manual",
   });
@@ -382,186 +399,425 @@ describe("the production Cloud_Sign_In flows (task 8.4)", () => {
   });
 });
 
-describe.each([AWS, AZURE])(
-  "the $name Cloud_Sign_In over the popup routes (task 8.4)",
-  (provider) => {
-    it("redirects with PKCE S256 and the pending state, connects, and sends no token or key to the client", async () => {
-      const run = await started(provider);
-      provider.prepare(run.fake);
-      const user = await run.signed.signIn("Member");
-      const socket = await openSocket(run, user);
+describe.each([AZURE])("the $name Cloud_Sign_In over the popup routes (task 8.4)", (provider) => {
+  it("redirects with PKCE S256 and the pending state, connects, and sends no token or key to the client", async () => {
+    const run = await started(provider);
+    provider.prepare(run.fake);
+    const user = await run.signed.signIn("Member");
+    const socket = await openSocket(run, user);
 
-      const { authorize, back, answer } = await signInAtProvider(run, user);
+    const { authorize, back, answer } = await signInAtProvider(run, user);
 
-      // The redirect: PKCE S256 with a challenge, and the pending identifier as `state`, which the
-      // provider sends back and the callback route finds in the Session (Req 2.9).
-      expect(authorize.origin).toBe(run.fake.origin);
-      expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
-      expect(authorize.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
-      const state = authorize.searchParams.get("state");
-      expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
-      expect(back.searchParams.get("state")).toBe(state);
-      expect(back.pathname).toBe(AUTH_PATHS.cloudSignInCallback);
-      if (provider === AZURE) {
-        expect(authorize.searchParams.get("scope")?.split(" ")).toEqual(
-          expect.arrayContaining([ARM_SCOPE, "offline_access"]),
-        );
-      }
-      // The fake checked the PKCE verifier against the challenge when it issued the tokens.
-      const [exchange] = run.fake.requestsTo(provider.tokenOperation);
-      expect(exchange?.status).toBe(200);
+    // The redirect: PKCE S256 with a challenge, and the pending identifier as `state`, which the
+    // provider sends back and the callback route finds in the Session (Req 2.9).
+    expect(authorize.origin).toBe(run.fake.origin);
+    expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(authorize.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const state = authorize.searchParams.get("state");
+    expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(back.searchParams.get("state")).toBe(state);
+    expect(back.pathname).toBe(AUTH_PATHS.cloudSignInCallback);
+    expect(authorize.searchParams.get("scope")?.split(" ")).toEqual(
+      expect.arrayContaining([ARM_SCOPE, "offline_access"]),
+    );
+    // The fake checked the PKCE verifier against the challenge when it issued the tokens.
+    const [exchange] = run.fake.requestsTo(provider.tokenOperation);
+    expect(exchange?.status).toBe(200);
 
-      // Connected, with the provider's name for the Cloud_Identity.
-      const name = provider.expectedName(run.fake);
-      if (provider === AWS) expect(name).toContain("PowerUser");
-      expect(answer.status).toBe(200);
-      expect(answer.body).toContain(`Connected as ${name}.`);
-      const credentials = credentialsOf(run, user);
-      expect(credentials).toBeDefined();
-      if (credentials === undefined) return;
-      expect(vaultStatusOf(run, user)).toMatchObject({ state: "connected", identityName: name });
-      const session = await sessionInfo(run, user);
-      expect(session.status).toMatchObject({ state: "connected", identityName: name });
-      await until(
-        () => sessionMessages(socket).some(({ type }) => type === "cloud-sign-in-result"),
-        "the socket received the cloud-sign-in-result",
-      );
-      expect(sessionMessages(socket)).toEqual([
-        expect.objectContaining({ type: "cloud-identities" }),
-        { type: "cloud-sign-in-result", connectionId: CONNECTION, outcome: "connected" },
-      ]);
+    // Connected, with the provider's name for the Cloud_Identity.
+    const name = provider.expectedName(run.fake);
+    expect(answer.status).toBe(200);
+    expect(answer.body).toContain(`Connected as ${name}.`);
+    const credentials = credentialsOf(run, user);
+    expect(credentials).toBeDefined();
+    if (credentials === undefined) return;
+    expect(vaultStatusOf(run, user)).toMatchObject({ state: "connected", identityName: name });
+    const session = await sessionInfo(run, user);
+    expect(session.status).toMatchObject({ state: "connected", identityName: name });
+    await until(
+      () => sessionMessages(socket).some(({ type }) => type === "cloud-sign-in-result"),
+      "the socket received the cloud-sign-in-result",
+    );
+    expect(sessionMessages(socket)).toEqual([
+      expect.objectContaining({ type: "cloud-identities" }),
+      { type: "cloud-sign-in-result", connectionId: CONNECTION, outcome: "connected" },
+    ]);
 
-      // No token, key, or secret of the credentials reaches the client: not the SessionInfo, not
-      // the pushed Cloud_Identity status, not the popup page, and not the Audit_Log.
-      const secrets = provider.secretsOf(credentials);
-      expect(secrets.length).toBeGreaterThan(1);
-      const auditText = JSON.stringify(run.signed.auditOutput.entries);
-      for (const secret of secrets) {
-        expect(secret.length).toBeGreaterThan(8);
-        expect(session.text).not.toContain(secret);
-        for (const text of socket) expect(text).not.toContain(secret);
-        expect(answer.body).not.toContain(secret);
-        expect(auditText).not.toContain(secret);
-      }
-      expect(auditEntries(run, "cloud-sign-in")).toEqual([
-        expect.objectContaining({ cloudIdentity: name, outcome: "Succeeded" }),
-      ]);
-      expect(run.problems).toEqual([]);
-    }, 30_000);
+    // No token, key, or secret of the credentials reaches the client: not the SessionInfo, not
+    // the pushed Cloud_Identity status, not the popup page, and not the Audit_Log.
+    const secrets = provider.secretsOf(credentials);
+    expect(secrets.length).toBeGreaterThan(1);
+    const auditText = JSON.stringify(run.signed.auditOutput.entries);
+    for (const secret of secrets) {
+      expect(secret.length).toBeGreaterThan(8);
+      expect(session.text).not.toContain(secret);
+      for (const text of socket) expect(text).not.toContain(secret);
+      expect(answer.body).not.toContain(secret);
+      expect(auditText).not.toContain(secret);
+    }
+    expect(auditEntries(run, "cloud-sign-in")).toEqual([
+      expect.objectContaining({ cloudIdentity: name, outcome: "Succeeded" }),
+    ]);
+    expect(run.problems).toEqual([]);
+  }, 30_000);
 
-    it("fails a refused code and leaves the vault unchanged", async () => {
-      const run = await started(provider);
-      provider.prepare(run.fake);
-      const user = await run.signed.signIn("Member");
-      const socket = await openSocket(run, user);
+  it("fails a refused code and leaves the vault unchanged", async () => {
+    const run = await started(provider);
+    provider.prepare(run.fake);
+    const user = await run.signed.signIn("Member");
+    const socket = await openSocket(run, user);
 
-      const authorize = await startSignIn(run, user);
-      const back = await run.fake.signIn(authorize.href);
-      run.fake.refuseCode(back.searchParams.get("code") ?? "");
-      const answer = await callback(run, user, back);
+    const authorize = await startSignIn(run, user);
+    const back = await run.fake.signIn(authorize.href);
+    run.fake.refuseCode(back.searchParams.get("code") ?? "");
+    const answer = await callback(run, user, back);
 
-      expect(answer.status).toBe(200);
-      expect(answer.body).toContain("invalid");
-      expect(credentialsOf(run, user)).toBeUndefined();
-      expect(vaultStatusOf(run, user)?.state).toBe("none");
-      expect((await sessionInfo(run, user)).status?.state).toBe("none");
-      const [exchange] = run.fake.requestsTo(provider.tokenOperation);
-      expect(exchange?.status).toBe(400);
-      await until(
-        () => sessionMessages(socket).some(({ type }) => type === "cloud-sign-in-result"),
-        "the socket received the cloud-sign-in-result",
-      );
-      expect(sessionMessages(socket)).toEqual([
-        expect.objectContaining({
-          type: "cloud-sign-in-result",
-          connectionId: CONNECTION,
-          outcome: "failed",
-        }),
-      ]);
-      expect(auditEntries(run, "cloud-sign-in")).toEqual([]);
-      expect(auditEntries(run, "cloud-sign-in-failed")).toHaveLength(1);
+    expect(answer.status).toBe(200);
+    expect(answer.body).toContain("invalid");
+    expect(credentialsOf(run, user)).toBeUndefined();
+    expect(vaultStatusOf(run, user)?.state).toBe("none");
+    expect((await sessionInfo(run, user)).status?.state).toBe("none");
+    const [exchange] = run.fake.requestsTo(provider.tokenOperation);
+    expect(exchange?.status).toBe(400);
+    await until(
+      () => sessionMessages(socket).some(({ type }) => type === "cloud-sign-in-result"),
+      "the socket received the cloud-sign-in-result",
+    );
+    expect(sessionMessages(socket)).toEqual([
+      expect.objectContaining({
+        type: "cloud-sign-in-result",
+        connectionId: CONNECTION,
+        outcome: "failed",
+      }),
+    ]);
+    expect(auditEntries(run, "cloud-sign-in")).toEqual([]);
+    expect(auditEntries(run, "cloud-sign-in-failed")).toHaveLength(1);
 
-      // The pending Cloud_Sign_In ended: the same callback again finds nothing.
-      const again = await callback(run, user, back);
-      expect(again.status).toBe(400);
-      expect(credentialsOf(run, user)).toBeUndefined();
-    }, 30_000);
+    // The pending Cloud_Sign_In ended: the same callback again finds nothing.
+    const again = await callback(run, user, back);
+    expect(again.status).toBe(400);
+    expect(credentialsOf(run, user)).toBeUndefined();
+  }, 30_000);
 
-    it("renews the credentials with the refresh token before they expire", async () => {
-      const run = await started(provider);
-      provider.prepare(run.fake);
-      const user = await run.signed.signIn("Member");
-      const { answer } = await signInAtProvider(run, user);
-      expect(answer.status).toBe(200);
-      const first = credentialsOf(run, user);
-      const refreshToken = first === undefined ? undefined : provider.refreshTokenOf(first);
-      expect(refreshToken).toBeDefined();
-      const firstSecrets = first === undefined ? [] : provider.secretsOf(first);
+  it("renews the credentials with the refresh token before they expire", async () => {
+    const run = await started(provider);
+    provider.prepare(run.fake);
+    const user = await run.signed.signIn("Member");
+    const { answer } = await signInAtProvider(run, user);
+    expect(answer.status).toBe(200);
+    const first = credentialsOf(run, user);
+    const refreshToken = first === undefined ? undefined : provider.refreshTokenOf(first);
+    expect(refreshToken).toBeDefined();
+    const firstSecrets = first === undefined ? [] : provider.secretsOf(first);
 
-      // The vault renews at half the 2-minute lifetime, with the refresh token that the sign-in got.
-      const refresh = await advanceUntilRefresh(run, provider);
-      expect(provider.refreshTokenSent(refresh)).toBe(refreshToken);
-      expect(run.time.now() - START).toBeLessThan(LIFETIME_SECONDS * 1000);
-      await until(() => credentialsOf(run, user) !== first, "the vault holds renewed credentials");
-      expect(refresh.status).toBe(200);
+    // The vault renews at half the 2-minute lifetime, with the refresh token that the sign-in got.
+    const refresh = await advanceUntilRefresh(run, provider);
+    expect(provider.refreshTokenSent(refresh)).toBe(refreshToken);
+    expect(run.time.now() - START).toBeLessThan(LIFETIME_SECONDS * 1000);
+    await until(() => credentialsOf(run, user) !== first, "the vault holds renewed credentials");
+    expect(refresh.status).toBe(200);
 
-      const renewed = credentialsOf(run, user);
-      expect(renewed).toBeDefined();
-      if (renewed === undefined) return;
-      if (provider === AWS) {
-        // New role credentials were minted with the new access token.
-        expect(run.fake.requestsTo("aws-get-role-credentials")).toHaveLength(2);
-      }
-      expect(provider.secretsOf(renewed)[0]).not.toBe(firstSecrets[0]);
+    const renewed = credentialsOf(run, user);
+    expect(renewed).toBeDefined();
+    if (renewed === undefined) return;
+    expect(provider.secretsOf(renewed)[0]).not.toBe(firstSecrets[0]);
 
-      // Past the first credentials' expiry the Cloud_Identity is still connected, without a new
-      // sign-in: the renewed credentials are renewed in turn with the rotated refresh token.
-      const rotated = provider.refreshTokenOf(renewed);
-      run.time.advanceTo(START + LIFETIME_SECONDS * 1000 + 1_000);
-      await flush();
-      await until(() => {
-        const current = credentialsOf(run, user);
-        return current !== undefined && current !== renewed;
-      }, "the vault renewed the credentials a second time");
-      const refreshes = run.fake
-        .requestsTo(provider.tokenOperation)
-        .map((request) => provider.refreshTokenSent(request))
-        .filter((sent) => sent !== undefined);
-      expect(refreshes).toEqual([refreshToken, rotated]);
-      expect(vaultStatusOf(run, user)?.state).toBe("connected");
-      const session = await sessionInfo(run, user);
-      expect(session.status?.state).toBe("connected");
-      for (const secret of provider.secretsOf(renewed)) expect(session.text).not.toContain(secret);
-      expect(auditEntries(run, "cloud-identity-expired")).toEqual([]);
-      expect(run.problems).toEqual([]);
-    }, 30_000);
-  },
-);
+    // Past the first credentials' expiry the Cloud_Identity is still connected, without a new
+    // sign-in: the renewed credentials are renewed in turn with the rotated refresh token.
+    const rotated = provider.refreshTokenOf(renewed);
+    run.time.advanceTo(START + LIFETIME_SECONDS * 1000 + 1_000);
+    await flush();
+    await until(() => {
+      const current = credentialsOf(run, user);
+      return current !== undefined && current !== renewed;
+    }, "the vault renewed the credentials a second time");
+    const refreshes = run.fake
+      .requestsTo(provider.tokenOperation)
+      .map((request) => provider.refreshTokenSent(request))
+      .filter((sent) => sent !== undefined);
+    expect(refreshes).toEqual([refreshToken, rotated]);
+    expect(vaultStatusOf(run, user)?.state).toBe("connected");
+    const session = await sessionInfo(run, user);
+    expect(session.status?.state).toBe("connected");
+    for (const secret of provider.secretsOf(renewed)) expect(session.text).not.toContain(secret);
+    expect(auditEntries(run, "cloud-identity-expired")).toEqual([]);
+    expect(run.problems).toEqual([]);
+  }, 30_000);
+});
 
-describe("the AWS role choice (task 8.4)", () => {
+// ---------------------------------------------------------------------------------------------
+// AWS: the device authorization grant (keyless-connections task 10.3)
+// ---------------------------------------------------------------------------------------------
+
+/** The polling interval that the fake gives each device authorization (its default, 5 s). */
+const DEVICE_INTERVAL_MS = 5_000;
+
+/** The `cloud-sign-in-progress` messages among the socket's texts. */
+function progressMessages(texts: readonly string[]): Record<string, unknown>[] {
+  return texts
+    .map((text) => JSON.parse(text) as Record<string, unknown>)
+    .filter(({ type }) => type === "cloud-sign-in-progress");
+}
+
+/** The results among the socket's texts. */
+function resultMessages(texts: readonly string[]): Record<string, unknown>[] {
+  return sessionMessages(texts).filter(({ type }) => type === "cloud-sign-in-result");
+}
+
+/**
+ * Opens the popup's start page for the AWS sign-in: the route answers a 302 to the fake's
+ * verification URL, and the socket receives the user code of the approval.
+ */
+async function startDeviceSignIn(
+  run: Run,
+  user: SignedInUser,
+  socket: string[],
+): Promise<{ verification: URL; userCode: string }> {
+  const startedAt = run.time.now();
+  const verification = await startSignIn(run, user);
+  await until(
+    () => progressMessages(socket).some(({ stage }) => stage === "approve"),
+    "the socket received the user code",
+  );
+  const approve = progressMessages(socket).find(({ stage }) => stage === "approve");
+  const [device] = run.fake.requestsTo("aws-start-device-authorization");
+  const answered = device?.answered as
+    | { userCode: string; verificationUriComplete: string; expiresIn: number }
+    | undefined;
+  if (answered === undefined) throw new Error("The flow started no device authorization.");
+  expect(verification.href).toBe(answered.verificationUriComplete);
+  expect(verification.origin).toBe(run.fake.origin);
+  expect(approve).toEqual(
+    expect.objectContaining({
+      type: "cloud-sign-in-progress",
+      connectionId: CONNECTION,
+      stage: "approve",
+      userCode: answered.userCode,
+      expiresAt: startedAt + answered.expiresIn * 1000,
+    }),
+  );
+  // No authorization-code client and no redirect back to Rackwalk (criterion 2.1).
+  const [registration] = run.fake.requestsTo("aws-register-client");
+  expect(registration?.status).toBe(200);
+  expect(registration?.body).not.toHaveProperty("redirectUris");
+  expect(run.fake.requestsTo("aws-authorize")).toHaveLength(0);
+  return { verification, userCode: answered.userCode };
+}
+
+/** Moves the fake clock by one polling interval and waits for the poll's CreateToken answer. */
+async function pollOnce(run: Run): Promise<void> {
+  const before = run.fake.requestsTo("aws-create-token").length;
+  run.time.advance(DEVICE_INTERVAL_MS);
+  await flush();
+  await until(
+    () => run.fake.requestsTo("aws-create-token").length > before,
+    "the DevicePoller asked for the token",
+  );
+}
+
+/**
+ * Moves the fake clock past three more polling intervals, then makes one round trip to the fake,
+ * so that a CreateToken that a poll still sent would be recorded before the test looks.
+ */
+async function pollPast(run: Run): Promise<void> {
+  run.time.advance(3 * DEVICE_INTERVAL_MS);
+  await flush();
+  await (await fetch(`${run.fake.origin}/after-the-last-poll`)).text();
+}
+
+/** Plays the User who approves at the fake, then lets the DevicePoller poll once. */
+async function approveAndPoll(run: Run, userCode: string): Promise<void> {
+  run.fake.approveDevice(userCode);
+  await pollOnce(run);
+}
+
+/** The error codes that the fake answered to the device-code CreateToken requests. */
+function deviceAnswers(run: Run): (string | undefined)[] {
+  return run.fake
+    .requestsTo("aws-create-token")
+    .filter(({ body }) => body?.["grantType"] === "urn:ietf:params:oauth:grant-type:device_code")
+    .map(({ status, answered }) =>
+      status === 200 ? "token" : (answered as { error?: string } | undefined)?.error,
+    );
+}
+
+describe("the AWS Cloud_Sign_In through the device authorization grant (task 10.3)", () => {
+  it("sends the user code, polls until approval, connects, and sends no token or key to the client", async () => {
+    const run = await started(AWS);
+    AWS.prepare(run.fake);
+    const user = await run.signed.signIn("Member");
+    const socket = await openSocket(run, user);
+
+    const { userCode } = await startDeviceSignIn(run, user, socket);
+
+    // Not approved yet: the poll answers authorization_pending and nothing connects.
+    await pollOnce(run);
+    expect(deviceAnswers(run)).toEqual(["authorization_pending"]);
+    expect(credentialsOf(run, user)).toBeUndefined();
+    expect(resultMessages(socket)).toEqual([]);
+
+    await approveAndPoll(run, userCode);
+    await until(() => resultMessages(socket).length > 0, "the socket received the result");
+    expect(deviceAnswers(run)).toEqual(["authorization_pending", "token"]);
+
+    // Connected, with the role in the name of the Cloud_Identity (criterion 3.2).
+    const name = AWS.expectedName(run.fake);
+    expect(name).toContain("PowerUser");
+    const credentials = credentialsOf(run, user);
+    expect(credentials).toBeDefined();
+    if (credentials === undefined) return;
+    expect(vaultStatusOf(run, user)).toMatchObject({ state: "connected", identityName: name });
+    const session = await sessionInfo(run, user);
+    expect(session.status).toMatchObject({ state: "connected", identityName: name });
+    expect(sessionMessages(socket)).toEqual([
+      expect.objectContaining({ type: "cloud-identities" }),
+      { type: "cloud-sign-in-result", connectionId: CONNECTION, outcome: "connected" },
+    ]);
+    const [mint] = run.fake.requestsTo("aws-get-role-credentials");
+    expect(mint?.query).toMatchObject({ account_id: ACCOUNT, role_name: "PowerUser" });
+
+    // No token, key, or secret of the credentials reaches the client: not the SessionInfo, not
+    // the socket messages, and not the Audit_Log.
+    const secrets = AWS.secretsOf(credentials);
+    expect(secrets.length).toBeGreaterThan(1);
+    const auditText = JSON.stringify(run.signed.auditOutput.entries);
+    for (const secret of secrets) {
+      expect(secret.length).toBeGreaterThan(8);
+      expect(session.text).not.toContain(secret);
+      for (const text of socket) expect(text).not.toContain(secret);
+      expect(auditText).not.toContain(secret);
+    }
+    expect(auditEntries(run, "cloud-sign-in")).toEqual([
+      expect.objectContaining({ cloudIdentity: name, outcome: "Succeeded" }),
+    ]);
+
+    // The pending Cloud_Sign_In ended: the poller asks for no further token.
+    await pollPast(run);
+    expect(deviceAnswers(run)).toEqual(["authorization_pending", "token"]);
+    expect(run.problems).toEqual([]);
+  }, 30_000);
+
+  it("fails a denied approval and leaves the vault unchanged", async () => {
+    const run = await started(AWS);
+    AWS.prepare(run.fake);
+    const user = await run.signed.signIn("Member");
+    const socket = await openSocket(run, user);
+
+    const { userCode } = await startDeviceSignIn(run, user, socket);
+    run.fake.denyDevice(userCode);
+    await pollOnce(run);
+    await until(() => resultMessages(socket).length > 0, "the socket received the result");
+
+    expect(deviceAnswers(run)).toEqual(["access_denied"]);
+    expect(credentialsOf(run, user)).toBeUndefined();
+    expect(vaultStatusOf(run, user)?.state).toBe("none");
+    expect((await sessionInfo(run, user)).status?.state).toBe("none");
+    expect(resultMessages(socket)).toEqual([
+      {
+        type: "cloud-sign-in-result",
+        connectionId: CONNECTION,
+        outcome: "failed",
+        reason: AWS_SIGN_IN_CANCELLED_REASON,
+      },
+    ]);
+    expect(auditEntries(run, "cloud-sign-in")).toEqual([]);
+    expect(auditEntries(run, "cloud-sign-in-failed")).toHaveLength(1);
+
+    // The pending Cloud_Sign_In ended: the poller asks for no further token.
+    await pollPast(run);
+    expect(deviceAnswers(run)).toEqual(["access_denied"]);
+    expect(credentialsOf(run, user)).toBeUndefined();
+  }, 30_000);
+
+  it("renews the credentials with the refresh token before they expire", async () => {
+    const run = await started(AWS);
+    AWS.prepare(run.fake);
+    const user = await run.signed.signIn("Member");
+    const socket = await openSocket(run, user);
+    const { userCode } = await startDeviceSignIn(run, user, socket);
+    await approveAndPoll(run, userCode);
+    await until(() => credentialsOf(run, user) !== undefined, "the vault holds the credentials");
+    const connectedAt = run.time.now();
+    const first = credentialsOf(run, user);
+    const refreshToken = first === undefined ? undefined : AWS.refreshTokenOf(first);
+    expect(refreshToken).toBeDefined();
+    const firstSecrets = first === undefined ? [] : AWS.secretsOf(first);
+
+    // The vault renews at half the 2-minute lifetime, with the refresh token that the sign-in got.
+    const refresh = await advanceUntilRefresh(run, AWS);
+    expect(AWS.refreshTokenSent(refresh)).toBe(refreshToken);
+    expect(run.time.now() - connectedAt).toBeLessThan(LIFETIME_SECONDS * 1000);
+    await until(() => credentialsOf(run, user) !== first, "the vault holds renewed credentials");
+    expect(refresh.status).toBe(200);
+
+    const renewed = credentialsOf(run, user);
+    expect(renewed).toBeDefined();
+    if (renewed === undefined) return;
+    // New role credentials were minted with the new access token.
+    expect(run.fake.requestsTo("aws-get-role-credentials")).toHaveLength(2);
+    expect(AWS.secretsOf(renewed)[0]).not.toBe(firstSecrets[0]);
+
+    // Past the first credentials' expiry the Cloud_Identity is still connected, without a new
+    // sign-in: the renewed credentials are renewed in turn with the rotated refresh token.
+    const rotated = AWS.refreshTokenOf(renewed);
+    run.time.advanceTo(connectedAt + LIFETIME_SECONDS * 1000 + 1_000);
+    await flush();
+    await until(() => {
+      const current = credentialsOf(run, user);
+      return current !== undefined && current !== renewed;
+    }, "the vault renewed the credentials a second time");
+    const refreshes = run.fake
+      .requestsTo(AWS.tokenOperation)
+      .map((request) => AWS.refreshTokenSent(request))
+      .filter((sent) => sent !== undefined);
+    expect(refreshes).toEqual([refreshToken, rotated]);
+    expect(vaultStatusOf(run, user)?.state).toBe("connected");
+    const session = await sessionInfo(run, user);
+    expect(session.status?.state).toBe("connected");
+    for (const secret of AWS.secretsOf(renewed)) expect(session.text).not.toContain(secret);
+    expect(auditEntries(run, "cloud-identity-expired")).toEqual([]);
+    expect(run.problems).toEqual([]);
+  }, 30_000);
+
   it("asks the User to choose among several roles and connects the chosen one (Req 2.21)", async () => {
     const run = await started(AWS);
     run.fake.config.aws.rolesByAccount[ACCOUNT] = ["ReadOnly", "Admin", "Operator"];
     const user = await run.signed.signIn("Member");
     const socket = await openSocket(run, user);
 
-    const { authorize, answer } = await signInAtProvider(run, user);
+    const { userCode } = await startDeviceSignIn(run, user, socket);
+    await approveAndPoll(run, userCode);
+    await until(
+      () => progressMessages(socket).some(({ stage }) => stage === "choose"),
+      "the socket received the choice of role",
+    );
 
-    // The choose page: one choice per role, and nothing connected yet.
-    expect(answer.status).toBe(200);
-    for (const role of ["ReadOnly", "Admin", "Operator"]) {
-      expect(answer.body).toContain(`value="${role}"`);
-      expect(answer.body).toContain(awsIdentityName(role, ACCOUNT));
-    }
+    // The choice: one per role, and nothing connected yet.
+    const choice = progressMessages(socket).find(({ stage }) => stage === "choose");
+    expect(choice).toEqual(
+      expect.objectContaining({
+        type: "cloud-sign-in-progress",
+        connectionId: CONNECTION,
+        stage: "choose",
+        pendingId: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        choices: ["ReadOnly", "Admin", "Operator"].map((id) => ({
+          id,
+          label: awsIdentityName(id, ACCOUNT),
+        })),
+      }),
+    );
     expect(credentialsOf(run, user)).toBeUndefined();
     expect(run.fake.requestsTo("aws-get-role-credentials")).toHaveLength(0);
+    expect(resultMessages(socket)).toEqual([]);
 
-    const pendingId = authorize.searchParams.get("state") ?? "";
-    expect(answer.body).toContain(`name="pendingId" value="${pendingId}"`);
-    const chosen = await choose(run, user, pendingId, "Admin");
+    const pendingId = String(choice?.["pendingId"]);
+    const chosen = await choose(run, user, pendingId, "Admin", { accept: "application/json" });
     const name = awsIdentityName("Admin", ACCOUNT);
-    expect(chosen.status).toBe(200);
-    expect(chosen.body).toContain(`Connected as ${name}.`);
+    expect(chosen.status).toBe(204);
+    await until(() => resultMessages(socket).length > 0, "the socket received the result");
+    expect(resultMessages(socket)).toEqual([
+      { type: "cloud-sign-in-result", connectionId: CONNECTION, outcome: "connected" },
+    ]);
     expect(vaultStatusOf(run, user)).toMatchObject({ state: "connected", identityName: name });
     expect((await sessionInfo(run, user)).status).toMatchObject({
       state: "connected",
@@ -573,16 +829,15 @@ describe("the AWS role choice (task 8.4)", () => {
     const credentials = credentialsOf(run, user);
     expect(credentials).toBeDefined();
     if (credentials === undefined) return;
-    await until(
-      () => sessionMessages(socket).some(({ type }) => type === "cloud-sign-in-result"),
-      "the socket received the cloud-sign-in-result",
-    );
     const session = await sessionInfo(run, user);
     for (const secret of AWS.secretsOf(credentials)) {
       expect(session.text).not.toContain(secret);
       expect(chosen.body).not.toContain(secret);
       for (const text of socket) expect(text).not.toContain(secret);
     }
+    expect(auditEntries(run, "cloud-sign-in")).toEqual([
+      expect.objectContaining({ cloudIdentity: name, outcome: "Succeeded" }),
+    ]);
     expect(run.problems).toEqual([]);
   }, 30_000);
 
@@ -592,11 +847,10 @@ describe("the AWS role choice (task 8.4)", () => {
     const user = await run.signed.signIn("Member");
     const socket = await openSocket(run, user);
 
-    const { answer } = await signInAtProvider(run, user);
+    const { userCode } = await startDeviceSignIn(run, user, socket);
+    await approveAndPoll(run, userCode);
 
     const reason = noRoleReason(ACCOUNT);
-    expect(answer.status).toBe(200);
-    expect(answer.body).toContain(reason);
     expect(credentialsOf(run, user)).toBeUndefined();
     expect(vaultStatusOf(run, user)?.state).toBe("none");
     expect(run.fake.requestsTo("aws-get-role-credentials")).toHaveLength(0);

@@ -32,6 +32,7 @@ const CONNECTION: CloudConnection = {
 
 function context(groups: string[]): CloudSignInContext {
   return {
+    purpose: "connect",
     connection: CONNECTION,
     settings: { options: {}, credentials: {} },
     user: { issuer: "https://login.example.com", subject: "8d1f", displayName: "Ana Ruiz" },

@@ -16,7 +16,13 @@
 // itself, so a result of a sign-in that the User opened in a new tab after a blocked popup also
 // reaches the row. The attempt of `startCloudSignIn` reads the same messages; its `connected` and
 // `failed` outcomes therefore only end the pending state, and only its `window-closed` and `blocked`
-// outcomes add text, so nothing is shown or spoken twice.
+// outcomes add text, so nothing is shown or spoken twice. Its `expired` outcome adds text the same
+// way.
+//
+// The attempt's `onProgress` puts the progress of a Cloud_Sign_In that waits at the provider on the
+// row (keyless-connections design choice 2, Req 2.2, 2.4): the user code of the `approve` stage, or
+// the choices of the `choose` stage, which `choose` posts with `submitCloudSignInChoice`. The
+// progress ends with the attempt, because every outcome drops it from the row.
 //
 // Status changes are spoken through the injected `announce`, which the shell connects to the
 // Screen_Reader_Live_Region. A failed or cancelled Cloud_Sign_In leaves the other rows and the
@@ -32,8 +38,12 @@ import {
   type SessionInfo,
 } from "@rackwalk/contract";
 import {
+  approvalTexts,
+  type ChoiceFetch,
+  type ChoiceResponseLike,
   type CloudSignInAttempt,
   type CloudSignInOutcome,
+  type CloudSignInProgress,
   type DisconnectFetch,
   disconnectCloudIdentity,
   type PopupDeps,
@@ -41,6 +51,7 @@ import {
   type SessionMessage,
   type SessionMessageSource,
   startCloudSignIn,
+  submitCloudSignInChoice,
 } from "../access/cloud-sign-in.js";
 import { type BackendClient, BackendHttpError } from "../transport/backend-client.js";
 import {
@@ -54,6 +65,15 @@ import {
 /** Whether sign-out is in progress or failed. */
 export type SignOutState = "idle" | "signing-out" | "failed";
 
+/**
+ * The part of `fetch` that the controller calls, for the disconnect and the choice post; the
+ * browser's `fetch` satisfies it.
+ */
+export type AccountFetch = (
+  input: string,
+  init: Parameters<DisconnectFetch>[1] | Parameters<ChoiceFetch>[1],
+) => Promise<ChoiceResponseLike>;
+
 export interface AccountControllerDeps {
   /** The Session as `GET /api/session` gave it. */
   readonly session: Pick<SessionInfo, "user" | "role" | "cloudIdentities">;
@@ -64,8 +84,8 @@ export interface AccountControllerDeps {
   /** `window.open`; returns null where the browser blocks the popup. */
   readonly open: PopupDeps["open"];
   readonly timers: PopupTimers;
-  /** `fetch`, for the disconnect. */
-  readonly fetch: DisconnectFetch;
+  /** `fetch`, for the disconnect and the choice of the `choose` stage. */
+  readonly fetch: AccountFetch;
   /** The backend client, for `POST /auth/sign-out`. */
   readonly backend: Pick<BackendClient, "post">;
   /** Leaves the page for `url`, such as `location.assign`. */
@@ -84,6 +104,11 @@ export interface AccountController {
   readonly signOutState: Signal<SignOutState>;
   /** Starts the Cloud_Sign_In of the Cloud_Connection in a popup (Req 3.1). */
   startSignIn(connectionId: ConnectionId): void;
+  /**
+   * Posts the choice `choiceId` of the pending Cloud_Sign_In's `choose` stage (keyless-connections
+   * design choice 2); the outcome arrives over the socket.
+   */
+  choose(connectionId: ConnectionId, choiceId: string): Promise<void>;
   /** Disconnects the Cloud_Identity of the Cloud_Connection (Req 3.1, 3.6). */
   disconnect(connectionId: ConnectionId): Promise<void>;
   /** Ends the Session and leaves for the URL that the backend answers (Req 1.8). */
@@ -152,6 +177,11 @@ export function createAccountController(deps: AccountControllerDeps): AccountCon
       if (texts.length > 0) deps.announce(texts.join(" "));
       return;
     }
+    // The progress of an attempt reaches the row through the attempt's `onProgress`, so only the
+    // attempt that the panel started shows it.
+    if (message.type === "cloud-sign-in-progress") return;
+    // The result of a ConnectionDraft's Cloud_Sign_In belongs to the connection form, not here.
+    if (message.connectionId === undefined) return;
     const id = message.connectionId;
     if (message.outcome === "connected") {
       setAttempt(id, withoutResult);
@@ -176,9 +206,15 @@ export function createAccountController(deps: AccountControllerDeps): AccountCon
       case "failed":
       case "cancelled":
         // The result message has set the row (file header); a cancel comes from a new start.
-        if (attemptOf(id).pending) setAttempt(id, (current) => ({ ...current, pending: false }));
+        if (attemptOf(id).pending || attemptOf(id).progress !== undefined) {
+          setAttempt(id, (current) => {
+            const { progress: _p, choosing: _c, choiceError: _e, ...rest } = current;
+            return { ...rest, pending: false };
+          });
+        }
         return;
       case "window-closed":
+      case "expired":
         setAttempt(id, (current) => ({ ...withoutResult(current), failure: outcome.reason }));
         deps.announce(`${nameOf(id)}: ${failureText(outcome.reason)}`);
         return;
@@ -192,6 +228,55 @@ export function createAccountController(deps: AccountControllerDeps): AccountCon
         );
         return;
     }
+  }
+
+  function onProgress(token: number, id: ConnectionId, progress: CloudSignInProgress): void {
+    if (open.get(id)?.token !== token) return;
+    setAttempt(id, (current) => {
+      const { choosing: _choosing, choiceError: _error, ...rest } = current;
+      return { ...rest, pending: true, progress };
+    });
+    if (progress.stage === "approve") {
+      const texts = approvalTexts(progress.userCode);
+      deps.announce(
+        `${nameOf(id)}: ${texts.waiting} ${ACCOUNT_PANEL_TEXTS.userCodeLabel} ${texts.userCode}. ${texts.instruction}`,
+      );
+    } else {
+      deps.announce(`${nameOf(id)}: ${ACCOUNT_PANEL_TEXTS.chooseHeading}`);
+    }
+  }
+
+  async function choose(connectionId: ConnectionId, choiceId: string): Promise<void> {
+    const current = attemptOf(connectionId);
+    const progress = current.progress;
+    if (disposed || !current.pending || progress?.stage !== "choose" || current.choosing === true) {
+      return;
+    }
+    setAttempt(connectionId, (attempt) => {
+      const { choiceError: _error, ...rest } = attempt;
+      return { ...rest, choosing: true };
+    });
+    const result = await submitCloudSignInChoice(progress.pendingId, choiceId, {
+      baseUrl: deps.baseUrl,
+      fetch: deps.fetch,
+    });
+    // A result or a new start may have replaced the stage meanwhile; then the answer is stale.
+    if (attemptOf(connectionId).progress !== progress) return;
+    if (result.kind === "session-ended") {
+      setAttempt(connectionId, (attempt) => ({ ...attempt, choosing: false }));
+      deps.onSessionEnded();
+      return;
+    }
+    if (result.kind === "submitted") {
+      // The outcome arrives as a `cloud-sign-in-result` message; the controls stay disabled.
+      return;
+    }
+    setAttempt(connectionId, (attempt) => ({
+      ...attempt,
+      choosing: false,
+      choiceError: result.reason,
+    }));
+    deps.announce(`${nameOf(connectionId)}: ${result.reason}`);
   }
 
   function startSignIn(connectionId: ConnectionId): void {
@@ -208,6 +293,7 @@ export function createAccountController(deps: AccountControllerDeps): AccountCon
       timers: deps.timers,
       messages: deps.messages,
       onOutcome: (outcome) => onOutcome(token, outcome),
+      onProgress: (progress) => onProgress(token, connectionId, progress),
     });
     // A blocked popup settles inside `startCloudSignIn`, which has already removed the entry.
     const entry = open.get(connectionId);
@@ -278,6 +364,7 @@ export function createAccountController(deps: AccountControllerDeps): AccountCon
     attempts,
     signOutState,
     startSignIn,
+    choose,
     disconnect,
     signOut,
     dispose,

@@ -42,6 +42,7 @@
 // A listing records its request when it is called and fails when it is first iterated, as the SDK's
 // paged iterators do. The error messages carry `AZURE_MOCK_SECRET`, so a test can check that no SDK
 // message reaches a problem text.
+import type { TokenCredential } from "@azure/identity";
 import type {
   AzureApiInput,
   AzureApis,
@@ -52,6 +53,7 @@ import type {
   AzureNetworkSecurityGroup,
   AzurePublicIpAddress,
   AzureResourceGraphQuery,
+  AzureServicePrincipal,
   AzureVirtualMachine,
   AzureVirtualMachineSize,
   AzureVirtualNetwork,
@@ -138,8 +140,15 @@ export interface MockAzureApis {
   readonly createApis: (input: AzureApiInput) => AzureApis;
   /** Every request, in the order made. */
   readonly requests: AzureMockRequest[];
-  /** Every input that `createApis` was called with. Holds credential values. */
+  /** Every input that `createApis` was called with. Holds credentials. */
   readonly built: AzureApiInput[];
+  /**
+   * For `AzureClientInput.servicePrincipalCredential`: records each service principal in
+   * `servicePrincipals` and gives a credential that the fake never asks.
+   */
+  readonly servicePrincipalCredential: (sp: AzureServicePrincipal) => TokenCredential;
+  /** Every service principal that the client built a credential of. Holds credential values. */
+  readonly servicePrincipals: AzureServicePrincipal[];
   /** The fake's state; change it to change the next answers. */
   readonly world: AzureMockWorld;
   /** The requests of one API. */
@@ -445,10 +454,19 @@ export function mockAzureApis(world: AzureMockWorld = { vms: [] }): MockAzureApi
     };
   };
 
+  const servicePrincipals: AzureServicePrincipal[] = [];
+  const servicePrincipalCredential = (sp: AzureServicePrincipal): TokenCredential => {
+    servicePrincipals.push(sp);
+    // The fake's own `credential` answers the token requests; this one is never asked.
+    return { getToken: () => Promise.resolve(null) };
+  };
+
   return {
     createApis,
+    servicePrincipalCredential,
     requests,
     built,
+    servicePrincipals,
     world,
     requestsOf: (api) => requests.filter((request) => request.api === api),
   };

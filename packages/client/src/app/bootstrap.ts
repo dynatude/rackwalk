@@ -78,7 +78,13 @@ import { h, render } from "preact";
 import type { HallFocusTarget } from "../a11y/focus-order.js";
 import { type Announcement, nextAnnouncement } from "../a11y/LiveRegion.js";
 import { startActivityReporter } from "../access/activity.js";
-import type { PopupDeps, SessionMessage, SessionMessageSource } from "../access/cloud-sign-in.js";
+import {
+  type PopupDeps,
+  type SessionMessage,
+  type SessionMessageSource,
+  startDraftSignIn,
+  submitCloudSignInChoice,
+} from "../access/cloud-sign-in.js";
 import { fetchSessionInfo } from "../access/session-info.js";
 import { type LocationParts, signInUrl } from "../access/sign-in-redirect.js";
 import { createAdminApi } from "../admin/admin-api.js";
@@ -1349,6 +1355,24 @@ export function bootstrap(deps: BootstrapDeps): BootstrapResult {
     admin: {
       api: createAdminApi(backend),
       permitted: new Set(sessionInfo.permittedActions),
+      // The sign-in of a new Cloud_Connection's ConnectionDraft (keyless-connections design
+      // choice 5), over the same popup, timers, and session messages as the AccountPanel.
+      draftSignIn: {
+        start: (draftId, handlers) =>
+          startDraftSignIn(draftId, {
+            baseUrl: deps.baseUrl,
+            open: deps.openWindow,
+            timers: deps.timers,
+            messages: sessionMessages,
+            onOutcome: handlers.onOutcome,
+            onProgress: handlers.onProgress,
+          }),
+        choose: (pendingId, choiceId) =>
+          submitCloudSignInChoice(pendingId, choiceId, {
+            baseUrl: deps.baseUrl,
+            fetch: deps.fetch,
+          }),
+      },
     },
     operations,
     announce,

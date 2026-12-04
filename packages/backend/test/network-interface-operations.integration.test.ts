@@ -1121,6 +1121,7 @@ const AZURE: ProviderCase = {
             credentials: context.credentials ?? NO_CREDENTIALS,
             endpoint: connection.endpoint,
             createApis: mock.createApis,
+            servicePrincipalCredential: mock.servicePrincipalCredential,
             clock: context.runtime.clock,
           }),
           cloudSignIn: AZURE_CLOUD_SIGN_IN,
@@ -1134,13 +1135,10 @@ const AZURE: ProviderCase = {
     return {
       constructors: { azure },
       clients,
-      readCredentials: () =>
-        mock.built.flatMap((input) => [
-          input.tenantId,
-          input.clientId,
-          input.clientSecret,
-          input.subscriptionId,
-        ]),
+      readCredentials: () => [
+        ...mock.servicePrincipals.flatMap((sp) => [sp.tenantId, sp.clientId, sp.clientSecret]),
+        ...mock.built.map((input) => input.subscriptionId),
+      ],
     };
   },
 };

@@ -15,7 +15,8 @@
 // - The socket sends each `OpenDataHallsMessage` with the whole open set, tells the
 //   acknowledgement from an update with `isOpenDataHallsAck`, and drops and logs a malformed
 //   message while keeping the socket open (Error Handling, "Malformed server message").
-// - The session messages of access-and-audit (`cloud-identities` and `cloud-sign-in-result`) reach
+// - The session messages of access-and-audit (`cloud-identities` and `cloud-sign-in-result`) and
+//   the `cloud-sign-in-progress` messages of keyless-connections design choice 2 reach
 //   `SocketHandlers.onSessionMessage` (access-and-audit Req 3.9, 3.11).
 // - An HTTP 401 from any request and the close code `SESSION_ENDED_CLOSE_CODE` (4401) on the
 //   socket report the end of the Session, once, to every `onSessionEnded` listener
@@ -44,14 +45,19 @@ import {
   type AdminTestResult,
   type AdminUploadResult,
   CLOUD_IDENTITIES_MESSAGE_TYPE,
+  CLOUD_SIGN_IN_PROGRESS_MESSAGE_TYPE,
   CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
   type CloudIdentitiesMessage,
   type CloudIdentityStatus,
+  type CloudSignInProgressMessage,
   type CloudSignInResultMessage,
+  type CloudSignInTarget,
   CONSOLE_LINK_KEY_PARAMETER,
   type ComponentKey,
+  type ConnectionDraftCreated,
   type ConnectionId,
   type ConnectionSaved,
+  type ConnectionSetupView,
   type ConnectionView,
   type ConsoleLinkResponse,
   type DataHallId,
@@ -60,6 +66,7 @@ import {
   encodeSearchCursor,
   HALL_DATA_ROUTES,
   isCloudIdentitiesMessage,
+  isCloudSignInProgressMessage,
   isCloudSignInResultMessage,
   isOpenDataHallsAck,
   isOperationUpdateMessage,
@@ -208,14 +215,17 @@ export interface SocketHandle {
 }
 
 /** A session message of access-and-audit that the State_Sync socket carries (Req 3.9, 3.11). */
-export type SessionServerMessage = CloudIdentitiesMessage | CloudSignInResultMessage;
+export type SessionServerMessage =
+  | CloudIdentitiesMessage
+  | CloudSignInResultMessage
+  | CloudSignInProgressMessage;
 
 export interface SocketHandlers {
   /** Resolves the FIFO-matched pending open (design choice 7). */
   onAck(ack: OpenDataHallsAck): void;
   /** Buffered by the caller until the gating acknowledgement. */
   onUpdate(update: StateSyncUpdate): void;
-  /** A `cloud-identities` or `cloud-sign-in-result` message of the Session. */
+  /** A `cloud-identities`, `cloud-sign-in-result`, or `cloud-sign-in-progress` message of the Session. */
   onSessionMessage?(message: SessionServerMessage): void;
   /** The socket opened. */
   onOpen(): void;
@@ -551,6 +561,62 @@ export function parseIdentityStatus(value: unknown): CloudIdentityStatus | undef
   return status;
 }
 
+/**
+ * The target of a Cloud_Sign_In message: exactly one of a non-empty `connectionId` and a non-empty
+ * `draftId` (keyless-connections design choice 5), or undefined.
+ */
+function parseSignInTarget(value: Record<string, unknown>): CloudSignInTarget | undefined {
+  const { connectionId, draftId } = value;
+  if (isNonEmptyString(connectionId) && draftId === undefined) {
+    return { connectionId: connectionId as ConnectionId };
+  }
+  if (isNonEmptyString(draftId) && connectionId === undefined) {
+    return { draftId };
+  }
+  return undefined;
+}
+
+/** A `cloud-sign-in-progress` message, copied field by field, or undefined (design choice 2). */
+function parseSignInProgress(
+  value: Record<string, unknown>,
+): CloudSignInProgressMessage | undefined {
+  const target = parseSignInTarget(value);
+  if (target === undefined) {
+    return undefined;
+  }
+  const type = CLOUD_SIGN_IN_PROGRESS_MESSAGE_TYPE;
+  if (value.stage === "approve") {
+    const { userCode, expiresAt } = value;
+    if (
+      !isNonEmptyString(userCode) ||
+      typeof expiresAt !== "number" ||
+      !Number.isFinite(expiresAt)
+    ) {
+      return undefined;
+    }
+    return { ...target, type, stage: "approve", userCode, expiresAt };
+  }
+  if (value.stage === "choose") {
+    const { pendingId, choices } = value;
+    if (!isNonEmptyString(pendingId) || !Array.isArray(choices) || choices.length === 0) {
+      return undefined;
+    }
+    const copied: { id: string; label: string }[] = [];
+    for (const choice of choices) {
+      if (typeof choice !== "object" || choice === null) {
+        return undefined;
+      }
+      const { id, label } = choice as Record<string, unknown>;
+      if (!isNonEmptyString(id) || typeof label !== "string") {
+        return undefined;
+      }
+      copied.push({ id, label });
+    }
+    return { ...target, type, stage: "choose", pendingId, choices: copied };
+  }
+  return undefined;
+}
+
 /** The message of a frame that has a `type`, or undefined where it is none of the typed ones. */
 function parseTypedMessage(value: Record<string, unknown>): StateSyncServerMessage | undefined {
   switch (value.type) {
@@ -573,23 +639,34 @@ function parseTypedMessage(value: Record<string, unknown>): StateSyncServerMessa
       return { type: CLOUD_IDENTITIES_MESSAGE_TYPE, identities };
     }
     case CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE: {
-      const { connectionId, outcome, reason } = value;
-      if (!isNonEmptyString(connectionId) || (outcome !== "connected" && outcome !== "failed")) {
+      const target = parseSignInTarget(value);
+      const { outcome, reason, adminConsentUrl, selectionLabel } = value;
+      if (target === undefined || (outcome !== "connected" && outcome !== "failed")) {
         return undefined;
       }
-      if (reason !== undefined && typeof reason !== "string") {
-        return undefined;
+      for (const optional of [reason, adminConsentUrl, selectionLabel]) {
+        if (optional !== undefined && typeof optional !== "string") {
+          return undefined;
+        }
       }
       const message: CloudSignInResultMessage = {
+        ...target,
         type: CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
-        connectionId: connectionId as ConnectionId,
         outcome,
       };
-      if (reason !== undefined) {
+      if (typeof reason === "string") {
         message.reason = reason;
+      }
+      if (typeof adminConsentUrl === "string") {
+        message.adminConsentUrl = adminConsentUrl;
+      }
+      if (typeof selectionLabel === "string") {
+        message.selectionLabel = selectionLabel;
       }
       return message;
     }
+    case CLOUD_SIGN_IN_PROGRESS_MESSAGE_TYPE:
+      return parseSignInProgress(value);
     case OPERATION_UPDATE_MESSAGE_TYPE: {
       const operation = parseSessionOperation(value.operation);
       return operation === undefined
@@ -750,6 +827,10 @@ export interface AdminRequests {
   ): Promise<TextResponse>;
   /** GET: the records shown to Administrators (design choice 15). */
   records(): Promise<AdminRecordsResponse>;
+  /** GET: the Connection_Kinds that the deployment offers (keyless-connections design choice 16). */
+  connectionSetup(): Promise<ConnectionSetupView>;
+  /** POST: opens a ConnectionDraft for a sign-in (keyless-connections design choice 5). */
+  createDraft(request: Readonly<Record<string, unknown>>): Promise<ConnectionDraftCreated>;
 }
 
 /** The admin requests over the `get`, `post`, `postText`, `getText`, `put`, and `delete` helpers. */
@@ -795,6 +876,10 @@ export function createAdminRequests(
     exportDefinition: (kind, connectionId, regionName) =>
       client.getText(adminRoutePath(routes[kind].export, { connectionId, regionName })),
     records: async () => (await client.get(ADMIN_ROUTES.records)) as AdminRecordsResponse,
+    connectionSetup: async () =>
+      (await client.get(ADMIN_ROUTES.connectionSetup)) as ConnectionSetupView,
+    createDraft: async (request) =>
+      (await client.post(ADMIN_ROUTES.connectionDrafts, request)).body as ConnectionDraftCreated,
   };
 }
 
@@ -1013,7 +1098,11 @@ export function createBackendClient(deps: BackendClientDeps): BackendClient {
       }
       if (isOpenDataHallsAck(message)) {
         handlers.onAck(message);
-      } else if (isCloudIdentitiesMessage(message) || isCloudSignInResultMessage(message)) {
+      } else if (
+        isCloudIdentitiesMessage(message) ||
+        isCloudSignInResultMessage(message) ||
+        isCloudSignInProgressMessage(message)
+      ) {
         handlers.onSessionMessage?.(message);
       } else if (isOperationUpdateMessage(message)) {
         for (const listener of [...operationUpdateListeners]) {

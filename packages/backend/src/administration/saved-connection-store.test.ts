@@ -108,3 +108,71 @@ describe("SavedConnectionStore storage", () => {
     expect(store.get(id)?.connection.name).toBe("Renamed");
   });
 });
+describe("SavedConnectionStore Connection_Kind (keyless-connections design choice 3)", () => {
+  it("reads an AWS row written before the fix as stored-key and a simulated row with none", () => {
+    const { storage, store } = setup();
+    const awsId = store.allocateId();
+    const simId = store.allocateId();
+    storage.saveConnection(
+      awsId,
+      { name: "Old AWS", adapterType: "aws", capabilityRemovals: [], excludedResourceTypes: [] },
+      1,
+    );
+    storage.saveConnection(
+      simId,
+      {
+        name: "Old sim",
+        adapterType: "simulated",
+        capabilityRemovals: [],
+        excludedResourceTypes: [],
+        simSettings: {
+          regionCount: 1,
+          availabilityZonesPerRegion: 1,
+          hostsPerAvailabilityZone: 1,
+          vmsPerAvailabilityZone: 1,
+          extensionCounts: {},
+        },
+      },
+      1,
+    );
+    const aws = store.get(awsId);
+    const sim = store.get(simId);
+    expect(aws?.connection.connectionKind).toBe("stored-key");
+    expect(aws?.view.connectionKind).toBe("stored-key");
+    expect(sim?.connection).not.toHaveProperty("connectionKind");
+    expect(sim?.view).not.toHaveProperty("connectionKind");
+  });
+
+  it("writes the Connection_Kind and keeps roleName and subscriptionId on save", () => {
+    const { store } = setup();
+    const awsId = store.allocateId();
+    const azureId = store.allocateId();
+    store.save(
+      awsId,
+      {
+        ...AWS,
+        connectionKind: "quick-connect",
+        cloudSignInOptions: { region: "eu-west-1", accountId: "123456789012", roleName: "Reader" },
+      },
+      {},
+    );
+    store.save(
+      azureId,
+      {
+        name: "Azure",
+        adapterType: "azure",
+        capabilityRemovals: [],
+        excludedResourceTypes: [],
+        connectionKind: "always-on",
+        cloudSignInOptions: { tenantId: "t", subscriptionId: "s" },
+      },
+      {},
+    );
+    const aws = store.get(awsId);
+    const azure = store.get(azureId);
+    expect(aws?.connection.connectionKind).toBe("quick-connect");
+    expect(aws?.connection.cloudSignIn?.options.roleName).toBe("Reader");
+    expect(azure?.view.connectionKind).toBe("always-on");
+    expect(azure?.view.cloudSignIn?.options.subscriptionId).toBe("s");
+  });
+});

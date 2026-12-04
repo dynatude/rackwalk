@@ -91,7 +91,8 @@ describe("CloudIdentityVault renewal", () => {
     await flush();
     expect(vault.credentialsFor(KEY, USER, AWS)).toBe(renewed);
     expect(vault.status(KEY)[0]?.state).toBe("connected");
-    expect(notices.map(({ kind }) => kind)).toEqual(["connected"]);
+    // The renewal is reported once, so the readers shell can check the Cloud_Identity again.
+    expect(notices.map(({ kind }) => kind)).toEqual(["connected", "renewed"]);
   });
 
   it("retries a failed renewal every 30 seconds until the expiry, then expires the record", async () => {
@@ -316,5 +317,157 @@ describe("CloudIdentityVault revocation", () => {
       { kind: "revoke-failed", connectionId: AZURE, errorCode: "TypeError" },
     ]);
     expect(JSON.stringify(problems)).not.toContain("secret-");
+  });
+});
+
+// keyless-connections task 12.1 (design choices 7, 8, 9): the readers shell's accessors.
+describe("CloudIdentityVault reader accessors", () => {
+  const OTHER_KEY = "session-b" as SessionKey;
+  const OTHER_USER = JSON.stringify(["https://login.example.com", "77aa"]) as UserId;
+
+  function connectAt(
+    vault: CloudIdentityVault,
+    key: SessionKey,
+    userId: UserId,
+    credentials: CloudCredentials,
+    now: number,
+    expiresAt?: number,
+  ): void {
+    vault.connect(
+      key,
+      userId,
+      AZURE,
+      {
+        kind: "connected",
+        identityName: `name-${key}`,
+        credentials,
+        ...(expiresAt === undefined ? {} : { expiresAt }),
+        renewable: expiresAt !== undefined,
+      },
+      now,
+    );
+  }
+
+  it("readerCredentials gives the Session's connected credentials without a User check", async () => {
+    const { vault } = setup();
+    const credentials = secret("reader");
+    connectAt(vault, KEY, USER, credentials, START);
+    expect(vault.readerCredentials(KEY, AZURE)).toBe(credentials);
+    expect(vault.readerCredentials(KEY, AWS)).toBeUndefined();
+    // credentialsFor keeps its User check.
+    expect(vault.credentialsFor(KEY, OTHER_USER, AZURE)).toBeUndefined();
+    await vault.disconnect(KEY, AZURE);
+    expect(vault.readerCredentials(KEY, AZURE)).toBeUndefined();
+  });
+
+  it("connectedOf lists connected Sessions by connect time, then key, with no credential", async () => {
+    const { time, vault } = setup({
+      [AZURE]: {
+        renew: async () => ({
+          outcome: "ok",
+          credentials: secret("renewed"),
+          expiresAt: time.now() + 60 * MINUTE,
+        }),
+      },
+    });
+    connectAt(vault, OTHER_KEY, OTHER_USER, secret("b"), START, START + 60 * MINUTE);
+    connectAt(vault, KEY, USER, secret("a"), START + MINUTE);
+    time.advanceTo(renewAt(START, START + 60 * MINUTE));
+    await flush();
+
+    const listed = vault.connectedOf(AZURE);
+    expect(listed).toEqual([
+      { key: OTHER_KEY, userId: OTHER_USER, identityName: "name-session-b", connectedAt: START },
+      { key: KEY, userId: USER, identityName: "name-session-a", connectedAt: START + MINUTE },
+    ]);
+    expect(JSON.stringify(listed)).not.toContain("secret-");
+    expect(vault.connectedOf(AWS)).toEqual([]);
+
+    await vault.endSession(OTHER_KEY);
+    expect(vault.connectedOf(AZURE).map(({ key }) => key)).toEqual([KEY]);
+  });
+
+  it("tokenFor returns the token and keeps a rotated refresh token as a renewal", async () => {
+    const original = secret("original");
+    const rotated = secret("rotated");
+    const asked: { credentials: CloudCredentials; scope: string }[] = [];
+    const { time, vault } = setup({
+      [AZURE]: {
+        tokenFor: async (credentials, scope) => {
+          asked.push({ credentials, scope });
+          return {
+            outcome: "ok",
+            token: "metrics-token",
+            expiresAt: time.now() + 60 * MINUTE,
+            renewal: { credentials: rotated, expiresAt: time.now() + 90 * MINUTE },
+          };
+        },
+      },
+    });
+    connectAt(vault, KEY, USER, original, START, START + 60 * MINUTE);
+    const scope = "https://metrics.monitor.azure.com/.default";
+
+    const result = await vault.tokenFor(KEY, AZURE, scope);
+    expect(result).toEqual({
+      outcome: "ok",
+      token: "metrics-token",
+      expiresAt: START + 60 * MINUTE,
+    });
+    expect(asked).toEqual([{ credentials: original, scope }]);
+    expect(vault.readerCredentials(KEY, AZURE)).toBe(rotated);
+
+    // The renewal rescheduled the expiry: the original expiry passes and the record stays.
+    time.advanceTo(START + 61 * MINUTE);
+    await flush();
+    expect(vault.status(KEY)[1]?.state).toBe("connected");
+  });
+
+  it("tokenFor passes a refusal on and fails without a connected record or a flow", async () => {
+    const { vault } = setup({
+      [AZURE]: {
+        tokenFor: async () => ({
+          outcome: "failed",
+          reason: "Entra ID refused the scope.",
+          error: "invalid_scope",
+        }),
+      },
+    });
+    expect((await vault.tokenFor(KEY, AZURE, "s")).outcome).toBe("failed");
+    connectAt(vault, KEY, USER, secret("a"), START);
+    expect(await vault.tokenFor(KEY, AZURE, "s")).toEqual({
+      outcome: "failed",
+      reason: "Entra ID refused the scope.",
+      error: "invalid_scope",
+    });
+    vault.connect(
+      KEY,
+      USER,
+      AWS,
+      { kind: "connected", identityName: "ana", credentials: secret("b"), renewable: false },
+      START,
+    );
+    expect((await vault.tokenFor(KEY, AWS, "s")).outcome).toBe("failed");
+  });
+
+  it("status passes noReader through only where the Cloud_Connection sets it", () => {
+    const time = new FakeTime(START);
+    const vault = new CloudIdentityVault({
+      clock: time,
+      timers: time,
+      connections: () => [
+        { connectionId: AWS, connectionName: "AWS production", signIn: null, noReader: true },
+        { connectionId: AZURE, connectionName: "Azure development", signIn: null },
+      ],
+      flowFor: () => undefined,
+    });
+    const [aws, azure] = vault.status(KEY);
+    expect(aws).toEqual({
+      connectionId: AWS,
+      connectionName: "AWS production",
+      signIn: null,
+      state: "none",
+      noReader: true,
+    });
+    expect(azure && "noReader" in azure).toBe(false);
   });
 });

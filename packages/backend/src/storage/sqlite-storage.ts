@@ -35,6 +35,10 @@
 // OperationRecord as JSON, which carries no credential (Req 5.24). A row whose JSON does not parse,
 // is not an object, or names another identifier than the row is left out by
 // `loadActiveOperations`.
+//
+// keyless-connections adds `deployment_value` (keyless-connections design choice 10), also with
+// `CREATE TABLE IF NOT EXISTS`: one value per name, such as the ExternalId. `ensureDeploymentValue`
+// runs `INSERT OR IGNORE` and then `SELECT` in one transaction, so the first value stays.
 import {
   type ConnectionId,
   completeSettings,
@@ -189,6 +193,15 @@ CREATE TABLE IF NOT EXISTS active_operations (
   id TEXT PRIMARY KEY,
   connection_id TEXT NOT NULL,
   record_json TEXT NOT NULL
+)`;
+
+// keyless-connections' table (keyless-connections design choice 10): one value per name, written
+// once by `ensureDeploymentValue` and never replaced.
+const CREATE_DEPLOYMENT_VALUE = `
+CREATE TABLE IF NOT EXISTS deployment_value (
+  name TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  created_at INTEGER NOT NULL
 )`;
 
 /** One `active_operations` row, as `loadActiveOperations` selects it. */
@@ -524,12 +537,14 @@ export class SqliteStorage implements Storage {
   readonly #selectActiveOperations: Database.Statement<[], ActiveOperationRow>;
   readonly #upsertActiveOperation: Database.Statement<[ActiveOperationRow], Database.RunResult>;
   readonly #deleteActiveOperation: Database.Statement<[string], Database.RunResult>;
+  readonly #selectDeploymentValue: Database.Statement<[string], { value: string }>;
   readonly #deleteConnection: (id: string) => void;
   readonly #recordUsedIds: (ids: readonly string[]) => void;
+  readonly #ensureDeploymentValue: (name: string, value: string, now: number) => string;
 
   /**
    * Opens the storage over an open database and creates the `stored_layout`, `user_settings`,
-   * administration, and `active_operations` tables where the database does not hold them;
+   * administration, `active_operations`, and `deployment_value` tables where the database does not hold them;
    * existing rows stay as they are.
    * The storage owns the database from then on and closes it on `close`.
    */
@@ -545,6 +560,7 @@ export class SqliteStorage implements Storage {
     db.exec(CREATE_USER_SETTINGS);
     db.exec(CREATE_ADMINISTRATION_TABLES);
     db.exec(CREATE_ACTIVE_OPERATIONS);
+    db.exec(CREATE_DEPLOYMENT_VALUE);
     this.#select = db.prepare<[], StoredLayoutRow>(SELECT_STORED_LAYOUTS);
     this.#upsert = db.prepare<[StoredLayoutParams], Database.RunResult>(UPSERT_STORED_LAYOUT);
     this.#selectSettings = db.prepare<[string], StoredSettingsRow>(SELECT_USER_SETTINGS);
@@ -631,6 +647,19 @@ export class SqliteStorage implements Storage {
     });
     this.#recordUsedIds = db.transaction((ids: readonly string[]) => {
       for (const id of ids) this.#insertUsedId.run(id);
+    });
+
+    this.#selectDeploymentValue = db.prepare<[string], { value: string }>(
+      "SELECT value FROM deployment_value WHERE name = ?",
+    );
+    const insertDeploymentValue = db.prepare<[string, string, number], Database.RunResult>(
+      "INSERT OR IGNORE INTO deployment_value (name, value, created_at) VALUES (?, ?, ?)",
+    );
+    this.#ensureDeploymentValue = db.transaction((name: string, value: string, now: number) => {
+      insertDeploymentValue.run(name, value, now);
+      const row = this.#selectDeploymentValue.get(name);
+      if (row === undefined) throw new Error(`The deployment value ${name} was not stored.`);
+      return row.value;
     });
   }
 
@@ -815,6 +844,14 @@ export class SqliteStorage implements Storage {
       if (record !== undefined) records.push(record);
     }
     return records;
+  }
+
+  loadDeploymentValue(name: string): string | undefined {
+    return this.#selectDeploymentValue.get(name)?.value;
+  }
+
+  ensureDeploymentValue(name: string, value: string, now: number): string {
+    return this.#ensureDeploymentValue(name, value, now);
   }
 
   close(): void {

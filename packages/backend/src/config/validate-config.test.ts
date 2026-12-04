@@ -10,6 +10,7 @@ import { computeExtension } from "../extensions/compute.js";
 import {
   type ConfigResult,
   connectionIdCollisionFaults,
+  readerTemplateRegion,
   type StartupFault,
   startupFaultReport,
   validateConfig,
@@ -691,5 +692,127 @@ describe("startupFaultReport", () => {
       "- The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds",
       "- The setting racksPerRow: Racks_Per_Row must be a whole number from 1 to 50",
     ]);
+  });
+});
+
+// keyless-connections task 6.1 (design choice 4; Req 2.5, 2.14, 2.18, 2.20, 2.22, 3.5).
+describe("validateConfig on the connectionKinds section", () => {
+  const ROLE_ARN = "arn:aws:iam::123456789012:role/rackwalk-backend";
+  const TEMPLATE_URL =
+    "https://example-bucket.s3.us-east-1.amazonaws.com/rackwalk-reader.template.json";
+  const ENTRA_APP = {
+    clientId: "00000000-0000-0000-0000-000000000000",
+    certificate: { secretRef: { env: "RACKWALK_ENTRA_CERT_PEM" } },
+  };
+
+  function withKinds(section: Record<string, unknown>): ConfigResult {
+    return validateConfig(config({ connectionKinds: section }), MODULES, OPTIONS);
+  }
+
+  function awsFaults(aws: Record<string, unknown>): readonly StartupFault[] {
+    return faultsOf(
+      withKinds({ aws: { rackwalkRoleArn: ROLE_ARN, readerTemplateUrl: TEMPLATE_URL, ...aws } }),
+    );
+  }
+
+  it("loads a configuration without the section, which allows stored keys", () => {
+    const result = validateConfig(config(), MODULES, OPTIONS);
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.config.parsed.connectionKinds).toBeUndefined();
+  });
+
+  it("loads a full section, and one without storedKeys", () => {
+    for (const section of [
+      {
+        storedKeys: "refused",
+        aws: { rackwalkRoleArn: ROLE_ARN, readerTemplateUrl: TEMPLATE_URL },
+        azure: { entraApp: ENTRA_APP },
+      },
+      {
+        aws: {
+          rackwalkRoleArn: "arn:aws-us-gov:iam::123456789012:role/path/x",
+          readerTemplateUrl: "https://s3.us-gov-west-1.amazonaws.com/my.bucket/t/reader.json",
+        },
+      },
+      { azure: { entraApp: { clientId: "app", clientSecret: { secretRef: { env: "ENTRA" } } } } },
+    ]) {
+      expect(withKinds(section).ok).toBe(true);
+    }
+  });
+
+  it.each([
+    "arn:aws:iam::12345678901:role/x",
+    "arn:aws:iam::123456789012:user/x",
+    "arn:aws:iam::123456789012:role/",
+    "rackwalk-backend",
+  ])("refuses the rackwalkRoleArn %s, naming the setting", (arn) => {
+    const faults = awsFaults({ rackwalkRoleArn: arn });
+    expect(faults).toHaveLength(1);
+    expect(faults[0]).toMatchObject({
+      type: "connection-kinds-invalid",
+      setting: "connectionKinds.aws.rackwalkRoleArn",
+    });
+    expect(faults[0]?.message).toContain("connectionKinds.aws.rackwalkRoleArn");
+    expect(faults[0]?.message).not.toContain(arn);
+  });
+
+  it.each([
+    "https://example-bucket.s3.amazonaws.com/reader.json",
+    "https://s3.amazonaws.com/example-bucket/reader.json",
+    "http://example-bucket.s3.us-east-1.amazonaws.com/reader.json",
+    "https://example-bucket.s3.us-east-1.amazonaws.com/",
+    "https://s3.us-east-1.amazonaws.com/example-bucket/",
+    "https://example-bucket.s3.us-east-1.amazonaws.com:8443/reader.json",
+    "https://example.com/reader.json",
+    "not a url",
+  ])("refuses the readerTemplateUrl %s, naming the setting", (url) => {
+    const faults = awsFaults({ readerTemplateUrl: url });
+    expect(faults).toHaveLength(1);
+    expect(faults[0]).toMatchObject({
+      type: "connection-kinds-invalid",
+      setting: "connectionKinds.aws.readerTemplateUrl",
+    });
+    expect(faults[0]?.message).not.toContain(url);
+  });
+
+  it("refuses a Rackwalk_Entra_App with both credentials or neither, naming the setting", () => {
+    for (const entraApp of [
+      { clientId: "app" },
+      { ...ENTRA_APP, clientSecret: { secretRef: { env: "ENTRA" } } },
+    ]) {
+      const faults = faultsOf(withKinds({ azure: { entraApp } }));
+      expect(faults.map((fault) => fault.message)).toContainEqual(
+        expect.stringContaining("connectionKinds.azure.entraApp"),
+      );
+    }
+  });
+
+  it.each(["certificate", "clientSecret"])(
+    "aborts on a plain-text Rackwalk_Entra_App %s, naming the setting and not the value",
+    (name) => {
+      const value = "-----BEGIN PRIVATE KEY-----plain";
+      const faults = faultsOf(
+        withKinds({ azure: { entraApp: { clientId: "app", [name]: value } } }),
+      );
+      expect(faults).toHaveLength(1);
+      expect(faults[0]).toMatchObject({
+        type: "plain-text-credential",
+        setting: `connectionKinds.azure.entraApp.${name}`,
+      });
+      expect(faults[0]?.message).toContain(`connectionKinds.azure.entraApp.${name}`);
+      expect(faults[0]?.message).not.toContain(value);
+    },
+  );
+});
+
+describe("readerTemplateRegion", () => {
+  it("gives the Region of both S3 URL forms", () => {
+    expect(readerTemplateRegion("https://b-1.s3.eu-west-2.amazonaws.com/a/b.json")).toBe(
+      "eu-west-2",
+    );
+    expect(readerTemplateRegion("https://s3.ap-southeast-1.amazonaws.com/b-1/b.json")).toBe(
+      "ap-southeast-1",
+    );
+    expect(readerTemplateRegion("https://s3.ap-southeast-1.amazonaws.com/b-1")).toBeUndefined();
   });
 });

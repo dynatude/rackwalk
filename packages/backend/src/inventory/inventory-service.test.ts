@@ -644,3 +644,93 @@ describe("Isolation of Cloud_Connections (Req 2.8)", () => {
     expect(hangSettled).toBe(false);
   });
 });
+
+describe("InventoryService and the No_Reader state (keyless-connections design choices 7, 8)", () => {
+  function quickConnect(): CloudConnection {
+    return {
+      ...scripted("quick", "Quick"),
+      // Quick_Connect saves no read credentials; one named here must not be read.
+      credentials: { token: { env: "QUICK_TOKEN_UNSET" } },
+      connectionKind: "quick-connect",
+    };
+  }
+
+  function readerHarness() {
+    const registry = computeRegistry();
+    const { runtime } = fakeAdapterRuntime(1_000);
+    const adapters = new Map<string, ScriptedAdapter>();
+    const refreshes: ConnectionId[] = [];
+    let reader = false;
+    const service = new InventoryService({
+      registry,
+      runtime,
+      secrets: new SecretResolver({ env: { PROD_TOKEN: SECRET } }),
+      constructors: {
+        ...DEFAULT_ADAPTER_CONSTRUCTORS,
+        aws: (connection, context) => {
+          const adapter = new ScriptedAdapter(context);
+          adapters.set(connection.id, adapter);
+          return adapter;
+        },
+      },
+      hasReader: () => reader,
+      requestRefresh: (connectionId) => refreshes.push(connectionId),
+    });
+    return {
+      service,
+      adapters,
+      refreshes,
+      setReader: (value: boolean) => {
+        reader = value;
+      },
+    };
+  }
+
+  it("answers no-reader without a provider request and resumes after readerChanged", async () => {
+    const h = readerHarness();
+    const loaded = await h.service.load([quickConnect(), scripted("prod", "Production")]);
+    if (!loaded.ok) throw new Error("expected the Cloud_Connections to load");
+    // No read credentials are resolved, so no secret-reference error marks it.
+    expect(h.service.connection(id("quick"))?.availability).toEqual({
+      unavailable: false,
+      noReader: true,
+      connectionErrors: [],
+    });
+    const adapter = h.adapters.get("quick");
+    if (adapter === undefined) throw new Error("no adapter");
+
+    const first = expectOutcome(await h.service.tick(id("quick")), "no-reader");
+    expect(first.availability).toEqual({
+      unavailable: false,
+      noReader: true,
+      connectionErrors: [],
+    });
+    expect([adapter.authCalls, adapter.readCalls]).toEqual([0, 0]);
+
+    h.setReader(true);
+    h.service.readerChanged(id("quick"));
+    expect(h.refreshes).toEqual(["quick"]);
+    const second = expectOutcome(await h.service.tick(id("quick")), "refreshed");
+    expect(second.availability).toEqual({ unavailable: false, connectionErrors: [] });
+    expect([adapter.authCalls, adapter.readCalls]).toEqual([1, 1]);
+
+    // A change of reader makes the next step authenticate again.
+    h.service.readerChanged(id("quick"));
+    expectOutcome(await h.service.tick(id("quick")), "refreshed");
+    expect([adapter.authCalls, adapter.readCalls]).toEqual([2, 2]);
+
+    h.setReader(false);
+    h.service.readerChanged(id("quick"));
+    expectOutcome(await h.service.tick(id("quick")), "no-reader");
+    expect([adapter.authCalls, adapter.readCalls]).toEqual([2, 2]);
+  });
+
+  it("never sets noReader for a Cloud_Connection that is not Quick_Connect", async () => {
+    const h = readerHarness();
+    await h.service.load([scripted("prod", "Production")]);
+    const result = expectOutcome(await h.service.tick(id("prod")), "refreshed");
+    expect(Object.hasOwn(result.availability, "noReader")).toBe(false);
+    h.service.readerChanged(id("unknown"));
+    expect(h.refreshes).toEqual([]);
+  });
+});

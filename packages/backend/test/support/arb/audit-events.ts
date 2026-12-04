@@ -62,6 +62,7 @@ import {
   type AuditEventType,
   type AuditTarget,
   type AuditUserIdentity,
+  type ReaderStopCause,
   type SessionTimeoutCause,
   type SignInFailure,
 } from "../../../src/audit/audit-entry.js";
@@ -585,6 +586,66 @@ const EVENT_ARBITRARIES: { readonly [T in AuditEventType]: fc.Arbitrary<EventOf<
         ...optionalField("cloudIdentity", cloudIdentity),
       }),
     ),
+  "cloud-connection-reader-started": fc
+    .tuple(arbSessionBase, arbAuditConnection, arbCloudIdentityName)
+    .map(
+      ([base, connection, cloudIdentity]): EventOf<"cloud-connection-reader-started"> => ({
+        type: "cloud-connection-reader-started",
+        ...base,
+        connection,
+        cloudIdentity,
+      }),
+    ),
+  "cloud-connection-reader-stopped": fc
+    .tuple(
+      arbSessionBase,
+      arbAuditConnection,
+      arbCloudIdentityName,
+      fc.constantFrom<ReaderStopCause>(
+        "session-ended",
+        "cloud-identity-disconnected",
+        "cloud-identity-expired",
+        "cloud-connection-deleted",
+      ),
+    )
+    .map(
+      ([base, connection, cloudIdentity, cause]): EventOf<"cloud-connection-reader-stopped"> => ({
+        type: "cloud-connection-reader-stopped",
+        ...base,
+        connection,
+        cloudIdentity,
+        cause,
+      }),
+    ),
+  "azure-ownership-check": fc.tuple(arbSessionBase, arbAuditConnection, arbCloudIdentityName).map(
+    ([base, connection, cloudIdentity]): EventOf<"azure-ownership-check"> => ({
+      type: "azure-ownership-check",
+      ...base,
+      connection,
+      cloudIdentity,
+    }),
+  ),
+  "azure-ownership-check-failed": fc
+    .tuple(
+      arbSessionBase,
+      arbAuditConnection,
+      arbCloudIdentityName,
+      fc.constantFrom(
+        "AuthorizationFailed",
+        "SubscriptionNotFound",
+        "InvalidAuthenticationToken",
+        "ExpiredAuthenticationToken",
+      ),
+    )
+    .map(
+      ([base, connection, cloudIdentity, errorCode]): EventOf<"azure-ownership-check-failed"> => ({
+        type: "azure-ownership-check-failed",
+        ...base,
+        connection,
+        cloudIdentity,
+        errorCode,
+      }),
+    ),
   "authorization-error": fc
     .tuple(arbSessionBase, arbAction, fc.option(arbAuditTarget, { nil: undefined, freq: 3 }))
     .map(
@@ -717,6 +778,7 @@ export function carriesSmuggledSecrets(event: AuditEvent): boolean {
       "connection",
       "cloudIdentity",
       "reason",
+      "errorCode",
       "action",
       "target",
     ],

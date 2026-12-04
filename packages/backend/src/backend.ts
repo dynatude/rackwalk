@@ -26,7 +26,14 @@
 //    `storage.credentialKey` and hands every other to the base SecretResolver (administration
 //    design choice 2). It makes no provider request; an unreadable Secret_Reference marks only its
 //    Cloud_Connection Unavailable. Its `topology` reads the DefinitionStore (administration
-//    Req 5.12).
+//    Req 5.12). Before it (keyless-connections design choices 4, 5, 7, and 10): the ExternalIdStore;
+//    the Rackwalk_Entra_App's credential, resolved through its Secret_Reference, where an
+//    unreadable one is a startup fault, and whose `azure` constructor and flow
+//    (`entraAppAdapters`) replace the given ones; the ConnectionDraftStore; and the vault with the
+//    QuickConnectReaders, to which the vault's notices fan out beside the existing listener. The
+//    end of a Session also drops its ConnectionDrafts and stops the DevicePoller's polls of its
+//    pending Cloud_Sign_Ins; the DevicePoller, which the Cloud_Identity routes build, stops every
+//    poll when the server closes. The deletion of a Cloud_Connection stops its reader.
 // 4. The Auth_Service's startup step (access-and-audit design choice 19): the Identity_Provider
 //    client secret is resolved through its Secret_Reference (`client-secret-unreadable`, Req 5.3,
 //    5.5) and the `OpenIdClient` is built over it, unless the test option `identityProvider`
@@ -122,7 +129,9 @@ import {
   adapterTypeFaults,
   type CloudSignInFlows,
   DEFAULT_ADAPTER_CONSTRUCTORS,
+  DEFAULT_CLOUD_SIGN_IN_FLOWS,
 } from "./adapters/factory.js";
+import type { EntraAppProductionAdapters } from "./adapters/production-adapters.js";
 import {
   type AdapterRuntime,
   type Clock,
@@ -136,12 +145,15 @@ import {
   AdministrationService,
 } from "./administration/administration-service.js";
 import { DefinitionStore } from "./administration/definition-store.js";
+import { ExternalIdStore } from "./administration/external-id.js";
 import { ConsoleLinkRecords } from "./administration/records.js";
 import { registerAdminRoutes } from "./administration/routes.js";
 import { SavedConnectionStore } from "./administration/saved-connection-store.js";
 import { SavedSecretResolver } from "./administration/saved-secret-resolver.js";
 import { type AuditLog, type AuditLogProblem, createAuditLog } from "./audit/audit-log.js";
 import { type AuditOutput, FileAuditOutput, StdoutAuditOutput } from "./audit/audit-output.js";
+import type { DevicePoller } from "./auth/cloud-identity/device-poller.js";
+import { type ConnectionDraftProblem, ConnectionDraftStore } from "./auth/cloud-identity/drafts.js";
 import { PendingCloudSignInStore } from "./auth/cloud-identity/flow.js";
 import { registerCloudIdentityRoutes } from "./auth/cloud-identity/routes.js";
 import {
@@ -158,6 +170,7 @@ import {
   type SessionStoreProblem,
 } from "./auth/session-store.js";
 import { registerSignInRoutes } from "./auth/sign-in-routes.js";
+import { type ResolvedEntraApp, resolveEntraApp } from "./config/load-config.js";
 import { SecretResolver, type SecretValue } from "./config/secrets.js";
 import {
   connectionIdCollisionFaults,
@@ -168,6 +181,10 @@ import {
 import type { ExtensionRegistry } from "./extensions/registry.js";
 import { HallDataService } from "./hall-data/hall-data-service.js";
 import { type ConnectionRuntime, InventoryService } from "./inventory/inventory-service.js";
+import {
+  QuickConnectReaders,
+  type QuickConnectReadersProblem,
+} from "./inventory/quick-connect-readers.js";
 import { resolveLayoutOptions } from "./layout/options.js";
 import { OperationService, type OperationServiceProblem } from "./operations/operation-service.js";
 import { registerOperationRoutes } from "./operations/routes.js";
@@ -259,6 +276,16 @@ export type BackendOwnProblem =
     }
   | {
       /**
+       * The revocation of a dropped ConnectionDraft's Cloud_Identity failed or took longer than
+       * 5 seconds (keyless-connections design choice 5). Names an error code only.
+       */
+      readonly kind: "connection-draft-revoke-failed";
+      readonly connectionId: ConnectionDraftProblem["connectionId"];
+      readonly errorCode: string;
+      readonly problem: string;
+    }
+  | {
+      /**
        * The `cloud-identity-expired` Audit_Entry of an expired Cloud_Identity was not written:
        * the output did not accept it, or the Session or the Cloud_Connection was no longer known.
        */
@@ -279,6 +306,7 @@ export type BackendProblem =
   | AuditLogProblem
   | SessionStoreProblem
   | OperationServiceProblem
+  | QuickConnectReadersProblem
   | BackendOwnProblem;
 
 /** Listening on the configured address failed. The message names the address and the code only. */
@@ -338,6 +366,15 @@ export interface CreateBackendOptions {
    * here; tests pass flows with expiring credentials.
    */
   readonly cloudSignInFlows?: CloudSignInFlows;
+  /**
+   * Builds the adapter constructors and Cloud_Sign_In flows that run through the
+   * Rackwalk_Entra_App (keyless-connections design choices 12 and 13), where the
+   * Backend_Configuration names one: `main.ts` gives `entraAppProductionAdapters`. Each replaces
+   * the one of the same adapter type in `adapterConstructors` and `cloudSignInFlows`, and only
+   * where those hold that type. The app's credential is resolved at startup whether or not this
+   * is given, and an unreadable one aborts startup.
+   */
+  readonly entraAppAdapters?: (app: ResolvedEntraApp) => EntraAppProductionAdapters;
   /** Chooses a Simulated_Adapter seed where the settings configure none; random by default. */
   readonly chooseSeed?: () => number;
   /** The server's log level; `"off"` by default, and `main.ts` turns it on. */
@@ -366,6 +403,12 @@ export interface CreateBackendOptions {
    * builds uses the client secret, so with this option the client secret is not resolved.
    */
   readonly identityProvider?: IdentityProviderClient;
+  /**
+   * A test option that no Backend_Configuration can set: the ARM endpoint of the readers shell's
+   * Azure qualifying check (`Microsoft.Authorization/permissions`) in place of the
+   * Cloud_Connection's own, such as a fake ARM. The Cloud_Connection's endpoint by default.
+   */
+  readonly quickConnectArmEndpoint?: string;
 }
 
 /** Where the backend listens once started. */
@@ -399,6 +442,8 @@ export interface Backend {
   readonly operations: OperationService;
   /** The Cloud_Connection management and the definitions of the admin routes (administration). */
   readonly administration: AdministrationService;
+  /** The ConnectionDrafts of the Administrators' Sessions (keyless-connections design choice 5). */
+  readonly drafts: ConnectionDraftStore;
   /** The SQLite file in use, resolved, or `:memory:`. */
   readonly sqlitePath: string;
   /** The stored rows that were not used as a Previous_Layout at startup, for administration. */
@@ -664,6 +709,19 @@ function cloudIdentityNoticeHandler(
   };
 }
 
+/**
+ * `given` with each entry of `replacements` whose adapter type `given` holds put in its place;
+ * `given` itself where there are no replacements.
+ */
+function overGiven<R extends object>(given: R, replacements: Partial<R> | undefined): R {
+  if (replacements === undefined) return given;
+  const merged: Record<string, unknown> = { ...(given as Record<string, unknown>) };
+  for (const [type, value] of Object.entries(replacements)) {
+    if (value !== undefined && merged[type] !== undefined) merged[type] = value;
+  }
+  return Object.freeze(merged) as R;
+}
+
 /** The base URL of an address; an IPv6 host goes in brackets. */
 function urlOf(scheme: "http" | "https", host: string, port: number): string {
   return `${scheme}://${host.includes(":") ? `[${host}]` : host}:${port}`;
@@ -746,6 +804,7 @@ export async function createBackend(
     const stored = storage.loadLayouts();
     const savedConnections = new SavedConnectionStore({ storage, clock });
     const definitions = new DefinitionStore({ storage, clock });
+    const externalIds = new ExternalIdStore({ storage, clock });
     const saved = savedConnections.load();
     const configured = loaded.cloudConnections;
     // Design choice 3: a configured identifier that a saved row holds aborts startup naming both;
@@ -772,15 +831,91 @@ export async function createBackend(
     });
     const credentialKey = parsed.storage.credentialKey?.secretRef;
     const connectionSecrets = new SavedSecretResolver({ base: secrets, storage, credentialKey });
+    // The Rackwalk_Entra_App's credential, read through its Secret_Reference (keyless-connections
+    // design choice 4; Req 2.20): an unreadable one aborts startup naming the reference. Where it
+    // is named, its `azure` constructor and flow replace the given ones.
+    const entra = await resolveEntraApp(parsed, secrets);
+    if (!entra.ok) {
+      await release();
+      return { ok: false, faults: [entra.fault] };
+    }
+    const entraAdapters =
+      entra.entraApp !== undefined && options.entraAppAdapters !== undefined
+        ? options.entraAppAdapters(entra.entraApp)
+        : undefined;
+    const adapterConstructors: AdapterConstructors = overGiven(
+      constructors,
+      entraAdapters?.constructors,
+    );
+    const cloudSignInFlows: CloudSignInFlows | undefined =
+      options.cloudSignInFlows === undefined
+        ? undefined
+        : overGiven(options.cloudSignInFlows, entraAdapters?.cloudSignInFlows);
+    // The flow of each adapter type, for the sign-ins and revocations of ConnectionDrafts.
+    const signInFlows = cloudSignInFlows ?? DEFAULT_CLOUD_SIGN_IN_FLOWS;
+    // The ConnectionDrafts (keyless-connections design choice 5), dropped with the Session.
+    const drafts = new ConnectionDraftStore({
+      clock,
+      timers: runtime.timers,
+      flowFor: (draft) => signInFlows[draft.adapterType],
+      onProblem: (problem) =>
+        onProblem({
+          kind: "connection-draft-revoke-failed",
+          connectionId: problem.connectionId,
+          errorCode: problem.errorCode,
+          problem: `The Cloud_Identity of a dropped connection draft could not be revoked (${problem.errorCode}).`,
+        }),
+    });
+    // Bound once the Cloud_Identity routes are registered; no Session ends before that.
+    let devicePoller: DevicePoller | undefined;
+    // The Cloud_Identity vault and the readers shell, before the InventoryService, whose
+    // Quick_Connect adapters read through the shell's sources (keyless-connections design
+    // choice 7). Their closures reach the InventoryService, the SessionStore, and the Audit_Log
+    // built below; the vault reports no notice before a Session has connected a Cloud_Identity.
+    let onVaultNotice: (notice: VaultNotice) => void = () => {};
+    const vault = new CloudIdentityVault({
+      clock,
+      timers: runtime.timers,
+      // Read at every call, so a Cloud_Connection that an Administrator saves is included.
+      connections: () =>
+        [...inventory.connections.values()].map(({ connection, adapter, availability }) => ({
+          connectionId: connection.id,
+          connectionName: connection.name,
+          signIn: adapter.cloudSignIn,
+          ...(availability.noReader === true ? { noReader: true as const } : {}),
+        })),
+      flowFor: (connectionId) => inventory.cloudSignInFlow(connectionId) ?? undefined,
+      onNotice: (notice) => onVaultNotice(notice),
+      onProblem: (problem) => onProblem(vaultProblemOf(problem)),
+    });
+    const readers = new QuickConnectReaders({
+      vault,
+      sessions: { peek: (key) => sessions.peek(key) },
+      audit: { write: (event) => audit.write(event) },
+      connection: (connectionId) => inventory.connection(connectionId)?.connection,
+      runtime,
+      ...(options.quickConnectArmEndpoint !== undefined
+        ? { armEndpoint: options.quickConnectArmEndpoint }
+        : {}),
+      // A change of reader authenticates again and refreshes at once (design choice 7).
+      onReaderChanged: (connectionId) => inventory.readerChanged(connectionId),
+      onProblem,
+    });
     const inventory = new InventoryService({
+      readerSources: readers,
+      hasReader: (connectionId) => readers.reader(connectionId) !== undefined,
+      // Late-bound: the RefreshScheduler is built below; no reader changes before a Session has
+      // connected a Cloud_Identity, which is after startup.
+      requestRefresh: (connectionId) => scheduler.refreshNow(connectionId),
       registry,
       runtime,
       secrets: connectionSecrets,
-      constructors,
-      ...(options.cloudSignInFlows !== undefined
-        ? { cloudSignInFlows: options.cloudSignInFlows }
-        : {}),
+      constructors: adapterConstructors,
+      ...(cloudSignInFlows !== undefined ? { cloudSignInFlows } : {}),
       ...(options.chooseSeed !== undefined ? { chooseSeed: options.chooseSeed } : {}),
+      // The deployment's ExternalId, which the `AssumeRole` of a saved AWS Cloud_Connection sends
+      // (keyless-connections criterion 2.15); generated at its first use.
+      deploymentExternalId: () => externalIds.get(),
       topology: (connectionId) => definitions.topology(connectionId),
       onSinkError: (error) =>
         onProblem({
@@ -890,23 +1025,6 @@ export async function createBackend(
     const audit = createAuditLog({ output: auditOutput, clock, onProblem });
     const sessionClients = new SessionClients({ hub });
     const pendingCloudSignIns = new PendingCloudSignInStore({ clock });
-    // Bound below, once the SessionStore exists; the vault reports no notice before a Session
-    // has connected a Cloud_Identity.
-    let onVaultNotice: (notice: VaultNotice) => void = () => {};
-    const vault = new CloudIdentityVault({
-      clock,
-      timers: runtime.timers,
-      // Read at every call, so a Cloud_Connection that an Administrator saves is included.
-      connections: () =>
-        [...inventory.connections.values()].map(({ connection, adapter }) => ({
-          connectionId: connection.id,
-          connectionName: connection.name,
-          signIn: adapter.cloudSignIn,
-        })),
-      flowFor: (connectionId) => inventory.cloudSignInFlow(connectionId) ?? undefined,
-      onNotice: (notice) => onVaultNotice(notice),
-      onProblem: (problem) => onProblem(vaultProblemOf(problem)),
-    });
     // The Operation_Service (vm-operations design, "main.ts / backend.ts"): after the vault and the
     // State_Sync, whose step listener it is. Its updates reach the submitting Session's sockets.
     const operations = new OperationService({
@@ -926,13 +1044,28 @@ export async function createBackend(
       clock,
       timers: runtime.timers,
       audit,
-      cloudIdentities: vault,
+      // The end of a Session deletes its Cloud_Identities and drops its ConnectionDrafts, each
+      // with their revocations awaited (keyless-connections design choice 5; Req 3.8).
+      cloudIdentities: {
+        endSession: async (key) => {
+          await Promise.all([vault.endSession(key), drafts.endSession(key)]);
+        },
+      },
       sockets: sessionClients,
-      pendingCloudSignIns,
+      // It also drops its pending Cloud_Sign_Ins and stops their polls (design choice 2).
+      pendingCloudSignIns: {
+        endSession: (key) => {
+          try {
+            devicePoller?.endSession(key);
+          } finally {
+            pendingCloudSignIns.endSession(key);
+          }
+        },
+      },
       operations,
       onProblem,
     });
-    onVaultNotice = cloudIdentityNoticeHandler({
+    const noticeHandler = cloudIdentityNoticeHandler({
       vault,
       sessions,
       sessionClients,
@@ -941,6 +1074,14 @@ export async function createBackend(
       operations,
       onProblem,
     });
+    // The notices go to the existing listener and to the readers shell (design choice 7).
+    onVaultNotice = (notice) => {
+      try {
+        noticeHandler(notice);
+      } finally {
+        readers.onNotice(notice);
+      }
+    };
     // Administration (administration design.md, "What administration adds to the existing
     // flows"): the service changes the stores and the running components above.
     const settings = worldSettingsOf(loaded);
@@ -966,13 +1107,24 @@ export async function createBackend(
       settings,
       refreshInterval: loaded.refreshInterval,
       runtime,
-      constructors,
-      ...(options.cloudSignInFlows !== undefined
-        ? { cloudSignInFlows: options.cloudSignInFlows }
-        : {}),
+      constructors: adapterConstructors,
+      ...(cloudSignInFlows !== undefined ? { cloudSignInFlows } : {}),
       onProblem,
+      // The Connection_Kinds that the deployment offers, and the ExternalId of the Test of an AWS
+      // Cloud_Connection (keyless-connections design choices 4 and 10).
+      ...(loaded.parsed.connectionKinds !== undefined
+        ? { connectionKinds: loaded.parsed.connectionKinds }
+        : {}),
+      deploymentExternalId: () => externalIds.get(),
+      // The ConnectionDrafts of a Quick_Connect create and of the Azure ownership check, the vault
+      // that a Quick_Connect create connects the draft's Cloud_Identity into, and the origin of
+      // the Rackwalk_Entra_App's redirect URI (keyless-connections design choices 5 and 13).
+      drafts,
+      vault,
+      publicUrl,
       onConnectionRemoved: (id) => {
         operations.removeConnection(id);
+        readers.connectionRemoved(id);
         consoleLinkRecords.removeConnection(id);
       },
     });
@@ -993,7 +1145,9 @@ export async function createBackend(
           clock,
         });
         registerSessionRoutes(app, { sessions, cloudIdentities: vault, storage, clock });
-        await registerCloudIdentityRoutes(app, {
+        // The routes build the DevicePoller, which stops every poll when the server closes; the
+        // end of a Session stops the Session's polls through it (above).
+        const cloudIdentityRoutes = await registerCloudIdentityRoutes(app, {
           connections: inventory,
           secrets: connectionSecrets,
           vault,
@@ -1001,8 +1155,11 @@ export async function createBackend(
           audit,
           publicUrl,
           clock,
+          timers: runtime.timers,
           pendingSignIns: pendingCloudSignIns,
+          drafts: { store: drafts, flowFor: (adapterType) => signInFlows[adapterType] },
         });
+        devicePoller = cloudIdentityRoutes.devicePoller;
         // The admin routes, each under its Permission_Matrix action (administration design
         // choice 9).
         await registerAdminRoutes(app, { administration });
@@ -1051,6 +1208,7 @@ export async function createBackend(
         stored,
         definitions,
         administration,
+        drafts,
         storage,
         sync,
         hallData,
@@ -1102,6 +1260,7 @@ interface Parts {
   readonly stored: StoredLayouts;
   readonly definitions: Pick<DefinitionStore, "layoutDefinitions">;
   readonly administration: AdministrationService;
+  readonly drafts: ConnectionDraftStore;
   readonly storage: SqliteStorage;
   readonly sync: StateSync;
   readonly hallData: HallDataService;
@@ -1249,6 +1408,7 @@ function wire(parts: Parts): Backend {
     vault: parts.vault,
     operations: parts.operations,
     administration: parts.administration,
+    drafts: parts.drafts,
     sqlitePath: parts.sqlitePath,
     storedLayoutProblems: parts.stored.problems,
     start(): Promise<BackendAddress> {

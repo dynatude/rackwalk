@@ -86,6 +86,36 @@ describe("PendingCloudSignInStore", () => {
     expect(pending.take(SESSION_A, opened.id)).toBeUndefined();
   });
 
+  it("names its target, a Cloud_Connection or a ConnectionDraft, and the client IP where given", () => {
+    const { pending } = store();
+    const ofConnection = pending.open(SESSION_A, CONNECTION);
+    expect(ofConnection.target).toEqual({ kind: "connection", connectionId: CONNECTION });
+    expect(ofConnection).not.toHaveProperty("clientIp");
+    const ofDraft = pending.open(SESSION_A, CONNECTION, {
+      draftId: "draft-1",
+      clientIp: "10.0.0.7",
+    });
+    expect(ofDraft).toMatchObject({
+      connectionId: CONNECTION,
+      target: { kind: "draft", draftId: "draft-1" },
+      clientIp: "10.0.0.7",
+    });
+  });
+
+  it("keeps the device step with the flow state and drops it after any other step", () => {
+    const { pending, time } = store();
+    const opened = pending.open(SESSION_A, CONNECTION);
+    const device = { userCode: "ABCD-EFGH", intervalMs: 5_000, expiresAt: 1_000 + 600_000 };
+    expect(pending.update(SESSION_A, opened.id, { code: "d" }, device)).toBe(true);
+    expect(pending.find(SESSION_A, opened.id)).toMatchObject({ flowState: { code: "d" }, device });
+    time.advance(1_000);
+    expect(pending.update(SESSION_A, opened.id, { step: "choose" })).toBe(true);
+    const after = pending.find(SESSION_A, opened.id);
+    expect(after?.flowState).toEqual({ step: "choose" });
+    expect(after).not.toHaveProperty("device");
+    expect(after?.createdAt).toBe(1_000);
+  });
+
   it("drops every pending sign-in of an ended Session and no other", () => {
     const { pending } = store();
     const ofA = pending.open(SESSION_A, CONNECTION);

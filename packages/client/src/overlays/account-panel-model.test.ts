@@ -55,6 +55,16 @@ describe("accountRows (Req 3.1, 3.10, 3.11)", () => {
     expect(prod?.progressText).toBe(ACCOUNT_PANEL_TEXTS.pending);
     expect(prod?.blockedStartUrl).toBe("https://r.example/x");
   });
+
+  it("shows the no-reader reason where the status carries noReader (keyless-connections Req 2.12)", () => {
+    const [lab, prod] = accountRows(
+      [status(LAB, "none", { noReader: true }), status(PROD, "none")],
+      new Map(),
+    );
+    expect(lab?.noReaderText).toBe("Nobody who can read this account is connected.");
+    expect(lab?.action?.kind).toBe("connect");
+    expect(prod?.noReaderText).toBeUndefined();
+  });
 });
 
 describe("identityChangeTexts", () => {

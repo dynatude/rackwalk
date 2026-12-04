@@ -72,6 +72,7 @@ import {
   type AdminConnectionRequest,
   type AdminTestResult,
   type AdminUploadResult,
+  AUTH_PATHS,
   activityIntervalSecondsOf,
   adminConnectionRequestSchema,
   type CloudAdapter,
@@ -79,8 +80,13 @@ import {
   type CloudConnection,
   type CloudConnectionStatus,
   COMPUTE_KINDS,
+  CONNECTION_KINDS,
+  type ConnectionDraftCreated,
   type ConnectionId,
+  type ConnectionKind,
+  type ConnectionKindsConfig,
   type ConnectionSaved,
+  type ConnectionSetupView,
   type ConnectionView,
   type DataHall,
   type DataHallId,
@@ -98,8 +104,15 @@ import {
   type Role,
   type SecretReference,
   type SimSettings,
+  type StoredKeysSetting,
   type TopologyDefinitionFile,
 } from "@rackwalk/contract";
+import { z } from "zod";
+import {
+  quickCreateLink,
+  readPolicyText,
+  trustPolicyText,
+} from "../adapters/aws/reader-template.js";
 import {
   type AdapterConstructors,
   adapterTypeFaults,
@@ -115,9 +128,11 @@ import type {
   AuditUserIdentity,
 } from "../audit/audit-entry.js";
 import type { AuditLog } from "../audit/audit-log.js";
-import type { SessionKey } from "../auth/session-store.js";
+import type { ConnectionDraft, ConnectionDraftStore } from "../auth/cloud-identity/drafts.js";
+import type { CloudIdentityVault } from "../auth/cloud-identity/vault.js";
+import type { SessionKey, UserId } from "../auth/session-store.js";
 import { type SecretResolver, SecretValue } from "../config/secrets.js";
-import { simSettingsOf } from "../config/validate-config.js";
+import { IAM_ROLE_ARN, simSettingsOf } from "../config/validate-config.js";
 import { componentKey, dataHallId, entityKey, linkKey } from "../core/keys.js";
 import type { ExtensionRegistry, ResolvedDeclaration } from "../extensions/registry.js";
 import { checkSimulationCounts } from "../extensions/validate-declarations.js";
@@ -188,6 +203,12 @@ export interface AdminActor {
   readonly role: Role;
   /** The client IP address of the request; `null` where none is known. */
   readonly clientIp: string | null;
+  /**
+   * The Administrator's Session, whose ConnectionDrafts a create or change may name
+   * (keyless-connections design choice 5); absent, the request can name no draft. The
+   * Audit_Entries do not record it.
+   */
+  readonly session?: { readonly key: SessionKey; readonly userId: UserId };
 }
 
 /** One reason why a create, change, or test request is invalid; names no value. */
@@ -226,7 +247,15 @@ export type AdminError =
   /** The success Audit_Entry could not be written (Req 4.2); nothing changed. */
   | { readonly kind: "audit-unavailable"; readonly message: string }
   /** The change failed after its Audit_Entry and was rolled back (Req 4.3). */
-  | { readonly kind: "change-failed"; readonly message: string; readonly reason: string };
+  | { readonly kind: "change-failed"; readonly message: string; readonly reason: string }
+  /** The Stored_Keys_Setting refuses the request's stored key (keyless-connections Req 2.22). */
+  | { readonly kind: "stored-keys-refused"; readonly message: string }
+  /** Azure Always_On without a matching ownership check (keyless-connections Req 2.19). */
+  | { readonly kind: "ownership-not-verified"; readonly message: string }
+  /** The Session holds no completed ConnectionDraft of the `draftId` (keyless-connections). */
+  | { readonly kind: "draft-not-found"; readonly message: string }
+  /** The deployment does not offer the request's Connection_Kind (keyless-connections Req 2.5). */
+  | { readonly kind: "kind-not-offered"; readonly message: string };
 
 /** The result of an admin request. */
 export type AdminResult<T> =
@@ -258,7 +287,10 @@ export interface AdministrationServiceOptions {
   readonly registry: ExtensionRegistry;
   /** The Cloud_Connections of the Backend_Configuration, in file order (Req 1.8). */
   readonly configured: readonly CloudConnection[];
-  readonly store: Pick<SavedConnectionStore, "load" | "get" | "save" | "delete" | "isUsed">;
+  readonly store: Pick<
+    SavedConnectionStore,
+    "load" | "get" | "save" | "delete" | "isUsed" | "recordUsed"
+  >;
   readonly definitions: Pick<
     DefinitionStore,
     | "layoutDefinitions"
@@ -328,6 +360,29 @@ export interface AdministrationServiceOptions {
   readonly cloudSignInFlows?: CloudSignInFlows;
   /** Draws a version-4 UUID; `crypto.randomUUID` unless a test gives another. */
   readonly randomUuid?: () => string;
+  /**
+   * The `connectionKinds` section of the Backend_Configuration (keyless-connections design
+   * choice 4), which decides the Connection_Kinds that the deployment offers; absent, the
+   * deployment offers AWS Quick_Connect and Stored_Key only.
+   */
+  readonly connectionKinds?: ConnectionKindsConfig;
+  /**
+   * The ExternalIdStore's `get` (keyless-connections design choice 10), so that the Test of an
+   * AWS Cloud_Connection with a Connection_Kind runs `AssumeRole` with the deployment's
+   * ExternalId. Without it, a Test assumes the role as a Backend_Configuration one does.
+   */
+  readonly deploymentExternalId?: () => string;
+  /**
+   * The ConnectionDrafts (keyless-connections design choice 5): `createDraft` opens them, a
+   * Quick_Connect create takes over a draft's Cloud_Identity, and an Azure Always_On create or
+   * change of its tenant or subscription needs a draft's ownership check. Without them, no draft is
+   * found.
+   */
+  readonly drafts?: Pick<ConnectionDraftStore, "open" | "find" | "take">;
+  /** The Cloud_Identity vault, into which a Quick_Connect create connects the draft's Cloud_Identity. */
+  readonly vault?: Pick<CloudIdentityVault, "connect">;
+  /** `server.publicUrl`, the origin of the Rackwalk_Entra_App's redirect URI in `connectionSetup()`. */
+  readonly publicUrl?: string;
   readonly onProblem?: (problem: AdministrationProblem) => void;
   /**
    * Called once a Cloud_Connection has been deleted, after the State_Sync dropped it, so the
@@ -371,6 +426,21 @@ interface Draft {
   readonly credentialNames: ReadonlySet<string>;
   /** The stored secrets that the change removes. */
   readonly drop: { readonly credential: readonly string[]; readonly signIn: readonly string[] };
+  /**
+   * The Connection_Kind after the change (keyless-connections design choice 3): the request's,
+   * else the stored one of the same adapter type, else `stored-key`; undefined for simulated.
+   */
+  readonly connectionKind: ConnectionKind | undefined;
+}
+
+/** What the checks of a draft read from the deployment (keyless-connections design choice 4). */
+interface KindSetup {
+  /** Whether the Backend_Configuration sets up AWS Always_On (`connectionKinds.aws`). */
+  readonly awsAlwaysOn: boolean;
+  /** Whether the Backend_Configuration names the Rackwalk_Entra_App. */
+  readonly entraApp: boolean;
+  /** The Stored_Keys_Setting; absent allows stored keys (design choice 14). */
+  readonly storedKeys: StoredKeysSetting | undefined;
 }
 
 const AWS_ACCESS_KEY = ["accessKeyId", "secretAccessKey", "sessionToken"] as const;
@@ -380,6 +450,226 @@ const REQUIRED_SIGN_IN_OPTIONS: Readonly<Record<CloudAdapterType, readonly strin
   aws: ["region", "issuerUrl", "accountId"],
   azure: ["tenantId", "clientId"],
 };
+/**
+ * The Cloud_Sign_In options of a Quick_Connect Cloud_Connection (keyless-connections design
+ * choice 3): what it reads through, since it stores no read credential.
+ */
+const QUICK_CONNECT_SIGN_IN_OPTIONS: Readonly<Record<"aws" | "azure", readonly string[]>> = {
+  aws: ["region", "issuerUrl", "accountId", "roleName"],
+  azure: ["tenantId", "subscriptionId"],
+};
+/** The read credentials of an Always_On Cloud_Connection (keyless-connections design choice 3). */
+const ALWAYS_ON_CREDENTIALS: Readonly<Record<"aws" | "azure", readonly string[]>> = {
+  aws: ["roleArn"],
+  azure: ["tenantId", "subscriptionId"],
+};
+
+/** The display name of a Connection_Kind in the issues. */
+const KIND_LABELS: Readonly<Record<ConnectionKind, string>> = {
+  "quick-connect": "Quick_Connect",
+  "always-on": "Always_On",
+  "stored-key": "Stored_Key",
+};
+
+/**
+ * The read credentials that a Connection_Kind holds (keyless-connections design choice 3):
+ * Quick_Connect none, Always_On its fixed set, and `undefined` for Stored_Key and simulated, whose
+ * credentials are checked as before the fix.
+ */
+function heldCredentials(
+  adapterType: CloudAdapterType,
+  kind: ConnectionKind | undefined,
+): readonly string[] | undefined {
+  if (adapterType === "simulated" || kind === undefined || kind === "stored-key") return undefined;
+  return kind === "quick-connect" ? [] : ALWAYS_ON_CREDENTIALS[adapterType];
+}
+
+/** The Cloud_Sign_In options that the draft's adapter type and Connection_Kind need. */
+function requiredSignInOptions(draft: Draft, setup: KindSetup): readonly string[] {
+  if (draft.adapterType === "simulated") return REQUIRED_SIGN_IN_OPTIONS.simulated;
+  if (draft.connectionKind === "quick-connect") {
+    return QUICK_CONNECT_SIGN_IN_OPTIONS[draft.adapterType];
+  }
+  if (draft.adapterType === "azure" && setup.entraApp) {
+    // The Rackwalk_Entra_App gives the client of every Azure Cloud_Sign_In (design choice 13).
+    return REQUIRED_SIGN_IN_OPTIONS.azure.filter((option) => option !== "clientId");
+  }
+  return REQUIRED_SIGN_IN_OPTIONS[draft.adapterType];
+}
+
+/** The fixed message of a Connection_Kind that the deployment does not offer. */
+export function kindNotOfferedMessage(adapterType: CloudAdapterType, kind: ConnectionKind): string {
+  const provider = adapterType === "aws" ? "AWS" : "Azure";
+  return `This deployment does not offer ${KIND_LABELS[kind]} Cloud_Connections on ${provider}.`;
+}
+
+/**
+ * The error of a Connection_Kind that the deployment does not offer (keyless-connections design
+ * choice 4): AWS Always_On needs `connectionKinds.aws`, and Azure Quick_Connect and Always_On need
+ * the Rackwalk_Entra_App. Stored_Key is left to the Stored_Keys_Setting check, because a saved
+ * `roleArn` is no stored key (design choice 14).
+ */
+function kindIssue(
+  draft: Pick<Draft, "adapterType" | "connectionKind">,
+  setup: KindSetup,
+): AdminError | undefined {
+  const kind = draft.connectionKind;
+  if (draft.adapterType === "simulated" || kind === undefined || kind === "stored-key") {
+    return undefined;
+  }
+  const offered =
+    draft.adapterType === "aws" ? kind === "quick-connect" || setup.awsAlwaysOn : setup.entraApp;
+  return offered
+    ? undefined
+    : { kind: "kind-not-offered", message: kindNotOfferedMessage(draft.adapterType, kind) };
+}
+
+/** The fixed message of a stored key that the Stored_Keys_Setting refuses (design choice 14). */
+export const STORED_KEYS_REFUSED_MESSAGE = "This deployment does not accept stored keys.";
+
+/** The read credentials that are stored keys: an AWS access key, an Azure client secret. */
+const STORED_KEY_CREDENTIALS: Readonly<Record<CloudAdapterType, readonly string[]>> = {
+  simulated: [],
+  aws: AWS_ACCESS_KEY,
+  azure: ["clientSecret"],
+};
+
+/** Whether read credentials of the adapter type hold a stored key (a `roleArn` is none). */
+function holdsStoredKey(adapterType: CloudAdapterType, credentialNames: Iterable<string>): boolean {
+  const keys = STORED_KEY_CREDENTIALS[adapterType];
+  for (const name of credentialNames) {
+    if (keys.includes(name)) return true;
+  }
+  return false;
+}
+
+/**
+ * The error of a stored key that the Stored_Keys_Setting refuses (keyless-connections design
+ * choice 14): where `storedKeys` is `"refused"` and the merged draft holds an AWS access key or an
+ * Azure client secret among its read credentials. Pure; absent or `"allowed"` refuses nothing.
+ */
+export function storedKeyIssues(
+  draft: { readonly adapterType: CloudAdapterType; readonly credentialNames: Iterable<string> },
+  setting: StoredKeysSetting | undefined,
+): AdminError | undefined {
+  if (setting !== "refused" || !holdsStoredKey(draft.adapterType, draft.credentialNames)) {
+    return undefined;
+  }
+  return { kind: "stored-keys-refused", message: STORED_KEYS_REFUSED_MESSAGE };
+}
+
+// -- ConnectionDrafts (keyless-connections design choices 5 and 12) ----------------------------
+
+/** The fixed message of a create that names no completed ConnectionDraft of the Session. */
+export const DRAFT_NOT_FOUND_MESSAGE =
+  "The sign-in for this Cloud_Connection is no longer waiting to be saved. Sign in again.";
+
+/** The fixed message of an Azure Always_On request without a matching ownership check. */
+export const OWNERSHIP_NOT_VERIFIED_MESSAGE =
+  "Sign in to Azure to show that you can read this subscription, then save within 10 minutes.";
+
+/** The fixed message of an Azure Quick_Connect selection that cannot read the whole subscription. */
+export const NOT_QUALIFYING_MESSAGE =
+  "Your sign-in cannot read the whole subscription, so Rackwalk could not read it through you.";
+
+/** The fixed message of a create-draft request for a Connection_Kind that needs no sign-in. */
+export const DRAFT_NOT_NEEDED_MESSAGE =
+  "Only AWS Quick_Connect, Azure Quick_Connect, and Azure Always_On Cloud_Connections are set up through a sign-in.";
+
+/** The fixed message of a create-draft request while the deployment keeps no ConnectionDrafts. */
+export const NO_DRAFTS_MESSAGE = "This Rackwalk_Backend keeps no connection drafts.";
+
+function draftText(subject: string) {
+  const message = `${subject} must be a non-empty string`;
+  return z.string({ error: message }).trim().min(1, { error: message });
+}
+
+/**
+ * The body of `POST /api/admin/connection-drafts` (design choice 5): the Cloud_Connection's
+ * adapter type, name, and Connection_Kind, and what its sign-in needs: the IAM Identity Center
+ * Region and issuer URL of AWS Quick_Connect, or the tenant and subscription of Azure Always_On.
+ * Strict, and no value is a secret.
+ */
+const connectionDraftRequestSchema = z.strictObject({
+  adapterType: z.enum(["aws", "azure"], { error: 'adapterType must be "aws" or "azure"' }),
+  name: draftText("A Cloud_Connection name"),
+  connectionKind: z.enum(CONNECTION_KINDS, {
+    error: `connectionKind must be one of ${CONNECTION_KINDS.join(", ")}`,
+  }),
+  region: draftText("The IAM Identity Center Region").optional(),
+  issuerUrl: draftText("The IAM Identity Center issuerUrl").optional(),
+  tenantId: draftText("The tenantId").optional(),
+  subscriptionId: draftText("The subscriptionId").optional(),
+});
+
+type ConnectionDraftBody = z.output<typeof connectionDraftRequestSchema>;
+
+/** The fields that a create-draft request of its adapter type and Connection_Kind needs. */
+function draftRequestIssues(body: ConnectionDraftBody): AdminRequestIssue[] | "not-needed" {
+  const needed =
+    body.adapterType === "aws"
+      ? body.connectionKind === "quick-connect"
+        ? (["region", "issuerUrl"] as const)
+        : undefined
+      : body.connectionKind === "quick-connect"
+        ? ([] as const)
+        : body.connectionKind === "always-on"
+          ? (["tenantId", "subscriptionId"] as const)
+          : undefined;
+  if (needed === undefined) return "not-needed";
+  return needed
+    .filter((field) => body[field] === undefined)
+    .map((field) => ({ path: [field], message: `The connection draft needs ${field}` }));
+}
+
+/** Compares two Azure identifiers, which are GUIDs, without regard to letter case. */
+function sameAzureId(a: string | undefined, b: string | undefined): boolean {
+  return a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase();
+}
+
+/**
+ * The create request of a Quick_Connect Cloud_Connection with the values of its completed draft
+ * (design choice 5): the draft's name where the request gives none, and the Cloud_Sign_In options
+ * of the Connection_Kind from the draft, over any the request gives. Pure.
+ */
+function withDraftValues(
+  request: AdminConnectionRequest,
+  draft: ConnectionDraft,
+): AdminConnectionRequest {
+  const selection = draft.result?.kind === "setup" ? draft.result.selection : undefined;
+  const name = request.name ?? draft.name;
+  if (request.adapterType === "aws" && selection !== undefined && "accountId" in selection) {
+    return {
+      ...request,
+      name,
+      cloudSignIn: {
+        ...request.cloudSignIn,
+        options: {
+          ...request.cloudSignIn?.options,
+          ...(draft.region !== undefined ? { region: draft.region } : {}),
+          ...(draft.issuerUrl !== undefined ? { issuerUrl: draft.issuerUrl } : {}),
+          accountId: selection.accountId,
+          roleName: selection.roleName,
+        },
+      },
+    };
+  }
+  if (request.adapterType === "azure" && selection !== undefined && "tenantId" in selection) {
+    return {
+      ...request,
+      name,
+      cloudSignIn: {
+        ...request.cloudSignIn,
+        options: {
+          ...request.cloudSignIn?.options,
+          tenantId: selection.tenantId,
+          subscriptionId: selection.subscriptionId,
+        },
+      },
+    };
+  }
+  return request;
+}
 
 type ParseResult =
   | { readonly ok: true; readonly request: AdminConnectionRequest }
@@ -476,12 +766,23 @@ function draftOf(request: AdminConnectionRequest, existing: Existing | undefined
   const signInSecrets = valuesOf<string>(request.cloudSignIn?.credentials);
   const storedCredentials = existing?.credentialNames ?? [];
   const storedSecrets = existing?.secretNames ?? [];
-  const dropCredential =
-    same === undefined
+  const connectionKind =
+    request.adapterType === "simulated"
+      ? undefined
+      : (request.connectionKind ?? same?.settings.connectionKind ?? "stored-key");
+  // A Connection_Kind holds only its own read credentials, so a change to it drops the others
+  // (keyless-connections design choice 3), as the AWS credential forms replace each other.
+  const held = heldCredentials(request.adapterType, connectionKind);
+  const notHeld =
+    held === undefined ? [] : storedCredentials.filter((name) => !held.includes(name));
+  const dropCredential = unique([
+    ...(same === undefined
       ? storedCredentials.filter((name) => !Object.hasOwn(credentials, name))
       : request.adapterType === "aws"
         ? supersededAwsCredentials(credentials, storedCredentials)
-        : [];
+        : []),
+    ...notHeld,
+  ]);
   const dropSignIn =
     same === undefined ? storedSecrets.filter((name) => !Object.hasOwn(signInSecrets, name)) : [];
   const credentialNames = new Set([
@@ -529,47 +830,90 @@ function draftOf(request: AdminConnectionRequest, existing: Existing | undefined
     signInSecrets,
     credentialNames,
     drop: { credential: dropCredential, signIn: dropSignIn },
+    connectionKind,
   };
 }
 
-/** The fields that the adapter type needs and that the draft lacks (design choice 18). */
-function missingFields(draft: Draft): AdminRequestIssue[] {
+/**
+ * The issues of the read credentials of an AWS or Azure Quick_Connect or Always_On draft
+ * (keyless-connections design choices 3 and 10): a credential that the Connection_Kind does not
+ * hold, a missing one, and a `roleArn` that is no IAM role ARN.
+ */
+function kindCredentialIssues(
+  draft: Draft,
+  adapterType: "aws" | "azure",
+  kind: "quick-connect" | "always-on",
+): AdminRequestIssue[] {
+  const issues: AdminRequestIssue[] = [];
+  const held = kind === "quick-connect" ? [] : ALWAYS_ON_CREDENTIALS[adapterType];
+  const label = `${adapterType === "aws" ? "An AWS" : "An Azure"} ${KIND_LABELS[kind]} Cloud_Connection`;
+  for (const name of Object.keys(draft.credentials)) {
+    if (!held.includes(name)) {
+      issues.push({ path: ["credentials", name], message: `${label} holds no ${name}` });
+    }
+  }
+  for (const name of held) {
+    if (!draft.credentialNames.has(name)) {
+      issues.push({ path: ["credentials", name], message: `${label} needs ${name}` });
+    }
+  }
+  const roleArn = draft.credentials.roleArn;
+  if (kind === "always-on" && roleArn !== undefined && !IAM_ROLE_ARN.test(roleArn)) {
+    issues.push({
+      path: ["credentials", "roleArn"],
+      message: "The roleArn must be the ARN of an IAM role (arn:aws:iam::<account>:role/<name>)",
+    });
+  }
+  return issues;
+}
+
+/**
+ * The fields that the adapter type and the Connection_Kind need and that the draft lacks
+ * (design choice 18; keyless-connections design choice 3). A Stored_Key draft is checked as
+ * before the fix, except that the Rackwalk_Entra_App, where the deployment names one, gives the
+ * Azure Cloud_Sign_In client (keyless-connections design choice 13).
+ */
+function missingFields(draft: Draft, setup: KindSetup): AdminRequestIssue[] {
   const issues: AdminRequestIssue[] = [];
   if (draft.name === undefined) {
     issues.push({ path: ["name"], message: "A Cloud_Connection name is required" });
   }
   const names = draft.credentialNames;
-  switch (draft.adapterType) {
-    case "simulated":
-      if (draft.simSettings === undefined) {
-        issues.push({
-          path: ["simulated"],
-          message:
-            'A Cloud_Connection with adapterType "simulated" needs its Simulated_Adapter settings in "simulated"',
-        });
-      }
-      break;
-    case "aws":
-      if (!(names.has("roleArn") || (names.has("accessKeyId") && names.has("secretAccessKey")))) {
-        issues.push({
-          path: ["credentials"],
-          message:
-            "The AWS credentials need an access key (accessKeyId and secretAccessKey) or a roleArn",
-        });
-      }
-      break;
-    case "azure":
-      for (const name of AZURE_CREDENTIALS) {
-        if (!names.has(name)) {
+  const kind = draft.connectionKind;
+  if (draft.adapterType !== "simulated" && (kind === "quick-connect" || kind === "always-on")) {
+    issues.push(...kindCredentialIssues(draft, draft.adapterType, kind));
+  } else
+    switch (draft.adapterType) {
+      case "simulated":
+        if (draft.simSettings === undefined) {
           issues.push({
-            path: ["credentials", name],
-            message: `The Azure credentials need ${name}`,
+            path: ["simulated"],
+            message:
+              'A Cloud_Connection with adapterType "simulated" needs its Simulated_Adapter settings in "simulated"',
           });
         }
-      }
-      break;
-  }
-  for (const option of REQUIRED_SIGN_IN_OPTIONS[draft.adapterType]) {
+        break;
+      case "aws":
+        if (!(names.has("roleArn") || (names.has("accessKeyId") && names.has("secretAccessKey")))) {
+          issues.push({
+            path: ["credentials"],
+            message:
+              "The AWS credentials need an access key (accessKeyId and secretAccessKey) or a roleArn",
+          });
+        }
+        break;
+      case "azure":
+        for (const name of AZURE_CREDENTIALS) {
+          if (!names.has(name)) {
+            issues.push({
+              path: ["credentials", name],
+              message: `The Azure credentials need ${name}`,
+            });
+          }
+        }
+        break;
+    }
+  for (const option of requiredSignInOptions(draft, setup)) {
     if (draft.signInOptions === undefined || !Object.hasOwn(draft.signInOptions, option)) {
       issues.push({
         path: ["cloudSignIn", "options", option],
@@ -593,6 +937,7 @@ function settingsOf(draft: Draft): SavedConnectionSettings {
     ...(draft.signInOptions !== undefined
       ? { cloudSignInOptions: { ...draft.signInOptions } }
       : {}),
+    ...(draft.connectionKind !== undefined ? { connectionKind: draft.connectionKind } : {}),
   };
 }
 
@@ -613,6 +958,9 @@ function existingOf(connection: CloudConnection): Existing {
         : {}),
       ...(connection.cloudSignIn !== undefined
         ? { cloudSignInOptions: { ...connection.cloudSignIn.options } }
+        : {}),
+      ...(connection.connectionKind !== undefined
+        ? { connectionKind: connection.connectionKind }
         : {}),
     },
     credentialNames: Object.keys(connection.credentials),
@@ -635,6 +983,7 @@ function settingsOfView(view: ConnectionView): SavedConnectionSettings {
     ...(view.cloudSignIn !== undefined
       ? { cloudSignInOptions: { ...view.cloudSignIn.options } }
       : {}),
+    ...(view.connectionKind !== undefined ? { connectionKind: view.connectionKind } : {}),
   };
 }
 
@@ -663,8 +1012,12 @@ function configuredView(connection: CloudConnection): ConnectionView {
   };
 }
 
-/** The loaded form of a draft for a transient adapter; the credentials come from a source. */
-function transientConnection(id: ConnectionId, draft: Draft): CloudConnection {
+/**
+ * The loaded form of a draft for a transient adapter; the credentials come from a source. With
+ * `withKind`, it carries the draft's Connection_Kind, so its `AssumeRole` is that of a saved
+ * Cloud_Connection, with the deployment's ExternalId (keyless-connections design choice 10).
+ */
+function transientConnection(id: ConnectionId, draft: Draft, withKind: boolean): CloudConnection {
   const settings = settingsOf(draft);
   return {
     id,
@@ -680,6 +1033,9 @@ function transientConnection(id: ConnectionId, draft: Draft): CloudConnection {
       : {}),
     ...(settings.cloudSignInOptions !== undefined
       ? { cloudSignIn: { options: { ...settings.cloudSignInOptions }, credentials: {} } }
+      : {}),
+    ...(withKind && settings.connectionKind !== undefined
+      ? { connectionKind: settings.connectionKind }
       : {}),
   };
 }
@@ -845,6 +1201,12 @@ export class AdministrationService {
   readonly #onConnectionRemoved: ((id: ConnectionId) => void) | undefined;
   readonly #storedLayoutProblems: readonly StoredLayoutProblem[];
   readonly #consoleLinks: AdministrationServiceOptions["consoleLinks"];
+  readonly #kindSetup: KindSetup;
+  readonly #deploymentExternalId: (() => string) | undefined;
+  readonly #connectionKinds: ConnectionKindsConfig | undefined;
+  readonly #drafts: AdministrationServiceOptions["drafts"];
+  readonly #vault: AdministrationServiceOptions["vault"];
+  readonly #publicUrl: string | undefined;
   /** The tail of the queue of creates, changes, and deletes; it never rejects. */
   #tail: Promise<unknown> = Promise.resolve();
   /** The immediate refreshes that run. */
@@ -874,13 +1236,262 @@ export class AdministrationService {
     this.#onConnectionRemoved = options.onConnectionRemoved;
     this.#storedLayoutProblems = options.storedLayoutProblems ?? [];
     this.#consoleLinks = options.consoleLinks;
+    this.#kindSetup = {
+      awsAlwaysOn: options.connectionKinds?.aws !== undefined,
+      entraApp: options.connectionKinds?.azure?.entraApp !== undefined,
+      storedKeys: options.connectionKinds?.storedKeys,
+    };
+    this.#deploymentExternalId = options.deploymentExternalId;
+    this.#connectionKinds = options.connectionKinds;
+    this.#drafts = options.drafts;
+    this.#vault = options.vault;
+    this.#publicUrl = options.publicUrl;
+  }
+
+  // -- Connection setup and ConnectionDrafts (keyless-connections design choices 5, 10, 16) ----
+
+  /**
+   * What the connection form shows for each Connection_Kind that the deployment offers (design
+   * choice 16): whether stored keys are allowed, AWS Always_On with the Rackwalk_AWS_Role ARN, the
+   * deployment's ExternalId (generated at the first call through the ExternalIdStore), the
+   * quick-create link, and the trust and read policy texts, and the Rackwalk_Entra_App's client ID
+   * and redirect URI. No credential and no Secret_Reference.
+   */
+  connectionSetup(): ConnectionSetupView {
+    const kinds = this.#connectionKinds;
+    const aws = kinds?.aws;
+    const externalId = aws === undefined ? undefined : this.#deploymentExternalId?.();
+    const entraApp = kinds?.azure?.entraApp;
+    return {
+      storedKeysAllowed: kinds?.storedKeys !== "refused",
+      aws: {
+        alwaysOn:
+          aws === undefined || externalId === undefined
+            ? null
+            : {
+                rackwalkRoleArn: aws.rackwalkRoleArn,
+                externalId,
+                quickCreateLink: quickCreateLink(
+                  aws.readerTemplateUrl,
+                  externalId,
+                  aws.rackwalkRoleArn,
+                ),
+                trustPolicy: trustPolicyText(aws.rackwalkRoleArn, externalId),
+                readPolicy: readPolicyText(),
+              },
+      },
+      azure: {
+        entraApp:
+          entraApp === undefined || this.#publicUrl === undefined
+            ? null
+            : {
+                clientId: entraApp.clientId,
+                redirectUri: new URL(AUTH_PATHS.cloudSignInCallback, this.#publicUrl).href,
+              },
+      },
+    };
+  }
+
+  /**
+   * Opens a ConnectionDraft for the Session (design choice 5): the Cloud_Connection's identifier is
+   * drawn as for a create and recorded as used at once, so a draft that is never saved leaves its
+   * identifier used, as a deleted Cloud_Connection does. Only AWS Quick_Connect, Azure
+   * Quick_Connect, and Azure Always_On are set up through a draft. Writes no Audit_Entry; the
+   * sign-in of the draft and the save write theirs.
+   */
+  createDraft(body: unknown, session: SessionKey): AdminResult<ConnectionDraftCreated> {
+    const drafts = this.#drafts;
+    if (drafts === undefined) return invalid([{ message: NO_DRAFTS_MESSAGE }]);
+    const parsed = connectionDraftRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return invalid(
+        parsed.error.issues.map((issue) => ({
+          path: issue.path.filter(
+            (part): part is string | number => typeof part === "string" || typeof part === "number",
+          ),
+          message: issue.message,
+        })),
+      );
+    }
+    const request = parsed.data;
+    const issues = draftRequestIssues(request);
+    if (issues === "not-needed") {
+      return invalid([{ path: ["connectionKind"], message: DRAFT_NOT_NEEDED_MESSAGE }]);
+    }
+    const notOffered = kindIssue(request, this.#kindSetup);
+    if (notOffered !== undefined) return failed(notOffered);
+    if (issues.length > 0) return invalid(issues);
+
+    const connectionId = this.#drawId();
+    this.#store.recordUsed([connectionId]);
+    const draft = drafts.open(session, {
+      connectionId,
+      adapterType: request.adapterType,
+      name: request.name,
+      connectionKind: request.connectionKind,
+      ...(request.region !== undefined ? { region: request.region } : {}),
+      ...(request.issuerUrl !== undefined ? { issuerUrl: request.issuerUrl } : {}),
+      ...(request.tenantId !== undefined ? { tenantId: request.tenantId } : {}),
+      ...(request.subscriptionId !== undefined ? { subscriptionId: request.subscriptionId } : {}),
+    });
+    return { ok: true, value: { draftId: draft.draftId, connectionId } };
+  }
+
+  /**
+   * The completed `setup-aws` or `setup-azure` draft that a Quick_Connect create names, or the
+   * error: `draft-not-found` where the Session holds no such draft of the request's adapter type,
+   * and the not-qualifying issue for an Azure selection that cannot read the whole subscription.
+   */
+  #quickConnectDraft(
+    request: AdminConnectionRequest,
+    actor: AdminActor,
+  ): AdminResult<ConnectionDraft> {
+    const notFoundError = failed({ kind: "draft-not-found", message: DRAFT_NOT_FOUND_MESSAGE });
+    const session = actor.session;
+    if (session === undefined || request.adapterType === "simulated") return notFoundError;
+    const draftId = request.draftId;
+    const draft = draftId === undefined ? undefined : this.#drafts?.find(session.key, draftId);
+    if (
+      draft === undefined ||
+      draft.adapterType !== request.adapterType ||
+      draft.connectionKind !== "quick-connect" ||
+      draft.result?.kind !== "setup"
+    ) {
+      return notFoundError;
+    }
+    const selection = draft.result.selection;
+    if ("accountId" in selection !== (request.adapterType === "aws")) return notFoundError;
+    if ("qualifies" in selection && !selection.qualifies) {
+      return invalid([{ path: ["draftId"], message: NOT_QUALIFYING_MESSAGE }]);
+    }
+    return { ok: true, value: draft };
+  }
+
+  /**
+   * The Session's `verify-azure` draft whose passed ownership check read the tenant and the
+   * subscription (design choice 12), or `ownership-not-verified`. The store keeps a draft no
+   * longer than 10 minutes from its creation, so a draft that it finds is not older.
+   */
+  #ownershipDraft(
+    actor: AdminActor,
+    draftId: string | undefined,
+    tenantId: string | undefined,
+    subscriptionId: string | undefined,
+  ): AdminResult<ConnectionDraft> {
+    const session = actor.session;
+    const draft =
+      session === undefined || draftId === undefined
+        ? undefined
+        : this.#drafts?.find(session.key, draftId);
+    const result = draft?.result;
+    if (
+      draft === undefined ||
+      draft.adapterType !== "azure" ||
+      draft.connectionKind !== "always-on" ||
+      result?.kind !== "ownership" ||
+      !sameAzureId(result.tenantId, tenantId) ||
+      !sameAzureId(result.subscriptionId, subscriptionId)
+    ) {
+      return failed({ kind: "ownership-not-verified", message: OWNERSHIP_NOT_VERIFIED_MESSAGE });
+    }
+    return { ok: true, value: draft };
+  }
+
+  /**
+   * The ownership check of a change (design choice 12): needed where the change makes an Azure
+   * Cloud_Connection Always_On or gives it another tenant or subscription. The stored tenant and
+   * subscription are read through their Secret_References only where the request gives one of
+   * them, to tell whether it changes; a stored value that cannot be read counts as changed. The
+   * value is the draft to drop after the change, or none where no check was needed.
+   */
+  async #changeOwnership(
+    request: AdminConnectionRequest,
+    draft: Draft,
+    stored: CloudConnection,
+    actor: AdminActor,
+  ): Promise<AdminResult<ConnectionDraft | undefined>> {
+    if (draft.adapterType !== "azure" || draft.connectionKind !== "always-on") {
+      return { ok: true, value: undefined };
+    }
+    const wasAlwaysOn = stored.adapterType === "azure" && stored.connectionKind === "always-on";
+    const given = {
+      tenantId: draft.credentials.tenantId,
+      subscriptionId: draft.credentials.subscriptionId,
+    };
+    const effective: { tenantId?: string; subscriptionId?: string } = {};
+    let changed = !wasAlwaysOn;
+    const storedRefs = Object.fromEntries(
+      (["tenantId", "subscriptionId"] as const).flatMap((name) => {
+        const reference = wasAlwaysOn ? stored.credentials[name] : undefined;
+        return reference === undefined ? [] : [[name, reference]];
+      }),
+    );
+    const anyGiven = given.tenantId !== undefined || given.subscriptionId !== undefined;
+    const resolved =
+      anyGiven || changed
+        ? await this.#secrets.resolveAll(storedRefs).catch(() => undefined)
+        : undefined;
+    for (const name of ["tenantId", "subscriptionId"] as const) {
+      const storedValue = resolved?.ok === true ? resolved.values[name]?.reveal() : undefined;
+      const value = given[name] ?? storedValue;
+      if (value !== undefined) effective[name] = value;
+      if (given[name] !== undefined && !sameAzureId(given[name], storedValue)) changed = true;
+    }
+    if (!changed) return { ok: true, value: undefined };
+    const found = this.#ownershipDraft(
+      actor,
+      request.adapterType === "azure" ? request.draftId : undefined,
+      effective.tenantId,
+      effective.subscriptionId,
+    );
+    return found.ok ? { ok: true, value: found.value } : found;
+  }
+
+  /**
+   * Hands the draft's Cloud_Identity over to the vault for the Administrator's Session and the new
+   * Cloud_Connection (criterion 2.8) and writes `cloud-sign-in` after `cloud-connection-created`.
+   * Where the draft has expired meanwhile, its store has revoked the Cloud_Identity and nothing is
+   * connected; the Cloud_Connection is then in the No_Reader state until a User connects.
+   */
+  async #connectDraftIdentity(
+    draft: ConnectionDraft,
+    actor: AdminActor,
+    connection: { readonly id: ConnectionId; readonly name: string },
+  ): Promise<void> {
+    const session = actor.session;
+    const vault = this.#vault;
+    // Without a vault the draft stays, so its store revokes the Cloud_Identity at its expiry.
+    if (session === undefined || vault === undefined) return;
+    const taken = this.#drafts?.take(session.key, draft.draftId);
+    if (taken?.result?.kind !== "setup") return;
+    const { identity } = taken.result;
+    vault.connect(
+      session.key,
+      session.userId,
+      connection.id,
+      {
+        kind: "connected",
+        identityName: identity.identityName,
+        credentials: identity.credentials,
+        ...(identity.expiresAt !== undefined ? { expiresAt: identity.expiresAt } : {}),
+        renewable: identity.renewable,
+      },
+      this.#runtime.clock.now(),
+    );
+    // A failed write is recorded by the AuditLog itself; the Cloud_Identity stays connected.
+    await this.#audit.write({
+      type: "cloud-sign-in",
+      ...fieldsOf(actor),
+      connection: { id: connection.id, name: connection.name },
+      cloudIdentity: identity.identityName,
+    });
   }
 
   /** The configured, then the saved Cloud_Connections, with no credential value (Req 1.10, 1.17). */
   connections(): ConnectionView[] {
     return [
       ...[...this.#configured.values()].map(configuredView),
-      ...this.#store.load().connections.map((saved) => structuredClone(saved.view)),
+      ...this.#store.load().connections.map((saved) => this.#savedView(saved.view)),
     ];
   }
 
@@ -902,11 +1513,37 @@ export class AdministrationService {
   async #create(body: unknown, actor: AdminActor): Promise<AdminResult<SavedRuntime>> {
     const parsed = parseRequest(body);
     if (!parsed.ok) return parsed;
-    const draft = draftOf(parsed.request, undefined);
+    let request = parsed.request;
+    const notOffered = kindIssue(draftOf(request, undefined), this.#kindSetup);
+    if (notOffered !== undefined) return failed(notOffered);
+    // A Quick_Connect create takes its values and its Cloud_Identity from a completed draft
+    // (keyless-connections design choice 5).
+    let quickConnect: ConnectionDraft | undefined;
+    if (request.adapterType !== "simulated" && request.connectionKind === "quick-connect") {
+      const found = this.#quickConnectDraft(request, actor);
+      if (!found.ok) return found;
+      quickConnect = found.value;
+      request = withDraftValues(request, quickConnect);
+    }
+    const draft = draftOf(request, undefined);
     const checked = await this.#check(draft);
     if (!checked.ok) return checked;
+    // An Azure Always_On create needs the Session's ownership check of its subscription
+    // (keyless-connections design choice 12).
+    let ownership: ConnectionDraft | undefined;
+    if (draft.adapterType === "azure" && draft.connectionKind === "always-on") {
+      const found = this.#ownershipDraft(
+        actor,
+        request.adapterType === "azure" ? request.draftId : undefined,
+        draft.credentials.tenantId,
+        draft.credentials.subscriptionId,
+      );
+      if (!found.ok) return found;
+      ownership = found.value;
+    }
 
-    const id = this.#drawId();
+    // A draft's identifier was drawn and recorded as used when the draft was opened.
+    const id = (quickConnect ?? ownership)?.connectionId ?? this.#drawId();
     const settings = settingsOf(draft);
     const target: AuditCloudConnectionTarget = {
       type: "cloud-connection",
@@ -921,6 +1558,7 @@ export class AdministrationService {
     if (!accepted.ok) return failed(auditUnavailable());
 
     let stage = 0;
+    let created: SavedRuntime;
     try {
       const result = this.#store.save(
         id,
@@ -946,7 +1584,7 @@ export class AdministrationService {
       this.#scheduler.addConnection({ connectionId: id, refreshInterval: this.#refreshInterval });
       stage = 4;
       this.#hallData.invalidateConnection(id);
-      return { ok: true, value: { saved: result.saved, runtime } };
+      created = { saved: result.saved, runtime };
     } catch (error) {
       await bestEffort([
         () => stage >= 4 && this.#scheduler.removeConnection(id),
@@ -957,8 +1595,19 @@ export class AdministrationService {
         () => this.#store.delete(id),
         () => this.#hallData.invalidateConnection(id),
       ]);
+      // The draft stays, so its store revokes a Cloud_Identity that it holds at its expiry.
       return this.#failed("cloud-connection-create-failed", actor, target, error);
     }
+    // After the save, outside the rollback: the draft's Cloud_Identity reads for the new
+    // Cloud_Connection, and the immediate refresh of `#report` follows (keyless-connections design
+    // choice 5). A used ownership check is dropped.
+    if (quickConnect !== undefined) {
+      await this.#connectDraftIdentity(quickConnect, actor, target);
+    }
+    if (ownership !== undefined && actor.session !== undefined) {
+      this.#drafts?.take(actor.session.key, ownership.draftId);
+    }
+    return { ok: true, value: created };
   }
 
   // -- Change ----------------------------------------------------------------------------------
@@ -986,6 +1635,8 @@ export class AdministrationService {
     const draft = draftOf(parsed.request, existingOf(old.connection));
     const checked = await this.#check(draft);
     if (!checked.ok) return checked;
+    const ownership = await this.#changeOwnership(parsed.request, draft, old.connection, actor);
+    if (!ownership.ok) return ownership;
 
     const settings = settingsOf(draft);
     const target: AuditCloudConnectionTarget = {
@@ -1030,6 +1681,10 @@ export class AdministrationService {
       const runtime = await this.#register(connection);
       this.#swap(id, runtime, previousState, settings.name);
       stage = 3;
+      // A used ownership check is dropped (keyless-connections design choice 12).
+      if (ownership.value !== undefined && actor.session !== undefined) {
+        this.#drafts?.take(actor.session.key, ownership.value.draftId);
+      }
       return { ok: true, value: { saved: current, runtime } };
     } catch (error) {
       await bestEffort([
@@ -1194,7 +1849,16 @@ export class AdministrationService {
       if (base === undefined) return failed(notFound(request.connectionId));
     }
     const draft = draftOf(parsed.request, base === undefined ? undefined : existingOf(base));
-    const issues = [...missingFields(draft), ...this.#countIssues(draft)];
+    const notOffered = kindIssue(draft, this.#kindSetup);
+    if (notOffered !== undefined) return failed(notOffered);
+    // The Stored_Keys_Setting does not touch Backend_Configuration Cloud_Connections (criterion 3.4).
+    const configuredBase =
+      request.connectionId !== undefined && this.#configured.has(request.connectionId);
+    const storedKey = configuredBase
+      ? undefined
+      : storedKeyIssues(draft, this.#kindSetup.storedKeys);
+    if (storedKey !== undefined) return failed(storedKey);
+    const issues = [...missingFields(draft, this.#kindSetup), ...this.#countIssues(draft)];
     if (issues.length > 0) return invalid(issues);
     const typeIssue = this.#adapterTypeIssue(draft);
     if (typeIssue !== undefined) return invalid([typeIssue]);
@@ -1220,8 +1884,13 @@ export class AdministrationService {
       values[name] = new SecretValue(value);
     }
 
+    // A saved or new Cloud_Connection assumes its role with the deployment's ExternalId; a
+    // Backend_Configuration one as before (keyless-connections design choices 10 and 11).
+    const asSaved =
+      this.#deploymentExternalId !== undefined &&
+      (base === undefined || !this.#configured.has(base.id));
     const connection = withSeedOf(
-      transientConnection(base?.id ?? TEST_CONNECTION_ID, draft),
+      transientConnection(base?.id ?? TEST_CONNECTION_ID, draft, asSaved),
       base,
       draft,
     );
@@ -1231,6 +1900,9 @@ export class AdministrationService {
       runtime: this.#runtime,
       constructors: this.#constructors,
       ...(this.#cloudSignInFlows !== undefined ? { cloudSignInFlows: this.#cloudSignInFlows } : {}),
+      ...(asSaved && this.#deploymentExternalId !== undefined
+        ? { deploymentExternalId: this.#deploymentExternalId }
+        : {}),
       credentialsOf: () => source,
     });
     if (!creation.ok) return invalid([{ path: ["adapterType"], message: creation.fault.message }]);
@@ -1609,13 +2281,29 @@ export class AdministrationService {
     return saved === undefined ? failed(notFound(id)) : { ok: true, value: saved };
   }
 
+  /**
+   * A copy of a saved Cloud_Connection's view; a row that holds a stored key the Stored_Keys_Setting
+   * refuses keeps loading and reading, and its view carries `storedKeysRefused` (design choice 14).
+   */
+  #savedView(view: ConnectionView): ConnectionView {
+    const copy = structuredClone(view);
+    return this.#kindSetup.storedKeys === "refused" &&
+      holdsStoredKey(view.adapterType, view.credentialNames)
+      ? { ...copy, storedKeysRefused: true }
+      : copy;
+  }
+
   /** The checks of a draft before anything changes, and the credential key that its save needs. */
   async #check(
     draft: Draft,
   ): Promise<
     { readonly ok: true; readonly key: Uint8Array | undefined } | { ok: false; error: AdminError }
   > {
-    const issues = [...missingFields(draft), ...this.#countIssues(draft)];
+    const notOffered = kindIssue(draft, this.#kindSetup);
+    if (notOffered !== undefined) return failed(notOffered);
+    const storedKey = storedKeyIssues(draft, this.#kindSetup.storedKeys);
+    if (storedKey !== undefined) return failed(storedKey);
+    const issues = [...missingFields(draft, this.#kindSetup), ...this.#countIssues(draft)];
     if (issues.length > 0) return invalid(issues);
     const typeIssue = this.#adapterTypeIssue(draft);
     if (typeIssue !== undefined) return invalid([typeIssue]);
@@ -1778,6 +2466,9 @@ export class AdministrationService {
       // The activity reads have a timer of their own (hall-polish Req 26.14); kept as they are.
       lastActivityRead: current.lastActivityRead ?? null,
       activityIntervalSeconds: current.activityIntervalSeconds ?? 0,
+      // Only a Quick_Connect Cloud_Connection in the No_Reader state carries it (keyless-connections
+      // design choice 8).
+      ...(availability.noReader === true ? { noReader: true as const } : {}),
     };
     const change: ConnectionStatusChange = {
       status,

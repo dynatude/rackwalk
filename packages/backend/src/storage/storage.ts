@@ -19,6 +19,10 @@
 // JSON, so that the Operation_Service continues tracking after a restart (Req 5.25). The record
 // holds no credential: tracking after a restart needs only reads, which use the Cloud_Connection's
 // credentials.
+//
+// keyless-connections adds the values of the deployment (keyless-connections design choice 10;
+// criterion 2.17): one row per name, written once and never replaced, such as the ExternalId that
+// the ExternalIdStore keeps under `aws-external-id`.
 import type {
   ConnectionId,
   DataHall,
@@ -311,6 +315,19 @@ export interface Storage {
    * content of a row: a row whose JSON does not parse or names another Operation is left out.
    */
   loadActiveOperations(): OperationRecord[];
+
+  /**
+   * Loads one value of the deployment, such as the ExternalId under `aws-external-id`
+   * (keyless-connections design choice 10), or `undefined` where none is stored. The value is not
+   * a credential, but the caller does not log it.
+   */
+  loadDeploymentValue(name: string): string | undefined;
+  /**
+   * Stores `value` under `name` at `now` (epoch ms) where nothing is stored under `name` yet, and
+   * returns the stored value: `value` on the first call, the first call's value on every later
+   * call. Insert and read run in one transaction, so concurrent first calls give one value.
+   */
+  ensureDeploymentValue(name: string, value: string, now: number): string;
 
   /** Closes the storage. Further loads and saves throw; a second close does nothing. */
   close(): void;

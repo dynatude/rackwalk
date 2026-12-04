@@ -643,3 +643,75 @@ describe("activitySink (hall-polish Req 26.11, 26.14)", () => {
     await h.scheduler.stop();
   });
 });
+
+describe("RefreshScheduler and the No_Reader state (keyless-connections design choices 7, 8)", () => {
+  function noReader(connectionId: ConnectionId): TickResult {
+    return {
+      outcome: "no-reader",
+      connectionId,
+      availability: { unavailable: false, noReader: true, connectionErrors: [] },
+    };
+  }
+
+  it("sets noReader without a retry or a failing-reads count, and drops it once a read succeeds", async () => {
+    const h = harness();
+    let reader = false;
+    h.inventory.scripts.set(C1, (_, at) => (reader ? refreshed(C1, at) : noReader(C1)));
+    h.scheduler.start();
+    await h.run(10_000);
+    expect(h.inventory.times(C1)).toEqual([0]);
+    expect(h.status()).toMatchObject({
+      noReader: true,
+      unavailable: false,
+      readRequestsFailing: false,
+    });
+
+    reader = true;
+    h.scheduler.refreshNow(C1);
+    await h.flush();
+    expect(h.inventory.times(C1)).toEqual([0, 10_000]);
+    expect(h.status()?.lastSuccessfulRefresh).toBe(T0 + 10_000);
+    expect(h.status()).toBeDefined();
+    expect(Object.hasOwn(h.status() ?? {}, "noReader")).toBe(false);
+    // The interval ticks keep their fixed rate.
+    await h.run(INTERVAL - 10_000);
+    expect(h.inventory.times(C1)).toEqual([0, 10_000, INTERVAL]);
+    await h.scheduler.stop();
+  });
+
+  it("refreshNow waits for the attempt that runs and replaces a pending retry", async () => {
+    const h = harness();
+    const slow = deferred<TickResult>();
+    h.inventory.scripts.set(C1, (call, at) => {
+      if (call === 0) return slow.promise;
+      if (call === 1) return readFailed(C1);
+      return refreshed(C1, at);
+    });
+    h.scheduler.start();
+    h.scheduler.refreshNow(C1);
+    expect(h.inventory.times(C1)).toEqual([0]);
+    slow.resolve(refreshed(C1, h.time.now()));
+    await h.flush();
+    await h.flush();
+    // The asked refresh starts once the first attempt has returned; it fails and waits 1 s.
+    expect(h.inventory.times(C1)).toEqual([0, 0]);
+    h.scheduler.refreshNow(C1);
+    await h.flush();
+    expect(h.inventory.times(C1)).toEqual([0, 0, 0]);
+    await h.run(5_000);
+    // The cancelled retry makes no attempt.
+    expect(h.inventory.times(C1)).toEqual([0, 0, 0]);
+    await h.scheduler.stop();
+  });
+
+  it("refreshNow does nothing before start or for an unscheduled Cloud_Connection", async () => {
+    const h = harness();
+    h.scheduler.refreshNow(C1);
+    h.scheduler.refreshNow(C3);
+    expect(h.inventory.calls).toEqual([]);
+    h.scheduler.start();
+    h.scheduler.refreshNow(C3);
+    expect(h.inventory.times(C1)).toEqual([0]);
+    await h.scheduler.stop();
+  });
+});

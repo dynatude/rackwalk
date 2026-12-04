@@ -1,6 +1,7 @@
 import {
   type AdminErrorBody,
   CLOUD_IDENTITIES_MESSAGE_TYPE,
+  CLOUD_SIGN_IN_PROGRESS_MESSAGE_TYPE,
   CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
   CONSOLE_LINK_KEY_PARAMETER,
   type ConnectionId,
@@ -537,6 +538,62 @@ describe("the session messages of the State_Sync socket (Req 3.9, 3.11)", () => 
     // A well-formed message still reaches the listener afterwards.
     socket.fireMessage(JSON.stringify(connectedResult));
     expect(recorded.sessionMessages).toHaveLength(1);
+  });
+
+  it("hands on the progress messages and the draft results (keyless-connections design choice 2)", () => {
+    const approve = {
+      type: CLOUD_SIGN_IN_PROGRESS_MESSAGE_TYPE,
+      connectionId: "aws-1",
+      stage: "approve",
+      userCode: "WDJB-MJHT",
+      expiresAt: 1_600_000,
+      extra: "dropped",
+    };
+    const choose = {
+      type: CLOUD_SIGN_IN_PROGRESS_MESSAGE_TYPE,
+      draftId: "draft-1",
+      stage: "choose",
+      pendingId: "pending-1",
+      choices: [{ id: "a", label: "ReadOnly", extra: "dropped" }],
+    };
+    const draftResult = {
+      type: CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
+      draftId: "draft-1",
+      outcome: "failed",
+      reason: "Consent required.",
+      adminConsentUrl: "https://login.microsoftonline.com/t/adminconsent?client_id=a",
+      selectionLabel: "Sub 1",
+    };
+    const { client, sockets, warnings } = clientWith(recordingFetch(200).fetch);
+    const recorded = sessionHandlers([]);
+    client.connect(recorded.handlers);
+    const socket = at(sockets, 0);
+    socket.fireOpen();
+    for (const message of [approve, choose, draftResult]) {
+      socket.fireMessage(JSON.stringify(message));
+    }
+    const { extra: _a, ...approveCopied } = approve;
+    expect(warnings).toEqual([]);
+    expect(recorded.updates).toEqual([]);
+    expect(recorded.sessionMessages).toEqual([
+      approveCopied,
+      { ...choose, choices: [{ id: "a", label: "ReadOnly" }] },
+      draftResult,
+    ]);
+
+    for (const malformed of [
+      { ...approve, draftId: "draft-1" },
+      { ...approve, userCode: "" },
+      { ...approve, expiresAt: "soon" },
+      { ...approve, stage: "wait" },
+      { ...choose, choices: [] },
+      { ...choose, choices: [{ id: "", label: "x" }] },
+      { ...choose, pendingId: 3 },
+      { ...draftResult, adminConsentUrl: 1 },
+      { ...draftResult, draftId: "" },
+    ]) {
+      expect(parseServerMessage(JSON.stringify(malformed))).toBeUndefined();
+    }
   });
 });
 

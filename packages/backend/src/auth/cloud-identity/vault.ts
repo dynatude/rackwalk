@@ -225,10 +225,28 @@ export type VaultRenewal =
   | { readonly outcome: "ok"; readonly credentials: CloudCredentials; readonly expiresAt: number }
   | { readonly outcome: "failed"; readonly reason: string };
 
+/**
+ * The answer of a flow's `tokenFor` (keyless-connections design choice 9): an access token of the
+ * asked scope, with the Cloud_Identity's credentials renewed where the provider rotated the
+ * refresh token; or the provider's refusal, with its error code where it gave one.
+ */
+export type VaultScopedToken =
+  | {
+      readonly outcome: "ok";
+      readonly token: string;
+      /** When the token expires, in epoch milliseconds. */
+      readonly expiresAt: number;
+      /** The credentials with the rotated refresh token, to keep as a renewal. */
+      readonly renewal?: { readonly credentials: CloudCredentials; readonly expiresAt: number };
+    }
+  | { readonly outcome: "failed"; readonly reason: string; readonly error?: string };
+
 /** The part of a `CloudSignInFlow` (flow.ts) that the vault calls. */
 export interface VaultFlow {
   renew?(credentials: CloudCredentials): Promise<VaultRenewal>;
   revoke?(credentials: CloudCredentials): Promise<void>;
+  /** An access token of another `scope` for the Cloud_Identity, without the User. */
+  tokenFor?(credentials: CloudCredentials, scope: string): Promise<VaultScopedToken>;
 }
 
 /** One Cloud_Connection, as the status of the Session's Cloud_Identities names it (Req 3.9). */
@@ -237,6 +255,23 @@ export interface VaultConnectionInfo {
   readonly connectionName: string;
   /** The Cloud_Sign_In that the Cloud_Adapter offers; `null` where it offers none. */
   readonly signIn: CloudSignInDescriptor | null;
+  /**
+   * Set only for a Quick_Connect Cloud_Connection in the No_Reader state; the status passes it on
+   * (keyless-connections design choice 8).
+   */
+  readonly noReader?: true;
+}
+
+/**
+ * One Session that holds a connected Cloud_Identity for a Cloud_Connection, as `connectedOf`
+ * lists it: no credential (keyless-connections design choice 7).
+ */
+export interface VaultConnectedSession {
+  readonly key: SessionKey;
+  readonly userId: UserId;
+  readonly identityName: string;
+  /** When the Cloud_Sign_In completed, in epoch milliseconds; a renewal does not change it. */
+  readonly connectedAt: number;
 }
 
 /** Why a record left the vault. */
@@ -248,6 +283,12 @@ export type VaultRemovalCause = "disconnect" | "session-end";
  */
 export type VaultNotice =
   | (VaultNoticeBase & { readonly kind: "connected" })
+  /**
+   * The vault holds renewed credentials of the pair: a renewal of the flow, or a rotated refresh
+   * token kept by `tokenFor` (keyless-connections design choice 6: the readers shell runs the
+   * Azure qualifying check again). The Cloud_Identity stays connected, so its status is unchanged.
+   */
+  | (VaultNoticeBase & { readonly kind: "renewed" })
   | (VaultNoticeBase & { readonly kind: "renewal-failed"; readonly reason: string })
   | (VaultNoticeBase & { readonly kind: "expired" })
   | (VaultNoticeBase & { readonly kind: "removed"; readonly cause: VaultRemovalCause });
@@ -279,7 +320,7 @@ export interface CloudIdentityVaultOptions {
   readonly connections: () => readonly VaultConnectionInfo[];
   /** The Cloud_Sign_In flow of a Cloud_Connection, or none. */
   readonly flowFor: (connectionId: ConnectionId) => VaultFlow | undefined;
-  /** Receives each connect, renewal failure, expiry, and removal. */
+  /** Receives each connect, renewal, renewal failure, expiry, and removal. */
   readonly onNotice?: (notice: VaultNotice) => void;
   /** Receives every problem as it is recorded. */
   readonly onProblem?: (problem: VaultProblem) => void;
@@ -317,6 +358,8 @@ export class CloudIdentityVault {
   readonly #onProblem: ((problem: VaultProblem) => void) | undefined;
   #state: VaultState = EMPTY_VAULT_STATE;
   readonly #pending = new Map<string, PairTimers>();
+  /** The connect time of each pair, by `JSON.stringify([key, connectionId])`. */
+  readonly #connectedAt = new Map<string, number>();
 
   constructor(options: CloudIdentityVaultOptions) {
     this.#clock = options.clock;
@@ -340,9 +383,11 @@ export class CloudIdentityVault {
         connectionName: connection.connectionName,
         signIn: connection.signIn,
       };
-      return record === undefined
-        ? { ...base, state: "none" }
-        : { ...base, state: record.state, identityName: record.identityName };
+      const status: CloudIdentityStatus =
+        record === undefined
+          ? { ...base, state: "none" }
+          : { ...base, state: record.state, identityName: record.identityName };
+      return connection.noReader === true ? { ...status, noReader: true } : status;
     });
   }
 
@@ -374,6 +419,7 @@ export class CloudIdentityVault {
       renewable: step.renewable,
     };
     this.#state = vaultReduce(this.#state, { kind: "connect", key, userId, connectionId, record });
+    this.#connectedAt.set(JSON.stringify([key, connectionId]), now);
     this.#scheduleTimers(key, connectionId, record);
     if (previous?.state === "connected" && previous.credentials !== step.credentials) {
       void this.#revoke(connectionId, previous.credentials);
@@ -391,6 +437,7 @@ export class CloudIdentityVault {
     if (entry === undefined || record === undefined) return;
     this.#cancelTimers(key, connectionId);
     this.#state = vaultReduce(this.#state, { kind: "disconnect", key, connectionId });
+    this.#connectedAt.delete(JSON.stringify([key, connectionId]));
     this.#notify({
       kind: "removed",
       cause: "disconnect",
@@ -409,7 +456,10 @@ export class CloudIdentityVault {
   async endSession(key: SessionKey): Promise<void> {
     const entry = this.#state.get(key);
     if (entry === undefined) return;
-    for (const connectionId of entry.byConnection.keys()) this.#cancelTimers(key, connectionId);
+    for (const connectionId of entry.byConnection.keys()) {
+      this.#cancelTimers(key, connectionId);
+      this.#connectedAt.delete(JSON.stringify([key, connectionId]));
+    }
     this.#state = vaultReduce(this.#state, { kind: "end-session", key });
     const revocations: Promise<void>[] = [];
     for (const [connectionId, record] of entry.byConnection) {
@@ -439,6 +489,92 @@ export class CloudIdentityVault {
     connectionId: ConnectionId,
   ): CloudCredentials | undefined {
     return readCredentials(this.#state, key, userId, connectionId);
+  }
+
+  /**
+   * The current credentials of the Session's connected Cloud_Identity for the Cloud_Connection, or
+   * none (keyless-connections design choice 7). FOR THE READERS SHELL ONLY
+   * (`inventory/quick-connect-readers.ts`), which reads a Quick_Connect Cloud_Connection under its
+   * Reading_Cloud_Identity and asks here at each call, so that no credential is copied. It checks
+   * no User; Operations and permission checks use `credentialsFor`, which does (Req 3.3).
+   */
+  readerCredentials(key: SessionKey, connectionId: ConnectionId): CloudCredentials | undefined {
+    const record = this.#state.get(key)?.byConnection.get(connectionId);
+    return record?.state === "connected" ? record.credentials : undefined;
+  }
+
+  /**
+   * The Sessions that hold a connected Cloud_Identity for the Cloud_Connection, with their connect
+   * times and no credential, ordered by connect time and then by Session key (design choice 7).
+   */
+  connectedOf(connectionId: ConnectionId): VaultConnectedSession[] {
+    const sessions: VaultConnectedSession[] = [];
+    for (const [key, entry] of this.#state) {
+      const record = entry.byConnection.get(connectionId);
+      if (record?.state !== "connected") continue;
+      sessions.push({
+        key,
+        userId: entry.userId,
+        identityName: record.identityName,
+        connectedAt: this.#connectedAt.get(JSON.stringify([key, connectionId])) ?? record.issuedAt,
+      });
+    }
+    return sessions.sort((a, b) =>
+      a.connectedAt !== b.connectedAt
+        ? a.connectedAt - b.connectedAt
+        : a.key < b.key
+          ? -1
+          : a.key > b.key
+            ? 1
+            : 0,
+    );
+  }
+
+  /**
+   * An access token of `scope` for the Session's connected Cloud_Identity on the Cloud_Connection,
+   * through the flow's `tokenFor` (keyless-connections design choice 9). Where the provider rotated
+   * the refresh token, the vault keeps the rotated credentials as a renewal, provided the record
+   * still holds the credentials that were asked with. The answer carries no credential.
+   */
+  async tokenFor(
+    key: SessionKey,
+    connectionId: ConnectionId,
+    scope: string,
+  ): Promise<VaultScopedToken> {
+    const record = this.#state.get(key)?.byConnection.get(connectionId);
+    if (record?.state !== "connected") {
+      return { outcome: "failed", reason: "No Cloud_Identity is connected." };
+    }
+    const flow = this.#flowFor(connectionId);
+    if (flow?.tokenFor === undefined) {
+      return { outcome: "failed", reason: "The Cloud_Sign_In issues no token of another scope." };
+    }
+    const { credentials } = record;
+    let result: VaultScopedToken;
+    try {
+      result = await flow.tokenFor(credentials, scope);
+    } catch (error) {
+      const code = errorCode(error);
+      return { outcome: "failed", reason: `The token request failed with the error ${code}.` };
+    }
+    if (result.outcome !== "ok") return result;
+
+    const { renewal } = result;
+    if (renewal !== undefined && this.#connectedRecord(key, connectionId, credentials)) {
+      this.#state = vaultReduce(this.#state, {
+        kind: "renewed",
+        key,
+        connectionId,
+        credentials: renewal.credentials,
+        issuedAt: this.#clock.now(),
+        expiresAt: renewal.expiresAt,
+      });
+      const renewed = this.#connectedRecord(key, connectionId, renewal.credentials);
+      this.#cancelTimers(key, connectionId);
+      if (renewed !== undefined) this.#scheduleTimers(key, connectionId, renewed);
+      this.#notifyRenewed(key, connectionId, renewed);
+    }
+    return { outcome: "ok", token: result.token, expiresAt: result.expiresAt };
   }
 
   // -- timers -----------------------------------------------------------------------------------
@@ -512,6 +648,7 @@ export class CloudIdentityVault {
     const userId = this.#state.get(key)?.userId;
     this.#cancelTimers(key, connectionId);
     this.#state = vaultReduce(this.#state, { kind: "expire", key, connectionId });
+    this.#connectedAt.delete(JSON.stringify([key, connectionId]));
     if (userId === undefined) return;
     this.#notify({ kind: "expired", key, userId, connectionId, identityName: record.identityName });
   }
@@ -552,6 +689,7 @@ export class CloudIdentityVault {
       const renewed = this.#connectedRecord(key, connectionId, result.credentials);
       this.#cancelTimers(key, connectionId);
       if (renewed !== undefined) this.#scheduleTimers(key, connectionId, renewed);
+      this.#notifyRenewed(key, connectionId, renewed);
       return;
     }
 
@@ -592,6 +730,23 @@ export class CloudIdentityVault {
     } finally {
       cancelTimeout?.();
     }
+  }
+
+  /** Reports renewed credentials that the pair now holds. */
+  #notifyRenewed(
+    key: SessionKey,
+    connectionId: ConnectionId,
+    renewed: ConnectedVaultRecord | undefined,
+  ): void {
+    const userId = this.#state.get(key)?.userId;
+    if (renewed === undefined || userId === undefined) return;
+    this.#notify({
+      kind: "renewed",
+      key,
+      userId,
+      connectionId,
+      identityName: renewed.identityName,
+    });
   }
 
   #notify(notice: VaultNotice): void {

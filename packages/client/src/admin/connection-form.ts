@@ -18,6 +18,16 @@
 // left empty, a value outside its range, with the setting and the range (Req 1.12), and an
 // Activity_Interval that is neither 0 nor within the range of the adapter type (hall-polish
 // Req 26.2). The backend still checks every request. A secret value never appears in an issue.
+//
+// The Connection_Kind (keyless-connections design choice 16; Req 2.5, 2.9, 2.22): an AWS or Azure
+// form starts with the kind, chosen among `offeredKinds(adapterType, setup)` from the
+// `ConnectionSetupView`. `kindFieldSpecs` gives the fields of each kind, `whoSeesText` the
+// statement of what every signed-in User sees, and `formIssues` the issues of each kind: a
+// Quick_Connect create and an Azure Always_On create or change of its tenant or subscription
+// need a completed sign-in (`draftId`), an AWS Always_On needs a `roleArn` that is an IAM role
+// ARN, and a Stored_Key form is refused where the deployment refuses stored keys. A form without
+// a Connection_Kind, which every simulated form and every form of before is, keeps the fields,
+// issues, and requests of before.
 import {
   ACTIVITY_INTERVAL_DEFAULT_SECONDS,
   type AdminConnectionRequestBody,
@@ -27,6 +37,8 @@ import {
   type CloudAdapterType,
   CORE_SETTING_RANGES,
   type ConnectionId,
+  type ConnectionKind,
+  type ConnectionSetupView,
   type ConnectionView,
   type SettingRange,
   SIMULATION_SEED_RANGE,
@@ -34,6 +46,7 @@ import {
   settingRangeMessage,
   settingRangeText,
 } from "@rackwalk/contract";
+import type { ConnectionDraftRequest } from "./admin-api.js";
 
 // ---------------------------------------------------------------------------------------------
 // Fields per adapter type (design choice 18)
@@ -140,6 +153,158 @@ export const ADAPTER_FIELDS: Readonly<Record<CloudAdapterType, AdapterFieldSpecs
 
 /** The adapter types in the order the form offers them. */
 export const ADAPTER_TYPES: readonly CloudAdapterType[] = ["simulated", "aws", "azure"];
+
+// ---------------------------------------------------------------------------------------------
+// Connection_Kinds (keyless-connections design choice 16)
+// ---------------------------------------------------------------------------------------------
+
+/** The display name of each Connection_Kind. */
+export const CONNECTION_KIND_LABELS: Readonly<Record<ConnectionKind, string>> = {
+  "quick-connect": "Quick_Connect",
+  "always-on": "Always_On",
+  "stored-key": "Stored_Key",
+};
+
+/**
+ * The Connection_Kinds that the deployment offers for the adapter type, in the order the form
+ * shows them (Req 2.5, 2.22): AWS Quick_Connect always, AWS Always_On only where `aws.alwaysOn` is
+ * set, Azure Quick_Connect and Always_On only where `azure.entraApp` is set, and Stored_Key only
+ * where `storedKeysAllowed`. None for the Simulated_Adapter. Pure.
+ */
+export function offeredKinds(
+  adapterType: CloudAdapterType,
+  setup: ConnectionSetupView,
+): ConnectionKind[] {
+  if (adapterType === "simulated") return [];
+  const kinds: ConnectionKind[] = [];
+  if (adapterType === "aws") {
+    kinds.push("quick-connect");
+    if (setup.aws.alwaysOn !== null) kinds.push("always-on");
+  } else if (setup.azure.entraApp !== null) {
+    kinds.push("quick-connect", "always-on");
+  }
+  if (setup.storedKeysAllowed) kinds.push("stored-key");
+  return kinds;
+}
+
+/** What a sign-in of the Connection_Kind chose: the AWS account and role of Quick_Connect. */
+export interface AwsQuickConnectSelection {
+  accountId: string;
+  roleName: string;
+}
+
+/** The statement of a Stored_Key Cloud_Connection, as administration decisions item 45 gives it. */
+export const STORED_KEY_WHO_SEES =
+  "Every signed-in User sees everything that the credentials of this Cloud_Connection can read.";
+
+/**
+ * What every signed-in User sees through a Cloud_Connection of the kind (Req 2.9; design choice
+ * 16). The AWS Quick_Connect text names the role and account once the sign-in chose them, and
+ * the ones to be chosen before. A form without a Connection_Kind shows the Stored_Key text. Pure.
+ */
+export function whoSeesText(
+  adapterType: CloudAdapterType,
+  kind: ConnectionKind | undefined,
+  selection?: AwsQuickConnectSelection,
+): string {
+  if (adapterType === "simulated" || kind === undefined || kind === "stored-key") {
+    return STORED_KEY_WHO_SEES;
+  }
+  if (kind === "quick-connect") {
+    if (adapterType === "azure") {
+      return "Every signed-in User sees everything that a reader of the whole subscription can read, and only while such a User is connected.";
+    }
+    const where =
+      selection === undefined
+        ? "the role you choose can read in the AWS account you choose"
+        : `the role ${selection.roleName} can read in AWS account ${selection.accountId}`;
+    return `Every signed-in User sees everything that ${where}, and only while a User who holds that role is connected.`;
+  }
+  return adapterType === "aws"
+    ? "Every signed-in User sees everything that the role RackwalkReader can read, at all times."
+    : "Every signed-in User sees everything that Rackwalk's app can read with the Reader role on the subscription, at all times.";
+}
+
+/**
+ * The sign-in that a Connection_Kind needs before it can be saved (design choice 5): `setup` for
+ * Quick_Connect, which chooses the account and role or the subscription; `verify` for Azure
+ * Always_On, which checks that the Administrator can read the subscription; `null` otherwise.
+ */
+export type KindSignIn = "setup" | "verify" | null;
+
+/** The fields of one adapter type and Connection_Kind, and the sign-in it needs. */
+export interface KindFieldSpecs extends AdapterFieldSpecs {
+  signIn: KindSignIn;
+}
+
+const AWS_ROLE_ARN_FIELD: TextFieldSpec = {
+  name: "roleArn",
+  label: "Role ARN of the RackwalkReader role",
+  secret: false,
+  required: true,
+  hint: "The RoleArn output of the Rackwalk stack.",
+};
+
+/** An IAM role ARN, as the backend checks a `roleArn` (design choice 10). */
+const IAM_ROLE_ARN = /^arn:aws[a-z-]*:iam::\d{12}:role\/.+$/;
+
+/**
+ * The fields of the adapter type and Connection_Kind (design choices 3, 13, and 16). Without a
+ * Connection_Kind, or for the Simulated_Adapter, they are the fields of before. Pure.
+ *
+ * - AWS Quick_Connect: the IAM Identity Center Region and start URL, which the sign-in needs; the
+ *   account and role come from the sign-in.
+ * - AWS Always_On: the `roleArn` of the stack, and the Cloud_Sign_In options of before.
+ * - Azure Quick_Connect: nothing; the tenant and subscription come from the sign-in.
+ * - Azure Always_On: the tenant and subscription, which also give the Cloud_Sign_In tenant.
+ * - Stored_Key: the fields of before, except that the Rackwalk_Entra_App, where the deployment
+ *   names one, gives the Azure Cloud_Sign_In client (design choice 13).
+ */
+export function kindFieldSpecs(
+  adapterType: CloudAdapterType,
+  kind: ConnectionKind | undefined,
+  setup?: ConnectionSetupView,
+): KindFieldSpecs {
+  const base = ADAPTER_FIELDS[adapterType];
+  if (adapterType === "simulated" || kind === undefined) return { ...base, signIn: null };
+  const options = (names: readonly string[]) =>
+    base.signInOptions.filter((spec) => names.includes(spec.name));
+  if (adapterType === "aws") {
+    switch (kind) {
+      case "quick-connect":
+        return {
+          ...base,
+          credentials: [],
+          signInOptions: options(["region", "issuerUrl"]),
+          signInSecrets: [],
+          signIn: "setup",
+        };
+      case "always-on":
+        return { ...base, credentials: [AWS_ROLE_ARN_FIELD], signIn: null };
+      case "stored-key":
+        return { ...base, signIn: null };
+    }
+  }
+  switch (kind) {
+    case "quick-connect":
+      return { ...base, credentials: [], signInOptions: [], signInSecrets: [], signIn: "setup" };
+    case "always-on":
+      return {
+        ...base,
+        credentials: [
+          { name: "tenantId", label: "Tenant ID", secret: false, required: true },
+          { name: "subscriptionId", label: "Subscription ID", secret: false, required: true },
+        ],
+        signInOptions: [],
+        signInSecrets: [],
+        signIn: "verify",
+      };
+    case "stored-key":
+      return setup?.azure.entraApp != null
+        ? { ...base, signInOptions: options(["tenantId"]), signInSecrets: [], signIn: null }
+        : { ...base, signIn: null };
+  }
+}
 
 // ---------------------------------------------------------------------------------------------
 // Simulated_Adapter settings (Req 1.2, 1.12)
@@ -295,6 +460,13 @@ export interface ConnectionFormValues {
   activityIntervalSeconds: string;
   /** The types of resources to leave out, one per line (Req 1.19). */
   excludedResourceTypes: string;
+  /**
+   * The Connection_Kind of an AWS or Azure form (keyless-connections design choice 16). Absent
+   * for a simulated form and for a form whose kind is not chosen; the form then works as before.
+   */
+  connectionKind?: ConnectionKind;
+  /** The ConnectionDraft whose completed sign-in the request names (design choice 5). */
+  draftId?: string;
 }
 
 /** A create form, or a change form of one saved Cloud_Connection. */
@@ -302,6 +474,8 @@ export interface ConnectionForm {
   mode: "create" | "change";
   /** The Cloud_Connection that a change form changes. */
   id?: ConnectionId;
+  /** The setup of the deployment, given with the Connection_Kind (design choice 16). */
+  setup?: ConnectionSetupView;
   /** The values as loaded, against which a change is computed (Req 1.3). */
   initial: ConnectionFormValues;
   values: ConnectionFormValues;
@@ -492,6 +666,7 @@ export function changeConnectionForm(
         : (view.activityIntervalSeconds ?? ACTIVITY_INTERVAL_DEFAULT_SECONDS.production),
     ),
     excludedResourceTypes: view.excludedResourceTypes.join("\n"),
+    ...(view.connectionKind !== undefined ? { connectionKind: view.connectionKind } : {}),
   };
   return {
     mode: "change",
@@ -559,6 +734,26 @@ export function setCount(
   };
 }
 
+/**
+ * The form with the Connection_Kind chosen and the deployment's setup kept (design choice 16).
+ * A ConnectionDraft of another kind no longer applies, so it is dropped. A simulated form is
+ * returned unchanged.
+ */
+export function withConnectionKind(
+  form: ConnectionForm,
+  kind: ConnectionKind,
+  setup: ConnectionSetupView,
+): ConnectionForm {
+  if (form.values.adapterType === "simulated") return form;
+  const { draftId: _dropped, ...values } = form.values;
+  return { ...form, setup, values: { ...values, connectionKind: kind } };
+}
+
+/** The form naming the ConnectionDraft whose sign-in completed (design choice 5). */
+export function withDraft(form: ConnectionForm, draftId: string): ConnectionForm {
+  return { ...form, values: { ...form.values, draftId } };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Checks (Req 1.12)
 // ---------------------------------------------------------------------------------------------
@@ -598,10 +793,25 @@ function inRange(value: number, range: { min: number; max: number; whole: boolea
   );
 }
 
-function credentialIssues(form: ConnectionForm): FormIssue[] {
-  const { adapterType, credentials } = form.values;
+function credentialIssues(form: ConnectionForm, specs: KindFieldSpecs): FormIssue[] {
+  const { adapterType, credentials, connectionKind } = form.values;
   const stored = new Set(form.storedCredentials);
   const issues: FormIssue[] = [];
+  if (connectionKind === "quick-connect" || connectionKind === "always-on") {
+    for (const spec of specs.credentials) {
+      if (spec.required && !given(credentials, spec.name) && !stored.has(spec.name)) {
+        issues.push({ field: `credential.${spec.name}`, message: `${spec.label} is required` });
+      }
+    }
+    const roleArn = (credentials.roleArn ?? "").trim();
+    if (adapterType === "aws" && roleArn !== "" && !IAM_ROLE_ARN.test(roleArn)) {
+      issues.push({
+        field: "credential.roleArn",
+        message: "The roleArn must be the ARN of an IAM role (arn:aws:iam::<account>:role/<name>)",
+      });
+    }
+    return issues;
+  }
   if (adapterType === "aws") {
     const givenRole = given(credentials, "roleArn");
     const givenKey = AWS_ACCESS_KEY.some((name) => given(credentials, name));
@@ -693,21 +903,90 @@ function simIssues(
   return issues;
 }
 
+/** The id of the Connection_Kind choice, for an issue of the kind itself. */
+export const CONNECTION_KIND_FIELD = "connectionKind";
+
+/** The id of the sign-in of a Connection_Kind, for the issue of a missing sign-in. */
+export const SIGN_IN_FIELD = "signIn";
+
+/** The message of a Stored_Key form in a deployment that refuses stored keys (Req 2.22). */
+export const STORED_KEYS_REFUSED_ISSUE = "This deployment does not accept stored keys.";
+
+/** The read credentials that are stored keys: an AWS access key, an Azure client secret. */
+const STORED_KEY_NAMES: Readonly<Record<CloudAdapterType, readonly string[]>> = {
+  simulated: [],
+  aws: AWS_ACCESS_KEY,
+  azure: ["clientSecret"],
+};
+
+/** Whether an Azure Always_On form changes, or a create sets, its tenant or subscription. */
+function changesAzureScope(form: ConnectionForm): boolean {
+  if (form.mode === "create") return true;
+  const { credentials } = form.values;
+  return ["tenantId", "subscriptionId"].some((name) => given(credentials, name));
+}
+
+/**
+ * The issues of the Connection_Kind (design choices 5, 12, 14, and 16): a kind that the
+ * deployment does not offer, a sign-in that is still needed before saving, and a stored key that
+ * the deployment refuses. None for a form without a Connection_Kind.
+ */
+function kindIssues(form: ConnectionForm, specs: KindFieldSpecs): FormIssue[] {
+  const v = form.values;
+  const kind = v.connectionKind;
+  if (kind === undefined || v.adapterType === "simulated") return [];
+  const issues: FormIssue[] = [];
+  const setup = form.setup;
+  if (setup !== undefined && !offeredKinds(v.adapterType, setup).includes(kind)) {
+    const provider = v.adapterType === "aws" ? "AWS" : "Azure";
+    issues.push({
+      field: CONNECTION_KIND_FIELD,
+      message: `This deployment does not offer ${CONNECTION_KIND_LABELS[kind]} Cloud_Connections on ${provider}.`,
+    });
+  }
+  const noDraft = v.draftId === undefined || v.draftId.trim() === "";
+  if (specs.signIn === "setup" && form.mode === "create" && noDraft) {
+    issues.push({
+      field: SIGN_IN_FIELD,
+      message:
+        v.adapterType === "aws"
+          ? "Sign in to choose the AWS account and role before saving"
+          : "Sign in to choose the Azure subscription before saving",
+    });
+  }
+  if (specs.signIn === "verify" && noDraft && changesAzureScope(form)) {
+    issues.push({
+      field: SIGN_IN_FIELD,
+      message: "Verify with a sign-in that you can read this subscription before saving",
+    });
+  }
+  if (
+    kind === "stored-key" &&
+    setup !== undefined &&
+    !setup.storedKeysAllowed &&
+    STORED_KEY_NAMES[v.adapterType].some((name) => given(v.credentials, name))
+  ) {
+    issues.push({ field: CREDENTIALS_FIELD, message: STORED_KEYS_REFUSED_ISSUE });
+  }
+  return issues;
+}
+
 /** What the backend would reject in the form, each with its field (Req 1.12). Pure. */
 export function formIssues(
   form: ConnectionForm,
   declared: readonly ExtensionSimulationCounts[],
 ): FormIssue[] {
   const v = form.values;
-  const fields = ADAPTER_FIELDS[v.adapterType];
+  const fields = kindFieldSpecs(v.adapterType, v.connectionKind, form.setup);
   const issues: FormIssue[] = [];
   if (v.name.trim() === "") {
     issues.push({ field: "name", message: "A Cloud_Connection name is required" });
   }
+  issues.push(...kindIssues(form, fields));
   if (fields.endpoint?.url === true && v.endpoint.trim() !== "" && !isWebUrl(v.endpoint.trim())) {
     issues.push({ field: "endpoint", message: "The endpoint must be an http or https URL" });
   }
-  issues.push(...credentialIssues(form));
+  issues.push(...credentialIssues(form, fields));
   for (const spec of fields.signInOptions) {
     const field = `signInOption.${spec.name}`;
     const value = (v.signInOptions[spec.name] ?? "").trim();
@@ -808,9 +1087,17 @@ function sameList(a: string, b: string): boolean {
  */
 export function saveRequest(form: ConnectionForm): AdminConnectionRequestBody {
   const { values: v, initial } = form;
-  const fields = ADAPTER_FIELDS[v.adapterType];
+  const fields = kindFieldSpecs(v.adapterType, v.connectionKind, form.setup);
   const create = form.mode === "create";
   const body: Record<string, unknown> = { adapterType: v.adapterType };
+
+  // The Connection_Kind and the ConnectionDraft (keyless-connections design choices 3 and 5).
+  if (v.adapterType !== "simulated" && v.connectionKind !== undefined) {
+    if (create || v.connectionKind !== initial.connectionKind) {
+      body.connectionKind = v.connectionKind;
+    }
+    if (v.draftId !== undefined && v.draftId.trim() !== "") body.draftId = v.draftId.trim();
+  }
 
   if (create || v.name.trim() !== initial.name.trim()) body.name = v.name.trim();
 
@@ -824,6 +1111,11 @@ export function saveRequest(form: ConnectionForm): AdminConnectionRequestBody {
   if (Object.keys(credentials).length > 0) body.credentials = credentials;
 
   const options = givenValues(v.signInOptions, fields.signInOptions, true);
+  // Azure Always_On signs in at its own tenant (design choice 13).
+  if (v.adapterType === "azure" && v.connectionKind === "always-on") {
+    const tenantId = (v.credentials.tenantId ?? "").trim();
+    if (tenantId !== "") options.tenantId = tenantId;
+  }
   if (!create) {
     for (const name of Object.keys(options)) {
       if (options[name] === (initial.signInOptions[name] ?? "").trim()) delete options[name];
@@ -862,6 +1154,44 @@ export function saveRequest(form: ConnectionForm): AdminConnectionRequestBody {
 
   // The field names come from ADAPTER_FIELDS, which follow adminConnectionRequestSchema.
   return body as AdminConnectionRequestBody;
+}
+
+/**
+ * The body of the create-draft request of the form's sign-in (design choice 5), or undefined
+ * where its Connection_Kind needs no sign-in: the name and kind, the IAM Identity Center Region
+ * and start URL of AWS Quick_Connect, and the tenant and subscription of Azure Always_On. Pure.
+ */
+export function draftRequest(form: ConnectionForm): ConnectionDraftRequest | undefined {
+  const v = form.values;
+  const kind = v.connectionKind;
+  if (v.adapterType === "simulated" || kind === undefined) return undefined;
+  const signIn = kindFieldSpecs(v.adapterType, kind, form.setup).signIn;
+  if (signIn === null) return undefined;
+  const text = (record: Readonly<Record<string, string>>, name: string) => {
+    const value = (record[name] ?? "").trim();
+    return value === "" ? {} : { [name]: value };
+  };
+  return {
+    adapterType: v.adapterType,
+    connectionKind: kind,
+    name: v.name.trim(),
+    ...(v.adapterType === "aws"
+      ? { ...text(v.signInOptions, "region"), ...text(v.signInOptions, "issuerUrl") }
+      : signIn === "verify"
+        ? { ...text(v.credentials, "tenantId"), ...text(v.credentials, "subscriptionId") }
+        : {}),
+  };
+}
+
+/**
+ * The issues that stop the form's sign-in from starting: those of `formIssues` except the
+ * missing sign-in itself. Pure.
+ */
+export function draftIssues(
+  form: ConnectionForm,
+  declared: readonly ExtensionSimulationCounts[],
+): FormIssue[] {
+  return formIssues(form, declared).filter((issue) => issue.field !== SIGN_IN_FIELD);
 }
 
 /** Whether a change form changes anything. */

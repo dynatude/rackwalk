@@ -21,11 +21,13 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
+  type BackendConfig,
   type ExtensionModule,
   jsonErrorOffset,
   lineAndColumn,
   stripJsonComments,
 } from "@rackwalk/contract";
+import type { SecretResolver, SecretValue } from "./secrets.js";
 import { type ConfigFault, type ConfigResult, validateConfig } from "./validate-config.js";
 
 /** The file that the ConfigLoader reads where no `--config` argument is given. */
@@ -212,4 +214,88 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Confi
   return validateConfig(read.value, options.modules, {
     plainHttpForTests: options.plainHttpForTests === true,
   });
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Rackwalk_Entra_App credential (keyless-connections design choices 4 and 17)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The Rackwalk_Entra_App with its credential resolved at startup: a certificate (a PEM holding
+ * the certificate and its private key) or a client secret, each a SecretValue that prints
+ * `[redacted]`.
+ */
+export interface ResolvedEntraApp {
+  readonly clientId: string;
+  readonly credential:
+    | { readonly kind: "certificate"; readonly pem: SecretValue }
+    | { readonly kind: "client-secret"; readonly secret: SecretValue };
+}
+
+/** The result of `resolveEntraApp`. */
+export type EntraAppResolution =
+  | {
+      readonly ok: true;
+      /** `undefined` where the Backend_Configuration names no Rackwalk_Entra_App. */
+      readonly entraApp: ResolvedEntraApp | undefined;
+    }
+  | { readonly ok: false; readonly fault: ConfigFault };
+
+/**
+ * Reads the credential of the Rackwalk_Entra_App through its Secret_Reference (keyless-connections
+ * design choice 4; Req 2.20, 3.14). A configuration without `connectionKinds.azure.entraApp` gives
+ * `undefined`. A plain-text value gives the `plain-text-credential` fault with the setting name
+ * (`validateConfig` finds it first on a file it checks); an unreadable Secret_Reference gives the
+ * `entra-app-credential-unreadable` fault, which names the reference and holds no value.
+ */
+export async function resolveEntraApp(
+  config: Pick<BackendConfig, "connectionKinds">,
+  secrets: Pick<SecretResolver, "resolve">,
+): Promise<EntraAppResolution> {
+  const app = config.connectionKinds?.azure?.entraApp;
+  if (app === undefined) {
+    return { ok: true, entraApp: undefined };
+  }
+  const [name, kind, given] =
+    app.certificate !== undefined
+      ? (["certificate", "certificate", app.certificate] as const)
+      : (["clientSecret", "client-secret", app.clientSecret] as const);
+  const path = ["connectionKinds", "azure", "entraApp", name];
+  const setting = path.join(".");
+  const label =
+    kind === "certificate"
+      ? "the certificate of the Rackwalk_Entra_App"
+      : "the client secret of the Rackwalk_Entra_App";
+  const reference = given?.secretRef;
+  if (reference === undefined) {
+    return {
+      ok: false,
+      fault: {
+        type: "plain-text-credential",
+        setting,
+        path,
+        message:
+          `The setting ${setting} gives ${label} as plain text; give it as a Secret_Reference, ` +
+          '{ "secretRef": { "env": "NAME" } } or { "secretRef": { "store": "entry" } }',
+      },
+    };
+  }
+  const resolved = await secrets.resolve(reference);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      fault: {
+        type: "entra-app-credential-unreadable",
+        setting,
+        path,
+        // The SecretReferenceError message names the Secret_Reference, never a value.
+        message: `${label.charAt(0).toUpperCase()}${label.slice(1)} of ${setting} cannot be read: ${resolved.error.message}`,
+      },
+    };
+  }
+  const credential =
+    kind === "certificate"
+      ? ({ kind, pem: resolved.value } as const)
+      : ({ kind, secret: resolved.value } as const);
+  return { ok: true, entraApp: { clientId: app.clientId, credential } };
 }

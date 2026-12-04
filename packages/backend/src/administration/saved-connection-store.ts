@@ -32,7 +32,9 @@ import {
   activityIntervalSecondsOf,
   type CloudAdapterType,
   type CloudConnection,
+  CONNECTION_KINDS,
   type ConnectionId,
+  type ConnectionKind,
   type ConnectionView,
   type FeatureId,
   type SecretReference,
@@ -71,6 +73,11 @@ export interface SavedConnectionSettings {
   readonly excludedResourceTypes: readonly string[];
   /** The scalar Cloud_Sign_In options, present where the Cloud_Connection has any Cloud_Sign_In settings. */
   readonly cloudSignInOptions?: Readonly<SignInOptions>;
+  /**
+   * The Connection_Kind of an AWS or Azure Cloud_Connection (keyless-connections design choice 3);
+   * absent means `stored-key`. Ignored for a simulated Cloud_Connection, which has none.
+   */
+  readonly connectionKind?: ConnectionKind;
 }
 
 /**
@@ -147,6 +154,11 @@ interface StoredConnectionDocument {
   capabilityRemovals: FeatureId[];
   excludedResourceTypes: string[];
   cloudSignIn?: { options: SignInOptions };
+  /**
+   * AWS and Azure only (keyless-connections design choice 3). A row written before the fix has
+   * none and reads as `stored-key`; the next save writes it.
+   */
+  connectionKind?: ConnectionKind;
 }
 
 const scalarSchema = z.union([z.string(), z.number(), z.boolean()]);
@@ -183,14 +195,32 @@ const documentSchema = z
     capabilityRemovals: z.array(z.string()),
     excludedResourceTypes: z.array(z.string()),
     cloudSignIn: z.object({ options: z.record(z.string(), scalarSchema) }).optional(),
+    connectionKind: z.enum(CONNECTION_KINDS).optional(),
   })
   .refine((doc) => (doc.adapterType === "simulated") === (doc.simSettings !== undefined));
 
-/** Reads a stored document, or `undefined` where this build cannot use it. Never throws. */
+/**
+ * Reads a stored document, or `undefined` where this build cannot use it. Never throws. An AWS or
+ * Azure document without a Connection_Kind reads as `stored-key`, and a simulated document reads
+ * with none (keyless-connections design choice 3; criteria 3.5, 3.12). No SQL migration and no
+ * `schema_version` change are needed, because the field is optional.
+ */
 function decodeDocument(json: unknown): StoredConnectionDocument | undefined {
   const parsed = documentSchema.safeParse(json);
+  if (!parsed.success) return undefined;
   // JSON holds no `undefined`, so the parsed optional fields are absent rather than undefined.
-  return parsed.success ? (parsed.data as StoredConnectionDocument) : undefined;
+  const { connectionKind, ...rest } = parsed.data as StoredConnectionDocument;
+  return withConnectionKind(rest, connectionKind);
+}
+
+/** The document with the Connection_Kind that its adapter type allows: none for simulated. */
+function withConnectionKind(
+  doc: Omit<StoredConnectionDocument, "connectionKind">,
+  connectionKind: ConnectionKind | undefined,
+): StoredConnectionDocument {
+  return doc.adapterType === "simulated"
+    ? doc
+    : { ...doc, connectionKind: connectionKind ?? "stored-key" };
 }
 
 /** Persists saved Cloud_Connections with encrypted secrets, and allocates their identifiers. */
@@ -340,6 +370,7 @@ export class SavedConnectionStore {
       ...(hasSignIn
         ? { cloudSignIn: { options: { ...options }, credentials: signInCredentials } }
         : {}),
+      ...(doc.connectionKind !== undefined ? { connectionKind: doc.connectionKind } : {}),
     };
     const view: ConnectionView = {
       id,
@@ -354,6 +385,7 @@ export class SavedConnectionStore {
         ? { simSettings: structuredClone(doc.simSettings) }
         : { activityIntervalSeconds: activityIntervalSecondsOf(connection) }),
       ...(hasSignIn ? { cloudSignIn: { options: { ...options }, secretNames } } : {}),
+      ...(doc.connectionKind !== undefined ? { connectionKind: doc.connectionKind } : {}),
     };
     return { connection, view, updatedAt };
   }
@@ -376,6 +408,14 @@ function givenSecrets(
 
 /** The `saved_connection` document of a save: the settings, with no secret. */
 function documentOf(settings: SavedConnectionSettings): StoredConnectionDocument {
+  // The next save writes the Connection_Kind of an AWS or Azure Cloud_Connection (design choice 3).
+  return withConnectionKind(baseDocumentOf(settings), settings.connectionKind);
+}
+
+/** The document of a save without its Connection_Kind. */
+function baseDocumentOf(
+  settings: SavedConnectionSettings,
+): Omit<StoredConnectionDocument, "connectionKind"> {
   return {
     name: settings.name,
     adapterType: settings.adapterType,

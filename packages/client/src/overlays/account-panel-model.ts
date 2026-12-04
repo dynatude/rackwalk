@@ -13,16 +13,35 @@
 //   Cloud_Connection offers no cloud sign-in." and no start control (decisions item 35);
 // - and, below any of these, the reason of the last failed or cancelled Cloud_Sign_In (Req 3.11),
 //   the link that opens the start route in a new tab where the browser blocked the popup, and the
-//   reason of a failed disconnect.
+//   reason of a failed disconnect;
+// - while a Cloud_Sign_In waits at the provider (keyless-connections design choice 2, Req 2.2,
+//   2.4): the user code of the `approve` stage beside "Waiting for approval at AWS IAM Identity
+//   Center…" with the request to approve only where AWS shows the same code, or the choices of the
+//   `choose` stage, each a control that posts the choice; either replaces the generic pending text;
+// - where the status carries `noReader`, the reason "Nobody who can read this account is
+//   connected." below the status text, as the Stale_Indicator shows it (keyless-connections design
+//   choice 8, criterion 2.12).
 //
 // `identityChangeTexts` gives the texts that the Screen_Reader_Live_Region speaks when a
 // `cloud-identities` message changes a row's state.
 import type { CloudIdentityStatus, ConnectionId, Role } from "@rackwalk/contract";
+import { approvalTexts, type CloudSignInProgress } from "../access/cloud-sign-in.js";
+import { NO_READER_TEXT } from "../status/banners.js";
 
 /** What the Rackwalk_Client knows of one Cloud_Connection's Cloud_Sign_In and disconnect. */
 export interface ConnectionAttempt {
   /** A Cloud_Sign_In popup of this Cloud_Connection is open and no result has arrived. */
   readonly pending: boolean;
+  /**
+   * The last progress of the pending Cloud_Sign_In where it waits at the provider: the user code
+   * of the `approve` stage or the choices of the `choose` stage (keyless-connections design
+   * choice 2).
+   */
+  readonly progress?: CloudSignInProgress;
+  /** The choice of the `choose` stage is being posted. */
+  readonly choosing?: boolean;
+  /** The reason why the last choice post failed. */
+  readonly choiceError?: string;
   /** The reason of the last failed or cancelled Cloud_Sign_In (Req 3.11). */
   readonly failure?: string;
   /** The start URL where the browser blocked the popup, for a link that opens it in a new tab. */
@@ -60,8 +79,24 @@ export interface AccountRow {
   readonly progressText?: string;
   /** The reason of the last failed or cancelled Cloud_Sign_In (Req 3.11). */
   readonly failureText?: string;
+  /**
+   * "Nobody who can read this account is connected." where the status carries `noReader`
+   * (keyless-connections design choice 8, criterion 2.12).
+   */
+  readonly noReaderText?: string;
   readonly blockedStartUrl?: string;
   readonly disconnectError?: string;
+  /** The user code of the `approve` stage with its texts (keyless-connections Req 2.2, 2.4). */
+  readonly approval?: ReturnType<typeof approvalTexts>;
+  /** The choices of the `choose` stage, such as the account and role at AWS. */
+  readonly choice?: {
+    readonly pendingId: string;
+    readonly choices: readonly { readonly id: string; readonly label: string }[];
+    /** A choice is being posted; the choice controls are disabled. */
+    readonly submitting: boolean;
+    /** The reason why the last choice post failed. */
+    readonly error?: string;
+  };
 }
 
 /** The fixed texts of the AccountPanel. */
@@ -80,6 +115,9 @@ export const ACCOUNT_PANEL_TEXTS = Object.freeze({
   disconnecting: "Disconnecting…",
   blocked: "The browser blocked the sign-in window.",
   openInNewTab: "Open the cloud sign-in in a new tab",
+  userCodeLabel: "Code:",
+  chooseHeading: "Choose the account and role to connect:",
+  choosing: "Sending the choice…",
 } as const);
 
 /** "Signed in as <name>." */
@@ -135,9 +173,11 @@ export function accountRows(
 ): AccountRow[] {
   return identities.map((status) => {
     const attempt = attempts.get(status.connectionId) ?? IDLE_ATTEMPT;
+    // While the Cloud_Sign_In waits at the provider, its progress replaces the generic pending text.
+    const progress = attempt.pending ? attempt.progress : undefined;
     const progressText = attempt.disconnecting
       ? ACCOUNT_PANEL_TEXTS.disconnecting
-      : attempt.pending
+      : attempt.pending && progress === undefined
         ? ACCOUNT_PANEL_TEXTS.pending
         : undefined;
     return {
@@ -147,6 +187,7 @@ export function accountRows(
       offersSignIn: status.signIn !== null,
       statusText: statusText(status),
       action: actionOf(status),
+      ...(status.noReader === true ? { noReaderText: NO_READER_TEXT } : {}),
       ...(progressText === undefined ? {} : { progressText }),
       ...(attempt.failure === undefined ? {} : { failureText: failureText(attempt.failure) }),
       ...(attempt.blockedStartUrl === undefined
@@ -155,6 +196,17 @@ export function accountRows(
       ...(attempt.disconnectError === undefined
         ? {}
         : { disconnectError: attempt.disconnectError }),
+      ...(progress?.stage === "approve" ? { approval: approvalTexts(progress.userCode) } : {}),
+      ...(progress?.stage === "choose"
+        ? {
+            choice: {
+              pendingId: progress.pendingId,
+              choices: progress.choices,
+              submitting: attempt.choosing === true,
+              ...(attempt.choiceError === undefined ? {} : { error: attempt.choiceError }),
+            },
+          }
+        : {}),
     };
   });
 }

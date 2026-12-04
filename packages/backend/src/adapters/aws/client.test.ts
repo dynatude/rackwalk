@@ -7,7 +7,7 @@ import {
   type InstanceStatus,
 } from "@aws-sdk/client-ec2";
 import { type AssumeRoleCommand, STSServiceException } from "@aws-sdk/client-sts";
-import type { ItemKey, ProviderId } from "@rackwalk/contract";
+import type { ConnectionId, ItemKey, ProviderId } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { SecretValue } from "../../config/secrets.js";
 import {
@@ -57,6 +57,7 @@ function operationOf(command: AwsEc2ReadCommand): string {
 function fakeSdk(world: World) {
   const sent: Sent[] = [];
   const assumed: string[] = [];
+  const assumeInputs: Record<string, unknown>[] = [];
   let stsAnswer: () => Promise<object> = () =>
     Promise.resolve({
       Credentials: {
@@ -126,6 +127,7 @@ function fakeSdk(world: World) {
     sts: () => ({
       send(command: AssumeRoleCommand) {
         assumed.push(command.input.RoleArn ?? "");
+        assumeInputs.push({ ...command.input });
         return stsAnswer();
       },
     }),
@@ -134,6 +136,7 @@ function fakeSdk(world: World) {
     sdk,
     sent,
     assumed,
+    assumeInputs,
     answerSts(answer: () => Promise<object>) {
       stsAnswer = answer;
     },
@@ -229,10 +232,63 @@ describe("AwsClient.authenticate", () => {
     expect(await client.authenticate()).toEqual({ outcome: "ok" });
     expect(await client.regions()).toEqual(["ap-south-1", "eu-west-1"]);
     expect(fake.assumed).toEqual([roleArn]);
+    // Without `assumeRole`, the input of a Backend_Configuration Cloud_Connection.
+    expect(fake.assumeInputs).toEqual([{ RoleArn: roleArn, RoleSessionName: "rackwalk-read" }]);
     expect(fake.sent.map((entry) => entry.credentials.accessKeyId)).toEqual([
       "ASIA-assumed",
       "ASIA-assumed",
     ]);
+  });
+
+  it("sends a configured Cloud_Connection's input, with its externalId where it names one", async () => {
+    const fake = fakeSdk(world());
+    const roleArn = `arn:aws:iam::${ACCOUNT}:role/reader`;
+    let asked = false;
+    const client = new AwsClient({
+      credentials: source({ roleArn, externalId: "partner-42" }),
+      sdk: fake.sdk,
+      clock: { now: () => 0 },
+      assumeRole: {
+        origin: { kind: "configured", id: "aws-demo" as ConnectionId },
+        deploymentExternalId: () => {
+          asked = true;
+          return "never";
+        },
+      },
+    });
+    expect(await client.authenticate()).toEqual({ outcome: "ok" });
+    expect(fake.assumeInputs).toEqual([
+      { RoleArn: roleArn, RoleSessionName: "rackwalk-read", ExternalId: "partner-42" },
+    ]);
+    expect(asked).toBe(false);
+  });
+
+  it("sends the deployment's ExternalId and rackwalk-<id> for a saved Cloud_Connection, once for concurrent requests", async () => {
+    const fake = fakeSdk(world());
+    const roleArn = `arn:aws:iam::${ACCOUNT}:role/reader`;
+    const id = "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa" as ConnectionId;
+    const externalId = "Zk3v9QJ8pXbW2mT5nR7yL1cA4dF6hG0sK-uE_oI8qVw";
+    let now = 0;
+    const client = new AwsClient({
+      credentials: source({ roleArn }),
+      sdk: fake.sdk,
+      clock: { now: () => now },
+      assumeRole: { origin: { kind: "saved", id }, deploymentExternalId: () => externalId },
+    });
+    await Promise.all([client.authenticate(), client.regions(), client.regions()]);
+    const expected = {
+      RoleArn: roleArn,
+      RoleSessionName: `rackwalk-${id}`,
+      ExternalId: externalId,
+    };
+    expect(fake.assumeInputs).toEqual([expected]);
+    // Renewed five minutes before the expiration of 10 hours, with the same input.
+    now = 10 * 60 * 60 * 1_000 - 5 * 60 * 1_000 - 1;
+    await client.regions();
+    expect(fake.assumeInputs).toHaveLength(1);
+    now += 1;
+    await client.regions();
+    expect(fake.assumeInputs).toEqual([expected, expected]);
   });
 
   it("reports a rejected credential as an authentication error without the SDK message", async () => {

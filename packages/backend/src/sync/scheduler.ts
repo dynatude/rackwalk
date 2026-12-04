@@ -37,7 +37,14 @@
 // Unavailable (Req 1.15, 6.3). An `unavailable` result ends the refresh without retries: the
 // Inventory_Service makes its authentication attempt (with the Secret_References read again) once
 // per Refresh_Interval, at the next interval tick. The other Cloud_Connections have their own
-// timers and attempts and never wait on this one.
+// timers and attempts and never wait on this one. A `no-reader` result (a Quick_Connect
+// Cloud_Connection without a Reading_Cloud_Identity; keyless-connections design choice 8) is
+// handled the same way: the status is set, no retry is made, and `readRequestsFailing` stays.
+//
+// Immediate refreshes (keyless-connections design choice 7). `refreshNow(connectionId)` starts a
+// new refresh at once, whose attempts end at the next interval tick, and cancels a pending retry.
+// Where an attempt runs, the new refresh starts when it has returned, so at most one `tick` of a
+// Cloud_Connection still runs at a time.
 //
 // The Cloud_Connection_Status (Req 8.7; decisions.md item 10):
 // - `lastSuccessfulRefresh`: the time at which a `refreshed` result was applied.
@@ -48,6 +55,8 @@
 //   `unavailable` result, whose state the Unavailable mark reports.
 // - `unavailable` and `unavailableError`, with the errors of the mark: from the availability that
 //   every `tick` result carries.
+// - `noReader`: present, as `true`, only while the availability carries it, so the status of every
+//   other Cloud_Connection stays as it was.
 // A `refreshed` result and its status go to the pipeline in one step and one update
 // (`applyFullRefresh`, Req 8.10). After any other result, the status is set (`updateStatus`) only
 // where it or the errors of the mark changed, so an unchanged failure sends nothing.
@@ -179,6 +188,10 @@ interface Entry {
   inFlight: Promise<void> | undefined;
   /** The availability of the last `tick` result; none before the first. */
   availability: ConnectionAvailability | undefined;
+  /** The next interval tick; undefined while no interval timer is set. */
+  nextDue: number | undefined;
+  /** Whether `refreshNow` asked for a refresh while an attempt ran. */
+  refreshWanted: boolean;
 }
 
 /** @throws RangeError when the Refresh_Interval is not a positive number of milliseconds. */
@@ -205,7 +218,8 @@ function sameStatus(a: CloudConnectionStatus, b: CloudConnectionStatus): boolean
     a.refreshInterval === b.refreshInterval &&
     a.readRequestsFailing === b.readRequestsFailing &&
     a.unavailable === b.unavailable &&
-    a.unavailableError === b.unavailableError
+    a.unavailableError === b.unavailableError &&
+    a.noReader === b.noReader
   );
 }
 
@@ -323,6 +337,27 @@ export class RefreshScheduler {
     this.#add(scheduled, old.inFlight);
   }
 
+  /**
+   * Starts a refresh of the Cloud_Connection at once, for a change of the Reading_Cloud_Identity
+   * of a Quick_Connect Cloud_Connection (file header, "Immediate refreshes"). Does nothing before
+   * `start()`, after `stop()`, or for a Cloud_Connection that is not scheduled.
+   */
+  refreshNow(connectionId: ConnectionId): void {
+    const entry = this.#entries.get(connectionId);
+    if (entry === undefined || !this.#started || this.#stopped) {
+      return;
+    }
+    if (entry.inFlight !== undefined) {
+      entry.refreshWanted = true; // Started when the attempt that runs has returned.
+      return;
+    }
+    // A pending retry belongs to the refresh that this one replaces.
+    entry.cancelRetry?.();
+    entry.cancelRetry = undefined;
+    const deadline = entry.nextDue ?? this.#clock.now() + entry.interval;
+    this.#attempt(entry, { deadline, attempts: 0 });
+  }
+
   // -------------------------------------------------------------------------------------------
 
   /** Adds an entry and, while the scheduler runs, starts its interval timer. */
@@ -335,10 +370,13 @@ export class RefreshScheduler {
       cancelRetry: undefined,
       inFlight,
       availability: undefined,
+      nextDue: undefined,
+      refreshWanted: false,
     };
     this.#entries.set(entry.connectionId, entry);
     if (this.#started && !this.#stopped) {
       const due = this.#clock.now() + entry.interval;
+      entry.nextDue = due;
       entry.cancelInterval = this.#timers.setTimeout(
         () => this.#onInterval(entry, due),
         entry.interval,
@@ -369,6 +407,7 @@ export class RefreshScheduler {
     while (next <= now) {
       next += entry.interval;
     }
+    entry.nextDue = next;
     entry.cancelInterval = this.#timers.setTimeout(() => this.#onInterval(entry, next), next - now);
 
     this.#apply(entry, () => this.#sync.recomputeNow(entry.connectionId));
@@ -442,6 +481,10 @@ export class RefreshScheduler {
         });
       }
       this.#settle(entry, refresh, result);
+      if (entry.refreshWanted) {
+        entry.refreshWanted = false;
+        this.refreshNow(entry.connectionId);
+      }
     })();
     this.#running.add(run);
     entry.inFlight = run;
@@ -460,7 +503,7 @@ export class RefreshScheduler {
       );
       return;
     }
-    if (result?.outcome === "unavailable" || this.#stopped) {
+    if (result?.outcome === "unavailable" || result?.outcome === "no-reader" || this.#stopped) {
       this.#setStatus(entry, entry.availability, undefined);
       return;
     }
@@ -493,6 +536,8 @@ export class RefreshScheduler {
     const unavailable = availability?.unavailable ?? current.unavailable;
     const unavailableError =
       availability === undefined ? current.unavailableError : availability.unavailableError;
+    const noReader =
+      availability === undefined ? current.noReader === true : availability.noReader === true;
     const status: CloudConnectionStatus = {
       lastSuccessfulRefresh: refreshed ? this.#clock.now() : current.lastSuccessfulRefresh,
       refreshInterval: entry.interval,
@@ -502,6 +547,8 @@ export class RefreshScheduler {
       // The activity reads have a timer of their own (hall-polish Req 26.14); kept as they are.
       lastActivityRead: current.lastActivityRead ?? null,
       activityIntervalSeconds: current.activityIntervalSeconds ?? 0,
+      // Only a Quick_Connect Cloud_Connection in the No_Reader state carries it (design choice 8).
+      ...(noReader ? { noReader: true as const } : {}),
     };
     return availability === undefined
       ? { status }

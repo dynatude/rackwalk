@@ -857,3 +857,164 @@ describe("administration additions", () => {
     });
   });
 });
+
+describe("keyless-connections additions", () => {
+  const ENTRA_APP = {
+    clientId: "00000000-0000-4000-8000-0000000e17a0",
+    clientSecret: { secretRef: { env: "RACKWALK_ENTRA_SECRET" } },
+  };
+  const SECTION = {
+    storedKeys: "refused",
+    aws: {
+      rackwalkRoleArn: "arn:aws:iam::123456789012:role/rackwalk-backend",
+      readerTemplateUrl:
+        "https://example-bucket.s3.us-east-1.amazonaws.com/rackwalk-reader.template.json",
+    },
+    azure: { entraApp: ENTRA_APP },
+  };
+
+  describe("connectionKinds", () => {
+    it("leaves a Backend_Configuration without the section as before", () => {
+      // keyless-connections Req 3.4, 3.5.
+      const input = withConnection(simulatedConnection());
+      const parsed = backendConfigSchema.parse(input);
+      expect("connectionKinds" in parsed).toBe(false);
+      expect(backendConfigSchema.parse({})).not.toHaveProperty("connectionKinds");
+    });
+
+    it("parses the section with a Secret_Reference credential", () => {
+      const parsed = backendConfigSchema.parse({ connectionKinds: SECTION });
+      expect(parsed.connectionKinds).toEqual(SECTION);
+    });
+
+    it("parses a plain-text Rackwalk_Entra_App credential to the plain-text marker", () => {
+      const parsed = backendConfigSchema.parse({
+        connectionKinds: { azure: { entraApp: { clientId: "app", certificate: "PEM TEXT" } } },
+      });
+      expect(parsed.connectionKinds?.azure?.entraApp?.certificate).toEqual({ plainText: true });
+      expect(JSON.stringify(parsed)).not.toContain("PEM TEXT");
+    });
+
+    it.each([
+      [
+        "at the top of the section",
+        { storedKeys: "allowed", storedKey: "refused" },
+        ["connectionKinds"],
+      ],
+      ["in aws", { aws: { ...SECTION.aws, externalId: "x" } }, ["connectionKinds", "aws"]],
+      ["in azure", { azure: { entraApp: ENTRA_APP, tenant: "t" } }, ["connectionKinds", "azure"]],
+      [
+        "in entraApp",
+        { azure: { entraApp: { ...ENTRA_APP, tenantId: "t" } } },
+        ["connectionKinds", "azure", "entraApp"],
+      ],
+    ])("refuses an unknown key %s", (_where, section, path) => {
+      const issue = issueAt(issuesOf({ connectionKinds: section }), path);
+      expect(issue?.code).toBe("unrecognized_keys");
+    });
+
+    it("refuses a Stored_Keys_Setting other than allowed or refused", () => {
+      const issue = issueAt(issuesOf({ connectionKinds: { storedKeys: "never" } }), [
+        "connectionKinds",
+        "storedKeys",
+      ]);
+      expect(issue?.message).toBe("connectionKinds.storedKeys must be one of allowed, refused");
+    });
+
+    it.each([
+      ["neither credential", { clientId: "app" }],
+      [
+        "both credentials",
+        {
+          ...ENTRA_APP,
+          certificate: { secretRef: { env: "RACKWALK_ENTRA_CERT_PEM" } },
+        },
+      ],
+    ])("refuses a Rackwalk_Entra_App with %s", (_case, entraApp) => {
+      const issues = issuesOf({ connectionKinds: { azure: { entraApp } } });
+      expect(issues.map((issue) => issue.message)).toContain(
+        "connectionKinds.azure.entraApp needs exactly one of certificate and clientSecret",
+      );
+    });
+
+    it("refuses an aws subsection that misses a setting", () => {
+      const issue = issueAt(
+        issuesOf({ connectionKinds: { aws: { rackwalkRoleArn: SECTION.aws.rackwalkRoleArn } } }),
+        ["connectionKinds", "aws", "readerTemplateUrl"],
+      );
+      expect(issue?.message).toBe(
+        "connectionKinds.aws.readerTemplateUrl must be a non-empty string",
+      );
+    });
+  });
+
+  describe("adminConnectionRequestSchema", () => {
+    it.each([
+      {
+        adapterType: "aws",
+        name: "AWS",
+        credentials: { roleArn: "arn:aws:iam::123456789012:role/r" },
+      },
+      { adapterType: "azure", name: "Azure" },
+      { adapterType: "simulated", name: "Sim" },
+    ])("parses a request without connectionKind to the same value as before (%o)", (request) => {
+      const parsed = adminConnectionRequestSchema.parse(request);
+      expect(parsed).toEqual(request);
+      expect("connectionKind" in parsed).toBe(false);
+      expect("draftId" in parsed).toBe(false);
+    });
+
+    it("accepts an AWS Quick_Connect request with the draft and the roleName", () => {
+      const request = {
+        adapterType: "aws",
+        connectionKind: "quick-connect",
+        draftId: "draft-1",
+        name: "AWS",
+        cloudSignIn: {
+          options: {
+            region: "eu-west-1",
+            issuerUrl: "https://example.awsapps.com/start",
+            accountId: "123456789012",
+            roleName: "ReadOnly",
+          },
+        },
+      };
+      expect(adminConnectionRequestSchema.parse(request)).toEqual(request);
+    });
+
+    it("accepts an Azure Always_On request with the subscriptionId option", () => {
+      const request = {
+        adapterType: "azure",
+        connectionKind: "always-on",
+        name: "Azure",
+        credentials: { tenantId: "tenant", subscriptionId: "subscription" },
+        cloudSignIn: { options: { tenantId: "tenant", subscriptionId: "subscription" } },
+      };
+      expect(adminConnectionRequestSchema.parse(request)).toEqual(request);
+    });
+
+    it("refuses an unknown Connection_Kind, a blank draftId, and a Connection_Kind on simulated", () => {
+      const unknownKind = adminConnectionRequestSchema.safeParse({
+        adapterType: "aws",
+        connectionKind: "keyless",
+      });
+      expect(unknownKind.error?.issues[0]?.message).toBe(
+        "connectionKind must be one of quick-connect, always-on, stored-key",
+      );
+      const blankDraft = adminConnectionRequestSchema.safeParse({
+        adapterType: "azure",
+        draftId: "  ",
+      });
+      expect(blankDraft.error?.issues[0]?.message).toBe(
+        "A ConnectionDraft identifier must be a non-empty string",
+      );
+      const simulated = adminConnectionRequestSchema.safeParse({
+        adapterType: "simulated",
+        connectionKind: "stored-key",
+      });
+      expect(simulated.error?.issues.some((issue) => issue.code === "unrecognized_keys")).toBe(
+        true,
+      );
+    });
+  });
+});

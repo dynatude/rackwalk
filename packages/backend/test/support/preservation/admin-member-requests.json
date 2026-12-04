@@ -1,0 +1,6010 @@
+{
+  "property": "For any create, change, or delete request by a Member, the answer and the Audit_Entry equal F's, and nothing is saved (criterion 3.11).",
+  "seed": 20261204,
+  "cases": [
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "azure",
+          "name": "f--3",
+          "endpoint": "https://management.usgovcloudapi.net",
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "471e2de4-000f-4000-bdbf-0c7affffffe9",
+              "clientId": "00000005-813c-4b7b-bfff-fff37abcec3e"
+            },
+            "credentials": {
+              "clientSecret": "m2d91cy8cke0"
+            }
+          },
+          "activityIntervalSeconds": 120
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "unknown"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "unknown"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "aws",
+          "name": "tref5",
+          "credentials": {
+            "roleArn": "arn:aws:iam::098289568316:role/X@"
+          },
+          "cloudSignIn": {}
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "azure",
+          "name": "wTnqe-  K",
+          "endpoint": "https://management.usgovcloudapi.net",
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "8edd2a44-530d-4207-a5dc-518695f6e454",
+              "clientId": "fffffffd-0002-4000-b6fc-bd34ffffffe1"
+            },
+            "credentials": {
+              "clientSecret": "n12fhso1f9qx"
+            }
+          },
+          "activityIntervalSeconds": 9
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 446
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-57>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "r e8eTB",
+            "adapterType": "aws",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "region": "us-west-2",
+                "issuerUrl": "https://x57avwtso1u.awsapps.com/start",
+                "accountId": "771454191724"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "accessKeyId",
+              "scope": "credential"
+            },
+            {
+              "setting": "secretAccessKey",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 590
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-6>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "azure",
+          "name": "Z63",
+          "credentials": {
+            "tenantId": "00000001-0000-4000-8000-001190c91e08",
+            "clientId": "e59bf582-1a56-4837-8000-0000b1ee3d47",
+            "clientSecret": "A_~qx306.___~_7.~.a-~f~",
+            "subscriptionId": "089314e1-b675-46d5-a1a4-5ed40000000b"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "58faa18b-0007-4000-bed0-25f900000016",
+              "clientId": "fffffff5-ffe8-4fff-8000-0012ce00c9e3"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "configured",
+          "which": 1
+        },
+        "body": {
+          "adapterType": "simulated",
+          "name": "te",
+          "simulated": {
+            "seed": 4695,
+            "regionCount": 1,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 2,
+            "vmsPerAvailabilityZone": 0
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "configured-aws"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "configured",
+          "which": 1
+        },
+        "body": {
+          "adapterType": "aws",
+          "name": "Sw30",
+          "credentials": {
+            "roleArn": "arn:aws:iam::692817416278:role/N"
+          },
+          "cloudSignIn": {
+            "options": {
+              "region": "eu-west-1",
+              "issuerUrl": "https://d595w4x50q.awsapps.com/start",
+              "accountId": "768523831521"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "configured-aws"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 997
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-23>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "i-CU",
+            "adapterType": "aws",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "region": "us-west-2",
+                "issuerUrl": "https://l55w96b4.awsapps.com/start",
+                "accountId": "492334042634"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "accessKeyId",
+              "scope": "credential"
+            },
+            {
+              "setting": "secretAccessKey",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 7
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-8>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "unknown"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "aws",
+          "name": "e- -E0 naG",
+          "cloudSignIn": {},
+          "activityIntervalSeconds": 60
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "a5",
+          "simulated": {
+            "seed": 4723,
+            "regionCount": 2,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 2,
+            "vmsPerAvailabilityZone": 1
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "aws",
+          "name": "Cezba",
+          "credentials": {
+            "roleArn": "arn:aws:iam::577995721663:role/u,,.-=.-"
+          },
+          "cloudSignIn": {
+            "options": {
+              "region": "us-east-1",
+              "accountId": "12345"
+            }
+          },
+          "activityIntervalSeconds": 0
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 245
+        },
+        "body": {
+          "adapterType": "azure",
+          "name": "qfCr8YI W",
+          "credentials": {
+            "tenantId": "aa15f9ff-c4de-4414-bd35-3031ffffffe0",
+            "clientId": "9a5daff8-0fc7-49cc-81fb-3d1300000005",
+            "clientSecret": "ropertyIsEnumerablpr",
+            "subscriptionId": "99eefadb-42b7-4fa4-a5ac-216ebca1484c"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "00000003-000d-4000-bfff-ffea598e02ec",
+              "clientId": "19197a64-ffee-4fff-8b5a-9c2f7a60b720"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-51>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "B Ka",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "cea87796-2029-4f88-9d23-250312af5ef2",
+                "clientId": "0000000d-facd-4566-a697-817900000011"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 113
+        },
+        "body": {
+          "adapterType": "simulated",
+          "excludedResourceTypes": ["ec2:snapshot", "Microsoft.Compute/disks", "rds:db"]
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-49>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "CX",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "d435aa8a-7003-4268-8936-7f33fbaf76b4",
+                "clientId": "941e887b-9a93-4712-80f1-f1719cc9917f"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 252
+        },
+        "body": {
+          "adapterType": "aws",
+          "name": "d-Uz2",
+          "credentials": {
+            "accessKeyId": "AKIA631G0V09B568709P",
+            "secretAccessKey": "ICI+3dwy/we/+eQ488bx++b+6/1VTy//+O/LB8d/"
+          },
+          "cloudSignIn": {
+            "options": {
+              "region": "us-west-2",
+              "issuerUrl": "https://c87oaoj.awsapps.com/start",
+              "accountId": "071442266842"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-58>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "zG0-RS-6-4",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "879e38e5-32e9-482e-9f97-6b21f5ef1887",
+                "clientId": "6b331c50-1c25-4716-962b-56f745603528"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 841
+        },
+        "body": {
+          "adapterType": "simulated",
+          "name": "C- -Y",
+          "simulated": {
+            "seed": 5301,
+            "regionCount": 1,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 1,
+            "vmsPerAvailabilityZone": 3
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-62>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "LZeHHv",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "c717f247-1539-41c1-83d7-c4968f1e1068",
+                "clientId": "b842e044-7c16-4cba-964a-9c612f09b5f9"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 304
+        },
+        "body": {
+          "adapterType": "azure",
+          "name": "a9 36W",
+          "endpoint": "not a url",
+          "credentials": {
+            "tenantId": "07586aee-a384-453b-9e1a-618aea92e934",
+            "clientId": "00000006-0045-41b9-bfff-ffeceb1d999a",
+            "clientSecret": "Z__~--_6c..c--bX78YQ~1",
+            "subscriptionId": "49ce1edc-ce9b-4112-bfff-ffe7840727a9"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "965cbe71-0014-4000-8000-0018b4302f77"
+            },
+            "credentials": {
+              "clientSecret": "y7zbd10uty6b"
+            }
+          },
+          "activityIntervalSeconds": 120
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-45>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "X  -fd 4",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "8a020c13-15e0-4ffa-ba61-d4fb3f1c7268",
+                "clientId": "8a87dbdb-2dc4-431a-8889-697f32af6869"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 179
+        },
+        "body": {
+          "adapterType": "aws",
+          "name": "KD-m",
+          "cloudSignIn": {
+            "credentials": {
+              "clientSecret": "3tjbj50wt16b"
+            }
+          },
+          "activityIntervalSeconds": 60
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-50>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "oBZ",
+            "adapterType": "simulated",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 3,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 2092
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "azure",
+          "name": "BT1MO-e3Y",
+          "credentials": {
+            "tenantId": "ffffffe0-226a-49ca-8b16-e1e54f2f2eda",
+            "clientId": "bcb3cae8-0001-4000-8e5a-51bc614ffb3f",
+            "clientSecret": "_7i8H~~B..~v0K-p_.y-7-X_..v4.H",
+            "subscriptionId": "9bc9f923-a1db-4a22-8000-0003fffffff6"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "aed20fb4-d5cf-4c62-bfff-fffc4497b246",
+              "clientId": "85d391d2-5cfe-4d29-8b5e-59da0000000e"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 3
+        },
+        "body": {
+          "adapterType": "aws",
+          "name": "b-WZ4-7w J",
+          "credentials": {},
+          "cloudSignIn": {
+            "credentials": {
+              "clientSecret": "83y2w4lej9na"
+            }
+          },
+          "activityIntervalSeconds": 7
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-4>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "b60",
+            "adapterType": "simulated",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": ["rds:db"],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 0,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 4422
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "aWC",
+          "simulated": {
+            "seed": 6395,
+            "regionCount": 1,
+            "availabilityZonesPerRegion": 2,
+            "hostsPerAvailabilityZone": 2,
+            "vmsPerAvailabilityZone": 3
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 602
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-18>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "P5 f 2 1",
+            "adapterType": "simulated",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": ["ec2:snapshot", "Microsoft.Compute/disks", "rds:db"],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 3,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "faultRate": 2
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 129
+        },
+        "body": {
+          "adapterType": "aws",
+          "name": "BFw2",
+          "credentials": {
+            "accessKeyId": "AKIAMQ68Q71444BUB9GC",
+            "secretAccessKey": "c+//61ld2/4++v5/+02/n+/w0+b++++37/tw////"
+          },
+          "cloudSignIn": {
+            "options": {
+              "region": "us-west-2",
+              "issuerUrl": "https://v9z12290owlz2.awsapps.com/start",
+              "accountId": "233822457604"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-65>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "UOtr- WGN",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "2d79e3ef-4d66-4a39-afd7-5df413b6b9fb",
+                "clientId": "1dd237e3-3bac-4d18-ad76-8964a911b1d3"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "l-HZu",
+          "excludedResourceTypes": []
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 306
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-47>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "Zr",
+            "adapterType": "simulated",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 0,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 3192
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 69
+        },
+        "body": {
+          "adapterType": "aws",
+          "name": "q79C",
+          "credentials": {
+            "roleArn": "arn:aws:iam::788511182528:role/t-@"
+          },
+          "cloudSignIn": {
+            "options": {
+              "region": "us-west-2",
+              "issuerUrl": "https://jc0al2.awsapps.com/start",
+              "accountId": "242557209410"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-5>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "W49Xt",
+            "adapterType": "aws",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "region": "us-east-1",
+                "issuerUrl": "https://bqi2d.awsapps.com/start",
+                "accountId": "052681350442"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "accessKeyId",
+              "scope": "credential"
+            },
+            {
+              "setting": "secretAccessKey",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "azure",
+          "name": "xDz--H8",
+          "credentials": {
+            "tenantId": "f48e9b5b-0016-4000-8000-0019a6c0dde3",
+            "clientId": "830f5656-397f-48ff-a2d6-c688ffffffff",
+            "clientSecret": ".V~_1_WAI_-~-_VD__x.h48r-9~-C-",
+            "subscriptionId": "66b59229-867e-4a69-b6c5-3902ebaaccb9"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "00000004-fff9-4fff-accc-60c40000000a",
+              "clientId": "00000015-ffea-4fff-bfff-fff8bcfafcfa"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "OL-E-SI3",
+          "simulated": {
+            "seed": 1192,
+            "regionCount": 1,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 0,
+            "vmsPerAvailabilityZone": 0,
+            "faultRate": 5000
+          },
+          "excludedResourceTypes": ["Microsoft.Compute/disks"]
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "unknown"
+        },
+        "body": {
+          "adapterType": "aws",
+          "name": "U -VM --2",
+          "credentials": {
+            "accessKeyId": "AKIA8WBBT8478SG2K7E1",
+            "secretAccessKey": "+/l+jn//dBR++++QA+/CE/+lXv+Jz+I1++tW+/+D"
+          },
+          "cloudSignIn": {
+            "options": {
+              "region": "eu-central-1",
+              "issuerUrl": "https://a39038szu843i.awsapps.com/start",
+              "accountId": "356133697829"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "configured",
+          "which": 1
+        },
+        "body": {
+          "adapterType": "azure",
+          "name": "YXLI 72",
+          "credentials": {
+            "tenantId": "ed558aba-fffe-4fff-bfff-fff85697ff63",
+            "clientId": "a981aa44-21e0-470d-8327-a9acc593deb8",
+            "clientSecret": "JzpH-..b1_-_.-N_-Y-~Hlm0.r-B~W_"
+          },
+          "cloudSignIn": {
+            "options": {
+              "clientId": "b938039c-fff9-4fff-9288-ffa70000000d"
+            },
+            "credentials": {
+              "clientSecret": "v2xyx59745w5"
+            }
+          },
+          "activityIntervalSeconds": 0
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "configured-aws"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 616
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-32>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 227
+        },
+        "body": {
+          "adapterType": "simulated",
+          "name": "v3 a7",
+          "simulated": {
+            "regionCount": 2,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 1,
+            "vmsPerAvailabilityZone": 3,
+            "faultRate": 0
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-33>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "M51  -Ye0",
+            "adapterType": "aws",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-west-1",
+                "issuerUrl": "https://b45.awsapps.com/start",
+                "accountId": "138544600191"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "roleArn",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "CM-2-79uUb",
+          "simulated": {
+            "seed": 8498,
+            "regionCount": 1,
+            "availabilityZonesPerRegion": 2,
+            "hostsPerAvailabilityZone": 1,
+            "vmsPerAvailabilityZone": 0,
+            "faultRate": 5000
+          },
+          "excludedResourceTypes": ["Microsoft.Compute/disks", "rds:db"]
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 2
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-3>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "N7 xX 7x",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "3968e74e-0eaf-450c-912a-813b7018d969",
+                "clientId": "d141f4d4-ef6a-46a4-9f1d-4cea7ce40ed1"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 608
+        },
+        "body": {
+          "adapterType": "aws",
+          "name": "BtoString0",
+          "credentials": {
+            "accessKeyId": "AKIA980B1EFD546CD57A",
+            "secretAccessKey": "1/3d/n/b/4k/T+rlL/94YD19/++/92u++3Z00SCr"
+          },
+          "cloudSignIn": {
+            "options": {
+              "region": "us-west-2",
+              "issuerUrl": "https://a9p07.awsapps.com/start",
+              "accountId": "345419986648"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-24>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "Z HZ-Y",
+            "adapterType": "simulated",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 0,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 5473
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "unknown"
+        },
+        "body": {
+          "adapterType": "azure",
+          "name": "kj",
+          "credentials": {
+            "tenantId": "0b92b077-2982-4182-afe5-57125cb1e30b",
+            "clientId": "bd4ce207-dec3-41ec-a935-1168040ba47b",
+            "clientSecret": "_.-..g.~uWhf__S3.1_~",
+            "subscriptionId": "1f8448ae-b9dd-4d07-8000-0019485d31c6"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "00000004-0003-4000-adae-bb1ff0842e1f",
+              "clientId": "a21d7596-9640-4a63-ab32-2d310000001f"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 51
+        },
+        "body": {
+          "adapterType": "azure",
+          "endpoint": "https://management.usgovcloudapi.net",
+          "credentials": {
+            "clientId": "7b5d5305-fc1e-478e-8896-0a07ae62fc27",
+            "subscriptionId": "75e45bb9-0007-4000-8388-4ad20c35d664"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "6f4260df-71ae-42d5-87ac-97e800000017",
+              "clientId": "fffffffc-0150-462b-8000-00061d08015d"
+            },
+            "credentials": {
+              "clientSecret": "en00rzb03baj"
+            }
+          },
+          "activityIntervalSeconds": 0
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-52>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "UcB",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "e9eaebca-8422-4eee-b8f2-9a8d0000001f",
+                "clientId": "00000005-9990-417c-bfff-ffe544418243"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 701
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-52>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "UcB",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "e9eaebca-8422-4eee-b8f2-9a8d0000001f",
+                "clientId": "00000005-9990-417c-bfff-ffe544418243"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "configured",
+          "which": 1
+        },
+        "body": {
+          "adapterType": "aws",
+          "name": "V -Ch--8",
+          "credentials": {
+            "roleArn": "arn:aws:iam::073943316949:role/v.@_K_--.0"
+          },
+          "cloudSignIn": {
+            "options": {
+              "region": "us-west-2",
+              "issuerUrl": "https://c71w4246fn.awsapps.com/start",
+              "accountId": "821731120390"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "configured-aws"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "simulated": {
+            "seed": 9995,
+            "regionCount": 1,
+            "availabilityZonesPerRegion": 2,
+            "hostsPerAvailabilityZone": 2,
+            "vmsPerAvailabilityZone": 0,
+            "faultRate": 0
+          },
+          "excludedResourceTypes": ["ec2:snapshot", "Microsoft.Compute/disks"]
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "aws",
+          "name": "KCi1",
+          "credentials": {
+            "accessKeyId": "AKIARC0S264EC3F3S7H5",
+            "secretAccessKey": "wG//3R/+8a0+o/hBT+ac+ea/vs+r+/Y/Ck/5/A+Q"
+          },
+          "cloudSignIn": {
+            "options": {
+              "region": "us-west-2",
+              "issuerUrl": "https://jy8a.awsapps.com/start",
+              "accountId": "232364035293"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 607
+        },
+        "body": {
+          "adapterType": "simulated",
+          "name": "rdi 11B o",
+          "simulated": {
+            "seed": 508,
+            "regionCount": 2,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 1,
+            "vmsPerAvailabilityZone": 3
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-23>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "i-CU",
+            "adapterType": "aws",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "region": "us-west-2",
+                "issuerUrl": "https://l55w96b4.awsapps.com/start",
+                "accountId": "492334042634"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "accessKeyId",
+              "scope": "credential"
+            },
+            {
+              "setting": "secretAccessKey",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 997
+        },
+        "body": {
+          "adapterType": "azure",
+          "name": "IVM G",
+          "credentials": {
+            "tenantId": "00000012-9ff2-44e1-94c2-1dd8d5ad880a",
+            "clientId": "ffffffe8-0005-4000-97ef-92a5a7ab190a",
+            "clientSecret": "~_C_~6~m-.tZs-~PW_..-.__o",
+            "subscriptionId": "7b16dd02-f82e-443c-b664-575bae314a46"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "0000000e-29d1-4d3c-a6bb-34accc62d109",
+              "clientId": "2f9d6357-aa93-4e76-a3b7-f1db929e794b"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-23>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "i-CU",
+            "adapterType": "aws",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "region": "us-west-2",
+                "issuerUrl": "https://l55w96b4.awsapps.com/start",
+                "accountId": "492334042634"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "accessKeyId",
+              "scope": "credential"
+            },
+            {
+              "setting": "secretAccessKey",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "unknown"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "unknown"
+        },
+        "body": {
+          "adapterType": "azure",
+          "name": "a -59  -9",
+          "credentials": {
+            "tenantId": "32db82b4-71f3-4949-bfff-ffee809ac1aa",
+            "clientId": "01566fe6-0007-4000-8ab3-a02a00000006",
+            "clientSecret": "9P_.A6.V~_9--3C-XdI-85._G_9.",
+            "subscriptionId": "09283abb-0954-4f8f-8927-23fc00000012"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "9299ccf3-555b-4332-bfff-ffef4a2d36f8",
+              "clientId": "6f4f88e2-723b-4446-b02a-b8f024442052"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 1000
+        },
+        "body": {
+          "adapterType": "azure",
+          "name": "a-X1F 2-qa",
+          "credentials": {
+            "tenantId": "00000012-77a7-4606-b08d-8cbc44cd6abb",
+            "clientId": "fa77bb71-5bc4-4bf6-8801-1298a132f08e",
+            "clientSecret": "y..7_~~_2~~-9-~-._~V-",
+            "subscriptionId": "774c5759-1c5c-4530-add3-ddbaf4febdf6"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "d67881cd-0010-4000-9169-e8bf86080f41",
+              "clientId": "fffffff6-6f8c-49c6-8638-77700000000d"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-26>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "C-TIlF8- Q9t",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "endpoint": "https://management.usgovcloudapi.net",
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "3ec7add1-455c-4756-bea2-5a30fd8f0dde",
+                "clientId": "059eac90-5c9c-4500-9bd5-c5d252366f6f"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientSecret",
+              "scope": "cloud-sign-in"
+            },
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 997
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-23>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "i-CU",
+            "adapterType": "aws",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "region": "us-west-2",
+                "issuerUrl": "https://l55w96b4.awsapps.com/start",
+                "accountId": "492334042634"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "accessKeyId",
+              "scope": "credential"
+            },
+            {
+              "setting": "secretAccessKey",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "configured",
+          "which": 0
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "configured-sim"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 5
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-6>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 965
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-56>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "Xl20q6",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "00000017-0002-4000-baee-d20406f41766",
+                "clientId": "606759f9-416d-484d-af03-5827ffffffe6"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 549
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-30>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "hU",
+            "adapterType": "simulated",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 1,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 1159
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "eDbS",
+          "simulated": {
+            "seed": 4756,
+            "regionCount": 2,
+            "availabilityZonesPerRegion": 2,
+            "hostsPerAvailabilityZone": 1,
+            "vmsPerAvailabilityZone": 3
+          },
+          "excludedResourceTypes": ["ec2:snapshot", "rds:db"]
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "I e -  n d",
+          "simulated": {
+            "seed": 6,
+            "regionCount": 2,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 0,
+            "vmsPerAvailabilityZone": 2
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "n-  ZG-UY-ge",
+          "simulated": {
+            "seed": 3,
+            "regionCount": 1,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 2,
+            "vmsPerAvailabilityZone": 0
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 240
+        },
+        "body": {
+          "adapterType": "simulated",
+          "name": "E4IMI",
+          "excludedResourceTypes": ["ec2:snapshot"]
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-46>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "nO",
+            "adapterType": "simulated",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 3,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 3456
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 7
+        },
+        "body": {
+          "adapterType": "simulated",
+          "name": "O-siCU c -j",
+          "simulated": {
+            "seed": 9079,
+            "regionCount": 2,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 0,
+            "vmsPerAvailabilityZone": 1
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-8>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 646
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-62>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "LZeHHv",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "c717f247-1539-41c1-83d7-c4968f1e1068",
+                "clientId": "b842e044-7c16-4cba-964a-9c612f09b5f9"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "configured",
+          "which": 0
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "configured-sim"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "simulated": {
+            "seed": 13,
+            "regionCount": 2,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 1,
+            "vmsPerAvailabilityZone": 1,
+            "faultRate": 2
+          },
+          "excludedResourceTypes": []
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 5
+        },
+        "body": {
+          "adapterType": "aws",
+          "name": "EO-1",
+          "credentials": {
+            "accessKeyId": "AKIA853212A26Y4LD098",
+            "secretAccessKey": "0+EMab3++++00//+/zZve2/Dr/+++7++209ex2+B"
+          },
+          "cloudSignIn": {
+            "options": {
+              "region": "eu-west-1",
+              "issuerUrl": "https://azf1c1.awsapps.com/start",
+              "accountId": "834822497041"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-6>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "X6IW9",
+          "simulated": {
+            "seed": 1832,
+            "regionCount": 1,
+            "availabilityZonesPerRegion": 2,
+            "hostsPerAvailabilityZone": 0,
+            "vmsPerAvailabilityZone": 3,
+            "faultRate": 0
+          },
+          "excludedResourceTypes": ["ec2:snapshot"]
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "unknown"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 568
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-49>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "CX",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "d435aa8a-7003-4268-8936-7f33fbaf76b4",
+                "clientId": "941e887b-9a93-4712-80f1-f1719cc9917f"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "aws",
+          "credentials": {},
+          "cloudSignIn": {
+            "credentials": {
+              "clientSecret": "8cec9x5bus34"
+            }
+          },
+          "activityIntervalSeconds": 0
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "p3",
+          "simulated": {
+            "seed": 10,
+            "regionCount": 1,
+            "availabilityZonesPerRegion": 2,
+            "hostsPerAvailabilityZone": 1,
+            "vmsPerAvailabilityZone": 3,
+            "faultRate": 2
+          },
+          "excludedResourceTypes": []
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "unknown"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "n iG4whS5",
+          "simulated": {
+            "seed": 9997,
+            "regionCount": 1,
+            "availabilityZonesPerRegion": 2,
+            "hostsPerAvailabilityZone": 0,
+            "vmsPerAvailabilityZone": 0
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "azure",
+          "name": "I04uB",
+          "credentials": {
+            "tenantId": "fffffffc-1a72-4050-8532-58d40000000a",
+            "clientId": "148522aa-d2ea-4431-8000-0014a6390176",
+            "clientSecret": "~41rY-2C~~sx_Lc.~Gk-__jc~",
+            "subscriptionId": "e974b9cd-c444-402e-96c7-32707f790403"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "00000010-eef1-4ff0-8f94-982b0000001c",
+              "clientId": "f8e4aed2-fffa-4fff-b0c1-88f600000017"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "unknown"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "simulated": {
+            "seed": 1249,
+            "regionCount": 2,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 0,
+            "vmsPerAvailabilityZone": 2,
+            "faultRate": 2
+          },
+          "excludedResourceTypes": []
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 999
+        },
+        "body": {
+          "adapterType": "simulated",
+          "name": "vb- 7",
+          "simulated": {
+            "seed": 5,
+            "regionCount": 1,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 0,
+            "vmsPerAvailabilityZone": 2,
+            "faultRate": 2
+          },
+          "excludedResourceTypes": ["ec2:snapshot", "Microsoft.Compute/disks"]
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-25>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "MBn",
+            "adapterType": "simulated",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 1,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 920
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "configured",
+          "which": 1
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "configured-aws"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "aws",
+          "name": "hX",
+          "credentials": {
+            "roleArn": "arn:aws:iam::382430762065:role/W,p,.,+."
+          },
+          "cloudSignIn": {
+            "options": {
+              "region": "us-west-2",
+              "issuerUrl": "https://d73dy2mbyah.awsapps.com/start",
+              "accountId": "690302826426"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "unknown"
+        },
+        "body": {
+          "adapterType": "azure",
+          "name": "D2D8 cE f eB",
+          "credentials": {
+            "tenantId": "ffffffe1-3d54-49a6-9214-01ba00000015",
+            "subscriptionId": "7e0dfcef-c035-4bf7-806d-8fa306b16253"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "f22f6ac8-0016-4000-9402-61630000001f",
+              "clientId": "691cc4af-8bce-4cee-8000-000b40b4756b"
+            },
+            "credentials": {
+              "clientSecret": "ek83rz96v9q0"
+            }
+          },
+          "activityIntervalSeconds": 0
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 994
+        },
+        "body": {
+          "adapterType": "azure",
+          "name": "v--T",
+          "credentials": {
+            "tenantId": "71644989-4b68-460d-ae04-9d3dffffffed",
+            "clientId": "dda02c4a-000a-4000-8a48-9f77c7f8aba8",
+            "clientSecret": ".ns97.-_5~_~j.-40w~1_jN",
+            "subscriptionId": "c4575e48-5bbf-4356-8000-0017a2c192d9"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "b29d1b14-4deb-4db5-bfff-fffc6cb759f4",
+              "clientId": "0000001a-7b13-4b64-a478-042402747159"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-20>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "C-7oC17",
+            "adapterType": "aws",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "region": "us-west-2",
+                "issuerUrl": "https://zovt96z.awsapps.com/start",
+                "accountId": "912200224183"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "accessKeyId",
+              "scope": "credential"
+            },
+            {
+              "setting": "secretAccessKey",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 638
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-54>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "B-H g1 Hg53",
+            "adapterType": "simulated",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 0,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 9829,
+              "faultRate": 0
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 603
+        },
+        "body": {
+          "adapterType": "azure",
+          "name": "Eab -B-v",
+          "credentials": {
+            "tenantId": "fffffff1-a004-4113-bfff-ffedd67265b9",
+            "clientId": "0000000e-b034-48c0-a3a5-085644281cf0",
+            "clientSecret": "G1y_3_-y.6..aWB62e~3CPx4.5_D_7",
+            "subscriptionId": "b7352e3b-b386-4d54-af02-4bd7fdf49214"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "d517710e-fff9-4fff-a71b-a1dd3e78b815",
+              "clientId": "6e2fa14c-702c-4b1c-9b6a-ab4600000014"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-19>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "wL7s-zB4",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "6de2bd63-0008-4000-9b5f-301506d7bf84",
+                "clientId": "4ad816ac-0009-4000-8000-0015dcfe94cd"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "unknown"
+        },
+        "body": {
+          "adapterType": "azure",
+          "name": "E-- -a6",
+          "credentials": {
+            "tenantId": "047bb828-4b1e-43cc-8809-12e3f9c524d5",
+            "clientId": "129fdd36-bae9-41bb-9d74-794d7ee542ff",
+            "clientSecret": "_v43_.MW-~-q.--_v.e.~-Z_6.yG.",
+            "subscriptionId": "0000000e-fff2-4fff-bfff-fffe8c33eaba"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "0000001b-3abd-43d3-8d0a-922400000010",
+              "clientId": "1ab7b23f-7238-4ac2-8000-0013338d7093"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "unknown"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "saved",
+          "pick": 3
+        },
+        "body": {
+          "adapterType": "azure",
+          "name": "zy678-- L",
+          "credentials": {
+            "tenantId": "3e4e434a-af9b-47f7-9887-16608f211817",
+            "clientId": "00000008-9663-40d7-8000-001100000012",
+            "clientSecret": "~2-iSH.-7~_Db-4.04._.h~Gvd_--.",
+            "subscriptionId": "72ec1d90-07d8-4e33-a2b2-d52900000010"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "a573a824-05d1-4353-a32c-dd597508793b",
+              "clientId": "ffffffea-c766-4c65-9555-4dd9ca47e6d5"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-4>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "b60",
+            "adapterType": "simulated",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": ["rds:db"],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 0,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 4422
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "configured",
+          "which": 0
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "configured-sim"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "unknown"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 727
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-13>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "AT209",
+            "adapterType": "aws",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-west-1",
+                "issuerUrl": "https://v4nc.awsapps.com/start",
+                "accountId": "182338097834"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "accessKeyId",
+              "scope": "credential"
+            },
+            {
+              "setting": "secretAccessKey",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "azure",
+          "name": "Dr1  0 1",
+          "credentials": {
+            "tenantId": "9d25ef03-c1b1-4622-870a-aae3a5e9d97d",
+            "clientId": "a4fb5a23-5eef-4a00-8040-bd4dc34bf326",
+            "clientSecret": ".7.4tw-~~-.G-~.re4.~b-6~.",
+            "subscriptionId": "888ee4f8-ffeb-4fff-aa8c-1e743825171f"
+          },
+          "cloudSignIn": {
+            "options": {
+              "tenantId": "8b92e96f-0000-4000-a652-21101975a83b",
+              "clientId": "00000014-0004-4000-a21c-aa5effffffff"
+            },
+            "credentials": {
+              "clientSecret": "52pd269y2m7w"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "A2",
+          "simulated": {
+            "seed": 1338,
+            "regionCount": 2,
+            "availabilityZonesPerRegion": 2,
+            "hostsPerAvailabilityZone": 2,
+            "vmsPerAvailabilityZone": 2,
+            "faultRate": 5000
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "configured",
+          "which": 0
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "configured-sim"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "change",
+        "target": {
+          "kind": "unknown"
+        },
+        "body": {
+          "adapterType": "simulated",
+          "name": "l9 y",
+          "simulated": {
+            "seed": 7732,
+            "regionCount": 1,
+            "availabilityZonesPerRegion": 2,
+            "hostsPerAvailabilityZone": 1,
+            "vmsPerAvailabilityZone": 1
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<unknown>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "simulated": {
+            "seed": 9991,
+            "regionCount": 2,
+            "availabilityZonesPerRegion": 2,
+            "hostsPerAvailabilityZone": 2,
+            "vmsPerAvailabilityZone": 1,
+            "faultRate": 2
+          },
+          "excludedResourceTypes": ["Microsoft.Compute/disks"]
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 777
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-63>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "B- Rke2",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "89e7705b-44c8-4f15-913f-452c533047b4",
+                "clientId": "4ba5b3c1-1927-444a-b063-9d7106670986"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "e- - -PI",
+          "simulated": {
+            "seed": 1,
+            "regionCount": 2,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 1,
+            "vmsPerAvailabilityZone": 1
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "configured",
+          "which": 0
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "configured-sim"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "kw u7 W",
+          "simulated": {
+            "seed": 4421,
+            "regionCount": 1,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 1,
+            "vmsPerAvailabilityZone": 1
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "aws",
+          "name": "zrefH argv",
+          "credentials": {
+            "roleArn": "arn:aws:iam::486761882704:role/tE@,7.p,,"
+          },
+          "cloudSignIn": {
+            "options": {
+              "region": "eu-central-1",
+              "issuerUrl": "https://hhl8uuc83eq7.awsapps.com/start",
+              "accountId": "519797358382"
+            },
+            "credentials": {
+              "clientSecret": "9b7twb2ez750"
+            }
+          },
+          "activityIntervalSeconds": 7
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "create",
+        "body": {
+          "adapterType": "simulated",
+          "name": "E Fy-   L1",
+          "simulated": {
+            "seed": 7,
+            "regionCount": 2,
+            "availabilityZonesPerRegion": 1,
+            "hostsPerAvailabilityZone": 1,
+            "vmsPerAvailabilityZone": 0
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections",
+              "params": {}
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": null
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 2
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-3>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": {
+            "name": "N7 xX 7x",
+            "adapterType": "azure",
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "3968e74e-0eaf-450c-912a-813b7018d969",
+                "clientId": "d141f4d4-ef6a-46a4-9f1d-4cea7ce40ed1"
+              }
+            }
+          },
+          "schemaVersion": 1,
+          "secrets": [
+            {
+              "setting": "clientId",
+              "scope": "credential"
+            },
+            {
+              "setting": "clientSecret",
+              "scope": "credential"
+            },
+            {
+              "setting": "subscriptionId",
+              "scope": "credential"
+            },
+            {
+              "setting": "tenantId",
+              "scope": "credential"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": {
+        "op": "delete",
+        "target": {
+          "kind": "saved",
+          "pick": 0
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "statusCode": 403,
+          "error": "Forbidden",
+          "message": "Your Role is not permitted to perform this action."
+        },
+        "audit": [
+          {
+            "record": "rackwalk-audit",
+            "eventType": "authorization-error",
+            "user": {
+              "identity": {
+                "issuer": "https://idp.fake.test",
+                "subject": "preservation-member"
+              },
+              "displayName": "Preservation Member"
+            },
+            "role": "Member",
+            "clientIp": "127.0.0.1",
+            "action": "manage-cloud-connections",
+            "target": {
+              "type": "route",
+              "path": "/api/admin/cloud-connections/:connectionId",
+              "params": {
+                "connectionId": "<saved-1>"
+              }
+            },
+            "outcome": "Rejected",
+            "reason": "The Role Member is not permitted to manage Cloud_Connections."
+          }
+        ],
+        "saved": {
+          "document": null,
+          "schemaVersion": null,
+          "secrets": []
+        }
+      }
+    }
+  ]
+}

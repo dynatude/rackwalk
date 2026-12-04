@@ -17,8 +17,11 @@ import type {
   AdminRecordsResponse,
   AdminTestResult,
   AdminUploadResult,
+  ConnectionDraftCreated,
   ConnectionId,
+  ConnectionKind,
   ConnectionSaved,
+  ConnectionSetupView,
   ConnectionView,
 } from "@rackwalk/contract";
 import {
@@ -81,6 +84,10 @@ const ERROR_KINDS: ReadonlySet<string> = new Set<AdminErrorKind>([
   "credential-key-unavailable",
   "audit-unavailable",
   "change-failed",
+  "stored-keys-refused",
+  "ownership-not-verified",
+  "draft-not-found",
+  "kind-not-offered",
 ]);
 
 /** One issue of a 400 as a line: the field path, where given, and the rule. */
@@ -163,6 +170,29 @@ export interface AdminApi {
     regionName: string,
   ): Promise<AdminApiResult<DownloadedDefinition>>;
   records(): Promise<AdminApiResult<AdminRecordsResponse>>;
+  /** The Connection_Kinds that the deployment offers (keyless-connections design choice 16). */
+  connectionSetup(): Promise<AdminApiResult<ConnectionSetupView>>;
+  /** Opens a ConnectionDraft for the sign-in of a new Cloud_Connection (design choice 5). */
+  createDraft(request: ConnectionDraftRequest): Promise<AdminApiResult<ConnectionDraftCreated>>;
+}
+
+/**
+ * The body of `POST /api/admin/connection-drafts` (keyless-connections design choice 5): the
+ * Cloud_Connection's adapter type, name, and Connection_Kind, and what its sign-in needs. No
+ * value is a secret.
+ */
+export interface ConnectionDraftRequest {
+  adapterType: "aws" | "azure";
+  connectionKind: ConnectionKind;
+  name: string;
+  /** The IAM Identity Center Region of AWS Quick_Connect. */
+  region?: string;
+  /** The IAM Identity Center start URL of AWS Quick_Connect. */
+  issuerUrl?: string;
+  /** The tenant of Azure Always_On. */
+  tenantId?: string;
+  /** The subscription of Azure Always_On. */
+  subscriptionId?: string;
 }
 
 /** The download name of an export whose response names none. */
@@ -207,5 +237,7 @@ export function createAdminApi(
         ),
       ),
     records: () => attempt(() => requests.records()),
+    connectionSetup: () => attempt(() => requests.connectionSetup()),
+    createDraft: (request) => attempt(() => requests.createDraft({ ...request })),
   };
 }

@@ -50,9 +50,11 @@ const allPackages = workspacePackages();
 
 // Per-test timeout of the backend project. Its property tests run at least 100 iterations and
 // some of them take close to Vitest's default 5000 ms under the load of the full suite, although
-// they pass in 1 to 2 seconds alone, so the backend project allows 20 seconds per test.
+// they pass in 1 to 2 seconds alone. The tests that start a server or spawn `dist/main.js` take
+// about 15 seconds to start on a cold run from a network share, where modules load slowly, so the
+// backend project allows 60 seconds per test.
 const backendPackageName = "@rackwalk/backend";
-const backendTestTimeoutMs = 20_000;
+const backendTestTimeoutMs = 60_000;
 
 // `npm run test --workspace=<name>` runs `vitest run` in the package directory, and Vitest finds
 // this file by walking up from there. In that case only that package's project runs; from the

@@ -27,7 +27,6 @@ import {
 import { type Announcement, LiveRegion, nextAnnouncement } from "../a11y/LiveRegion.js";
 import {
   CLOUD_SIGN_IN_CLIENT_TEXTS,
-  type DisconnectFetch,
   type DisconnectResponseLike,
   POPUP_CLOSED_GRACE_MS,
   POPUP_POLL_INTERVAL_MS,
@@ -36,7 +35,11 @@ import {
 } from "../access/cloud-sign-in.js";
 import type { SentResponse } from "../transport/backend-client.js";
 import { AccountPanel } from "./AccountPanel.js";
-import { type AccountController, createAccountController } from "./account-controller.js";
+import {
+  type AccountController,
+  type AccountFetch,
+  createAccountController,
+} from "./account-controller.js";
 import { ACCOUNT_PANEL_TEXTS } from "./account-panel-model.js";
 
 const BASE = "https://rackwalk.example.com";
@@ -110,6 +113,14 @@ function fakeTimers() {
   return { timers, advance };
 }
 
+/** One request of the fake `fetch`; a choice post also records its body and Accept header. */
+interface Fetched {
+  url: string;
+  method: string;
+  body?: string;
+  accept?: string | undefined;
+}
+
 interface Setup {
   account: AccountController;
   root: HTMLElement;
@@ -117,7 +128,7 @@ interface Setup {
   emit(message: SessionMessage): void;
   advance(ms: number): void;
   opened: { url: string; target: string }[];
-  fetches: { url: string; method: string }[];
+  fetches: Fetched[];
   posts: string[];
   navigated: string[];
   /** The fake popup window; `null` makes the browser block it. */
@@ -140,13 +151,17 @@ function setup(
   const listeners = new Set<(message: SessionMessage) => void>();
   const clock = fakeTimers();
   const opened: { url: string; target: string }[] = [];
-  const fetches: { url: string; method: string }[] = [];
+  const fetches: Fetched[] = [];
   const posts: string[] = [];
   const navigated: string[] = [];
   const popup = options.popup === undefined ? { closed: false } : options.popup;
   const announcement = signal<Announcement | null>(null);
-  const fetchFn: DisconnectFetch = (url, init) => {
-    fetches.push({ url, method: init.method });
+  const fetchFn: AccountFetch = (url, init) => {
+    fetches.push({
+      url,
+      method: init.method,
+      ...("body" in init ? { body: init.body, accept: init.headers.Accept } : {}),
+    });
     return options.fetch?.(url) ?? Promise.resolve({ ok: true, status: 204 });
   };
   const account = createAccountController({
@@ -339,6 +354,69 @@ describe("Cloud_Sign_In from the AccountPanel (Req 3.1, 3.10, 3.11)", () => {
     expect(textOf(row(root, "Lab"))).toContain(ACCOUNT_PANEL_TEXTS.blocked);
     expect(liveText(root)).toContain(ACCOUNT_PANEL_TEXTS.blocked);
     expect(describeViolations(await axeViolations(root))).toEqual([]);
+  });
+});
+
+describe("Cloud_Sign_In progress in the AccountPanel (keyless-connections Req 2.2, 2.4)", () => {
+  it("shows the user code while the approval waits and clears it on the result", async () => {
+    const { root, emit, popup } = setup();
+    update(() => rowButton(root, "Lab")?.click());
+    emit({
+      type: "cloud-sign-in-progress",
+      connectionId: LAB,
+      stage: "approve",
+      userCode: "ABCD-EFGH",
+      expiresAt: 600_000,
+    });
+
+    expect(rowTexts(root, "Lab")).toEqual([
+      "Not connected.",
+      CLOUD_SIGN_IN_CLIENT_TEXTS.approvalWaiting,
+      "Code: ABCD-EFGH",
+      "Approve only where AWS shows the code ABCD-EFGH.",
+    ]);
+    expect(liveText(root)).toContain("ABCD-EFGH");
+    // A severed popup handle reads as closed; the code stays.
+    if (popup !== null) popup.closed = true;
+    expect(describeViolations(await axeViolations(root))).toEqual([]);
+
+    emit({ type: "cloud-sign-in-result", connectionId: LAB, outcome: "connected" });
+    expect(rowTexts(root, "Lab")).toEqual(["Not connected."]);
+  });
+
+  it("shows the choice of role and posts the chosen one as JSON-answered form", async () => {
+    const { root, emit, fetches } = setup();
+    update(() => rowButton(root, "Lab")?.click());
+    emit({
+      type: "cloud-sign-in-progress",
+      connectionId: LAB,
+      stage: "choose",
+      pendingId: "pending-1",
+      choices: [
+        { id: "111122223333/Reader", label: "Production (111122223333) Reader" },
+        { id: "444455556666/Reader", label: "Staging (444455556666) Reader" },
+      ],
+    });
+
+    expect(textOf(row(root, "Lab"))).toContain(ACCOUNT_PANEL_TEXTS.chooseHeading);
+    expect(textOf(row(root, "Lab"))).not.toContain(ACCOUNT_PANEL_TEXTS.pending);
+    expect(describeViolations(await axeViolations(root))).toEqual([]);
+
+    await updateAsync(async () => {
+      buttonByText(row(root, "Lab"), "Staging (444455556666) Reader").click();
+    });
+    expect(fetches).toEqual([
+      {
+        url: `${BASE}/auth/cloud/choose`,
+        method: "POST",
+        body: "pendingId=pending-1&choice=444455556666%2FReader",
+        accept: "application/json",
+      },
+    ]);
+    expect(textOf(row(root, "Lab"))).toContain(ACCOUNT_PANEL_TEXTS.choosing);
+
+    emit({ type: "cloud-sign-in-result", connectionId: LAB, outcome: "connected" });
+    expect(textOf(row(root, "Lab"))).not.toContain(ACCOUNT_PANEL_TEXTS.chooseHeading);
   });
 });
 

@@ -1,0 +1,416 @@
+# Implementation Plan: keyless-connections
+
+## Overview
+
+This plan fixes the three defects of `bugfix.md` as `design.md` describes them. The AWS Cloud_Sign_In fails on every Rackwalk_Backend whose `server.publicUrl` is not on the loopback interface. Every saved AWS and Azure Cloud_Connection reads with a long-lived key. The Rackwalk_Backend assumes any `roleArn` without an ExternalId and with the fixed role session name `rackwalk-read`. hall-model, hall-view, access-and-audit, vm-operations, administration, fallback-view, network-topology, and generic-resources are built in `packages/`, so no task recreates the Cloud_Identity vault, the pending Cloud_Sign_In store, the AdministrationService, the saved-connection store, the Production_Adapters, the RefreshScheduler, or the fake authorization server. Each task that changes an existing module also updates the existing tests that the change affects, so that they pass, and never weakens an assertion to make it pass.
+
+The order follows the bug condition methodology. Task 1 writes the exploration test of Property 1 and runs it on the unfixed code, where it fails. Task 2 records the behavior of the unfixed code outside the bug condition and writes the preservation test of Property 2, which passes on the unfixed code. Tasks 3 to 21 apply the fix in dependency order: the contract, the test support, storage and the ExternalId, the Backend_Configuration section, the Audit_Entries, the AWS `AssumeRole` and the Reader_Template, the Cloud_Sign_In flow interface, the AWS device grant, the Azure changes, the vault and the Cloud_Identity routes, reader selection with the No_Reader state and the Activity reads, the AdministrationService, the wiring, the client, the tests that span modules, the README, and the spec amendments. Task 22 re-runs the tests of tasks 1 and 2, and task 23 is the final checkpoint.
+
+### Points that these tasks settle
+
+The design leaves these points open. Each choice follows the design's stated intent:
+
+- **The loopback AWS sign-in is changed on purpose.** `isBugCondition` puts an AWS Cloud_Sign_In on a loopback `publicUrl` outside C, yet design choice 1 moves it to the device grant as well (decisions item 1). The exploration test records the loopback case as an observation of F, not as an assertion of Property 1, and the preservation test of task 2 leaves the AWS `begin` out on every `publicUrl`. The post-token part of the AWS Cloud_Sign_In (criterion 3.2) stays in the preservation test.
+- **The `AssumeRole` of a saved Cloud_Connection is in C.** The preservation golden data holds the `AssumeRole` inputs of Backend_Configuration Cloud_Connections only. The sharing of one `AssumeRole` among concurrent requests and the renewal five minutes before expiry (criterion 3.15) are preserved for both origins.
+- **The tests of tasks 1 and 2 compile against F.** They import only modules that exist before the fix and reach new behavior through existing entry points: HTTP requests through Fastify `inject`, Backend_Configuration documents as JSON through `backendConfigSchema.safeParse`, and new input fields through a variable typed with F's types, so that `npm run typecheck` passes before the fix. A module that only the fix adds is never imported by them.
+- **The fake's loopback rule is on by default.** Task 1 makes the fake authorization server refuse a public authorization-code client whose redirect is not on the loopback interface, so that the old flow cannot pass again (regression test 1 of `decisions.md`). The existing AWS sign-in tests that register such a client then fail on F, as the exploration test does; task 10 rewrites them for the device grant.
+- **Preservation golden data is recorded once.** The preservation tests draw their inputs from fixed fast-check seeds. With `RACKWALK_RECORD_PRESERVATION=1` set, they write the observed results of F to `test/support/preservation/*.json`; without it, they compare against those files. The files are recorded on F and committed before task 3 starts, and no later task re-records them.
+- **The Reader_Template URL names its Region.** The quick-create link of design choice 10 needs the Region of the template's S3 URL, so the ConfigLoader accepts only the S3 URL forms that name a Region (`https://<bucket>.s3.<region>.amazonaws.com/<key>` and `https://s3.<region>.amazonaws.com/<bucket>/<key>`) and aborts startup on any other `readerTemplateUrl` with the setting name.
+- **Criterion 2.5 is amended as well as 2.16.** Design choice 4 offers Azure Quick_Connect and Azure Always_On only where the Backend_Configuration names the Rackwalk_Entra_App, which criterion 2.5 does not say. Task 21 amends criterion 2.5 to that wording and adds the amendment to the "Spec amendments" list of `design.md`, beside the amendment of criterion 2.16.
+- **The qualifying predicate has its own module.** Design choice 6 calls it a pure predicate, and the Testing Strategy names `inventory/qualifying.property.test.ts`, so the predicate goes in `packages/backend/src/inventory/qualifying.ts`.
+- **Property 14 has a test file.** The Testing Strategy names no file for Property 14, so task 11 places it in `packages/backend/src/adapters/azure/sign-in-flow.entra-app.property.test.ts`.
+
+Commands follow `rackwalk-tech.md` and always run once: `npm install` (or `npm ci`), `npm run build` (`tsc -b`), `npm run typecheck`, `npm test` (`vitest run`), and `npm run lint` (`biome check`), in that order, because typecheck and test use the build output of the workspace packages. One package's tests run with `npm run test --workspace=@rackwalk/backend` or `--workspace=@rackwalk/client`. No task starts Vitest in watch mode, `tsc --watch`, `node --watch`, or a dev server, and no test reaches AWS or Azure.
+
+Test placement follows `rackwalk-tech.md`. A unit or property test of one source file sits beside it in `src/`. A test that spans modules goes in the package's `test/` folder. The fake authorization server, the fast-check arbitraries, the fakes, and the preservation golden data go in `test/support/`. No file in `src/` that is not a test imports `vitest` or `fast-check`. Every property test runs at least 100 iterations and carries the tag `// Feature: keyless-connections, Property N: <title>`.
+
+## Tasks
+
+- [x] 1. Write the bug condition exploration test
+  - **Property 1: Bug Condition** - Keyless connections and a working AWS sign-in
+  - **CRITICAL**: This test MUST FAIL on unfixed code - failure confirms the bug exists
+  - **DO NOT attempt to fix the test or the code when it fails**
+  - **NOTE**: This test encodes the expected behavior - it will validate the fix when it passes after implementation
+  - **GOAL**: Surface counterexamples that demonstrate the bug exists
+  - **Scoped PBT Approach**: The defects are deterministic, so each property is scoped to the concrete failing inputs of `isBugCondition` in design.md
+  - First extend `packages/backend/test/support/fake-authorization-server.ts`: `RegisterClient` refuses a public client with the `authorization_code` grant and any redirect URI that is not on the loopback interface (`127.0.0.0/8`, `[::1]`, `localhost`) with `InvalidRedirectUriException` and the description "Requested client type must use loopback interface for redirect"; add a case for the rule to `packages/backend/test/fake-authorization-server.test.ts`
+  - Write `packages/backend/test/keyless-connections.exploration.test.ts` under the rule of the Overview that the test compiles against F, with these properties, each at least 100 runs:
+    - **aws-cloud-sign-in** (`isBugCondition`: `NOT isLoopback(publicUrl)`): for any generated non-loopback `publicUrl` (domain names and non-loopback IP addresses), `createAwsCloudSignInFlow({ endpoints })` against the fake registers a client with `clientType` `public`, the grant types `urn:ietf:params:oauth:grant-type:device_code` and `refresh_token`, and no `redirectUris`, and `begin` answers a first step of kind `device` whose `url` is the fake's `verificationUriComplete` and whose `userCode` is the fake's `userCode` (expectedBehavior, case "aws-cloud-sign-in")
+    - **create-connection, AWS Always_On**: in a deployment whose Backend_Configuration JSON sets `connectionKinds.aws`, for any generated name and `roleArn`, a `POST /api/admin/connections` with `connectionKind` `always-on` and the `roleArn` only is saved with `connectionKind` `always-on` and the stored read credential names `{roleArn}`
+    - **create-connection, AWS Quick_Connect**: for any generated `region`, `issuerUrl`, `accountId`, and `roleName`, a create request with `connectionKind` `quick-connect` and no read credentials gets no issue "The AWS credentials need an access key (accessKeyId and secretAccessKey) or a roleArn" (the full save through a ConnectionDraft is checked by task 14)
+    - **create-connection, Azure without clientId**: in a deployment whose Backend_Configuration JSON names `connectionKinds.azure.entraApp`, an Azure request without `cloudSignIn.options.clientId` gets no issue "The Cloud_Sign_In settings need clientId"
+    - **create-connection, stored keys refused**: a Backend_Configuration JSON with `connectionKinds.storedKeys` `"refused"` parses through `backendConfigSchema`, and for any generated AWS access key or Azure client secret, the create request is rejected with the error kind `stored-keys-refused` and nothing is saved
+    - **assume-role** (`isBugCondition`: a saved AWS Cloud_Connection): for any generated saved identifier (a UUID) and `roleArn`, the `AssumeRoleCommand` that a recording STS sender (a fake `AwsSdk`) receives through `adapters/aws/registration.ts` carries an `ExternalId` of 43 base64url characters that is the same for every Cloud_Connection and every call, and `RoleSessionName` `rackwalk-<id>`
+  - Also record the loopback edge case as an observation, not an assertion: with `http://127.0.0.1:8081`, F registers the loopback callback and redirects, which confirms that the defect lies in the loopback rule
+  - Run `npm run build` and then `npm run test --workspace=@rackwalk/backend -- test/keyless-connections.exploration.test.ts` on UNFIXED code
+  - **EXPECTED OUTCOME**: Test FAILS (this is correct - it proves the bug exists)
+  - Document the counterexamples in the test file's header comment, as expected by design.md "Exploratory Bug Condition Checking": `begin` fails with the message of bugfix 1.1 for every non-loopback callback; the create requests are rejected with the key-only messages; `backendConfigSchema` rejects `connectionKinds` as an unknown key; `AssumeRole` carries `RoleSessionName` `rackwalk-read` and no `ExternalId`. Where a counterexample differs, re-check the Hypothesized Root Cause in design.md before task 3
+  - Mark task complete when the test is written, run, and its failure is documented
+  - _Requirements: 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 2.1, 2.5, 2.14, 2.15, 2.20, 2.22_
+
+- [x] 2. Write preservation property tests (BEFORE implementing the fix)
+  - **Property 2: Preservation** - Inputs outside the bug condition
+  - **IMPORTANT**: Follow observation-first methodology: run F on inputs where `isBugCondition` is false, record what it does, then assert it
+  - Write `packages/backend/test/keyless-connections.preservation.property.test.ts` and record its golden data in `packages/backend/test/support/preservation/` as the Overview describes, each property at least 100 runs on fixed seeds:
+    - **Stored_Key and simulated administration with no `connectionKinds` section**: for any create, change, test, and delete request of a saved Stored_Key AWS or Azure Cloud_Connection or a simulated one, and any stored row it changes, the validation outcome, the error kind and issues, and the saved document equal F's (criteria 3.5, 3.11, 3.12)
+    - **Non-Administrator requests**: for any create, change, or delete request by a Member, the authorization error equals F's (criterion 3.11)
+    - **Azure Cloud_Sign_In without a Rackwalk_Entra_App**: for any tenant, client, and endpoint, the authorize URL, the token requests, and the renewal requests equal F's (criterion 3.1)
+    - **AWS Cloud_Sign_In after an access token**: for any role list of zero, one, or several roles, the provider requests, the resulting step, the no-role message, and the Cloud_Identity name `<role> in AWS account <id>` equal F's, with and without a refresh token (criterion 3.2). On F the token arrives through `callback`; the test drives the post-token part through the function that both F and F' share, so that F' can reach it from `poll`
+    - **Backend_Configuration `AssumeRole`**: for any configured AWS Cloud_Connection with a `roleArn` and no `externalId` Secret_Reference, the `AssumeRoleCommand` input equals F's, and for concurrent requests one `AssumeRole` is shared and renewed five minutes before expiry (criteria 3.4, 3.15)
+    - **Configuration loading**: for any Backend_Configuration without `connectionKinds`, the load result, the startup abort for a plain-text credential, and the read-only flag in management equal F's (criterion 3.4)
+    - **Cloud_Connection_Status**: for any scheduler run of a Cloud_Connection that is not Quick_Connect, including authentication failures and recoveries, every Cloud_Connection_Status and every Administrator record equals F's (criteria 3.9, 3.13)
+    - **Operations isolation**: for any vault state, `credentialsFor` gives the same answer as F for every Session, User, and Cloud_Connection (criterion 3.3)
+    - **Pending Cloud_Sign_Ins**: the 10-minute life, the 1,000 limit with the oldest dropped first, and the lookup only from the starting Session equal F's (criterion 3.6)
+    - **Audit_Entries**: for any event that exists before the fix, the Audit_Entry equals F's, with the administration entry written before the change (criterion 3.10)
+    - **Production_Adapter reads**: for any fake AWS or Azure account content, the Inventory, Capability_Set, Regions, and records equal F's, and only read requests are sent (criterion 3.13)
+  - Write `packages/client/src/status/banners.preservation.property.test.ts` with golden data in `packages/client/test/support/preservation/`: for any Cloud_Connection_Status set and estimated server time, `bannerModel` equals F's (criterion 3.9)
+  - Leave out the inputs that the Overview's "Points that these tasks settle" name: the AWS `begin` on any `publicUrl` and the `AssumeRole` of saved Cloud_Connections
+  - Run on UNFIXED code: record with `RACKWALK_RECORD_PRESERVATION=1`, then run `npm run test --workspace=@rackwalk/backend -- test/keyless-connections.preservation.property.test.ts` and `npm run test --workspace=@rackwalk/client -- src/status/banners.preservation.property.test.ts` without it
+  - **EXPECTED OUTCOME**: Tests PASS (this confirms the baseline behavior to preserve)
+  - Mark task complete when the tests are written, the golden data is recorded and committed, and the tests pass on unfixed code
+  - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.9, 3.10, 3.11, 3.12, 3.13, 3.15_
+
+- [x] 3. Extend the contract
+  - [x] 3.1 Add Connection_Kind and No_Reader to `packages/contract/src/connection.ts`
+    - `ConnectionKind` (`"quick-connect" | "always-on" | "stored-key"`) and `CONNECTION_KINDS`
+    - `CloudConnection.connectionKind?`, present exactly for saved AWS and Azure Cloud_Connections
+    - `CloudConnectionStatus.noReader?: true`; the compile-time check that the status holds scalars only stays
+    - _Bug_Condition: isBugCondition(X) where X.kind = "create-connection" from design_
+    - _Preservation: the Cloud_Connection_Status of every Cloud_Connection that is not Quick_Connect gains no field (design.md, Preservation Requirements)_
+    - _Requirements: 2.5, 2.12, 3.5, 3.12_
+  - [x] 3.2 Add the `connectionKinds` section and the request fields to `packages/contract/src/schemas/backend-config.ts`
+    - `connectionKindsConfigSchema`, strict and optional, with `storedKeys` (`"allowed"` or `"refused"`), `aws` (`rackwalkRoleArn`, `readerTemplateUrl`), and `azure.entraApp` (`clientId` and exactly one of `certificate` or `clientSecret`, each a Secret_Reference) (design choice 4)
+    - `connectionKinds: connectionKindsConfigSchema.optional()` in `backendConfigSchema`
+    - `adminConnectionRequestSchema`: `connectionKind` (optional for AWS and Azure; absent means `stored-key`), `draftId`, `cloudSignIn.options.roleName` (AWS), and `cloudSignIn.options.subscriptionId` (Azure)
+    - Unit tests beside the schema: a Backend_Configuration without the section parses as before; unknown keys inside the section are refused; a request without `connectionKind` parses to the same value as before
+    - _Requirements: 2.5, 2.6, 2.7, 2.14, 2.18, 2.20, 2.22, 3.4, 3.5_
+  - [x] 3.3 Add the views and errors to `packages/contract/src/admin.ts`
+    - `ConnectionView.connectionKind?` and `storedKeysRefused?`; `ConnectionSetupView` (`storedKeysAllowed`, `aws.alwaysOn` or `null` with the Rackwalk_AWS_Role ARN, the ExternalId, the quick-create link, and the trust and read policy texts, and `azure.entraApp` or `null` with the client ID and redirect URI); `ConnectionDraftCreated` (`draftId`, `connectionId`)
+    - `AdminErrorKind` gains `stored-keys-refused`, `ownership-not-verified`, `draft-not-found`, and `kind-not-offered`
+    - Extend the compile-time checks that a view holds no Secret_Reference to the new types
+    - _Requirements: 2.5, 2.16, 2.19, 2.22, 3.14_
+  - [x] 3.4 Add the paths and messages to `packages/contract/src/access.ts` and `wire.ts`
+    - `AUTH_PATHS.cloudSignInDraftStart` (`/auth/cloud/drafts/:draftId/start`); the admin routes `connectionSetup` (`GET /api/admin/connection-setup`) and `connectionDrafts` (`POST /api/admin/connection-drafts`)
+    - `CloudSignInProgressMessage` (`cloud-sign-in-progress`, with `connectionId` or `draftId`, `stage` `approve` or `choose`, `userCode`, `expiresAt`, `pendingId`, `choices`) and `isCloudSignInProgressMessage`
+    - `CloudSignInResultMessage` becomes a union with `connectionId` or `draftId`, and gains `adminConsentUrl?` and `selectionLabel?`
+    - `CloudIdentityStatus.noReader?`
+    - Unit tests of `isCloudSignInProgressMessage` and of the result union guard
+    - _Requirements: 2.2, 2.4, 2.12, 2.21_
+
+- [x] 4. Extend the test support
+  - [x] 4.1 Extend the fake authorization server for IAM Identity Center
+    - In `packages/backend/test/support/fake-authorization-server.ts`, beside the loopback rule of task 1: `POST /device_authorization` (`StartDeviceAuthorization`, returning `deviceCode`, `userCode`, `verificationUri`, `verificationUriComplete`, `expiresIn`, `interval`); `approveDevice(userCode)` and `denyDevice(userCode)`; the device-code grant of `CreateToken` with `AuthorizationPendingException`, `SlowDownException` (`config.aws.slowDowns`), `AccessDeniedException`, and `ExpiredTokenException`, with and without a refresh token; `GET /assignment/accounts` (`ListAccounts`, paged)
+    - Cases for each addition in `packages/backend/test/fake-authorization-server.test.ts`
+    - _Requirements: 2.1, 2.3, 2.6_
+  - [x] 4.2 Extend the fake authorization server for Entra ID and Azure Resource Manager
+    - The `organizations` authority; `config.azure.requireAdminConsent`, answered with `consent_required` and with an `AADSTS65001` description; the `client_credentials` grant with a client secret or a client assertion, refused for a tenant outside `config.azure.consentedTenants`; refresh-token redemption for `https://metrics.monitor.azure.com/.default` while `config.azure.issueMetricsToken` is on and `invalid_resource` otherwise
+    - An ARM stand-in on the same server: `GET /subscriptions`, `GET /subscriptions/<id>` (200, 403, or 404 by configuration), and `GET /subscriptions/<id>/providers/Microsoft.Authorization/permissions`
+    - Cases for each addition in `packages/backend/test/fake-authorization-server.test.ts`
+    - _Requirements: 2.7, 2.10, 2.13, 2.18, 2.19, 2.21_
+  - [x] 4.3 Add the arbitraries of this spec
+    - New `packages/backend/test/support/arb/keyless.ts`: Connection_Kinds, `connectionKinds` sections, saved and configured AWS origins, Cloud_Connection identifiers (UUIDs and strings outside the STS pattern), role ARNs, ExternalIds, device answer sequences with intervals and expiries, Cloud_Identity event sequences over several Sessions, Azure permission lists, and admin requests of each Connection_Kind
+    - _Requirements: none directly; the property tests of tasks 5 to 19 use them_
+
+- [x] 5. Add the deployment_value table, the ExternalId, and the Connection_Kind of saved rows
+  - [x] 5.1 Add the `deployment_value` table to `Storage`
+    - `packages/backend/src/storage/storage.ts`: `loadDeploymentValue(name)` and `ensureDeploymentValue(name, value, now)`
+    - `packages/backend/src/storage/sqlite-storage.ts`: `CREATE TABLE IF NOT EXISTS deployment_value (name TEXT PRIMARY KEY, value TEXT NOT NULL, created_at INTEGER NOT NULL)`; `ensureDeploymentValue` runs `INSERT OR IGNORE` and then `SELECT` in one transaction and returns the stored value
+    - The same methods in every other `Storage` implementation, the in-memory one of the tests included
+    - Unit tests beside `sqlite-storage.ts`: a second `ensureDeploymentValue` returns the first value; the table survives reopening the same file
+    - _Requirements: 2.17_
+  - [x] 5.2 Implement the ExternalIdStore
+    - New `packages/backend/src/administration/external-id.ts`: `get()` generates 32 random bytes as base64url through an injected random source, stores them under `aws-external-id`, and returns the stored value at every later call; the value is not written to logs (design choice 10)
+    - Unit tests in `external-id.test.ts`: the first read generates; later reads and a restart over the same file return the same value; two concurrent first reads give one value
+    - _Requirements: 2.17_
+  - [x] 5.3 Write the property test of the ExternalId
+    - **Property 5: ExternalId generated once**
+    - `packages/backend/src/administration/external-id.property.test.ts`: for any sequence of reads across any number of restarts over one SQLite file, the value is generated exactly once, has 43 characters, matches `[\w+=,.@:\/-]*` with a length from 2 to 1,224, and is the same at every read
+    - _Requirements: 2.17_
+  - [x] 5.4 Add the Connection_Kind to the saved document
+    - `packages/backend/src/administration/saved-connection-store.ts`: the optional `connectionKind` of the `saved_connection` document; `decodeDocument` reads an AWS or Azure document without it as `stored-key` and a simulated document with none; the next save writes it; the Cloud_Sign_In options `roleName` (AWS) and `subscriptionId` (Azure) are kept; no SQL migration and no change of `schema_version` (design choice 3)
+    - _Requirements: 2.8, 3.5, 3.12_
+  - [x] 5.5 Write the property test of stored rows
+    - **Property 10: Connection_Kind of stored rows**
+    - `packages/backend/src/administration/saved-connection-store.kind.property.test.ts`: for any document written before the fix, an AWS or Azure row reads as Stored_Key and a simulated row with no Connection_Kind, with every other field unchanged; for any saved Cloud_Connection of any Connection_Kind, save then load gives back the same Connection_Kind and settings
+    - _Requirements: 3.5, 3.12_
+
+- [x] 6. Load the `connectionKinds` section of the Backend_Configuration
+  - [x] 6.1 Check the section at startup
+    - `packages/backend/src/config/validate-config.ts`: `rackwalkRoleArn` matches `arn:aws[a-z-]*:iam::\d{12}:role/.+`; `readerTemplateUrl` is an S3 URL that names its Region (Overview); `entraApp` names exactly one of `certificate` and `clientSecret`; each check names the setting on failure
+    - `storedKeys` absent means allowed (criterion 3.5)
+    - _Requirements: 2.5, 2.14, 2.18, 2.20, 2.22, 3.5_
+  - [x] 6.2 Resolve the Rackwalk_Entra_App credential at startup
+    - `packages/backend/src/config/load-config.ts`: the certificate (a PEM with the certificate and its private key) or the client secret is read through its Secret_Reference into a `SecretValue`; a plain-text value aborts startup with the setting name; an unreadable Secret_Reference aborts startup with the reference
+    - Unit tests beside the existing tests of `validate-config.ts` and `load-config.ts`: each check, both credential forms, the plain-text abort, the unreadable reference, and a configuration without the section
+    - _Requirements: 2.20, 3.4, 3.14_
+
+- [x] 7. Add the Audit_Entries of reading and ownership
+  - [x] 7.1 Add the four event types
+    - `packages/backend/src/audit/audit-entry.ts`: `cloud-connection-reader-started` and `cloud-connection-reader-stopped` (Succeeded, action `use-cloud-identity`, the owner's identity, Role, and last client IP, the Cloud_Connection as target, the Cloud_Identity name, and for a stop the reason "The Session ended.", "The Cloud_Identity was disconnected.", "The Cloud_Identity expired.", or "The Cloud_Connection was deleted."); `azure-ownership-check` (Succeeded) and `azure-ownership-check-failed` (Failed with the provider's error code), action `manage-cloud-connections`, the draft's Cloud_Connection identifier and name as target, and the Cloud_Identity name (design choice 15)
+    - Entries in `AuditEvent`, `AUDIT_OUTCOME_BY_EVENT`, and `ACTION_BY_EVENT`
+    - _Requirements: 2.23, 3.10_
+  - [x] 7.2 Write the property test of the new Audit_Entries
+    - **Property 13: Audit_Entries of reading and ownership**
+    - `packages/backend/src/audit/audit-entry.keyless.property.test.ts`: for any start or stop of reading and any pass or fail of an ownership check, one Audit_Entry with the event type, the Cloud_Connection as target, the Cloud_Identity name, and the Audit_Outcome (Succeeded for a start, a stop, and a pass; Failed for a fail); for every event that existed before the fix, the entry stays the same
+    - _Requirements: 2.23, 3.10_
+
+- [x] 8. Send the ExternalId with `AssumeRole` and add the Reader_Template
+  - [x] 8.1 Implement the `AssumeRole` input
+    - New `packages/backend/src/adapters/aws/assume-role-input.ts`: `assumeRoleInput(origin, values, deploymentExternalId)` and `roleSessionName(id)`, pure; a saved Cloud_Connection of any Connection_Kind gets the deployment's ExternalId and `roleSessionName(id)`; a Backend_Configuration Cloud_Connection gets the value of its `externalId` Secret_Reference where it names one, none otherwise, and `rackwalk-read`; `roleSessionName(id)` is `rackwalk-<id>` where that matches `[\w+=,.@-]{2,64}`, and otherwise `rackwalk-<the first 42 characters of id with every other character replaced by "-">-<the first 12 hex digits of SHA-256(id)>` (design choices 10 and 11)
+    - Unit tests in `assume-role-input.test.ts`: a UUID identifier, `aws-demo`, an identifier with spaces, a 100-character identifier, and a configured Cloud_Connection with and without `externalId`
+    - _Bug_Condition: isBugCondition(X) where X.kind = "assume-role" and X.connection.isSaved_
+    - _Expected_Behavior: result.command.ExternalId = deploymentExternalId AND result.command.RoleSessionName = roleSessionName(X.connection.id)_
+    - _Preservation: the `AssumeRole` input of a Backend_Configuration Cloud_Connection without an `externalId` Secret_Reference stays the same_
+    - _Requirements: 1.6, 2.15, 3.4_
+  - [x] 8.2 Use the input in the AWS client
+    - `packages/backend/src/adapters/aws/client.ts`: `AwsClientInput.assumeRole` (`{ origin, deploymentExternalId?: () => string }`); `#assumeRole` takes its command input from `assumeRoleInput`; `ROLE_SESSION_NAME` stays for configured Cloud_Connections; one `AssumeRole` stays shared among concurrent requests and renewed five minutes before expiry
+    - `packages/backend/src/adapters/aws/registration.ts`: passes the origin, saved or configured, and the ExternalIdStore's `get` for saved Cloud_Connections
+    - Update the existing `AssumeRole` tests of the AWS client to the new input
+    - _Requirements: 1.6, 2.15, 3.4, 3.15_
+  - [x] 8.3 Write the property test of the `AssumeRole` input
+    - **Property 4: AssumeRole input**
+    - `packages/backend/src/adapters/aws/assume-role-input.property.test.ts`: for any identifier, `roleArn`, ExternalId, and origin, the input of Property 4; `roleSessionName(id)` matches `[\w+=,.@-]{2,64}`, equals `rackwalk-<id>` where that string matches, and differs for different identifiers
+    - _Requirements: 2.15, 3.4, 3.15_
+  - [x] 8.4 Add the read actions, the policies, and the quick-create link
+    - New `packages/backend/src/adapters/aws/reader-template.ts`: `AWS_READ_ACTIONS`, the IAM action of every command that `AwsClient` sends, checked against the IAM list of actions; the trust and read policy texts that the Rackwalk_Client shows; `quickCreateLink(templateUrl, externalId, principalArn)` in the form `https://<region>.console.aws.amazon.com/cloudformation/home?region=<region>#/stacks/create/review?templateURL=<url>&stackName=Rackwalk&param_ExternalId=<id>&param_RackwalkPrincipal=<arn>`, with the Region of the template's S3 URL and every value URL-encoded
+    - Where README section 2 names `resource-explorer-2:Search` while the client sends `ListResources`, correct the action in README section 2 and in `AWS_READ_ACTIONS`
+    - _Requirements: 2.14, 2.16_
+  - [x] 8.5 Add the Reader_Template file
+    - New `packages/backend/templates/aws/rackwalk-reader.template.json`: the parameters `ExternalId` (String, MinLength 2, MaxLength 1224, AllowedPattern `[\w+=,.@:\/-]*`) and `RackwalkPrincipal` (String, AllowedPattern of an IAM role ARN); the role `RackwalkReader` with the trust policy that allows `sts:AssumeRole` only to `RackwalkPrincipal` and only with `sts:ExternalId` equal to `ExternalId`, and an inline policy with `AWS_READ_ACTIONS`; the output `RoleArn`; formatted so that `npm run lint` passes
+    - _Requirements: 2.14_
+  - [x] 8.6 Write the property test of the Reader_Template and the link
+    - **Property 12: Reader_Template and quick-create link**
+    - `packages/backend/src/adapters/aws/reader-template.property.test.ts`: for any Rackwalk_AWS_Role ARN, template URL, and ExternalId, the link holds the template URL, the stack name `Rackwalk`, and `param_ExternalId` and `param_RackwalkPrincipal` with those values, URL-encoded; the template file parses and holds one role `RackwalkReader` whose trust policy allows only `sts:AssumeRole`, only to `RackwalkPrincipal`, only with `sts:ExternalId` equal to `ExternalId`, whose read policy equals `AWS_READ_ACTIONS`, and whose output is the role's ARN; the action list of README section 2 equals `AWS_READ_ACTIONS` (regression test 4 of `decisions.md`)
+    - _Requirements: 2.14, 2.16_
+
+- [x] 9. Add the polling step to the Cloud_Sign_In flow interface
+  - [x] 9.1 Extend `packages/backend/src/auth/cloud-identity/flow.ts`
+    - `CloudSignInStep` gains `{ kind: "device"; url; userCode; intervalMs; expiresAt; flowState }`; `CloudSignInFlow` gains `poll?(ctx, flowState)`; `CloudSignInContext` gains `purpose` (`connect`, `setup-aws`, `setup-azure`, `verify-azure`) and `draft?`; the `connected` step gains the optional `selection`
+    - `PendingCloudSignIn` gains `target` (`{ kind: "connection", connectionId }` or `{ kind: "draft", draftId }`), `clientIp`, and the flow state of a `device` step; the 10-minute life, the 1,000 limit, and the Session rule stay
+    - _Requirements: 2.4, 3.6_
+  - [x] 9.2 Implement the DevicePoller
+    - New `packages/backend/src/auth/cloud-identity/device-poller.ts`: the pure `nextPoll(state, answer)` gives the next wait or the end; `DevicePoller` with `start(sessionKey, pendingId)`, `stop(pendingId)`, `endSession(sessionKey)`, and `stopAll()` on the injected `Timers` and `Clock`; each `poll` result goes to an injected `applyStep`; polling stops at `expiresAt`, at the 10 minutes of the pending store, when the store drops the pending Cloud_Sign_In, and at the end of the Session (design choice 2)
+    - Unit tests in `device-poller.test.ts`: a dropped pending Cloud_Sign_In stops the poller; the end of the Session stops it
+    - _Requirements: 2.3, 2.4, 3.6_
+  - [x] 9.3 Write the property test of device polling
+    - **Property 3: Device grant polling**
+    - `packages/backend/src/auth/cloud-identity/device-poller.property.test.ts`: for any interval, expiry, and answer sequence of `AuthorizationPendingException` and `SlowDownException` followed by an access token, `AccessDeniedException`, `ExpiredTokenException`, or nothing, with a fake clock, the poller waits at least the current interval before each `CreateToken`, adds 5 seconds after each `SlowDownException`, continues after `AuthorizationPendingException`, ends connected or at the choice of role after the token, ends failed as cancelled after `AccessDeniedException`, ends failed with the message to start again after `ExpiredTokenException`, and calls `CreateToken` no more after `min(e, 600)` seconds
+    - _Requirements: 2.3, 2.4, 3.6_
+  - [x] 9.4 Implement the ConnectionDraftStore
+    - New `packages/backend/src/auth/cloud-identity/drafts.ts`: `open`, `find`, `complete`, `take`, and `endSession`; drafts belong to the Session that created them, live 10 minutes from creation, number at most 100 with the oldest dropped first, and are dropped with their Cloud_Identity revoked where the flow can when they expire or the Session ends (design choice 5)
+    - Unit tests in `drafts.test.ts`: the life, the limit, the Session rule, and the revocation
+    - _Requirements: 2.6, 2.7, 2.8, 2.19, 3.8_
+
+- [x] 10. Move the AWS Cloud_Sign_In to the device authorization grant
+  - [x] 10.1 Implement the device grant in `packages/backend/src/adapters/aws/sign-in-flow.ts`
+    - `begin` calls `RegisterClient` with `clientName: "Rackwalk"`, `clientType: "public"`, `scopes: ["sso:account:access"]`, the grant types `urn:ietf:params:oauth:grant-type:device_code` and `refresh_token`, `issuerUrl` where the settings give one, and no `redirectUris`; then `StartDeviceAuthorization` with `startUrl` equal to `issuerUrl`; and answers a `device` step with `verificationUriComplete`, `userCode`, `interval × 1000`, and `now + expiresIn × 1000`, the same on a loopback `publicUrl`; the registered client is not cached across sign-ins (design choice 1)
+    - `poll` calls `CreateToken` with the device-code grant: `AuthorizationPendingException` gives the same `device` step, `SlowDownException` the interval raised by 5 seconds, `AccessDeniedException` fails with "The sign-in at AWS IAM Identity Center was cancelled.", and `ExpiredTokenException` fails with "The approval at AWS IAM Identity Center expired. Start the sign-in again."
+    - An access token goes on as `callback` does today: `ListAccountRoles`, one role connects, several give `choose`, none fails with `noRoleReason`; renewal without the User where a refresh token was issued, and expiry with the role credentials where none was; `callback` answers `failed` for AWS; `renew` and `revoke` stay
+    - _Bug_Condition: isBugCondition(X) where X.kind = "aws-cloud-sign-in" AND NOT isLoopback(publicUrl)_
+    - _Expected_Behavior: registration of a public device-grant client without redirectUris; result.firstStep.kind = "device" with verificationUriComplete and userCode_
+    - _Preservation: the post-token part of criterion 3.2 stays the same_
+    - _Requirements: 1.1, 1.2, 2.1, 2.3, 3.2, 3.7_
+  - [x] 10.2 Add the `setup-aws` purpose and the Quick_Connect role label
+    - `setup-aws`: after the token, `ListAccounts` (paged) gives a `choose` of accounts, then `ListAccountRoles` a `choose` of roles, then `GetRoleCredentials` connects, and the `connected` step carries `selection: { accountId, roleName }`
+    - In a `connect` sign-in of a Quick_Connect Cloud_Connection, the `choose` step labels the saved role "(reads this account for everyone)"
+    - _Requirements: 2.6, 2.8_
+  - [x] 10.3 Rewrite the AWS sign-in tests for the device grant
+    - Rewrite the existing AWS sign-in tests that registered an authorization-code client, keeping every assertion of criterion 3.2
+    - Unit tests against the fake: `begin` registers a device-grant client without `redirectUris` on a loopback and a non-loopback `publicUrl`; `poll` maps the four `CreateToken` errors; `setup-aws` pages `ListAccounts` and `ListAccountRoles`; the role label (regression test 1 of `decisions.md`)
+    - _Requirements: 2.1, 2.3, 2.6, 3.2_
+
+- [x] 11. Add the Rackwalk_Entra_App, admin consent, and the Azure ownership check
+  - [x] 11.1 Build the Rackwalk_Entra_App credentials
+    - New `packages/backend/src/adapters/azure/entra-app.ts`: per tenant, cached per tenant, a `ClientCertificateCredential` or `ClientSecretCredential` of `@azure/identity` for the Rackwalk_Entra_App with the authority of the Cloud_Connection's endpoint (design choice 12)
+    - `packages/backend/src/adapters/azure/client.ts`: `AzureApiInput` takes a ready `credential` instead of the service principal triple; `AzureClient` takes an `AzureReadAuth` (`service-principal`, `entra-app`, or `reader`); `createAzureSdkApis` builds from the credential; the service principal mode keeps today's scopes, the metrics scope included
+    - `packages/backend/src/adapters/azure/registration.ts`: Always_On reads through `entra-app` for the Cloud_Connection's tenant; Stored_Key and configured Cloud_Connections through `service-principal`
+    - A token request before consent fails, marks the Cloud_Connection Unavailable, and the recorded problem names the admin consent link
+    - Unit tests against the fake: client credentials for a named tenant with a client secret and with a certificate assertion, and the refusal for a tenant that did not consent (regression test 2 of `decisions.md`)
+    - _Requirements: 2.18, 2.21, 3.9, 3.13_
+  - [x] 11.2 Run the Azure Cloud_Sign_In through the Rackwalk_Entra_App
+    - `packages/backend/src/adapters/azure/sign-in-flow.ts`: `createAzureCloudSignInFlow({ entraApp })`; where it is set, `settingsOf` takes the client and its credential from it, the tenant from `cloudSignIn.options.tenantId` or the saved tenant, and the redirect URI `<publicUrl>/auth/cloud/callback`; where it is not set, the flow is unchanged (design choice 13)
+    - `setup-azure`: the `organizations` authority; after the token, `GET /subscriptions` gives a `choose` of subscriptions; the tenant is the token's `tid` claim; the permission check runs at the chosen subscription; the `connected` step carries `selection: { tenantId, subscriptionId, qualifies }`
+    - `verify-azure`: the draft's tenant; after the token, `GET /subscriptions/<subscriptionId>?api-version=2022-12-01` with the delegated token; a 200 answer passes, any other answer fails with the provider's error code
+    - Admin consent: `consent_required`, or `access_denied` or `invalid_grant` with an `AADSTS65001`, `AADSTS65004`, `AADSTS90094`, or `AADSTS90008` description, fails with the reason and `adminConsentUrl` `https://login.microsoftonline.com/<tenant>/adminconsent?client_id=<app>`
+    - `tokenFor(credentials, scope)` redeems the refresh token at the tenant's token endpoint for `https://metrics.monitor.azure.com/.default` and returns a rotated refresh token as a renewal
+    - Unit tests against the fake: the `organizations` authority, the subscription choice, the consent-required answer with the link, and `tokenFor` both issued and refused
+    - _Requirements: 2.7, 2.13, 2.19, 2.20, 2.21, 3.1, 3.7_
+  - [x] 11.3 Write the property test of the Azure sign-in
+    - **Property 14: Azure sign-in through the Rackwalk_Entra_App**
+    - `packages/backend/src/adapters/azure/sign-in-flow.entra-app.property.test.ts`: for any Azure Cloud_Connection in a deployment that names the Rackwalk_Entra_App, the authorize and token requests name the app's client and the Cloud_Connection's tenant (the `organizations` authority for a Quick_Connect draft), are accepted without `cloudSignIn.options.clientId`, and carry the admin consent link in the failed result exactly where the fake answers that the tenant requires admin consent; with no Rackwalk_Entra_App, the requests equal those of the preservation golden data of task 2
+    - _Requirements: 2.7, 2.20, 2.21, 3.1_
+  - [x] 11.4 Implement `permitsAllReads` and the ownership check
+    - New `packages/backend/src/adapters/azure/read-permissions.ts`: `permitsAllReads(permissions)` holds where one entry's `actions` contain `*` or `*/read` (without regard to letter case) and that entry's `notActions` contain no `*`, `*/read`, or pattern ending in `/read` or `/*` (design choice 6)
+    - New `packages/backend/src/adapters/azure/ownership-check.ts`: the subscription read of `verify-azure`, with its result and the provider's error code
+    - Unit tests: `permitsAllReads` for Reader, Owner, Contributor, and a custom role with `notActions` of a read; the ownership check passes on 200 and fails on 403 and 404 (regression tests 3 and 5 of `decisions.md`)
+    - _Requirements: 2.10, 2.19_
+  - [x] 11.5 Write the property test of the Azure read permissions
+    - **Property 6: Qualifying_Cloud_Identity** (Azure permissions part)
+    - `packages/backend/src/adapters/azure/read-permissions.property.test.ts`: for any permission list, `permitsAllReads` holds exactly when one entry's `actions` contain `*` or `*/read` without regard to letter case and its `notActions` contain no pattern that matches a read action
+    - _Requirements: 2.10_
+
+- [x] 12. Extend the vault and the Cloud_Identity routes
+  - [x] 12.1 Extend `packages/backend/src/auth/cloud-identity/vault.ts`
+    - `readerCredentials(key, connectionId)`, documented for the readers shell only; `connectedOf(connectionId)`, the Sessions with a connected record and their connect times, without credentials; `tokenFor(key, connectionId, scope)` through `VaultFlow.tokenFor?`, storing a rotated refresh token as a renewal; `status` passes `noReader` through `VaultConnectionInfo`
+    - `credentialsFor`, which the Operation_Service calls, stays unchanged (design choice 7)
+    - _Requirements: 2.11, 2.13, 3.3, 3.8_
+  - [x] 12.2 Handle the `device` step and drafts in `packages/backend/src/auth/cloud-identity/routes.ts`
+    - Split `actOn` into `applyStep(session, target, pending, step, clientIp)` and the HTTP reply, so that the DevicePoller applies results without a reply
+    - The `device` case: keep the flow state with the pending Cloud_Sign_In, record the client IP, start the DevicePoller, send the Session's sockets `cloud-sign-in-progress` `{ stage: "approve", userCode, expiresAt }`, and answer the popup with a 302 to the verification URL; `choose` from the poller sends `cloud-sign-in-progress` `{ stage: "choose", pendingId, choices }`; `connected` and `failed` end the pending Cloud_Sign_In, write the Audit_Entry, and send `cloud-sign-in-result`
+    - The choose route answers 204 to a post with `Accept: application/json`
+    - `GET /auth/cloud/drafts/:draftId/start` runs the flow with the draft's purpose; a draft's result goes into the draft, not the vault; `cloud-sign-in-result` carries `draftId`, `selectionLabel`, and `adminConsentUrl` where set; `verify-azure` writes `azure-ownership-check` or `azure-ownership-check-failed`
+    - Unit tests: a `device` step answers 302 and sends the progress message with the user code; a JSON choice answers 204; an expired pending Cloud_Sign_In stops the poller; the draft start route refuses another Session's draft
+    - _Requirements: 2.2, 2.4, 2.6, 2.7, 2.19, 2.21, 2.23, 3.6, 3.10_
+
+- [x] 13. Read Quick_Connect Cloud_Connections under a Reading_Cloud_Identity
+  - [x] 13.1 Implement the qualifying predicate
+    - New `packages/backend/src/inventory/qualifying.ts`: AWS qualifies where the Cloud_Identity's `accountId` and `roleName` equal the saved ones; Azure where the tenant equals the saved tenant without regard to case and `permitsAllReads` holds for the kept answer at the saved subscription (design choice 6)
+    - _Requirements: 2.10_
+  - [x] 13.2 Write the property test of the qualifying predicate
+    - **Property 6: Qualifying_Cloud_Identity**
+    - `packages/backend/src/inventory/qualifying.property.test.ts`: for any Quick_Connect Cloud_Connection and Cloud_Identity, the check holds exactly as Property 6 states for both providers
+    - _Requirements: 2.10_
+  - [x] 13.3 Implement reader selection
+    - New `packages/backend/src/inventory/reading-identities.ts`: the pure `ReaderState` that folds connect, renew, disconnect, expiry, and Session-end events, and `selectReader(current, qualifying)`, which keeps the current reader while it qualifies and otherwise picks the Qualifying_Cloud_Identity connected first, ties broken by Session key (design choice 7)
+    - _Requirements: 2.11, 2.12_
+  - [x] 13.4 Write the property test of reader selection
+    - **Property 7: Reader selection, pause, and resume**
+    - `packages/backend/src/inventory/reading-identities.property.test.ts`: for any event sequence on any set of Sessions, at most one Reading_Cloud_Identity, always a Qualifying_Cloud_Identity of a live Session, unchanged while it stays connected, handed to the one connected first when it ends, No_Reader exactly while none qualifies; a model that counts the reads that `tick` sends and their credentials shows no read, Activity reads included, in No_Reader or with the credentials of another Cloud_Identity, and reads resuming when a Qualifying_Cloud_Identity connects; `credentialsFor` answers stay those of the preservation golden data (regression test 3 of `decisions.md`)
+    - _Requirements: 2.11, 2.12, 2.13, 3.3, 3.8_
+  - [x] 13.5 Implement the readers shell and the hand-over
+    - New `packages/backend/src/inventory/quick-connect-readers.ts`: subscribes to the vault's notices; runs the qualifying check, for Azure once on connect and again after each renewal with the Cloud_Identity's own token, kept with the reader entry; gives each Quick_Connect Cloud_Connection a `CredentialSource` (AWS) or a token credential (Azure) that asks `readerCredentials` at each call and offers `subscribe(listener)`; on a change of reader calls `InventoryService.readerChanged(connectionId)` and writes `cloud-connection-reader-stopped` and then `cloud-connection-reader-started`, with the owner's identity fields from the SessionStore; a failed audit write is logged by its event type only and reading goes on
+    - `AwsClient` drops `#resolved` and its SDK clients, and `AzureClient` its cached credentials and SDK clients, on a change of reader before the next request
+    - `packages/backend/src/adapters/aws/registration.ts` and `adapters/azure/registration.ts` pick the reader source for Quick_Connect and the Cloud_Connection's own source otherwise
+    - _Requirements: 2.11, 2.23, 3.3, 3.8_
+  - [x] 13.6 Add the No_Reader state to the InventoryService and the scheduler
+    - `packages/backend/src/inventory/inventory-service.ts`: Quick_Connect entries resolve no read credentials and use the reader source; `tick` answers `{ outcome: "no-reader" }` without a provider request while no reader exists; `availability.noReader`; `readerChanged(connectionId)` clears `authenticated` and asks for an immediate refresh
+    - `packages/backend/src/sync/scheduler.ts`: `#settle` handles `no-reader` as it handles `unavailable` (status set, no retry, no failing-reads count); `#statusChange` sets `noReader` only where true; `refreshNow(connectionId)`
+    - Update the existing scheduler and InventoryService tests that the change affects; every status of a Cloud_Connection that is not Quick_Connect stays the same (design choice 8)
+    - _Requirements: 2.11, 2.12, 3.9_
+  - [x] 13.7 Read Activity_Values under the Reading_Cloud_Identity
+    - AWS needs no change: CloudWatch `GetMetricData` signs with the reader's role credentials, and a missing permission gives the existing `activity-read-failed` record
+    - Azure reader mode: `readActivity` asks the vault's `tokenFor` for the audience `https://metrics.monitor.azure.com` and calls `metrics:getBatch` at `https://<region>.metrics.monitor.azure.com`; where Entra ID refuses (`invalid_scope`, `invalid_resource`, `consent_required`, or an `AADSTS65001` or `AADSTS500011` description), it returns a provider error with the problem "Microsoft Entra ID issues no Azure Monitor metrics token to Rackwalk's app for <identity>. A Quick_Connect Cloud_Connection on Azure reads no Activity_Values." and the error code, and keeps the refusal per Reading_Cloud_Identity so that Entra ID is not asked again before the reader changes (design choice 9)
+    - Always_On and Stored_Key keep today's metrics scope
+    - Unit tests: the metrics token issued, the token refused with the record, no second request after a refusal, and a new request after a change of reader
+    - _Requirements: 2.13, 3.13_
+
+- [x] 14. Create Cloud_Connections by Connection_Kind in the AdministrationService
+  - [x] 14.1 Validate by Connection_Kind
+    - `packages/backend/src/administration/administration-service.ts`: `draftOf` and `missingFields` by Connection_Kind (Quick_Connect none; AWS Always_On `roleArn`; Azure Always_On `tenantId` and `subscriptionId`; Stored_Key as today); the Quick_Connect options AWS `region`, `issuerUrl`, `accountId`, `roleName` and Azure `tenantId`, `subscriptionId`; `REQUIRED_SIGN_IN_OPTIONS.azure` drops `clientId` where the Rackwalk_Entra_App is named; `kindIssues` rejects a kind that the setup does not offer with `kind-not-offered`; a change of Connection_Kind drops the stored credentials that the new kind does not hold, as `supersededAwsCredentials` does today; a `roleArn` from the form is checked against `arn:aws[a-z-]*:iam::\d{12}:role/.+`, and Test runs `AssumeRole` with the ExternalId
+    - _Bug_Condition: isBugCondition(X) where X.kind = "create-connection"_
+    - _Expected_Behavior: result.saved.connectionKind = X.connectionKind with the stored read credential names of expectedBehavior_
+    - _Preservation: Stored_Key requests without a `connectionKind` field keep today's decision_
+    - _Requirements: 1.3, 1.4, 1.5, 2.5, 2.14, 2.16, 2.20, 3.5, 3.11_
+  - [x] 14.2 Enforce the Stored_Keys_Setting
+    - The pure `storedKeyIssues(draft, setting)` runs in `#check` for create, change, and test, before any Audit_Entry: where `storedKeys` is `"refused"` and the merged draft holds `accessKeyId`, `secretAccessKey`, or `sessionToken` (AWS) or `clientSecret` (Azure) among the read credentials, the request is rejected with `stored-keys-refused` (400, "This deployment does not accept stored keys."); a saved `roleArn` is not a stored key; rows saved before the setting keep loading and reading, and their view carries `storedKeysRefused: true`; Backend_Configuration Cloud_Connections are not affected (design choice 14)
+    - Unit tests: create and change with an AWS access key or an Azure client secret are rejected; a saved `roleArn` passes (regression test 6 of `decisions.md`)
+    - _Requirements: 1.7, 2.22, 3.4, 3.5_
+  - [x] 14.3 Save Quick_Connect Cloud_Connections from a draft and gate Azure Always_On on the ownership check
+    - `createDraft()` allocates the Cloud_Connection's identifier through the existing allocator and opens a ConnectionDraft; a draft that is never saved leaves its identifier used
+    - Quick_Connect create names the `draftId` (`draft-not-found` where the Session holds no such completed draft): save with the draft's values and no read credentials, connect the draft's Cloud_Identity into the vault for the Administrator's Session and the new Cloud_Connection, write `cloud-connection-created` and then `cloud-sign-in`, register the Cloud_Connection, and refresh at once; an Azure selection that does not qualify is refused with "Your sign-in cannot read the whole subscription, so Rackwalk could not read it through you."
+    - Azure Always_On create, or a change of its tenant or subscription, needs a `verify-azure` draft of the same Session for that tenant and subscription, not older than 10 minutes; otherwise `ownership-not-verified` and nothing is saved (design choice 12)
+    - `connectionSetup()` gives the `ConnectionSetupView`, generating the ExternalId through the ExternalIdStore and the link through `quickCreateLink`
+    - _Requirements: 2.6, 2.7, 2.8, 2.17, 2.19, 3.10_
+  - [x] 14.4 Add the admin routes
+    - `packages/backend/src/administration/routes.ts`: `GET /api/admin/connection-setup` and `POST /api/admin/connection-drafts`, both with the action `manage-cloud-connections`
+    - Unit tests in `routes.test.ts`: both routes reject a Member with the authorization error
+    - _Requirements: 2.5, 2.16, 3.11_
+  - [x] 14.5 Write the property test of Connection_Kinds in administration
+    - **Property 9: Stored_Keys_Setting**, **Property 11: Azure ownership check**, and the create part of **Property 1: Bug Condition**
+    - `packages/backend/src/administration/administration-service.kinds.property.test.ts`: for any create, change, or test request and stored row, `stored-keys-refused` exactly when the setting refuses and the merged draft holds an AWS access key or an Azure client secret, and the decision of the preservation golden data where the setting is not set; for any Azure Always_On create or change of tenant or subscription, saved exactly when the Session holds a matching `verify-azure` draft not older than 10 minutes, `ownership-not-verified` and nothing saved otherwise; for any keyless create in C, the saved Connection_Kind and stored read credential names of expectedBehavior
+    - _Requirements: 2.5, 2.6, 2.7, 2.8, 2.19, 2.22, 3.5_
+
+- [x] 15. Wire the fix in `packages/backend/src/backend.ts`
+  - The ExternalIdStore; the Rackwalk_Entra_App credential factory; the AWS and Azure flows with their options; the DevicePoller with `applyStep`; the ConnectionDraftStore; the readers shell with the fan-out of the vault's notices to the existing listener and to it
+  - The end of a Session stops the DevicePoller's polls and drops the Session's drafts; the deletion of a Quick_Connect Cloud_Connection stops its reader with the reason "The Cloud_Connection was deleted."
+  - Update the existing backend start-up tests that the wiring affects
+  - _Requirements: 2.4, 2.8, 2.11, 2.17, 2.20, 2.23, 3.8_
+
+- [x] 16. Handle the device grant's outcome in the client
+  - [x] 16.1 Extend `packages/client/src/access/cloud-sign-in.ts`
+    - Handle `cloud-sign-in-progress`: in the `approve` stage, show the user code beside "Waiting for approval at AWS IAM Identity Center…" and ask the User to approve only where AWS shows the same code; in the `choose` stage, show the choices in the opener and post the choice with `submitCloudSignInChoice` (a form post with `Accept: application/json`)
+    - In the `approve` and `choose` stages, ignore the popup's `closed` flag; end the attempt on `cloud-sign-in-result` or at `expiresAt` plus the 2-second grace; close the popup on the result where it still can
+    - Show `adminConsentUrl` as a link with the failure reason; `startDraftSignIn(draftId)` for drafts, which opens `AUTH_PATHS.cloudSignInDraftStart`
+    - Unit tests: the code text, the ignored `closed` flag, the end at the grace, the JSON choice, and the consent link
+    - _Requirements: 2.2, 2.4, 2.21_
+  - [x] 16.2 Show the user code in the AccountPanel
+    - `packages/client/src/overlays/AccountPanel.tsx` shows the progress of the attempt for its Cloud_Connection, with the user code and the choice of role
+    - _Requirements: 2.2, 2.4_
+
+- [x] 17. Show the No_Reader state through the Stale_Indicator
+  - [x] 17.1 Add the `no-reader` reason to the banner model
+    - `packages/client/src/status/banners.ts`: `bannerModel` shows the Stale_Indicator while `isStale` holds or `noReader` is set, with `reason: "no-reader"`, at once in No_Reader; `noReader` never shows the Unavailable_Banner (design choice 8)
+    - _Requirements: 2.12, 3.9_
+  - [x] 17.2 Render the reason and the Connect control
+    - `packages/client/src/overlays/Banners.tsx` and every other place that renders the banner model, the Fallback_View included: "Nobody who can read this account is connected" beside the time of the last refresh, or "awaiting first refresh", and a "Connect" button that calls `startCloudSignIn(connectionId)`
+    - `AccountPanel.tsx` shows the same reason through `CloudIdentityStatus.noReader`
+    - Unit tests: the text, the button, and its call; no Unavailable_Banner
+    - _Requirements: 2.12_
+  - [x] 17.3 Write the property test of the No_Reader display
+    - **Property 8: No_Reader display**
+    - `packages/client/src/status/banners.no-reader.property.test.ts`: for any status and estimated server time, the Stale_Indicator with the reason and the control exactly when the status carries `noReader`, never the Unavailable_Banner because of `noReader`, and for every status without `noReader` the model of the preservation golden data of task 2
+    - _Requirements: 2.12, 3.9_
+
+- [x] 18. Start the connection form with the Connection_Kind
+  - [x] 18.1 Extend the form model
+    - `packages/client/src/admin/connection-form.ts`: `offeredKinds(adapterType, setup)` (AWS Always_On only where `aws.alwaysOn` is set; Azure Quick_Connect and Always_On only where `azure.entraApp` is set; Stored_Key only where `storedKeysAllowed`); the fields and issues of each kind; the who-sees texts of design choice 16
+    - `packages/client/src/admin/admin-api.ts`: `connectionSetup()` and `createDraft()`
+    - Unit tests: the offered kinds for each setup, the five texts, and the issues of each kind
+    - _Requirements: 2.5, 2.9, 2.22_
+  - [x] 18.2 Render the form
+    - `packages/client/src/admin/ConnectionsPanel.tsx`: the kind choice first; Quick_Connect with "Sign in", which creates the draft and runs the popup, then the user code, the chosen account and role or subscription, and Save; AWS Always_On with the ExternalId, the two policies as text, the quick-create link, the `roleArn` field, Test, and Save; Azure Always_On with the admin consent link, the command `az role assignment create --assignee <app> --role Reader --scope /subscriptions/<id>`, the tenant and subscription fields, "Verify with a sign-in", and Save enabled once verified; a row with `storedKeysRefused` tells the Administrator to change the Connection_Kind or delete the Cloud_Connection
+    - Unit tests of the panel for each kind
+    - _Requirements: 2.5, 2.6, 2.7, 2.9, 2.16, 2.18, 2.19, 2.21, 2.22_
+
+- [x] 19. Write the tests that span modules
+  - [x] 19.1 Write the property test that no secret leaves the backend
+    - **Property 15: No secret leaves the backend**
+    - `packages/backend/test/keyless-connections.secrets.property.test.ts`: for any Cloud_Sign_In, ConnectionDraft, setup view, progress message, Audit_Entry, Administrator record, and captured log line that the fix adds, no generated device code, registered client secret, access token, refresh token, role credential, Rackwalk_Entra_App secret or certificate, or stored key appears, and a Secret_Reference is named at most
+    - _Requirements: 3.7, 3.14_
+  - [x] 19.2 Write the AWS sign-in integration test
+    - `packages/backend/test/keyless-connections.aws.integration.test.ts`: a backend on a non-loopback `publicUrl` with the fake; an Operator connects through the device grant, sees the user code over the socket, approves at the fake, picks a role in the opener, and runs a simulated permission check under the new Cloud_Identity
+    - _Requirements: 1.1, 1.2, 2.1, 2.2, 2.3, 2.4, 3.3_
+  - [x] 19.3 Write the Quick_Connect integration test
+    - `packages/backend/test/keyless-connections.quick-connect.integration.test.ts`: an Administrator creates an AWS Quick_Connect Cloud_Connection through a draft; the Data_Halls appear; the Administrator's Session ends; the status reports `noReader` and no Unavailable mark; a second User with the saved role connects; reading resumes with `cloud-connection-reader-stopped` and `cloud-connection-reader-started`; the same on Azure with the metrics token both issued and refused
+    - _Requirements: 2.6, 2.7, 2.8, 2.10, 2.11, 2.12, 2.13, 2.23_
+  - [x] 19.4 Write the Always_On integration test
+    - `packages/backend/test/keyless-connections.always-on.integration.test.ts`: AWS Always_On saves a `roleArn`, and the recording STS sender sees the ExternalId and `rackwalk-<id>`; Azure Always_On refuses a save without a verified draft and reads with client credentials for the tenant after one
+    - _Requirements: 2.14, 2.15, 2.18, 2.19_
+  - [x] 19.5 Write the restart integration test
+    - `packages/backend/test/keyless-connections.restart.integration.test.ts`: a restart over the same SQLite file keeps the ExternalId, reads old rows as Stored_Key, and starts Quick_Connect Cloud_Connections in No_Reader
+    - _Requirements: 2.12, 2.17, 3.5_
+
+- [x] 20. Update the README
+  - Section 1a: replace "One deployment serves one organization." and the advice to run one deployment per organization with the neutral wording of design.md "README changes": every User of a deployment sees every Cloud_Connection of that deployment; a deployment may serve several organizations, each connecting its own account or subscription, and the Stored_Keys_Setting can refuse stored keys there; organizations whose Users must not see each other's halls use separate deployments until Workspaces exist
+  - Section 2 (AWS): Quick_Connect first (an organization instance of IAM Identity Center with AWS account access on, a permission set with the read actions, and the Cloud_Sign_In in the Cloud_Connections panel), then Always_On (the `connectionKinds.aws` settings, publishing `rackwalk-reader.template.json` to S3 at a URL that names its Region, `sts:AssumeRole` on `arn:aws:iam::*:role/RackwalkReader` for the Rackwalk_AWS_Role, and the quick-create link), then the stored keys for deployments that allow them, with the configured `externalId` Secret_Reference and the note that a trust policy conditioned on `sts:RoleSessionName` equal to `rackwalk-read` refuses saved Cloud_Connections; the action list equals `AWS_READ_ACTIONS`
+  - Section 3 (Azure): the Rackwalk_Entra_App first (multi-tenant web app, redirect URI `<publicUrl>/auth/cloud/callback`, delegated `user_impersonation` of Azure Service Management, a certificate or client secret through a Secret_Reference), then Quick_Connect, then Always_On with admin consent, the Reader role assignment, and the ownership check, then the service principal with a client secret for deployments that allow stored keys and the per-Cloud_Connection app registration for sovereign clouds; section 3a states that an Azure Quick_Connect Cloud_Connection reads Activity_Values only where Entra ID issues the metrics token
+  - Section 4: the new environment variables (`RACKWALK_ENTRA_CERT_PEM` or the client secret)
+  - Section 6: click **Connect with AWS IAM Identity Center**; the window opens AWS with a code filled in; check that the account panel shows the same code, then approve at AWS; pick the role in Rackwalk if you hold several
+  - _Requirements: 2.24_
+
+- [x] 21. Apply the spec amendments
+  - `.kiro/specs/keyless-connections/bugfix.md`: criterion 2.5 offers Azure Quick_Connect and Azure Always_On only where the Backend_Configuration names the Rackwalk_Entra_App; criterion 2.16 takes the quick-create link form of design choice 10; add the criterion 2.5 amendment to the "Spec amendments" list of `design.md`
+  - `.kiro/specs/hall-model/requirements.md`, Requirement 1, criteria 15, 16, 17, 23, and 24: each gains "except a Quick_Connect Cloud_Connection, which reads only under a Reading_Cloud_Identity (keyless-connections criteria 2.11 to 2.13)", and criterion 15 adds that a Quick_Connect Cloud_Connection in the No_Reader state makes no authentication attempt; `.kiro/specs/hall-model/design.md`, Data Models, "Cloud_Connection and status": `connectionKind`, `noReader`, and the `no-reader` tick outcome
+  - `.kiro/specs/hall-view/requirements.md`, Requirement 6, criteria 4 and 8, and the Stale_Indicator entry of the glossary in `.kiro/steering/rackwalk-product.md`: the Stale_Indicator also shows, with the reason "Nobody who can read this account is connected" and a control that starts the Cloud_Sign_In, while the status reports No_Reader, and criterion 8 removes it only when the status is fresh and not No_Reader
+  - `.kiro/specs/administration/requirements.md`: Requirement 1, criteria 1, 4, 5, and 9, and Requirement 2, criteria 2 and 7, read "the read credentials of the Cloud_Connection's Connection_Kind", with Quick_Connect under a Reading_Cloud_Identity, and criterion 1 saves the Connection_Kind; Requirement 1, criterion 16 names the five texts of design choice 16; Requirement 2, criterion 9 and the Cloud_Sign_In rows of the table name the AWS device grant with the user code shown in Rackwalk and the Azure Rackwalk_Entra_App where named
+  - `.kiro/specs/administration/design.md`: design choice 10 is superseded by keyless-connections design choice 1; design choice 11 gains design choice 13; design choice 18 gains the read credentials and options of each Connection_Kind and the `connectionKinds` section; `.kiro/specs/administration/decisions.md`, item 45: what each Connection_Kind shows, with the texts of design choice 16
+  - `.kiro/specs/access-and-audit/requirements.md`: Requirement 3, criterion 5 adds the Reading_Cloud_Identity use no longer than the owner's Session; Requirement 4, criterion 2 adds the start and stop of reading and the Azure ownership check; `.kiro/specs/access-and-audit/design.md`: design choice 10 gains the `device` step, `poll`, the purposes, the DevicePoller, and the progress message, and design choice 11 gains `readerCredentials` and `tokenFor`
+  - _Requirements: 2.4, 2.5, 2.9, 2.11, 2.12, 2.16, 2.20, 2.23_
+
+- [x] 22. Checkpoint - Re-run the exploration and preservation tests
+  - [x] 22.1 Verify the bug condition exploration test now passes
+    - **Property 1: Expected Behavior** - Keyless connections and a working AWS sign-in
+    - **IMPORTANT**: Re-run the SAME test from task 1 - do NOT write a new test
+    - Run `npm run build` and then `npm run test --workspace=@rackwalk/backend -- test/keyless-connections.exploration.test.ts`
+    - **EXPECTED OUTCOME**: Test PASSES (confirms the bug is fixed)
+    - _Requirements: 2.1, 2.5, 2.14, 2.15, 2.20, 2.22_
+  - [x] 22.2 Verify the preservation tests still pass
+    - **Property 2: Preservation** - Inputs outside the bug condition
+    - **IMPORTANT**: Re-run the SAME tests from task 2 against the golden data recorded on unfixed code - do NOT write new tests and do NOT re-record the golden data
+    - Run `npm run test --workspace=@rackwalk/backend -- test/keyless-connections.preservation.property.test.ts` and `npm run test --workspace=@rackwalk/client -- src/status/banners.preservation.property.test.ts`
+    - **EXPECTED OUTCOME**: Tests PASS (confirms no regressions)
+    - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.9, 3.10, 3.11, 3.12, 3.13, 3.15_
+
+- [x] 23. Final checkpoint - Ensure all checks pass
+  - Run `npm run build`, `npm run typecheck`, `npm test`, and `npm run lint` from the repository root, once each and in that order
+  - Ensure all tests pass, ask the user if questions arise.

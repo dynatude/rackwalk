@@ -64,7 +64,7 @@ import type {
 } from "../a11y/focus-order.js";
 import { type Announcement, LiveRegion } from "../a11y/LiveRegion.js";
 import type { AdminApi } from "../admin/admin-api.js";
-import { ConnectionsPanel } from "../admin/ConnectionsPanel.js";
+import { ConnectionsPanel, type DraftSignInRunner } from "../admin/ConnectionsPanel.js";
 import { DefinitionFilesPanel } from "../admin/DefinitionFilesPanel.js";
 import { RecordsPanel } from "../admin/RecordsPanel.js";
 import type { HallGeometry, Pose } from "../geometry/place-hall.js";
@@ -265,6 +265,8 @@ export interface AdminShellModel {
   api: AdminApi;
   /** The actions of `SessionInfo.permittedActions`. */
   permitted: ReadonlySet<RackwalkAction>;
+  /** Runs the sign-in of a ConnectionDraft (keyless-connections design choice 5). */
+  draftSignIn?: DraftSignInRunner;
 }
 
 export interface ShellProps {
@@ -346,7 +348,7 @@ function OverviewSection({ model }: ShellProps): JSX.Element {
 
 /** The admin panels that the Session's permitted actions allow; see the file header. */
 function AdminPanels({ model }: ShellProps): JSX.Element {
-  const { api, permitted } = model.admin;
+  const { api, permitted, draftSignIn } = model.admin;
   const announce = model.announce;
   // Read only where a DefinitionFilesPanel shows, so a Member's shell does not follow the list.
   const definitions =
@@ -355,7 +357,11 @@ function AdminPanels({ model }: ShellProps): JSX.Element {
   return (
     <>
       {permitted.has("manage-cloud-connections") ? (
-        <ConnectionsPanel api={api} announce={announce} />
+        <ConnectionsPanel
+          api={api}
+          announce={announce}
+          {...(draftSignIn === undefined ? {} : { draftSignIn })}
+        />
       ) : null}
       {permitted.has("manage-layout-definitions") ? (
         <DefinitionFilesPanel kind="layout" api={api} dataHalls={dataHalls} announce={announce} />
@@ -561,7 +567,7 @@ export function OverlayShell({ model }: ShellProps): JSX.Element {
             />
           )}
         </Hideable>
-        <Banners store={store} />
+        <Banners store={store} onConnect={model.account.startSignIn} />
         <OverlayLine text={hint} />
         {/* The Guided_Walk's caption shows while it runs, also with the panels hidden (Req 20.6). */}
         <OverlayLine text={presentation?.caption.value ?? null} />

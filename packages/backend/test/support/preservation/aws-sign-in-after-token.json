@@ -1,0 +1,6239 @@
+{
+  "property": "For any role list of zero, one, or several roles, with and without a refresh token, the provider requests after the access token, the resulting step, the no-role message, the Cloud_Identity name <role> in AWS account <id>, and the renewal equal F's (criterion 3.2).",
+  "seed": 20261207,
+  "cases": [
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "750797658367",
+        "roles": ["bca", "C_Tf"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 3,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 43200
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "bca",
+              "label": "bca in AWS account 750797658367"
+            },
+            {
+              "id": "C_Tf",
+              "label": "C_Tf in AWS account 750797658367"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "C_Tf",
+          "step": {
+            "kind": "connected",
+            "identityName": "C_Tf in AWS account 750797658367",
+            "expiresAt": 1796331600000,
+            "renewable": true,
+            "role": {
+              "accessKeyId": "ASIA4X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796331600000,
+              "region": "us-east-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796374800000,
+          "role": {
+            "accessKeyId": "ASIA4X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796374800000,
+            "region": "us-east-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "750797658367"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "750797658367",
+              "roleName": "C_Tf"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "750797658367",
+              "roleName": "C_Tf"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "056586725082",
+        "roles": ["K1@=+2U8", "A@.9=+.."],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 5,
+        "pickUnknown": true,
+        "renew": "token-error",
+        "lifetimeSeconds": 1860
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "K1@=+2U8",
+              "label": "K1@=+2U8 in AWS account 056586725082"
+            },
+            {
+              "id": "A@.9=+..",
+              "label": "A@.9=+.. in AWS account 056586725082"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "NotAHeldRole",
+          "step": {
+            "kind": "failed",
+            "reason": "You hold no role NotAHeldRole for AWS account 056586725082."
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "056586725082"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "089944615300",
+        "roles": [],
+        "pageSize": 2,
+        "refreshToken": false,
+        "rolesError": true,
+        "credentialsAnswer": "full",
+        "pick": 3,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 904
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "089944615300"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "105082196933",
+        "roles": [],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "error",
+        "pick": 8,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 3542
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 105082196933 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "105082196933"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "775568502489",
+        "roles": ["V.=-", "HS=@.---", "J_-_@+B9=N"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": true,
+        "credentialsAnswer": "missing",
+        "pick": 3,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 43168
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "775568502489"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "215286944847",
+        "roles": [],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 0,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 20646
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 215286944847 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "215286944847"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "484377907496",
+        "roles": ["X-p-=+I_+"],
+        "pageSize": 2,
+        "refreshToken": false,
+        "rolesError": true,
+        "credentialsAnswer": "full",
+        "pick": 8,
+        "pickUnknown": true,
+        "renew": "rotate",
+        "lifetimeSeconds": 901
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "484377907496"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "999468168350",
+        "roles": ["R@_-o=", "eW@-+-+,..", "u,_,+nJ+,", "W--"],
+        "pageSize": 1,
+        "refreshToken": false,
+        "rolesError": true,
+        "credentialsAnswer": "full",
+        "pick": 7,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 903
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "999468168350"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "761214646513",
+        "roles": ["W.+=,", "Hx._,=M"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 10,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 15553
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "W.+=,",
+              "label": "W.+=, in AWS account 761214646513"
+            },
+            {
+              "id": "Hx._,=M",
+              "label": "Hx._,=M in AWS account 761214646513"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "W.+=,",
+          "step": {
+            "kind": "connected",
+            "identityName": "W.+=, in AWS account 761214646513",
+            "expiresAt": 1796303953000,
+            "renewable": true,
+            "role": {
+              "accessKeyId": "ASIA5X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796303953000,
+              "region": "us-west-2"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "failed",
+          "reason": "Renewing the sign-in failed at AWS IAM Identity Center: The refresh token is invalid."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "761214646513"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "761214646513",
+              "roleName": "W.+=,"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "836847924666",
+        "roles": [],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 10,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 907
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 836847924666 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "836847924666"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "695686937312",
+        "roles": ["AH"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "missing",
+        "pick": 6,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 40604
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "AWS IAM Identity Center answered without the credentials of the role."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "695686937312"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "695686937312",
+              "roleName": "AH"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "616571305680",
+        "roles": ["oKa", "c+F.__E,C"],
+        "pageSize": 1,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 0,
+        "pickUnknown": true,
+        "renew": "ok",
+        "lifetimeSeconds": 904
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "oKa",
+              "label": "oKa in AWS account 616571305680"
+            },
+            {
+              "id": "c+F.__E,C",
+              "label": "c+F.__E,C in AWS account 616571305680"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "NotAHeldRole",
+          "step": {
+            "kind": "failed",
+            "reason": "You hold no role NotAHeldRole for AWS account 616571305680."
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "616571305680"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "616571305680",
+              "nextToken": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "014131451810",
+        "roles": [],
+        "pageSize": 1,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 1,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 903
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 014131451810 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "014131451810"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "990469327720",
+        "roles": ["K", "B.-", "W.-.__@"],
+        "pageSize": 3,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 10,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 13391
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "K",
+              "label": "K in AWS account 990469327720"
+            },
+            {
+              "id": "B.-",
+              "label": "B.- in AWS account 990469327720"
+            },
+            {
+              "id": "W.-.__@",
+              "label": "W.-.__@ in AWS account 990469327720"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "B.-",
+          "step": {
+            "kind": "connected",
+            "identityName": "B.- in AWS account 990469327720",
+            "expiresAt": 1796301791000,
+            "renewable": false,
+            "role": {
+              "accessKeyId": "ASIA3X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796301791000,
+              "region": "us-west-2"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "failed",
+          "reason": "AWS IAM Identity Center issued no refresh token for this sign-in."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "990469327720"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "990469327720",
+              "roleName": "B.-"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "125786030926",
+        "roles": ["t4.-", "Z_--S.K6", "e0=j", "cB", "l@..o_H@+"],
+        "pageSize": 1,
+        "refreshToken": false,
+        "rolesError": true,
+        "credentialsAnswer": "missing",
+        "pick": 2,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 10201
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "125786030926"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "057110596611",
+        "roles": ["X@@=", "Zt++Z=", "a_5", "c,_"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": true,
+        "credentialsAnswer": "full",
+        "pick": 5,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 901
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "057110596611"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "248386578486",
+        "roles": [],
+        "pageSize": 1,
+        "refreshToken": false,
+        "rolesError": true,
+        "credentialsAnswer": "full",
+        "pick": 10,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 6115
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "248386578486"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "165649466069",
+        "roles": ["x_+="],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 2,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 9700
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "x_+= in AWS account 165649466069",
+          "expiresAt": 1796298100000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA4X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796298100000,
+            "region": "eu-central-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796307800000,
+          "role": {
+            "accessKeyId": "ASIA4X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796307800000,
+            "region": "eu-central-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "165649466069"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "165649466069",
+              "roleName": "x_+="
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "165649466069",
+              "roleName": "x_+="
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "176980872011",
+        "roles": [],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 1,
+        "pickUnknown": true,
+        "renew": "rotate",
+        "lifetimeSeconds": 39587
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 176980872011 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "176980872011"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "432112264093",
+        "roles": ["C", "G=,", "c.@,=+_=", "h@-@"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "missing",
+        "pick": 3,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 913
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "C",
+              "label": "C in AWS account 432112264093"
+            },
+            {
+              "id": "G=,",
+              "label": "G=, in AWS account 432112264093"
+            },
+            {
+              "id": "c.@,=+_=",
+              "label": "c.@,=+_= in AWS account 432112264093"
+            },
+            {
+              "id": "h@-@",
+              "label": "h@-@ in AWS account 432112264093"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "h@-@",
+          "step": {
+            "kind": "failed",
+            "reason": "AWS IAM Identity Center answered without the credentials of the role."
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "432112264093"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "432112264093",
+              "nextToken": "1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "432112264093",
+              "nextToken": "2"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "432112264093",
+              "nextToken": "3"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "432112264093",
+              "roleName": "h@-@"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "998585501946",
+        "roles": ["F_m"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "missing",
+        "pick": 8,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 28230
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "AWS IAM Identity Center answered without the credentials of the role."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "998585501946"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "998585501946",
+              "roleName": "F_m"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "732840968631",
+        "roles": ["Q,+-", "v6s,", "i@+", "qP=s,=", "vvMf=,,@_"],
+        "pageSize": 3,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "missing",
+        "pick": 7,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 25086
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "Q,+-",
+              "label": "Q,+- in AWS account 732840968631"
+            },
+            {
+              "id": "v6s,",
+              "label": "v6s, in AWS account 732840968631"
+            },
+            {
+              "id": "i@+",
+              "label": "i@+ in AWS account 732840968631"
+            },
+            {
+              "id": "qP=s,=",
+              "label": "qP=s,= in AWS account 732840968631"
+            },
+            {
+              "id": "vvMf=,,@_",
+              "label": "vvMf=,,@_ in AWS account 732840968631"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "i@+",
+          "step": {
+            "kind": "failed",
+            "reason": "AWS IAM Identity Center answered without the credentials of the role."
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "732840968631"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "732840968631",
+              "nextToken": "3"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "732840968631",
+              "roleName": "i@+"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "239511286757",
+        "roles": ["Z-=,g=y@"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 0,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 912
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "Z-=,g=y@ in AWS account 239511286757",
+          "expiresAt": 1796289312000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA8X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796289312000,
+            "region": "us-east-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "failed",
+          "reason": "Renewing the sign-in failed at AWS IAM Identity Center: The refresh token is invalid."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "239511286757"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "239511286757",
+              "roleName": "Z-=,g=y@"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "105887975902",
+        "roles": [],
+        "pageSize": 1,
+        "refreshToken": false,
+        "rolesError": true,
+        "credentialsAnswer": "full",
+        "pick": 7,
+        "pickUnknown": true,
+        "renew": "rotate",
+        "lifetimeSeconds": 5695
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "105887975902"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "078423715318",
+        "roles": ["k4._5"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 5,
+        "pickUnknown": true,
+        "renew": "ok",
+        "lifetimeSeconds": 10342
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "k4._5 in AWS account 078423715318",
+          "expiresAt": 1796298742000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA5X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796298742000,
+            "region": "eu-central-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796309084000,
+          "role": {
+            "accessKeyId": "ASIA5X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796309084000,
+            "region": "eu-central-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "078423715318"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "078423715318",
+              "roleName": "k4._5"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "078423715318",
+              "roleName": "k4._5"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "693075302687",
+        "roles": ["J=41@,+_,h", "m,26"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "missing",
+        "pick": 3,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 43186
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "J=41@,+_,h",
+              "label": "J=41@,+_,h in AWS account 693075302687"
+            },
+            {
+              "id": "m,26",
+              "label": "m,26 in AWS account 693075302687"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "m,26",
+          "step": {
+            "kind": "failed",
+            "reason": "AWS IAM Identity Center answered without the credentials of the role."
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "693075302687"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "693075302687",
+              "roleName": "m,26"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "012834075507",
+        "roles": ["Or,@"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 1,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 907
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "Or,@ in AWS account 012834075507",
+          "expiresAt": 1796289307000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA4X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796289307000,
+            "region": "eu-west-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796290214000,
+          "role": {
+            "accessKeyId": "ASIA4X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796290214000,
+            "region": "eu-west-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "012834075507"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "012834075507",
+              "roleName": "Or,@"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "012834075507",
+              "roleName": "Or,@"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "596672258476",
+        "roles": ["o-=o3_.=_+", "M,@="],
+        "pageSize": 1,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 0,
+        "pickUnknown": true,
+        "renew": "ok",
+        "lifetimeSeconds": 11696
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "o-=o3_.=_+",
+              "label": "o-=o3_.=_+ in AWS account 596672258476"
+            },
+            {
+              "id": "M,@=",
+              "label": "M,@= in AWS account 596672258476"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "NotAHeldRole",
+          "step": {
+            "kind": "failed",
+            "reason": "You hold no role NotAHeldRole for AWS account 596672258476."
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "596672258476"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "596672258476",
+              "nextToken": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "032062943602",
+        "roles": ["PF,T=j+", "cu+2._+@"],
+        "pageSize": 2,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "error",
+        "pick": 4,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 32494
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "PF,T=j+",
+              "label": "PF,T=j+ in AWS account 032062943602"
+            },
+            {
+              "id": "cu+2._+@",
+              "label": "cu+2._+@ in AWS account 032062943602"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "PF,T=j+",
+          "step": {
+            "kind": "failed",
+            "reason": "Getting the credentials of the role failed at AWS IAM Identity Center: No access"
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "032062943602"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "032062943602",
+              "roleName": "PF,T=j+"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "058155148181",
+        "roles": ["vY.8=,B"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 3,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 19576
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "vY.8=,B in AWS account 058155148181",
+          "expiresAt": 1796307976000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA7X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796307976000,
+            "region": "us-east-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796327552000,
+          "role": {
+            "accessKeyId": "ASIA7X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796327552000,
+            "region": "us-east-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "058155148181"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "058155148181",
+              "roleName": "vY.8=,B"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "058155148181",
+              "roleName": "vY.8=,B"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "565516290342",
+        "roles": ["f7@,_.,@", "i7", "x,+A.E3D-"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 1,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 904
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "f7@,_.,@",
+              "label": "f7@,_.,@ in AWS account 565516290342"
+            },
+            {
+              "id": "i7",
+              "label": "i7 in AWS account 565516290342"
+            },
+            {
+              "id": "x,+A.E3D-",
+              "label": "x,+A.E3D- in AWS account 565516290342"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "i7",
+          "step": {
+            "kind": "connected",
+            "identityName": "i7 in AWS account 565516290342",
+            "expiresAt": 1796289304000,
+            "renewable": true,
+            "role": {
+              "accessKeyId": "ASIA2X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796289304000,
+              "region": "eu-central-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796290208000,
+          "role": {
+            "accessKeyId": "ASIA2X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796290208000,
+            "region": "eu-central-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "565516290342"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "565516290342",
+              "nextToken": "1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "565516290342",
+              "nextToken": "2"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "565516290342",
+              "roleName": "i7"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "565516290342",
+              "roleName": "i7"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "477957964484",
+        "roles": ["PN.", "E-@", "m-", "uC+.=@1v@", "Z94+c=Q"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "error",
+        "pick": 4,
+        "pickUnknown": true,
+        "renew": "token-error",
+        "lifetimeSeconds": 12596
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "PN.",
+              "label": "PN. in AWS account 477957964484"
+            },
+            {
+              "id": "E-@",
+              "label": "E-@ in AWS account 477957964484"
+            },
+            {
+              "id": "m-",
+              "label": "m- in AWS account 477957964484"
+            },
+            {
+              "id": "uC+.=@1v@",
+              "label": "uC+.=@1v@ in AWS account 477957964484"
+            },
+            {
+              "id": "Z94+c=Q",
+              "label": "Z94+c=Q in AWS account 477957964484"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "NotAHeldRole",
+          "step": {
+            "kind": "failed",
+            "reason": "You hold no role NotAHeldRole for AWS account 477957964484."
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "477957964484"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "477957964484",
+              "nextToken": "2"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "477957964484",
+              "nextToken": "4"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "145670251453",
+        "roles": ["N@@", "AF+-_o1FF@", "i", "Z-@T=0+", "T.@Vc6-@M+"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 6,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 23979
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "N@@",
+              "label": "N@@ in AWS account 145670251453"
+            },
+            {
+              "id": "AF+-_o1FF@",
+              "label": "AF+-_o1FF@ in AWS account 145670251453"
+            },
+            {
+              "id": "i",
+              "label": "i in AWS account 145670251453"
+            },
+            {
+              "id": "Z-@T=0+",
+              "label": "Z-@T=0+ in AWS account 145670251453"
+            },
+            {
+              "id": "T.@Vc6-@M+",
+              "label": "T.@Vc6-@M+ in AWS account 145670251453"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "AF+-_o1FF@",
+          "step": {
+            "kind": "connected",
+            "identityName": "AF+-_o1FF@ in AWS account 145670251453",
+            "expiresAt": 1796312379000,
+            "renewable": true,
+            "role": {
+              "accessKeyId": "ASIA10X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796312379000,
+              "region": "eu-west-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796336358000,
+          "role": {
+            "accessKeyId": "ASIA10X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796336358000,
+            "region": "eu-west-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "145670251453"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "145670251453",
+              "nextToken": "1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "145670251453",
+              "nextToken": "2"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "145670251453",
+              "nextToken": "3"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "145670251453",
+              "nextToken": "4"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "145670251453",
+              "roleName": "AF+-_o1FF@"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "145670251453",
+              "roleName": "AF+-_o1FF@"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "464003312615",
+        "roles": ["WI=+,9=i0+@", "n-_=lb@Y@u="],
+        "pageSize": 3,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "missing",
+        "pick": 1,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 40295
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "WI=+,9=i0+@",
+              "label": "WI=+,9=i0+@ in AWS account 464003312615"
+            },
+            {
+              "id": "n-_=lb@Y@u=",
+              "label": "n-_=lb@Y@u= in AWS account 464003312615"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "n-_=lb@Y@u=",
+          "step": {
+            "kind": "failed",
+            "reason": "AWS IAM Identity Center answered without the credentials of the role."
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "464003312615"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "464003312615",
+              "roleName": "n-_=lb@Y@u="
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "080760654664",
+        "roles": [],
+        "pageSize": 1,
+        "refreshToken": false,
+        "rolesError": true,
+        "credentialsAnswer": "missing",
+        "pick": 3,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 8092
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "080760654664"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "057582675153",
+        "roles": ["V@..q__"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "error",
+        "pick": 5,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 906
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Getting the credentials of the role failed at AWS IAM Identity Center: No access"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "057582675153"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "057582675153",
+              "roleName": "V@..q__"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "979580921511",
+        "roles": ["fBy5--.x"],
+        "pageSize": 2,
+        "refreshToken": false,
+        "rolesError": true,
+        "credentialsAnswer": "full",
+        "pick": 6,
+        "pickUnknown": true,
+        "renew": "rotate",
+        "lifetimeSeconds": 1233
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "979580921511"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "437613619837",
+        "roles": ["Q_Q@_@_@_+", "s=R8", "l-+t_,@_3=+"],
+        "pageSize": 3,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 6,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 904
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "Q_Q@_@_@_+",
+              "label": "Q_Q@_@_@_+ in AWS account 437613619837"
+            },
+            {
+              "id": "s=R8",
+              "label": "s=R8 in AWS account 437613619837"
+            },
+            {
+              "id": "l-+t_,@_3=+",
+              "label": "l-+t_,@_3=+ in AWS account 437613619837"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "Q_Q@_@_@_+",
+          "step": {
+            "kind": "connected",
+            "identityName": "Q_Q@_@_@_+ in AWS account 437613619837",
+            "expiresAt": 1796289304000,
+            "renewable": false,
+            "role": {
+              "accessKeyId": "ASIA10X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796289304000,
+              "region": "eu-central-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "failed",
+          "reason": "AWS IAM Identity Center issued no refresh token for this sign-in."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "437613619837"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "437613619837",
+              "roleName": "Q_Q@_@_@_+"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "691584314110",
+        "roles": ["j_", "R", "T_h-_"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 3,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 39672
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "j_",
+              "label": "j_ in AWS account 691584314110"
+            },
+            {
+              "id": "R",
+              "label": "R in AWS account 691584314110"
+            },
+            {
+              "id": "T_h-_",
+              "label": "T_h-_ in AWS account 691584314110"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "j_",
+          "step": {
+            "kind": "connected",
+            "identityName": "j_ in AWS account 691584314110",
+            "expiresAt": 1796328072000,
+            "renewable": true,
+            "role": {
+              "accessKeyId": "ASIA2X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796328072000,
+              "region": "eu-west-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796367744000,
+          "role": {
+            "accessKeyId": "ASIA2X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796367744000,
+            "region": "eu-west-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "691584314110"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "691584314110",
+              "roleName": "j_"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "691584314110",
+              "roleName": "j_"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "335366834246",
+        "roles": ["r_..+,", "h_-3"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 5,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 34741
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "r_..+,",
+              "label": "r_..+, in AWS account 335366834246"
+            },
+            {
+              "id": "h_-3",
+              "label": "h_-3 in AWS account 335366834246"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "h_-3",
+          "step": {
+            "kind": "connected",
+            "identityName": "h_-3 in AWS account 335366834246",
+            "expiresAt": 1796323141000,
+            "renewable": true,
+            "role": {
+              "accessKeyId": "ASIA4X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796323141000,
+              "region": "eu-west-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "failed",
+          "reason": "Renewing the sign-in failed at AWS IAM Identity Center: The refresh token is invalid."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "335366834246"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "335366834246",
+              "roleName": "h_-3"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "215062217311",
+        "roles": ["e4"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 0,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 42537
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "e4 in AWS account 215062217311",
+          "expiresAt": 1796330937000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA2X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796330937000,
+            "region": "eu-west-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796373474000,
+          "role": {
+            "accessKeyId": "ASIA2X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796373474000,
+            "region": "eu-west-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "215062217311"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "215062217311",
+              "roleName": "e4"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "215062217311",
+              "roleName": "e4"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "007110350020",
+        "roles": ["J@", "o+_1W,@-"],
+        "pageSize": 2,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 1,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 16380
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "J@",
+              "label": "J@ in AWS account 007110350020"
+            },
+            {
+              "id": "o+_1W,@-",
+              "label": "o+_1W,@- in AWS account 007110350020"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "o+_1W,@-",
+          "step": {
+            "kind": "connected",
+            "identityName": "o+_1W,@- in AWS account 007110350020",
+            "expiresAt": 1796304780000,
+            "renewable": false,
+            "role": {
+              "accessKeyId": "ASIA8X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796304780000,
+              "region": "us-east-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "failed",
+          "reason": "AWS IAM Identity Center issued no refresh token for this sign-in."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "007110350020"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "007110350020",
+              "roleName": "o+_1W,@-"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "006870934634",
+        "roles": [],
+        "pageSize": 1,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 6,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 903
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 006870934634 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "006870934634"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "386872879692",
+        "roles": [],
+        "pageSize": 1,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 0,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 2513
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 386872879692 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "386872879692"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "769354723356",
+        "roles": ["Darguments,"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "missing",
+        "pick": 0,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 915
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "AWS IAM Identity Center answered without the credentials of the role."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "769354723356"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "769354723356",
+              "roleName": "Darguments,"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "645702537729",
+        "roles": ["PT,.v49=", "Bvalue", "z"],
+        "pageSize": 3,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "error",
+        "pick": 1,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 13651
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "PT,.v49=",
+              "label": "PT,.v49= in AWS account 645702537729"
+            },
+            {
+              "id": "Bvalue",
+              "label": "Bvalue in AWS account 645702537729"
+            },
+            {
+              "id": "z",
+              "label": "z in AWS account 645702537729"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "Bvalue",
+          "step": {
+            "kind": "failed",
+            "reason": "Getting the credentials of the role failed at AWS IAM Identity Center: No access"
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "645702537729"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "645702537729",
+              "roleName": "Bvalue"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "584908212694",
+        "roles": ["b+@+@"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "missing",
+        "pick": 10,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 15033
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "AWS IAM Identity Center answered without the credentials of the role."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "584908212694"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "584908212694",
+              "roleName": "b+@+@"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "675449835365",
+        "roles": ["x+_+u", "r3=_", "f=J", "r.=+E-_-.", "c=_"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 1,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 43196
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "x+_+u",
+              "label": "x+_+u in AWS account 675449835365"
+            },
+            {
+              "id": "r3=_",
+              "label": "r3=_ in AWS account 675449835365"
+            },
+            {
+              "id": "f=J",
+              "label": "f=J in AWS account 675449835365"
+            },
+            {
+              "id": "r.=+E-_-.",
+              "label": "r.=+E-_-. in AWS account 675449835365"
+            },
+            {
+              "id": "c=_",
+              "label": "c=_ in AWS account 675449835365"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "r3=_",
+          "step": {
+            "kind": "connected",
+            "identityName": "r3=_ in AWS account 675449835365",
+            "expiresAt": 1796331596000,
+            "renewable": true,
+            "role": {
+              "accessKeyId": "ASIA4X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796331596000,
+              "region": "eu-central-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796374792000,
+          "role": {
+            "accessKeyId": "ASIA4X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796374792000,
+            "region": "eu-central-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "675449835365"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "675449835365",
+              "nextToken": "2"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "675449835365",
+              "nextToken": "4"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "675449835365",
+              "roleName": "r3=_"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "675449835365",
+              "roleName": "r3=_"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "939920985453",
+        "roles": [],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 0,
+        "pickUnknown": true,
+        "renew": "token-error",
+        "lifetimeSeconds": 11785
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 939920985453 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "939920985453"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "254505704206",
+        "roles": ["e=-,1p3-", "tb=k"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 3,
+        "pickUnknown": true,
+        "renew": "ok",
+        "lifetimeSeconds": 25964
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "e=-,1p3-",
+              "label": "e=-,1p3- in AWS account 254505704206"
+            },
+            {
+              "id": "tb=k",
+              "label": "tb=k in AWS account 254505704206"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "NotAHeldRole",
+          "step": {
+            "kind": "failed",
+            "reason": "You hold no role NotAHeldRole for AWS account 254505704206."
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "254505704206"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "254505704206",
+              "nextToken": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "850003839537",
+        "roles": ["AZ,_C+"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 9,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 33359
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "AZ,_C+ in AWS account 850003839537",
+          "expiresAt": 1796321759000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA6X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796321759000,
+            "region": "eu-west-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796355118000,
+          "role": {
+            "accessKeyId": "ASIA6X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796355118000,
+            "region": "eu-west-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "850003839537"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "850003839537",
+              "roleName": "AZ,_C+"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "850003839537",
+              "roleName": "AZ,_C+"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "689538890298",
+        "roles": ["A_4d,", "C--i__+,+6"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "missing",
+        "pick": 0,
+        "pickUnknown": true,
+        "renew": "ok",
+        "lifetimeSeconds": 13514
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "A_4d,",
+              "label": "A_4d, in AWS account 689538890298"
+            },
+            {
+              "id": "C--i__+,+6",
+              "label": "C--i__+,+6 in AWS account 689538890298"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "NotAHeldRole",
+          "step": {
+            "kind": "failed",
+            "reason": "You hold no role NotAHeldRole for AWS account 689538890298."
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "689538890298"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "295547427196",
+        "roles": ["k=7YIg"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 8,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 902
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "k=7YIg in AWS account 295547427196",
+          "expiresAt": 1796289302000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA6X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796289302000,
+            "region": "eu-central-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796290204000,
+          "role": {
+            "accessKeyId": "ASIA6X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796290204000,
+            "region": "eu-central-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "295547427196"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "295547427196",
+              "roleName": "k=7YIg"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "295547427196",
+              "roleName": "k=7YIg"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "922713813666",
+        "roles": ["Y=+7fa,", "kd-7,F", "v=.0DJ0En_"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "error",
+        "pick": 10,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 39128
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "Y=+7fa,",
+              "label": "Y=+7fa, in AWS account 922713813666"
+            },
+            {
+              "id": "kd-7,F",
+              "label": "kd-7,F in AWS account 922713813666"
+            },
+            {
+              "id": "v=.0DJ0En_",
+              "label": "v=.0DJ0En_ in AWS account 922713813666"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "kd-7,F",
+          "step": {
+            "kind": "failed",
+            "reason": "Getting the credentials of the role failed at AWS IAM Identity Center: No access"
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "922713813666"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "922713813666",
+              "nextToken": "1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "922713813666",
+              "nextToken": "2"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "922713813666",
+              "roleName": "kd-7,F"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "231233385725",
+        "roles": ["S==,"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 8,
+        "pickUnknown": true,
+        "renew": "credentials-error",
+        "lifetimeSeconds": 29141
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "S==, in AWS account 231233385725",
+          "expiresAt": 1796317541000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA4X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796317541000,
+            "region": "us-west-2"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "failed",
+          "reason": "Getting the credentials of the role failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "231233385725"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "231233385725",
+              "roleName": "S==,"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "231233385725",
+              "roleName": "S==,"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "399983602627",
+        "roles": ["Y,ii8", "Zd==b@.", "r-,==8w", "o=n", "U,-_,"],
+        "pageSize": 1,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "missing",
+        "pick": 9,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 30902
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "Y,ii8",
+              "label": "Y,ii8 in AWS account 399983602627"
+            },
+            {
+              "id": "Zd==b@.",
+              "label": "Zd==b@. in AWS account 399983602627"
+            },
+            {
+              "id": "r-,==8w",
+              "label": "r-,==8w in AWS account 399983602627"
+            },
+            {
+              "id": "o=n",
+              "label": "o=n in AWS account 399983602627"
+            },
+            {
+              "id": "U,-_,",
+              "label": "U,-_, in AWS account 399983602627"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "U,-_,",
+          "step": {
+            "kind": "failed",
+            "reason": "AWS IAM Identity Center answered without the credentials of the role."
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "399983602627"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "399983602627",
+              "nextToken": "1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "399983602627",
+              "nextToken": "2"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "399983602627",
+              "nextToken": "3"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "399983602627",
+              "nextToken": "4"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "399983602627",
+              "roleName": "U,-_,"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "623152325248",
+        "roles": ["R_.++J"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 2,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 906
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "R_.++J in AWS account 623152325248",
+          "expiresAt": 1796289306000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA6X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796289306000,
+            "region": "eu-central-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796290212000,
+          "role": {
+            "accessKeyId": "ASIA6X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796290212000,
+            "region": "eu-central-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "623152325248"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "623152325248",
+              "roleName": "R_.++J"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "623152325248",
+              "roleName": "R_.++J"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "288738311794",
+        "roles": ["p@-2_.,.1_,", "O=-_==o@2a0", "c-7", "P", "W_+"],
+        "pageSize": 2,
+        "refreshToken": false,
+        "rolesError": true,
+        "credentialsAnswer": "full",
+        "pick": 8,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 43195
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "288738311794"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "310880722100",
+        "roles": ["x=..@,--1.+"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 1,
+        "pickUnknown": true,
+        "renew": "rotate",
+        "lifetimeSeconds": 16689
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "x=..@,--1.+ in AWS account 310880722100",
+          "expiresAt": 1796305089000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA11X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796305089000,
+            "region": "eu-central-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796321778000,
+          "role": {
+            "accessKeyId": "ASIA11X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796321778000,
+            "region": "eu-central-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "310880722100"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "310880722100",
+              "roleName": "x=..@,--1.+"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "310880722100",
+              "roleName": "x=..@,--1.+"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "211584488460",
+        "roles": ["p3-.@"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 10,
+        "pickUnknown": true,
+        "renew": "token-error",
+        "lifetimeSeconds": 35692
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "p3-.@ in AWS account 211584488460",
+          "expiresAt": 1796324092000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA5X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796324092000,
+            "region": "eu-west-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "failed",
+          "reason": "Renewing the sign-in failed at AWS IAM Identity Center: The refresh token is invalid."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "211584488460"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "211584488460",
+              "roleName": "p3-.@"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "696664538223",
+        "roles": ["e1@", "y-", "h_+-@@G3", "Z-", "x5..,."],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 0,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 14173
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "e1@",
+              "label": "e1@ in AWS account 696664538223"
+            },
+            {
+              "id": "y-",
+              "label": "y- in AWS account 696664538223"
+            },
+            {
+              "id": "h_+-@@G3",
+              "label": "h_+-@@G3 in AWS account 696664538223"
+            },
+            {
+              "id": "Z-",
+              "label": "Z- in AWS account 696664538223"
+            },
+            {
+              "id": "x5..,.",
+              "label": "x5..,. in AWS account 696664538223"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "e1@",
+          "step": {
+            "kind": "connected",
+            "identityName": "e1@ in AWS account 696664538223",
+            "expiresAt": 1796302573000,
+            "renewable": true,
+            "role": {
+              "accessKeyId": "ASIA3X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796302573000,
+              "region": "us-east-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796316746000,
+          "role": {
+            "accessKeyId": "ASIA3X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796316746000,
+            "region": "us-east-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "696664538223"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "696664538223",
+              "nextToken": "3"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "696664538223",
+              "roleName": "e1@"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "696664538223",
+              "roleName": "e1@"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "562980167329",
+        "roles": [],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": true,
+        "credentialsAnswer": "full",
+        "pick": 1,
+        "pickUnknown": true,
+        "renew": "ok",
+        "lifetimeSeconds": 5729
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "562980167329"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "978938640917",
+        "roles": ["c@,_._v...,"],
+        "pageSize": 2,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 2,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 43187
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "c@,_._v..., in AWS account 978938640917",
+          "expiresAt": 1796331587000,
+          "renewable": false,
+          "role": {
+            "accessKeyId": "ASIA11X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796331587000,
+            "region": "us-west-2"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "failed",
+          "reason": "AWS IAM Identity Center issued no refresh token for this sign-in."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "978938640917"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "978938640917",
+              "roleName": "c@,_._v...,"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "651050212987",
+        "roles": ["g=", "g=."],
+        "pageSize": 2,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 8,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 37334
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "g=",
+              "label": "g= in AWS account 651050212987"
+            },
+            {
+              "id": "g=.",
+              "label": "g=. in AWS account 651050212987"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "g=",
+          "step": {
+            "kind": "connected",
+            "identityName": "g= in AWS account 651050212987",
+            "expiresAt": 1796325734000,
+            "renewable": false,
+            "role": {
+              "accessKeyId": "ASIA2X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796325734000,
+              "region": "us-west-2"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "failed",
+          "reason": "AWS IAM Identity Center issued no refresh token for this sign-in."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "651050212987"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "651050212987",
+              "roleName": "g="
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "295254411928",
+        "roles": [],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": true,
+        "credentialsAnswer": "full",
+        "pick": 1,
+        "pickUnknown": true,
+        "renew": "ok",
+        "lifetimeSeconds": 3208
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "295254411928"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "042336508444",
+        "roles": ["Wd.-m+,,"],
+        "pageSize": 3,
+        "refreshToken": false,
+        "rolesError": true,
+        "credentialsAnswer": "full",
+        "pick": 7,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 16621
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "042336508444"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "669655610929",
+        "roles": [],
+        "pageSize": 3,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "missing",
+        "pick": 4,
+        "pickUnknown": true,
+        "renew": "ok",
+        "lifetimeSeconds": 39094
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 669655610929 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "669655610929"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "452755917465",
+        "roles": ["C+=,_8,Y42,", "c@", "pd_q.z,-,", "lv_2,+", "s-,"],
+        "pageSize": 3,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 3,
+        "pickUnknown": false,
+        "renew": "credentials-error",
+        "lifetimeSeconds": 20600
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "C+=,_8,Y42,",
+              "label": "C+=,_8,Y42, in AWS account 452755917465"
+            },
+            {
+              "id": "c@",
+              "label": "c@ in AWS account 452755917465"
+            },
+            {
+              "id": "pd_q.z,-,",
+              "label": "pd_q.z,-, in AWS account 452755917465"
+            },
+            {
+              "id": "lv_2,+",
+              "label": "lv_2,+ in AWS account 452755917465"
+            },
+            {
+              "id": "s-,",
+              "label": "s-, in AWS account 452755917465"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "lv_2,+",
+          "step": {
+            "kind": "connected",
+            "identityName": "lv_2,+ in AWS account 452755917465",
+            "expiresAt": 1796309000000,
+            "renewable": false,
+            "role": {
+              "accessKeyId": "ASIA6X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796309000000,
+              "region": "us-west-2"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "failed",
+          "reason": "AWS IAM Identity Center issued no refresh token for this sign-in."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "452755917465"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "452755917465",
+              "nextToken": "3"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "452755917465",
+              "roleName": "lv_2,+"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "426087384188",
+        "roles": ["A,-6"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 2,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 15626
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "A,-6 in AWS account 426087384188",
+          "expiresAt": 1796304026000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA4X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796304026000,
+            "region": "eu-central-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796319652000,
+          "role": {
+            "accessKeyId": "ASIA4X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796319652000,
+            "region": "eu-central-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "426087384188"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "426087384188",
+              "roleName": "A,-6"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "426087384188",
+              "roleName": "A,-6"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "187026483127",
+        "roles": ["h", "m+,+rF", "u=-_@", "O,,.J_D+--", "C_=+q,"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 6,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 15186
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "h",
+              "label": "h in AWS account 187026483127"
+            },
+            {
+              "id": "m+,+rF",
+              "label": "m+,+rF in AWS account 187026483127"
+            },
+            {
+              "id": "u=-_@",
+              "label": "u=-_@ in AWS account 187026483127"
+            },
+            {
+              "id": "O,,.J_D+--",
+              "label": "O,,.J_D+-- in AWS account 187026483127"
+            },
+            {
+              "id": "C_=+q,",
+              "label": "C_=+q, in AWS account 187026483127"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "m+,+rF",
+          "step": {
+            "kind": "connected",
+            "identityName": "m+,+rF in AWS account 187026483127",
+            "expiresAt": 1796303586000,
+            "renewable": true,
+            "role": {
+              "accessKeyId": "ASIA6X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796303586000,
+              "region": "eu-central-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796318772000,
+          "role": {
+            "accessKeyId": "ASIA6X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796318772000,
+            "region": "eu-central-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "187026483127"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "187026483127",
+              "nextToken": "3"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "187026483127",
+              "roleName": "m+,+rF"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "187026483127",
+              "roleName": "m+,+rF"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "511506018939",
+        "roles": ["d__proto__"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 5,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 15032
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "d__proto__ in AWS account 511506018939",
+          "expiresAt": 1796303432000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA10X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796303432000,
+            "region": "eu-central-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796318464000,
+          "role": {
+            "accessKeyId": "ASIA10X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796318464000,
+            "region": "eu-central-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "511506018939"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "511506018939",
+              "roleName": "d__proto__"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "511506018939",
+              "roleName": "d__proto__"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "802454083715",
+        "roles": ["Z.ef@-=.ke"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 5,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 34276
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "Z.ef@-=.ke in AWS account 802454083715",
+          "expiresAt": 1796322676000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA10X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796322676000,
+            "region": "eu-central-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796356952000,
+          "role": {
+            "accessKeyId": "ASIA10X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796356952000,
+            "region": "eu-central-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "802454083715"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "802454083715",
+              "roleName": "Z.ef@-=.ke"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "802454083715",
+              "roleName": "Z.ef@-=.ke"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "559470418622",
+        "roles": ["H.e_W3", "h", "n-D@"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 5,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 1832
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "H.e_W3",
+              "label": "H.e_W3 in AWS account 559470418622"
+            },
+            {
+              "id": "h",
+              "label": "h in AWS account 559470418622"
+            },
+            {
+              "id": "n-D@",
+              "label": "n-D@ in AWS account 559470418622"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "n-D@",
+          "step": {
+            "kind": "connected",
+            "identityName": "n-D@ in AWS account 559470418622",
+            "expiresAt": 1796290232000,
+            "renewable": true,
+            "role": {
+              "accessKeyId": "ASIA4X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796290232000,
+              "region": "eu-central-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "failed",
+          "reason": "Renewing the sign-in failed at AWS IAM Identity Center: The refresh token is invalid."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "559470418622"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "559470418622",
+              "roleName": "n-D@"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "996228690005",
+        "roles": ["dm@="],
+        "pageSize": 3,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 0,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 43194
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "dm@= in AWS account 996228690005",
+          "expiresAt": 1796331594000,
+          "renewable": false,
+          "role": {
+            "accessKeyId": "ASIA4X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796331594000,
+            "region": "eu-west-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "failed",
+          "reason": "AWS IAM Identity Center issued no refresh token for this sign-in."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "996228690005"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "996228690005",
+              "roleName": "dm@="
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "715234440187",
+        "roles": ["I+B", "afSU+cf_,-+", "Y.-_,,+,"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": true,
+        "credentialsAnswer": "error",
+        "pick": 8,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 15509
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "715234440187"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "451380077744",
+        "roles": ["W,+Sk==Y_=", "Y3", "L_=@6V+@@", "x,", "k"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 3,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 31642
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "W,+Sk==Y_=",
+              "label": "W,+Sk==Y_= in AWS account 451380077744"
+            },
+            {
+              "id": "Y3",
+              "label": "Y3 in AWS account 451380077744"
+            },
+            {
+              "id": "L_=@6V+@@",
+              "label": "L_=@6V+@@ in AWS account 451380077744"
+            },
+            {
+              "id": "x,",
+              "label": "x, in AWS account 451380077744"
+            },
+            {
+              "id": "k",
+              "label": "k in AWS account 451380077744"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "x,",
+          "step": {
+            "kind": "connected",
+            "identityName": "x, in AWS account 451380077744",
+            "expiresAt": 1796320042000,
+            "renewable": true,
+            "role": {
+              "accessKeyId": "ASIA2X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796320042000,
+              "region": "us-east-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796351684000,
+          "role": {
+            "accessKeyId": "ASIA2X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796351684000,
+            "region": "us-east-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "451380077744"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "451380077744",
+              "nextToken": "1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "451380077744",
+              "nextToken": "2"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "451380077744",
+              "nextToken": "3"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "451380077744",
+              "nextToken": "4"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "451380077744",
+              "roleName": "x,"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "451380077744",
+              "roleName": "x,"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "749589041999",
+        "roles": ["P==V", "T_p", "W@+@.+3", "b"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 8,
+        "pickUnknown": false,
+        "renew": "credentials-error",
+        "lifetimeSeconds": 43123
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "P==V",
+              "label": "P==V in AWS account 749589041999"
+            },
+            {
+              "id": "T_p",
+              "label": "T_p in AWS account 749589041999"
+            },
+            {
+              "id": "W@+@.+3",
+              "label": "W@+@.+3 in AWS account 749589041999"
+            },
+            {
+              "id": "b",
+              "label": "b in AWS account 749589041999"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "P==V",
+          "step": {
+            "kind": "connected",
+            "identityName": "P==V in AWS account 749589041999",
+            "expiresAt": 1796331523000,
+            "renewable": true,
+            "role": {
+              "accessKeyId": "ASIA4X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796331523000,
+              "region": "eu-west-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "failed",
+          "reason": "Getting the credentials of the role failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "749589041999"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "749589041999",
+              "nextToken": "1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "749589041999",
+              "nextToken": "2"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "749589041999",
+              "nextToken": "3"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "749589041999",
+              "roleName": "P==V"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "749589041999",
+              "roleName": "P==V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "386661258090",
+        "roles": ["F-=.v@"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "missing",
+        "pick": 6,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 26416
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "AWS IAM Identity Center answered without the credentials of the role."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "386661258090"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "386661258090",
+              "roleName": "F-=.v@"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "998303807421",
+        "roles": ["B5Q@-7@=-,"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "missing",
+        "pick": 9,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 26076
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "AWS IAM Identity Center answered without the credentials of the role."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "998303807421"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "998303807421",
+              "roleName": "B5Q@-7@=-,"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "197246225855",
+        "roles": [],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "error",
+        "pick": 8,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 902
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 197246225855 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "197246225855"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "911739332844",
+        "roles": ["Eo+-+1_", "a,63-,", "t@.,+-8-,@_"],
+        "pageSize": 3,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 10,
+        "pickUnknown": true,
+        "renew": "rotate",
+        "lifetimeSeconds": 911
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "Eo+-+1_",
+              "label": "Eo+-+1_ in AWS account 911739332844"
+            },
+            {
+              "id": "a,63-,",
+              "label": "a,63-, in AWS account 911739332844"
+            },
+            {
+              "id": "t@.,+-8-,@_",
+              "label": "t@.,+-8-,@_ in AWS account 911739332844"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "NotAHeldRole",
+          "step": {
+            "kind": "failed",
+            "reason": "You hold no role NotAHeldRole for AWS account 911739332844."
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "911739332844"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "255210726525",
+        "roles": ["k_-.=D,"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 2,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 1499
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "k_-.=D, in AWS account 255210726525",
+          "expiresAt": 1796289899000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA7X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796289899000,
+            "region": "eu-west-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796291398000,
+          "role": {
+            "accessKeyId": "ASIA7X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796291398000,
+            "region": "eu-west-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "255210726525"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "255210726525",
+              "roleName": "k_-.=D,"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "255210726525",
+              "roleName": "k_-.=D,"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "613926927259",
+        "roles": ["H.a5-,.1"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 10,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 906
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "H.a5-,.1 in AWS account 613926927259",
+          "expiresAt": 1796289306000,
+          "renewable": true,
+          "role": {
+            "accessKeyId": "ASIA8X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796289306000,
+            "region": "eu-central-1"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796290212000,
+          "role": {
+            "accessKeyId": "ASIA8X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796290212000,
+            "region": "eu-central-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "613926927259"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "613926927259",
+              "roleName": "H.a5-,.1"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "613926927259",
+              "roleName": "H.a5-,.1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "418578716214",
+        "roles": [],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 10,
+        "pickUnknown": false,
+        "renew": "credentials-error",
+        "lifetimeSeconds": 6417
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 418578716214 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "418578716214"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "277979597893",
+        "roles": [],
+        "pageSize": 3,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 9,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 901
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 277979597893 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "277979597893"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "869149267689",
+        "roles": ["cY6,+_3", "Y", "r._,=@.+.,", "P,"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "error",
+        "pick": 0,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 43185
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "cY6,+_3",
+              "label": "cY6,+_3 in AWS account 869149267689"
+            },
+            {
+              "id": "Y",
+              "label": "Y in AWS account 869149267689"
+            },
+            {
+              "id": "r._,=@.+.,",
+              "label": "r._,=@.+., in AWS account 869149267689"
+            },
+            {
+              "id": "P,",
+              "label": "P, in AWS account 869149267689"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "cY6,+_3",
+          "step": {
+            "kind": "failed",
+            "reason": "Getting the credentials of the role failed at AWS IAM Identity Center: No access"
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "869149267689"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "869149267689",
+              "nextToken": "3"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "869149267689",
+              "roleName": "cY6,+_3"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "655148207253",
+        "roles": ["u", "v@"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": true,
+        "credentialsAnswer": "full",
+        "pick": 1,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 20655
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "655148207253"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "357713954146",
+        "roles": ["q@N_@2"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": true,
+        "credentialsAnswer": "full",
+        "pick": 3,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 14277
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "357713954146"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-east-1",
+        "accountId": "883924175854",
+        "roles": ["w,Y_-y", "B-a-", "m-_+P+.8@", "I-o=", "xE-Uo.b_,"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 7,
+        "pickUnknown": true,
+        "renew": "token-error",
+        "lifetimeSeconds": 907
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "w,Y_-y",
+              "label": "w,Y_-y in AWS account 883924175854"
+            },
+            {
+              "id": "B-a-",
+              "label": "B-a- in AWS account 883924175854"
+            },
+            {
+              "id": "m-_+P+.8@",
+              "label": "m-_+P+.8@ in AWS account 883924175854"
+            },
+            {
+              "id": "I-o=",
+              "label": "I-o= in AWS account 883924175854"
+            },
+            {
+              "id": "xE-Uo.b_,",
+              "label": "xE-Uo.b_, in AWS account 883924175854"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "NotAHeldRole",
+          "step": {
+            "kind": "failed",
+            "reason": "You hold no role NotAHeldRole for AWS account 883924175854."
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "883924175854"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "883924175854",
+              "nextToken": "1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "883924175854",
+              "nextToken": "2"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "883924175854",
+              "nextToken": "3"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "883924175854",
+              "nextToken": "4"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "556802255599",
+        "roles": ["Vy@.73J.@"],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": true,
+        "credentialsAnswer": "full",
+        "pick": 0,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 23952
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "Listing your roles failed at AWS IAM Identity Center: Session token not found or invalid"
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "556802255599"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "699465368658",
+        "roles": ["C+="],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "missing",
+        "pick": 1,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 906
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "AWS IAM Identity Center answered without the credentials of the role."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "699465368658"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "699465368658",
+              "roleName": "C+="
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "510949717002",
+        "roles": [],
+        "pageSize": 1,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 2,
+        "pickUnknown": true,
+        "renew": "rotate",
+        "lifetimeSeconds": 33676
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 510949717002 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "510949717002"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "796373965028",
+        "roles": ["c+K", "c__-_"],
+        "pageSize": 2,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "error",
+        "pick": 4,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 33305
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "c+K",
+              "label": "c+K in AWS account 796373965028"
+            },
+            {
+              "id": "c__-_",
+              "label": "c__-_ in AWS account 796373965028"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "c+K",
+          "step": {
+            "kind": "failed",
+            "reason": "Getting the credentials of the role failed at AWS IAM Identity Center: No access"
+          }
+        },
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "796373965028"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "796373965028",
+              "roleName": "c+K"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "771774447904",
+        "roles": [],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 7,
+        "pickUnknown": false,
+        "renew": "credentials-error",
+        "lifetimeSeconds": 914
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 771774447904 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "771774447904"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-central-1",
+        "accountId": "532666121842",
+        "roles": ["t=_2=+-wC", "a", "M+_-@,,=@=,"],
+        "pageSize": 1,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 2,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 43200
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "t=_2=+-wC",
+              "label": "t=_2=+-wC in AWS account 532666121842"
+            },
+            {
+              "id": "a",
+              "label": "a in AWS account 532666121842"
+            },
+            {
+              "id": "M+_-@,,=@=,",
+              "label": "M+_-@,,=@=, in AWS account 532666121842"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "M+_-@,,=@=,",
+          "step": {
+            "kind": "connected",
+            "identityName": "M+_-@,,=@=, in AWS account 532666121842",
+            "expiresAt": 1796331600000,
+            "renewable": false,
+            "role": {
+              "accessKeyId": "ASIA11X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796331600000,
+              "region": "eu-central-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "failed",
+          "reason": "AWS IAM Identity Center issued no refresh token for this sign-in."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "532666121842"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "532666121842",
+              "nextToken": "1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "532666121842",
+              "nextToken": "2"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "532666121842",
+              "roleName": "M+_-@,,=@=,"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "162412738541",
+        "roles": ["v.="],
+        "pageSize": 1,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 8,
+        "pickUnknown": false,
+        "renew": "ok",
+        "lifetimeSeconds": 13705
+      },
+      "output": {
+        "afterToken": {
+          "kind": "connected",
+          "identityName": "v.= in AWS account 162412738541",
+          "expiresAt": 1796302105000,
+          "renewable": false,
+          "role": {
+            "accessKeyId": "ASIA3X1",
+            "secretAccessKey": "role-secret-1",
+            "sessionToken": "role-session-1",
+            "expiration": 1796302105000,
+            "region": "us-west-2"
+          }
+        },
+        "chosen": null,
+        "renewal": {
+          "outcome": "failed",
+          "reason": "AWS IAM Identity Center issued no refresh token for this sign-in."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "162412738541"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "162412738541",
+              "roleName": "v.="
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "261174612821",
+        "roles": ["IKr8,_+=-k", "D_2-+,w-=L", "JjI_", "l,y+", "N3"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 8,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 38403
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "IKr8,_+=-k",
+              "label": "IKr8,_+=-k in AWS account 261174612821"
+            },
+            {
+              "id": "D_2-+,w-=L",
+              "label": "D_2-+,w-=L in AWS account 261174612821"
+            },
+            {
+              "id": "JjI_",
+              "label": "JjI_ in AWS account 261174612821"
+            },
+            {
+              "id": "l,y+",
+              "label": "l,y+ in AWS account 261174612821"
+            },
+            {
+              "id": "N3",
+              "label": "N3 in AWS account 261174612821"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "l,y+",
+          "step": {
+            "kind": "connected",
+            "identityName": "l,y+ in AWS account 261174612821",
+            "expiresAt": 1796326803000,
+            "renewable": true,
+            "role": {
+              "accessKeyId": "ASIA4X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796326803000,
+              "region": "us-west-2"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796365206000,
+          "role": {
+            "accessKeyId": "ASIA4X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796365206000,
+            "region": "us-west-2"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "261174612821"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "261174612821",
+              "nextToken": "3"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "261174612821",
+              "roleName": "l,y+"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "261174612821",
+              "roleName": "l,y+"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "442821596758",
+        "roles": ["F", "X.@+=@-", "ncK..=", "U@_+_", "n++E5+B_+"],
+        "pageSize": 1,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 6,
+        "pickUnknown": false,
+        "renew": "token-error",
+        "lifetimeSeconds": 911
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "F",
+              "label": "F in AWS account 442821596758"
+            },
+            {
+              "id": "X.@+=@-",
+              "label": "X.@+=@- in AWS account 442821596758"
+            },
+            {
+              "id": "ncK..=",
+              "label": "ncK..= in AWS account 442821596758"
+            },
+            {
+              "id": "U@_+_",
+              "label": "U@_+_ in AWS account 442821596758"
+            },
+            {
+              "id": "n++E5+B_+",
+              "label": "n++E5+B_+ in AWS account 442821596758"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "X.@+=@-",
+          "step": {
+            "kind": "connected",
+            "identityName": "X.@+=@- in AWS account 442821596758",
+            "expiresAt": 1796289311000,
+            "renewable": false,
+            "role": {
+              "accessKeyId": "ASIA7X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796289311000,
+              "region": "us-west-2"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "failed",
+          "reason": "AWS IAM Identity Center issued no refresh token for this sign-in."
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "442821596758"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "442821596758",
+              "nextToken": "1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "442821596758",
+              "nextToken": "2"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "442821596758",
+              "nextToken": "3"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "442821596758",
+              "nextToken": "4"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "442821596758",
+              "roleName": "X.@+=@-"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "us-west-2",
+        "accountId": "910765624207",
+        "roles": [],
+        "pageSize": 2,
+        "refreshToken": false,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 8,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 1477
+      },
+      "output": {
+        "afterToken": {
+          "kind": "failed",
+          "reason": "You hold no role for AWS account 910765624207 in IAM Identity Center."
+        },
+        "chosen": null,
+        "renewal": null,
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "910765624207"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "region": "eu-west-1",
+        "accountId": "877754675628",
+        "roles": ["a+-=", "Z-t@s+_,L", "bg-"],
+        "pageSize": 3,
+        "refreshToken": true,
+        "rolesError": false,
+        "credentialsAnswer": "full",
+        "pick": 2,
+        "pickUnknown": false,
+        "renew": "rotate",
+        "lifetimeSeconds": 43190
+      },
+      "output": {
+        "afterToken": {
+          "kind": "choose",
+          "choices": [
+            {
+              "id": "a+-=",
+              "label": "a+-= in AWS account 877754675628"
+            },
+            {
+              "id": "Z-t@s+_,L",
+              "label": "Z-t@s+_,L in AWS account 877754675628"
+            },
+            {
+              "id": "bg-",
+              "label": "bg- in AWS account 877754675628"
+            }
+          ]
+        },
+        "chosen": {
+          "roleName": "bg-",
+          "step": {
+            "kind": "connected",
+            "identityName": "bg- in AWS account 877754675628",
+            "expiresAt": 1796331590000,
+            "renewable": true,
+            "role": {
+              "accessKeyId": "ASIA3X1",
+              "secretAccessKey": "role-secret-1",
+              "sessionToken": "role-session-1",
+              "expiration": 1796331590000,
+              "region": "eu-west-1"
+            }
+          }
+        },
+        "renewal": {
+          "outcome": "ok",
+          "expiresAt": 1796374780000,
+          "role": {
+            "accessKeyId": "ASIA3X2",
+            "secretAccessKey": "role-secret-2",
+            "sessionToken": "role-session-2",
+            "expiration": 1796374780000,
+            "region": "eu-west-1"
+          }
+        },
+        "requests": [
+          {
+            "client": "sso",
+            "command": "ListAccountRoles",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "877754675628"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-1",
+              "accountId": "877754675628",
+              "roleName": "bg-"
+            }
+          },
+          {
+            "client": "sso-oidc",
+            "command": "CreateToken",
+            "input": {
+              "clientId": "preservation-client",
+              "clientSecret": "preservation-client-secret",
+              "grantType": "refresh_token",
+              "refreshToken": "refresh-1"
+            }
+          },
+          {
+            "client": "sso",
+            "command": "GetRoleCredentials",
+            "input": {
+              "accessToken": "access-2",
+              "accountId": "877754675628",
+              "roleName": "bg-"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

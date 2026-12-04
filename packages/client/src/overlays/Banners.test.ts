@@ -9,6 +9,7 @@ import { h } from "preact";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   axeViolations,
+  buttonByText,
   cleanUpOverlays,
   describeViolations,
   labHallUpdate,
@@ -118,5 +119,58 @@ describe("Banners (Req 6.4, 6.5, 6.8, 7.2, 7.3)", () => {
       "Reading from Lab is failing; the last known data is shown. Last successful refresh: T1000.",
     );
     expect(describeViolations(await axeViolations(root))).toEqual([]);
+  });
+});
+
+describe("Banners in the No_Reader state (keyless-connections Req 2.12)", () => {
+  it("shows the reason with the last refresh and a Connect control, and no Unavailable_Banner", async () => {
+    const { store } = overlayStore();
+    update(() => store.setConnected(true));
+    const connects: string[] = [];
+    const root = mount(
+      h(Banners, { store, formatTime, onConnect: (id: string) => connects.push(id) }),
+    );
+    expect(root.querySelector("button")).toBeNull();
+
+    update(() =>
+      receiveUpdate(
+        store,
+        labHallUpdate([{ change: "connection-status", status: status({ noReader: true }) }]),
+      ),
+    );
+    expect(statusText(root)).toBe(
+      "Lab: Nobody who can read this account is connected. Last successful refresh: T1000.",
+    );
+    expect(alertText(root)).toBe("");
+    expect(describeViolations(await axeViolations(root))).toEqual([]);
+
+    update(() => buttonByText(root, "Connect").click());
+    expect(connects).toEqual(["c1"]);
+
+    update(() =>
+      receiveUpdate(store, labHallUpdate([{ change: "connection-status", status: status({}) }])),
+    );
+    expect(statusText(root)).toBe("");
+    expect(root.querySelector("button")).toBeNull();
+  });
+
+  it("says awaiting first refresh before the first refresh", () => {
+    const { store } = overlayStore();
+    update(() => store.setConnected(true));
+    const root = mount(h(Banners, { store, formatTime, onConnect: () => {} }));
+    update(() =>
+      receiveUpdate(
+        store,
+        labHallUpdate([
+          {
+            change: "connection-status",
+            status: status({ noReader: true, lastSuccessfulRefresh: null }),
+          },
+        ]),
+      ),
+    );
+    expect(statusText(root)).toBe(
+      "Lab: Nobody who can read this account is connected. Last successful refresh: awaiting first refresh.",
+    );
   });
 });

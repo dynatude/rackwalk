@@ -7,7 +7,12 @@
 // (`StoredLayoutProblem`, `StateSyncProblem`) as `AdminBackendProblem`, a JSON type that those
 // backend types satisfy, so the contract does not depend on the backend.
 import type { z } from "zod";
-import type { CloudAdapterType, SecretReference, SimSettings } from "./connection.js";
+import type {
+  CloudAdapterType,
+  ConnectionKind,
+  SecretReference,
+  SimSettings,
+} from "./connection.js";
 import type { ExpectTrue, IsJson } from "./json.js";
 import type { ConnectionId, DataHallId, FeatureId } from "./keys.js";
 import type {
@@ -59,6 +64,62 @@ export interface ConnectionView {
    * change or delete it (Req 1.8).
    */
   definedInConfiguration: boolean;
+  /**
+   * The Connection_Kind of a saved AWS or Azure Cloud_Connection (keyless-connections design
+   * choice 3). Absent for a simulated or a Backend_Configuration Cloud_Connection.
+   */
+  connectionKind?: ConnectionKind;
+  /**
+   * Present, and `true`, where the Cloud_Connection holds a stored key and the Stored_Keys_Setting
+   * refuses stored keys (keyless-connections design choice 14): it keeps reading, and the panel
+   * asks the Administrator to change its Connection_Kind or delete it.
+   */
+  storedKeysRefused?: true;
+}
+
+/** Always_On on AWS as the connection form shows it (keyless-connections design choices 10, 16). */
+export interface AwsAlwaysOnSetupView {
+  /** The ARN of the Rackwalk_AWS_Role, the principal that the Reader_Template trusts. */
+  rackwalkRoleArn: string;
+  /** The deployment's ExternalId; not a secret, and the same for every Cloud_Connection. */
+  externalId: string;
+  /** The CloudFormation quick-create link of the Reader_Template. */
+  quickCreateLink: string;
+  /** The trust policy text of the reader role. */
+  trustPolicy: string;
+  /** The read policy text of the reader role. */
+  readPolicy: string;
+}
+
+/** The Rackwalk_Entra_App as the connection form shows it (keyless-connections design choice 16). */
+export interface AzureEntraAppSetupView {
+  /** The application (client) ID of the Rackwalk_Entra_App. */
+  clientId: string;
+  /** The redirect URI registered on the Rackwalk_Entra_App, `<publicUrl>/auth/cloud/callback`. */
+  redirectUri: string;
+}
+
+/**
+ * The answer of `GET /api/admin/connection-setup` (keyless-connections design choice 16): which
+ * Connection_Kinds the deployment offers and what the form shows for each. It holds no
+ * credential and no Secret_Reference.
+ */
+export interface ConnectionSetupView {
+  /** Whether the Stored_Keys_Setting allows stored keys (absent setting: allowed). */
+  storedKeysAllowed: boolean;
+  /** Always_On on AWS, or `null` where the Backend_Configuration does not set it up. */
+  aws: { alwaysOn: AwsAlwaysOnSetupView | null };
+  /** The Rackwalk_Entra_App, or `null` where the Backend_Configuration names none. */
+  azure: { entraApp: AzureEntraAppSetupView | null };
+}
+
+/**
+ * The answer of `POST /api/admin/connection-drafts` (keyless-connections design choice 5): the
+ * ConnectionDraft and the identifier allocated for the Cloud_Connection it may become.
+ */
+export interface ConnectionDraftCreated {
+  draftId: string;
+  connectionId: ConnectionId;
 }
 
 /** The result of testing a Cloud_Connection's settings against the provider (Req 1.5). */
@@ -90,7 +151,15 @@ export type AdminErrorKind =
   | "data-hall-not-found"
   | "credential-key-unavailable"
   | "audit-unavailable"
-  | "change-failed";
+  | "change-failed"
+  /** The Stored_Keys_Setting refuses the stored key of the request (keyless-connections Req 2.22). */
+  | "stored-keys-refused"
+  /** An Azure Always_On request without a matching ownership check (keyless-connections Req 2.19). */
+  | "ownership-not-verified"
+  /** The Session holds no completed ConnectionDraft of the `draftId` (keyless-connections Req 2.6). */
+  | "draft-not-found"
+  /** The deployment does not offer the Connection_Kind of the request (keyless-connections Req 2.5). */
+  | "kind-not-offered";
 
 /** One reason why a create, change, or test request is invalid; names no value (Req 1.12). */
 export interface AdminRequestIssueBody {
@@ -221,6 +290,29 @@ type ConnectionViewHoldsNoSecretReference = ExpectTrue<
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
 type ConnectionViewHasNoCredentialsField = ExpectTrue<
   "credentials" extends keyof ConnectionView | keyof ConnectionSignInView ? false : true
+>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type ConnectionSetupViewIsJson = ExpectTrue<IsJson<ConnectionSetupView>>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type ConnectionDraftCreatedIsJson = ExpectTrue<IsJson<ConnectionDraftCreated>>;
+// The keyless-connections views hold no Secret_Reference at any depth and no credentials field.
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type ConnectionSetupViewHoldsNoSecretReference = ExpectTrue<
+  HoldsSecretReference<ConnectionSetupView> extends false ? true : false
+>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type ConnectionDraftCreatedHoldsNoSecretReference = ExpectTrue<
+  HoldsSecretReference<ConnectionDraftCreated> extends false ? true : false
+>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type SetupViewsHaveNoCredentialsField = ExpectTrue<
+  "credentials" extends
+    | keyof ConnectionSetupView
+    | keyof AwsAlwaysOnSetupView
+    | keyof AzureEntraAppSetupView
+    | keyof ConnectionDraftCreated
+    ? false
+    : true
 >;
 // Self-tests of HoldsSecretReference, checked in every build.
 // biome-ignore lint/correctness/noUnusedVariables: compile-time self-test, read by tsc only.

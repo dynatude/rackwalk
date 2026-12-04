@@ -56,6 +56,14 @@
 // Every step reports the Cloud_Connection's availability, which the scheduler puts into the
 // Cloud_Connection_Status (Req 8.7).
 //
+// Quick_Connect (keyless-connections design choices 7 and 8). A Quick_Connect Cloud_Connection
+// resolves no read credentials of its own; its adapter reads through the reader source of its
+// Reading_Cloud_Identity. While it has none (`hasReader`), it is in the No_Reader state: `tick`
+// answers `no-reader` after the Secret_Reference step and asks nothing of the provider, and its
+// availability carries `noReader: true`, which no other availability carries. `readerChanged`
+// makes the next step authenticate again and asks for an immediate refresh (`requestRefresh`).
+// The activity reads wait for that authentication, so none runs in the No_Reader state.
+//
 // Isolation (Req 2.8). Each Cloud_Connection has its own adapter, read gate, credentials, and
 // state, and no step waits on another Cloud_Connection: `load` does no provider request, and each
 // `tick` concerns one Cloud_Connection. An adapter request that rejects, which the contract does
@@ -122,6 +130,7 @@ import {
   type CredentialSource,
   createCloudAdapter,
   DEFAULT_ADAPTER_CONSTRUCTORS,
+  type ReaderSources,
 } from "../adapters/factory.js";
 import type { ReadGate } from "../adapters/read-gate.js";
 import type { AdapterRuntime } from "../adapters/runtime.js";
@@ -161,11 +170,35 @@ export interface InventoryServiceOptions {
    * supplies (administration Req 5.12); none by default.
    */
   readonly topology?: (connectionId: ConnectionId) => readonly TopologyItem[];
+  /**
+   * The deployment's ExternalId, which each adapter receives as `context.deploymentExternalId`
+   * (keyless-connections criterion 2.15); none by default.
+   */
+  readonly deploymentExternalId?: () => string;
+  /**
+   * The read sources of Quick_Connect Cloud_Connections, which each adapter receives as
+   * `context.readerSources` (keyless-connections design choice 7); none by default.
+   */
+  readonly readerSources?: ReaderSources;
+  /**
+   * Whether a Quick_Connect Cloud_Connection has a Reading_Cloud_Identity now (the readers shell's
+   * `reader`; keyless-connections design choices 7 and 8). Without it, every Quick_Connect
+   * Cloud_Connection is in the No_Reader state.
+   */
+  readonly hasReader?: (connectionId: ConnectionId) => boolean;
+  /**
+   * Asks for an immediate refresh of the Cloud_Connection after a change of its reader (the
+   * RefreshScheduler's `refreshNow`; design choice 7); none by default.
+   */
+  readonly requestRefresh?: (connectionId: ConnectionId) => void;
 }
 
-/** Whether a Cloud_Connection is marked Unavailable, with the errors recorded with the mark. */
+/**
+ * Whether a Cloud_Connection is marked Unavailable, with the errors recorded with the mark, and,
+ * for a Quick_Connect Cloud_Connection in the No_Reader state only, `noReader` (design choice 8).
+ */
 export interface ConnectionAvailability
-  extends Pick<CloudConnectionStatus, "unavailable" | "unavailableError"> {
+  extends Pick<CloudConnectionStatus, "unavailable" | "unavailableError" | "noReader"> {
   /**
    * The errors that mark the Cloud_Connection Unavailable (Req 1.4, 1.23); empty exactly while it
    * is not marked. `unavailableError` joins their problem texts.
@@ -220,6 +253,15 @@ export type TickResult =
   | {
       /** The Cloud_Connection is marked Unavailable after this step; nothing was retrieved. */
       readonly outcome: "unavailable";
+      readonly connectionId: ConnectionId;
+      readonly availability: ConnectionAvailability;
+    }
+  | {
+      /**
+       * A Quick_Connect Cloud_Connection has no Reading_Cloud_Identity (keyless-connections design
+       * choice 8); nothing was asked of the provider.
+       */
+      readonly outcome: "no-reader";
       readonly connectionId: ConnectionId;
       readonly availability: ConnectionAvailability;
     }
@@ -317,25 +359,33 @@ function activityKey(connectionId: ConnectionId, item: RawActivity): ItemKey {
     : componentKey(connectionId, item.providerId);
 }
 
-function availabilityOf(entry: Entry): ConnectionAvailability {
+/** Whether the Cloud_Connection reads under a Reading_Cloud_Identity (design choice 7). */
+function isQuickConnect(connection: CloudConnection): boolean {
+  return connection.connectionKind === "quick-connect";
+}
+
+/** The availability; `noReader` is present only where true, so other statuses stay the same. */
+function availabilityOf(entry: Entry, noReader: boolean): ConnectionAvailability {
   const connectionErrors = [...entry.errors];
+  const reader = noReader ? { noReader: true as const } : {};
   if (connectionErrors.length === 0) {
-    return { unavailable: false, connectionErrors };
+    return { unavailable: false, ...reader, connectionErrors };
   }
   return {
     unavailable: true,
     unavailableError: connectionErrors.map(({ problem }) => problem).join(" "),
+    ...reader,
     connectionErrors,
   };
 }
 
-function runtimeOf(entry: Entry): ConnectionRuntime {
+function runtimeOf(entry: Entry, noReader: boolean): ConnectionRuntime {
   return {
     connection: entry.connection,
     capabilitySet: entry.adapter.capabilitySet,
     adapter: entry.adapter,
     readGate: entry.readGate,
-    availability: availabilityOf(entry),
+    availability: availabilityOf(entry, noReader),
   };
 }
 
@@ -493,6 +543,10 @@ export class InventoryService {
   readonly #chooseSeed: () => number;
   readonly #onSinkError: ((error: unknown) => void) | undefined;
   readonly #topology: (connectionId: ConnectionId) => readonly TopologyItem[];
+  readonly #deploymentExternalId: (() => string) | undefined;
+  readonly #readerSources: ReaderSources | undefined;
+  readonly #hasReader: (connectionId: ConnectionId) => boolean;
+  readonly #requestRefresh: ((connectionId: ConnectionId) => void) | undefined;
   readonly #entries = new Map<ConnectionId, Entry>();
   /** The sink of the activity reads; absent before `startActivity` (file header). */
   #activitySink: ActivitySink | undefined;
@@ -509,17 +563,36 @@ export class InventoryService {
     this.#chooseSeed = options.chooseSeed ?? chooseSimulationSeed;
     this.#onSinkError = options.onSinkError;
     this.#topology = options.topology ?? (() => []);
+    this.#deploymentExternalId = options.deploymentExternalId;
+    this.#readerSources = options.readerSources;
+    this.#hasReader = options.hasReader ?? (() => false);
+    this.#requestRefresh = options.requestRefresh;
   }
 
   /** Every registered Cloud_Connection by identifier, in registration order. */
   get connections(): ReadonlyMap<ConnectionId, ConnectionRuntime> {
-    return new Map([...this.#entries].map(([id, entry]) => [id, runtimeOf(entry)]));
+    return new Map([...this.#entries].map(([id, entry]) => [id, this.#runtimeOf(entry)]));
   }
 
   /** One registered Cloud_Connection, or undefined. */
   connection(connectionId: ConnectionId): ConnectionRuntime | undefined {
     const entry = this.#entries.get(connectionId);
-    return entry === undefined ? undefined : runtimeOf(entry);
+    return entry === undefined ? undefined : this.#runtimeOf(entry);
+  }
+
+  /**
+   * A change of the Reading_Cloud_Identity of a Quick_Connect Cloud_Connection (keyless-connections
+   * design choice 7), which the readers shell reports: the Cloud_Connection authenticates again
+   * under the new reader before its next read, and an immediate refresh is asked for, so reading
+   * resumes, or the No_Reader state shows, at once. Does nothing for an unknown identifier.
+   */
+  readerChanged(connectionId: ConnectionId): void {
+    const entry = this.#entries.get(connectionId);
+    if (entry === undefined) {
+      return;
+    }
+    entry.authenticated = false;
+    this.#requestRefresh?.(connectionId);
   }
 
   /**
@@ -545,7 +618,7 @@ export class InventoryService {
     for (const entry of entries) {
       this.#put(entry);
     }
-    return { ok: true, connections: entries.map(runtimeOf) };
+    return { ok: true, connections: entries.map((entry) => this.#runtimeOf(entry)) };
   }
 
   /**
@@ -559,7 +632,7 @@ export class InventoryService {
     }
     await this.#readCredentials(created.entry);
     this.#put(created.entry);
-    return { ok: true, connection: runtimeOf(created.entry) };
+    return { ok: true, connection: this.#runtimeOf(created.entry) };
   }
 
   /**
@@ -659,6 +732,11 @@ export class InventoryService {
     if (entry.errors.length > 0 && !(await this.#readCredentials(entry))) {
       return this.#unavailable(entry);
     }
+    if (this.#noReader(entry)) {
+      // Nobody who can read is connected: no provider request (design choice 8).
+      entry.authenticated = false;
+      return { outcome: "no-reader", connectionId, availability: this.#availabilityOf(entry) };
+    }
     if (!entry.authenticated) {
       const auth = await settled(() => entry.adapter.authenticate(), "authentication attempt");
       if (auth.outcome !== "ok") {
@@ -682,7 +760,7 @@ export class InventoryService {
         outcome: "read-failed",
         connectionId,
         failure: read,
-        availability: availabilityOf(entry),
+        availability: this.#availabilityOf(entry),
       };
     }
     return this.#refreshed(entry, read.value);
@@ -703,6 +781,10 @@ export class InventoryService {
       ...(this.#cloudSignInFlows !== undefined ? { cloudSignInFlows: this.#cloudSignInFlows } : {}),
       credentialsOf: () => source,
       ...(this.#onSinkError !== undefined ? { onSinkError: this.#onSinkError } : {}),
+      ...(this.#deploymentExternalId !== undefined
+        ? { deploymentExternalId: this.#deploymentExternalId }
+        : {}),
+      ...(this.#readerSources !== undefined ? { readerSources: this.#readerSources } : {}),
     });
     if (!creation.ok) {
       return creation;
@@ -844,12 +926,17 @@ export class InventoryService {
     let errors: CloudConnectionError[];
     try {
       const signInConfig = connection.cloudSignIn;
+      // A Quick_Connect Cloud_Connection has no read credentials of its own: it reads through
+      // the reader source (keyless-connections design choice 7).
+      const quickConnect = isQuickConnect(connection);
       const [own, signIn] = await Promise.all([
-        this.#secrets.resolveAll(connection.credentials),
+        quickConnect
+          ? ({ ok: true, values: {} } as const)
+          : this.#secrets.resolveAll(connection.credentials),
         this.#secrets.resolveAll(signInConfig?.credentials ?? {}, "Cloud_Sign_In credential"),
       ]);
       if (own.ok && signIn.ok) {
-        entry.held.values = own.values;
+        entry.held.values = quickConnect ? undefined : own.values;
         entry.signIn = { options: { ...signInConfig?.options }, credentials: signIn.values };
         return true;
       }
@@ -894,11 +981,24 @@ export class InventoryService {
     ];
   }
 
+  /** Whether the entry is a Quick_Connect Cloud_Connection without a Reading_Cloud_Identity. */
+  #noReader(entry: Entry): boolean {
+    return isQuickConnect(entry.connection) && !this.#hasReader(entry.connection.id);
+  }
+
+  #availabilityOf(entry: Entry): ConnectionAvailability {
+    return availabilityOf(entry, this.#noReader(entry));
+  }
+
+  #runtimeOf(entry: Entry): ConnectionRuntime {
+    return runtimeOf(entry, this.#noReader(entry));
+  }
+
   #unavailable(entry: Entry): TickResult {
     return {
       outcome: "unavailable",
       connectionId: entry.connection.id,
-      availability: availabilityOf(entry),
+      availability: this.#availabilityOf(entry),
     };
   }
 
@@ -926,7 +1026,7 @@ export class InventoryService {
         incompleteData: normalized.incompleteData,
       },
       superseded: normalized.superseded,
-      availability: availabilityOf(entry),
+      availability: this.#availabilityOf(entry),
     };
   }
 }

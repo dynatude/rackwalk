@@ -1,0 +1,6222 @@
+{
+  "property": "For any scheduler run of a Cloud_Connection that is not Quick_Connect, including authentication failures and recoveries, every Cloud_Connection_Status, the refresh attempts, and every recorded connection error equal F's (criteria 3.9, 3.13).",
+  "seed": 20261209,
+  "cases": [
+    {
+      "input": {
+        "intervalSeconds": 46,
+        "script": [
+          "rate-limited",
+          "rate-limited",
+          "ok",
+          "provider-error",
+          "provider-error",
+          "provider-error",
+          "provider-error",
+          "provider-error"
+        ],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 46000, 47000],
+        "statuses": [
+          {
+            "at": 3000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288403000,
+              "refreshInterval": 46000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288403000,
+          "refreshInterval": 46000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 13,
+        "script": ["ok", "provider-error", "provider-error"],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 13000, 14000, 16000, 26000, 39000, 52000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 13000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 16000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288416000,
+              "refreshInterval": 13000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 26000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288426000,
+              "refreshInterval": 13000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 39000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288439000,
+              "refreshInterval": 13000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 52000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288452000,
+              "refreshInterval": 13000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288452000,
+          "refreshInterval": 13000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 22,
+        "script": ["unavailable", "ok", "rate-limited", "unavailable"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 22000, 44000, 45000, 66000],
+        "statuses": [
+          {
+            "at": 22000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288422000,
+              "refreshInterval": 22000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 45000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288422000,
+              "refreshInterval": 22000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 66000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288466000,
+              "refreshInterval": 22000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288466000,
+          "refreshInterval": 22000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 34,
+        "script": [
+          "unavailable",
+          "unavailable",
+          "rate-limited",
+          "rate-limited",
+          "unavailable",
+          "unavailable",
+          "provider-error"
+        ],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 34000],
+        "statuses": [],
+        "final": {
+          "lastSuccessfulRefresh": null,
+          "refreshInterval": 34000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 16,
+        "script": ["provider-error"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 16000, 32000, 48000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 16000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 16000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288416000,
+              "refreshInterval": 16000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 32000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288432000,
+              "refreshInterval": 16000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 48000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288448000,
+              "refreshInterval": 16000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288448000,
+          "refreshInterval": 16000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 8,
+        "script": ["provider-error"],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 1000, 8000, 16000, 24000, 32000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 8000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 8000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288408000,
+              "refreshInterval": 8000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 16000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288416000,
+              "refreshInterval": 8000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 24000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288424000,
+              "refreshInterval": 8000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 32000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288432000,
+              "refreshInterval": 8000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288432000,
+          "refreshInterval": 8000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 32,
+        "script": ["ok", "provider-error", "unavailable", "rate-limited"],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 32000, 33000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 32000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 33000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 32000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288400000,
+          "refreshInterval": 32000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 58,
+        "script": [
+          "unavailable",
+          "ok",
+          "unavailable",
+          "rate-limited",
+          "rate-limited",
+          "provider-error",
+          "provider-error",
+          "rate-limited",
+          "unavailable",
+          "unavailable"
+        ],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 58000, 116000],
+        "statuses": [
+          {
+            "at": 58000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288458000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 116000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288458000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288458000,
+          "refreshInterval": 58000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 37,
+        "script": ["ok", "provider-error", "unavailable"],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 37000, 38000, 74000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 37000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 38000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 37000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 74000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288474000,
+              "refreshInterval": 37000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288474000,
+          "refreshInterval": 37000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 60,
+        "script": [
+          "provider-error",
+          "provider-error",
+          "rate-limited",
+          "provider-error",
+          "unavailable",
+          "rate-limited",
+          "unavailable",
+          "rate-limited",
+          "ok",
+          "ok"
+        ],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 7000, 15000, 60000, 61000, 120000, 121000],
+        "statuses": [
+          {
+            "at": 121000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288521000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288521000,
+          "refreshInterval": 60000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 57,
+        "script": ["rate-limited", "ok", "ok", "rate-limited", "ok"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 57000, 114000, 115000, 171000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 57000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 57000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288457000,
+              "refreshInterval": 57000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 115000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288515000,
+              "refreshInterval": 57000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 171000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288571000,
+              "refreshInterval": 57000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288571000,
+          "refreshInterval": 57000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 25,
+        "script": [
+          "rate-limited",
+          "provider-error",
+          "unavailable",
+          "provider-error",
+          "rate-limited",
+          "unavailable",
+          "unavailable",
+          "rate-limited",
+          "provider-error",
+          "ok"
+        ],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 25000, 26000, 28000, 50000],
+        "statuses": [],
+        "final": {
+          "lastSuccessfulRefresh": null,
+          "refreshInterval": 25000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 6,
+        "script": ["ok", "provider-error", "unavailable"],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 6000, 7000, 12000, 18000, 24000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 7000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 12000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288412000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 18000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288418000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 24000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288424000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288424000,
+          "refreshInterval": 6000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 38,
+        "script": ["rate-limited", "ok", "ok"],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 1000, 38000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 38000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 38000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288438000,
+              "refreshInterval": 38000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288438000,
+          "refreshInterval": 38000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 58,
+        "script": ["unavailable"],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 58000, 116000, 174000, 232000],
+        "statuses": [
+          {
+            "at": 58000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288458000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 116000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288516000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 174000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288574000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 232000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288632000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288632000,
+          "refreshInterval": 58000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 10,
+        "script": [
+          "provider-error",
+          "rate-limited",
+          "provider-error",
+          "provider-error",
+          "provider-error",
+          "ok",
+          "rate-limited",
+          "provider-error",
+          "ok",
+          "unavailable",
+          "unavailable"
+        ],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 7000, 10000, 11000, 20000, 21000, 23000, 30000, 40000],
+        "statuses": [
+          {
+            "at": 11000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288411000,
+              "refreshInterval": 10000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 23000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288423000,
+              "refreshInterval": 10000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 30000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288423000,
+              "refreshInterval": 10000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288423000,
+          "refreshInterval": 10000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 5,
+        "script": ["rate-limited", "ok", "provider-error"],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 1000, 5000, 6000, 10000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 6000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288406000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 10000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288410000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288410000,
+          "refreshInterval": 5000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 5,
+        "script": [
+          "ok",
+          "unavailable",
+          "unavailable",
+          "rate-limited",
+          "unavailable",
+          "rate-limited",
+          "provider-error",
+          "provider-error",
+          "ok",
+          "rate-limited",
+          "provider-error"
+        ],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 5000, 10000, 15000, 16000, 20000, 21000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 5000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 15000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 16000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 20000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288400000,
+          "refreshInterval": 5000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 25,
+        "script": ["ok", "ok", "provider-error", "unavailable", "ok", "ok", "ok"],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 25000, 50000, 51000, 75000, 100000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 25000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 25000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288425000,
+              "refreshInterval": 25000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 51000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288425000,
+              "refreshInterval": 25000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 75000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288475000,
+              "refreshInterval": 25000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 100000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288500000,
+              "refreshInterval": 25000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288500000,
+          "refreshInterval": 25000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 57,
+        "script": ["unavailable", "rate-limited", "unavailable"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 57000, 58000, 114000, 171000],
+        "statuses": [
+          {
+            "at": 114000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288514000,
+              "refreshInterval": 57000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 171000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288571000,
+              "refreshInterval": 57000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288571000,
+          "refreshInterval": 57000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 46,
+        "script": [
+          "provider-error",
+          "ok",
+          "rate-limited",
+          "unavailable",
+          "provider-error",
+          "provider-error",
+          "provider-error",
+          "rate-limited",
+          "unavailable",
+          "unavailable",
+          "rate-limited"
+        ],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 1000, 46000, 47000, 92000, 93000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 46000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 47000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 46000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 92000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 46000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288401000,
+          "refreshInterval": 46000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 20,
+        "script": [
+          "ok",
+          "provider-error",
+          "ok",
+          "provider-error",
+          "unavailable",
+          "unavailable",
+          "provider-error",
+          "provider-error",
+          "ok",
+          "provider-error"
+        ],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 20000, 21000, 40000, 41000, 60000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 20000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 21000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288421000,
+              "refreshInterval": 20000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 41000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288421000,
+              "refreshInterval": 20000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288421000,
+          "refreshInterval": 20000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 58,
+        "script": [
+          "provider-error",
+          "ok",
+          "unavailable",
+          "provider-error",
+          "provider-error",
+          "provider-error",
+          "unavailable",
+          "unavailable"
+        ],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 1000, 58000, 116000, 117000, 119000, 123000, 174000, 232000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 58000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 116000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 123000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 232000,
+            "step": "recompute",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 232000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288632000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288632000,
+          "refreshInterval": 58000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 18,
+        "script": [
+          "ok",
+          "provider-error",
+          "rate-limited",
+          "rate-limited",
+          "ok",
+          "ok",
+          "unavailable",
+          "unavailable",
+          "provider-error",
+          "unavailable",
+          "unavailable"
+        ],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 18000, 19000, 21000, 25000, 36000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 18000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 25000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288425000,
+              "refreshInterval": 18000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 36000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288436000,
+              "refreshInterval": 18000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288436000,
+          "refreshInterval": 18000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 35,
+        "script": [
+          "provider-error",
+          "unavailable",
+          "rate-limited",
+          "provider-error",
+          "provider-error",
+          "unavailable",
+          "provider-error",
+          "ok",
+          "provider-error",
+          "unavailable"
+        ],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 1000, 35000, 36000],
+        "statuses": [],
+        "final": {
+          "lastSuccessfulRefresh": null,
+          "refreshInterval": 35000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 28,
+        "script": ["rate-limited", "provider-error", "rate-limited", "unavailable"],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 7000, 28000, 56000, 84000, 112000],
+        "statuses": [
+          {
+            "at": 28000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288428000,
+              "refreshInterval": 28000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 56000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288456000,
+              "refreshInterval": 28000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 84000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288484000,
+              "refreshInterval": 28000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 112000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288512000,
+              "refreshInterval": 28000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288512000,
+          "refreshInterval": 28000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 14,
+        "script": ["unavailable", "ok", "ok", "unavailable", "ok", "provider-error"],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 14000, 28000],
+        "statuses": [
+          {
+            "at": 14000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288414000,
+              "refreshInterval": 14000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 28000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288428000,
+              "refreshInterval": 14000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288428000,
+          "refreshInterval": 14000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 5,
+        "script": [
+          "ok",
+          "unavailable",
+          "ok",
+          "provider-error",
+          "ok",
+          "unavailable",
+          "provider-error",
+          "rate-limited",
+          "unavailable",
+          "provider-error"
+        ],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 5000, 10000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 5000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 10000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288410000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288410000,
+          "refreshInterval": 5000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 37,
+        "script": ["ok", "ok"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 37000, 74000, 111000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 37000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 37000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288437000,
+              "refreshInterval": 37000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 74000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288474000,
+              "refreshInterval": 37000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 111000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288511000,
+              "refreshInterval": 37000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288511000,
+          "refreshInterval": 37000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 15,
+        "script": [
+          "provider-error",
+          "provider-error",
+          "unavailable",
+          "rate-limited",
+          "provider-error",
+          "ok",
+          "provider-error",
+          "provider-error",
+          "rate-limited",
+          "ok",
+          "rate-limited"
+        ],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 15000, 16000, 18000, 30000, 31000, 33000, 37000, 45000, 46000],
+        "statuses": [
+          {
+            "at": 18000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288418000,
+              "refreshInterval": 15000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 37000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288437000,
+              "refreshInterval": 15000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 46000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288446000,
+              "refreshInterval": 15000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288446000,
+          "refreshInterval": 15000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 55,
+        "script": [
+          "provider-error",
+          "unavailable",
+          "rate-limited",
+          "unavailable",
+          "provider-error",
+          "unavailable",
+          "ok",
+          "unavailable",
+          "unavailable",
+          "unavailable",
+          "unavailable",
+          "ok"
+        ],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 1000, 55000, 56000, 110000, 111000],
+        "statuses": [],
+        "final": {
+          "lastSuccessfulRefresh": null,
+          "refreshInterval": 55000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 57,
+        "script": ["ok", "ok", "unavailable", "rate-limited", "unavailable", "rate-limited"],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 57000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 57000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 57000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288457000,
+              "refreshInterval": 57000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288457000,
+          "refreshInterval": 57000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 6,
+        "script": [
+          "provider-error",
+          "ok",
+          "provider-error",
+          "rate-limited",
+          "unavailable",
+          "rate-limited"
+        ],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 6000, 7000, 9000, 12000, 13000, 18000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 9000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 12000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 13000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288413000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 18000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288418000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288418000,
+          "refreshInterval": 6000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 5,
+        "script": [
+          "provider-error",
+          "unavailable",
+          "provider-error",
+          "rate-limited",
+          "ok",
+          "unavailable",
+          "unavailable"
+        ],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 1000, 5000, 6000, 8000, 10000],
+        "statuses": [
+          {
+            "at": 8000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288408000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 10000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288408000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288408000,
+          "refreshInterval": 5000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 30,
+        "script": ["rate-limited", "rate-limited", "provider-error", "provider-error"],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 7000, 15000, 30000],
+        "statuses": [
+          {
+            "at": 15000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288415000,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 30000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288430000,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288430000,
+          "refreshInterval": 30000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 9,
+        "script": [
+          "rate-limited",
+          "ok",
+          "rate-limited",
+          "ok",
+          "rate-limited",
+          "provider-error",
+          "ok"
+        ],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 9000, 10000, 18000, 19000, 21000, 27000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 10000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288410000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 21000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288421000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 27000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288427000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288427000,
+          "refreshInterval": 9000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 8,
+        "script": ["unavailable", "provider-error", "provider-error", "ok", "ok", "rate-limited"],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 8000, 9000],
+        "statuses": [],
+        "final": {
+          "lastSuccessfulRefresh": null,
+          "refreshInterval": 8000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 44,
+        "script": [
+          "provider-error",
+          "ok",
+          "rate-limited",
+          "provider-error",
+          "unavailable",
+          "rate-limited",
+          "ok",
+          "ok",
+          "rate-limited"
+        ],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 1000, 44000, 45000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 44000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288401000,
+          "refreshInterval": 44000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 6,
+        "script": [
+          "provider-error",
+          "provider-error",
+          "unavailable",
+          "provider-error",
+          "unavailable",
+          "unavailable",
+          "unavailable",
+          "ok",
+          "rate-limited",
+          "rate-limited",
+          "ok"
+        ],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 6000, 7000, 12000, 18000],
+        "statuses": [],
+        "final": {
+          "lastSuccessfulRefresh": null,
+          "refreshInterval": 6000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 9,
+        "script": ["provider-error", "ok", "rate-limited"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 9000, 10000, 18000, 27000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 10000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288410000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 18000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288418000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 27000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288427000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288427000,
+          "refreshInterval": 9000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 7,
+        "script": [
+          "rate-limited",
+          "unavailable",
+          "unavailable",
+          "provider-error",
+          "provider-error",
+          "provider-error",
+          "provider-error",
+          "ok",
+          "unavailable",
+          "unavailable",
+          "ok",
+          "ok"
+        ],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 1000, 7000],
+        "statuses": [],
+        "final": {
+          "lastSuccessfulRefresh": null,
+          "refreshInterval": 7000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 50,
+        "script": ["ok", "provider-error", "ok", "provider-error"],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 50000, 51000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 50000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 51000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288451000,
+              "refreshInterval": 50000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288451000,
+          "refreshInterval": 50000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 41,
+        "script": ["rate-limited", "provider-error", "rate-limited", "rate-limited"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 7000, 15000, 41000, 82000, 123000],
+        "statuses": [
+          {
+            "at": 15000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288415000,
+              "refreshInterval": 41000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 41000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288441000,
+              "refreshInterval": 41000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 82000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288482000,
+              "refreshInterval": 41000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 123000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288523000,
+              "refreshInterval": 41000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288523000,
+          "refreshInterval": 41000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 31,
+        "script": ["provider-error", "ok"],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 1000, 31000, 62000, 93000, 124000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 31000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 31000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288431000,
+              "refreshInterval": 31000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 62000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288462000,
+              "refreshInterval": 31000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 93000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288493000,
+              "refreshInterval": 31000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 124000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288524000,
+              "refreshInterval": 31000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288524000,
+          "refreshInterval": 31000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 7,
+        "script": [
+          "rate-limited",
+          "unavailable",
+          "provider-error",
+          "rate-limited",
+          "rate-limited",
+          "rate-limited",
+          "provider-error",
+          "provider-error"
+        ],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 7000, 8000, 10000, 14000, 15000, 17000, 21000],
+        "statuses": [
+          {
+            "at": 21000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288421000,
+              "refreshInterval": 7000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288421000,
+          "refreshInterval": 7000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 5,
+        "script": [
+          "rate-limited",
+          "unavailable",
+          "unavailable",
+          "ok",
+          "rate-limited",
+          "provider-error",
+          "provider-error",
+          "rate-limited",
+          "rate-limited",
+          "ok",
+          "provider-error",
+          "ok"
+        ],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 5000, 10000, 15000, 16000],
+        "statuses": [
+          {
+            "at": 10000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288410000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288410000,
+          "refreshInterval": 5000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 44,
+        "script": ["provider-error", "rate-limited"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 44000, 88000, 132000],
+        "statuses": [
+          {
+            "at": 3000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288403000,
+              "refreshInterval": 44000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 44000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288444000,
+              "refreshInterval": 44000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 88000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288488000,
+              "refreshInterval": 44000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 132000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288532000,
+              "refreshInterval": 44000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288532000,
+          "refreshInterval": 44000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 45,
+        "script": ["provider-error", "ok", "rate-limited", "provider-error"],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 1000, 45000, 46000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 45000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288401000,
+          "refreshInterval": 45000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 44,
+        "script": [
+          "rate-limited",
+          "rate-limited",
+          "rate-limited",
+          "unavailable",
+          "rate-limited",
+          "ok",
+          "ok"
+        ],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 7000, 44000, 45000, 88000, 132000, 176000],
+        "statuses": [
+          {
+            "at": 45000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288445000,
+              "refreshInterval": 44000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 88000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288488000,
+              "refreshInterval": 44000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 132000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288532000,
+              "refreshInterval": 44000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 176000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288576000,
+              "refreshInterval": 44000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288576000,
+          "refreshInterval": 44000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 60,
+        "script": [
+          "unavailable",
+          "unavailable",
+          "ok",
+          "provider-error",
+          "ok",
+          "rate-limited",
+          "ok",
+          "rate-limited",
+          "provider-error"
+        ],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 60000, 120000, 180000, 181000, 240000, 241000],
+        "statuses": [
+          {
+            "at": 120000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288520000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 181000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288581000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 241000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288641000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288641000,
+          "refreshInterval": 60000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 49,
+        "script": [
+          "ok",
+          "provider-error",
+          "unavailable",
+          "provider-error",
+          "ok",
+          "rate-limited",
+          "unavailable",
+          "ok",
+          "ok",
+          "rate-limited"
+        ],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 49000, 50000, 98000, 99000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 49000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 50000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 49000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 98000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 49000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 99000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288499000,
+              "refreshInterval": 49000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288499000,
+          "refreshInterval": 49000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 37,
+        "script": [
+          "ok",
+          "rate-limited",
+          "unavailable",
+          "provider-error",
+          "ok",
+          "rate-limited",
+          "provider-error",
+          "rate-limited"
+        ],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 37000, 38000, 74000, 75000, 111000, 112000, 114000, 118000, 148000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 37000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 38000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 37000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 74000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 37000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 75000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288475000,
+              "refreshInterval": 37000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 118000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288518000,
+              "refreshInterval": 37000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 148000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288548000,
+              "refreshInterval": 37000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288548000,
+          "refreshInterval": 37000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 38,
+        "script": [
+          "rate-limited",
+          "rate-limited",
+          "rate-limited",
+          "rate-limited",
+          "unavailable",
+          "unavailable",
+          "rate-limited",
+          "provider-error",
+          "ok"
+        ],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 7000, 15000, 38000],
+        "statuses": [],
+        "final": {
+          "lastSuccessfulRefresh": null,
+          "refreshInterval": 38000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 8,
+        "script": [
+          "unavailable",
+          "ok",
+          "unavailable",
+          "ok",
+          "rate-limited",
+          "ok",
+          "unavailable",
+          "ok",
+          "provider-error"
+        ],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 8000],
+        "statuses": [
+          {
+            "at": 8000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288408000,
+              "refreshInterval": 8000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288408000,
+          "refreshInterval": 8000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 34,
+        "script": [
+          "unavailable",
+          "ok",
+          "ok",
+          "ok",
+          "unavailable",
+          "ok",
+          "unavailable",
+          "provider-error",
+          "ok",
+          "ok",
+          "rate-limited"
+        ],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 34000],
+        "statuses": [
+          {
+            "at": 34000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288434000,
+              "refreshInterval": 34000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288434000,
+          "refreshInterval": 34000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 56,
+        "script": [
+          "unavailable",
+          "ok",
+          "ok",
+          "ok",
+          "ok",
+          "unavailable",
+          "unavailable",
+          "provider-error",
+          "rate-limited"
+        ],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 56000],
+        "statuses": [
+          {
+            "at": 56000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288456000,
+              "refreshInterval": 56000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288456000,
+          "refreshInterval": 56000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 27,
+        "script": ["ok", "rate-limited"],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 27000, 28000, 54000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 27000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 28000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288428000,
+              "refreshInterval": 27000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 54000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288454000,
+              "refreshInterval": 27000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288454000,
+          "refreshInterval": 27000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 58,
+        "script": ["ok", "provider-error"],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 58000, 59000, 116000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 59000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288459000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 116000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288516000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288516000,
+          "refreshInterval": 58000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 6,
+        "script": [
+          "ok",
+          "unavailable",
+          "provider-error",
+          "provider-error",
+          "unavailable",
+          "rate-limited",
+          "rate-limited",
+          "unavailable",
+          "rate-limited",
+          "unavailable"
+        ],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 6000, 12000, 13000, 15000, 18000, 19000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 6000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 12000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 15000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 18000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288400000,
+          "refreshInterval": 6000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 55,
+        "script": ["rate-limited", "ok", "unavailable", "ok", "ok"],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 1000, 55000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 55000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 55000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 55000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288401000,
+          "refreshInterval": 55000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 7,
+        "script": [
+          "rate-limited",
+          "ok",
+          "ok",
+          "unavailable",
+          "unavailable",
+          "ok",
+          "unavailable",
+          "provider-error"
+        ],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 1000, 7000, 14000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 7000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 7000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288407000,
+              "refreshInterval": 7000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 14000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288407000,
+              "refreshInterval": 7000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288407000,
+          "refreshInterval": 7000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 9,
+        "script": [
+          "ok",
+          "rate-limited",
+          "ok",
+          "provider-error",
+          "rate-limited",
+          "rate-limited",
+          "ok",
+          "ok",
+          "rate-limited",
+          "rate-limited",
+          "unavailable",
+          "unavailable"
+        ],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 9000, 10000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 10000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288410000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288410000,
+          "refreshInterval": 9000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 55,
+        "script": ["provider-error", "ok", "ok", "unavailable"],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 1000, 55000, 110000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 55000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 55000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288455000,
+              "refreshInterval": 55000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 110000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288455000,
+              "refreshInterval": 55000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288455000,
+          "refreshInterval": 55000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 59,
+        "script": [
+          "rate-limited",
+          "unavailable",
+          "rate-limited",
+          "rate-limited",
+          "ok",
+          "unavailable",
+          "rate-limited",
+          "unavailable",
+          "provider-error",
+          "rate-limited",
+          "ok"
+        ],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 1000, 59000, 60000, 62000, 118000],
+        "statuses": [
+          {
+            "at": 62000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288462000,
+              "refreshInterval": 59000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 118000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288462000,
+              "refreshInterval": 59000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288462000,
+          "refreshInterval": 59000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 5,
+        "script": ["rate-limited", "ok", "rate-limited", "provider-error"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 5000, 6000, 8000, 10000, 15000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 8000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288408000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 10000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288410000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 15000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288415000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288415000,
+          "refreshInterval": 5000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 58,
+        "script": ["unavailable", "rate-limited"],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 58000, 59000, 116000, 174000, 232000],
+        "statuses": [
+          {
+            "at": 59000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288459000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 116000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288516000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 174000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288574000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 232000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288632000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288632000,
+          "refreshInterval": 58000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 42,
+        "script": ["unavailable", "rate-limited"],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 42000, 43000, 84000, 126000, 168000],
+        "statuses": [
+          {
+            "at": 43000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288443000,
+              "refreshInterval": 42000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 84000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288484000,
+              "refreshInterval": 42000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 126000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288526000,
+              "refreshInterval": 42000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 168000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288568000,
+              "refreshInterval": 42000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288568000,
+          "refreshInterval": 42000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 11,
+        "script": [
+          "provider-error",
+          "rate-limited",
+          "provider-error",
+          "unavailable",
+          "ok",
+          "provider-error"
+        ],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 7000, 11000, 22000, 23000],
+        "statuses": [
+          {
+            "at": 11000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288411000,
+              "refreshInterval": 11000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 23000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288423000,
+              "refreshInterval": 11000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288423000,
+          "refreshInterval": 11000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 8,
+        "script": ["rate-limited", "rate-limited"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 8000, 16000, 24000],
+        "statuses": [
+          {
+            "at": 3000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288403000,
+              "refreshInterval": 8000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 8000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288408000,
+              "refreshInterval": 8000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 16000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288416000,
+              "refreshInterval": 8000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 24000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288424000,
+              "refreshInterval": 8000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288424000,
+          "refreshInterval": 8000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 54,
+        "script": ["provider-error", "ok", "ok", "ok", "unavailable", "unavailable"],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 1000, 54000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 54000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 54000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288454000,
+              "refreshInterval": 54000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288454000,
+          "refreshInterval": 54000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 40,
+        "script": ["ok", "unavailable", "ok", "provider-error", "unavailable", "ok", "ok"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 40000, 80000, 120000, 121000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 40000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 40000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 40000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 80000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288480000,
+              "refreshInterval": 40000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 121000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288480000,
+              "refreshInterval": 40000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288480000,
+          "refreshInterval": 40000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 31,
+        "script": [
+          "unavailable",
+          "rate-limited",
+          "ok",
+          "rate-limited",
+          "provider-error",
+          "ok",
+          "unavailable",
+          "rate-limited"
+        ],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 31000, 32000],
+        "statuses": [
+          {
+            "at": 32000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288432000,
+              "refreshInterval": 31000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288432000,
+          "refreshInterval": 31000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 6,
+        "script": [
+          "unavailable",
+          "unavailable",
+          "rate-limited",
+          "ok",
+          "provider-error",
+          "ok",
+          "ok",
+          "rate-limited"
+        ],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 6000, 12000, 13000, 18000, 19000, 24000],
+        "statuses": [
+          {
+            "at": 13000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288413000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 19000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288419000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 24000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288424000,
+              "refreshInterval": 6000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288424000,
+          "refreshInterval": 6000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 10,
+        "script": ["provider-error"],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 1000, 10000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 10000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 10000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288410000,
+              "refreshInterval": 10000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288410000,
+          "refreshInterval": 10000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 9,
+        "script": [
+          "unavailable",
+          "rate-limited",
+          "rate-limited",
+          "ok",
+          "unavailable",
+          "unavailable"
+        ],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 9000, 10000, 12000, 18000, 27000],
+        "statuses": [
+          {
+            "at": 12000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288412000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 18000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288412000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288412000,
+          "refreshInterval": 9000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 44,
+        "script": ["rate-limited", "rate-limited", "ok", "unavailable"],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 44000],
+        "statuses": [
+          {
+            "at": 3000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288403000,
+              "refreshInterval": 44000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 44000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288403000,
+              "refreshInterval": 44000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288403000,
+          "refreshInterval": 44000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 60,
+        "script": ["rate-limited", "provider-error"],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 60000, 120000, 180000, 240000],
+        "statuses": [
+          {
+            "at": 3000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288403000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 60000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288460000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 120000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288520000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 180000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288580000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 240000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288640000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288640000,
+          "refreshInterval": 60000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 23,
+        "script": ["provider-error", "rate-limited", "provider-error", "ok"],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 7000, 23000],
+        "statuses": [
+          {
+            "at": 7000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288407000,
+              "refreshInterval": 23000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 23000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288423000,
+              "refreshInterval": 23000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288423000,
+          "refreshInterval": 23000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 26,
+        "script": ["unavailable"],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 26000, 52000, 78000, 104000],
+        "statuses": [
+          {
+            "at": 26000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288426000,
+              "refreshInterval": 26000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 52000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288452000,
+              "refreshInterval": 26000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 78000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288478000,
+              "refreshInterval": 26000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 104000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288504000,
+              "refreshInterval": 26000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288504000,
+          "refreshInterval": 26000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 52,
+        "script": ["rate-limited", "provider-error", "rate-limited"],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 7000, 52000, 104000],
+        "statuses": [
+          {
+            "at": 7000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288407000,
+              "refreshInterval": 52000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 52000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288452000,
+              "refreshInterval": 52000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 104000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288504000,
+              "refreshInterval": 52000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288504000,
+          "refreshInterval": 52000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 22,
+        "script": [
+          "unavailable",
+          "provider-error",
+          "ok",
+          "rate-limited",
+          "rate-limited",
+          "ok",
+          "ok",
+          "provider-error"
+        ],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 22000, 23000, 44000, 45000, 47000, 66000, 88000, 89000],
+        "statuses": [
+          {
+            "at": 23000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288423000,
+              "refreshInterval": 22000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 47000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288447000,
+              "refreshInterval": 22000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 66000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288466000,
+              "refreshInterval": 22000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 89000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288489000,
+              "refreshInterval": 22000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288489000,
+          "refreshInterval": 22000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 5,
+        "script": ["provider-error"],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 1000, 5000, 10000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 5000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288405000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 10000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288410000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288410000,
+          "refreshInterval": 5000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 60,
+        "script": [
+          "rate-limited",
+          "unavailable",
+          "rate-limited",
+          "provider-error",
+          "ok",
+          "provider-error",
+          "ok"
+        ],
+        "intervals": 2
+      },
+      "output": {
+        "calls": [0, 1000, 60000, 61000, 63000, 120000, 121000],
+        "statuses": [
+          {
+            "at": 63000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288463000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 121000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288521000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288521000,
+          "refreshInterval": 60000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 60,
+        "script": [
+          "provider-error",
+          "unavailable",
+          "rate-limited",
+          "ok",
+          "unavailable",
+          "rate-limited",
+          "unavailable",
+          "rate-limited",
+          "provider-error"
+        ],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 1000, 60000, 61000, 120000, 180000, 181000, 240000, 241000],
+        "statuses": [
+          {
+            "at": 61000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288461000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 120000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288461000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 180000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288461000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 181000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288461000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 240000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288461000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288461000,
+          "refreshInterval": 60000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 57,
+        "script": [
+          "unavailable",
+          "unavailable",
+          "rate-limited",
+          "rate-limited",
+          "unavailable",
+          "rate-limited",
+          "unavailable",
+          "rate-limited"
+        ],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 57000, 114000, 115000, 117000, 171000, 172000, 228000, 229000],
+        "statuses": [
+          {
+            "at": 229000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288629000,
+              "refreshInterval": 57000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288629000,
+          "refreshInterval": 57000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 47,
+        "script": ["unavailable", "ok"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 47000, 94000, 141000],
+        "statuses": [
+          {
+            "at": 47000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288447000,
+              "refreshInterval": 47000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 94000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288494000,
+              "refreshInterval": 47000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 141000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288541000,
+              "refreshInterval": 47000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288541000,
+          "refreshInterval": 47000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 17,
+        "script": [
+          "unavailable",
+          "rate-limited",
+          "ok",
+          "provider-error",
+          "rate-limited",
+          "rate-limited",
+          "unavailable",
+          "unavailable",
+          "ok"
+        ],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 17000, 18000],
+        "statuses": [
+          {
+            "at": 18000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288418000,
+              "refreshInterval": 17000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288418000,
+          "refreshInterval": 17000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 34,
+        "script": ["ok", "unavailable", "provider-error", "ok"],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 34000, 68000, 69000, 102000, 136000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 34000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 34000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 34000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 68000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 34000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 69000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288469000,
+              "refreshInterval": 34000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 102000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288502000,
+              "refreshInterval": 34000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 136000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288536000,
+              "refreshInterval": 34000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288536000,
+          "refreshInterval": 34000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 55,
+        "script": ["rate-limited", "ok", "rate-limited"],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 1000, 55000, 56000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 55000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 56000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288456000,
+              "refreshInterval": 55000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288456000,
+          "refreshInterval": 55000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 55,
+        "script": [
+          "ok",
+          "ok",
+          "unavailable",
+          "provider-error",
+          "unavailable",
+          "unavailable",
+          "ok",
+          "provider-error",
+          "ok",
+          "unavailable",
+          "ok"
+        ],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 55000, 110000, 165000, 166000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 55000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 55000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288455000,
+              "refreshInterval": 55000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 110000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288455000,
+              "refreshInterval": 55000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 165000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288455000,
+              "refreshInterval": 55000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 166000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288455000,
+              "refreshInterval": 55000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288455000,
+          "refreshInterval": 55000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 50,
+        "script": [
+          "provider-error",
+          "provider-error",
+          "rate-limited",
+          "unavailable",
+          "ok",
+          "ok",
+          "rate-limited",
+          "rate-limited",
+          "unavailable"
+        ],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 7000, 50000, 100000, 150000, 151000, 153000, 200000],
+        "statuses": [
+          {
+            "at": 50000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288450000,
+              "refreshInterval": 50000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 100000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288500000,
+              "refreshInterval": 50000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 153000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288500000,
+              "refreshInterval": 50000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 200000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288600000,
+              "refreshInterval": 50000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288600000,
+          "refreshInterval": 50000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 23,
+        "script": ["provider-error", "ok", "ok", "ok", "provider-error", "unavailable", "ok"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 23000, 46000, 69000, 70000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 23000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 23000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288423000,
+              "refreshInterval": 23000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 46000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288446000,
+              "refreshInterval": 23000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 70000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288446000,
+              "refreshInterval": 23000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288446000,
+          "refreshInterval": 23000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 9,
+        "script": [
+          "rate-limited",
+          "unavailable",
+          "ok",
+          "provider-error",
+          "unavailable",
+          "ok",
+          "ok",
+          "unavailable",
+          "ok",
+          "provider-error",
+          "ok",
+          "rate-limited"
+        ],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 1000, 9000, 18000, 19000, 27000, 36000],
+        "statuses": [
+          {
+            "at": 9000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288409000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 19000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288409000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 27000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288427000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 36000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288436000,
+              "refreshInterval": 9000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288436000,
+          "refreshInterval": 9000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 5,
+        "script": ["provider-error", "rate-limited"],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 1000, 3000, 5000, 10000, 15000, 20000],
+        "statuses": [
+          {
+            "at": 3000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288403000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 5000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288405000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 10000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288410000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 15000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288415000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 20000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288420000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288420000,
+          "refreshInterval": 5000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 58,
+        "script": ["rate-limited", "ok", "ok", "rate-limited"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 58000, 116000, 117000, 174000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 58000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288458000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 117000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288517000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 174000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288574000,
+              "refreshInterval": 58000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288574000,
+          "refreshInterval": 58000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 5,
+        "script": ["rate-limited", "ok", "rate-limited", "unavailable"],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 1000, 5000, 6000, 10000, 15000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 6000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 10000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288410000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 15000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288415000,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288415000,
+          "refreshInterval": 5000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 58,
+        "script": [
+          "unavailable",
+          "rate-limited",
+          "rate-limited",
+          "unavailable",
+          "ok",
+          "rate-limited"
+        ],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 58000, 59000],
+        "statuses": [],
+        "final": {
+          "lastSuccessfulRefresh": null,
+          "refreshInterval": 58000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 20,
+        "script": [
+          "rate-limited",
+          "ok",
+          "provider-error",
+          "unavailable",
+          "unavailable",
+          "provider-error",
+          "rate-limited",
+          "rate-limited",
+          "unavailable",
+          "unavailable",
+          "provider-error",
+          "ok"
+        ],
+        "intervals": 4
+      },
+      "output": {
+        "calls": [0, 1000, 20000, 21000, 40000, 60000, 61000, 63000, 67000, 80000],
+        "statuses": [
+          {
+            "at": 1000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 20000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 21000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 20000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 60000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 20000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 67000,
+            "step": "status",
+            "status": {
+              "lastSuccessfulRefresh": 1796288401000,
+              "refreshInterval": 20000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288401000,
+          "refreshInterval": 20000,
+          "readRequestsFailing": false,
+          "unavailable": true,
+          "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": [
+          {
+            "kind": "connection-error",
+            "connectionId": "scheduled",
+            "cause": "authentication",
+            "problem": "The provider rejected the authentication of the Cloud_Connection: denied"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 23,
+        "script": [
+          "unavailable",
+          "ok",
+          "ok",
+          "rate-limited",
+          "provider-error",
+          "ok",
+          "unavailable",
+          "unavailable"
+        ],
+        "intervals": 3
+      },
+      "output": {
+        "calls": [0, 23000, 46000, 69000, 70000],
+        "statuses": [
+          {
+            "at": 23000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288423000,
+              "refreshInterval": 23000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "at": 46000,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288446000,
+              "refreshInterval": 23000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288446000,
+          "refreshInterval": 23000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    },
+    {
+      "input": {
+        "intervalSeconds": 41,
+        "script": [
+          "ok",
+          "provider-error",
+          "provider-error",
+          "ok",
+          "rate-limited",
+          "ok",
+          "ok",
+          "provider-error"
+        ],
+        "intervals": 1
+      },
+      "output": {
+        "calls": [0, 41000, 42000],
+        "statuses": [
+          {
+            "at": 0,
+            "step": "full-refresh",
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 41000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "final": {
+          "lastSuccessfulRefresh": 1796288400000,
+          "refreshInterval": 41000,
+          "readRequestsFailing": false,
+          "unavailable": false,
+          "lastActivityRead": null,
+          "activityIntervalSeconds": 0
+        },
+        "connectionErrors": []
+      }
+    }
+  ]
+}

@@ -103,6 +103,11 @@ export const AUTH_PATHS = Object.freeze({
   cloudSignInCallback: "/auth/cloud/callback",
   /** POST: the User's choice where the provider offers several roles. */
   cloudSignInChoose: "/auth/cloud/choose",
+  /**
+   * GET: the first page of the Cloud_Sign_In popup for one ConnectionDraft, a Cloud_Connection
+   * that an Administrator is creating (keyless-connections design choice 5).
+   */
+  cloudSignInDraftStart: "/auth/cloud/drafts/:draftId/start",
 } as const);
 
 /** The User's own Session routes and the Cloud_Identity route, all under `/api/`. */
@@ -144,6 +149,10 @@ export const ADMIN_ROUTES = Object.freeze({
   topologyExport: "/api/admin/topology-definitions/:connectionId/:regionName",
   /** GET: the `AdminRecordsResponse` (design choice 15). */
   records: "/api/admin/records",
+  /** GET: the `ConnectionSetupView` (keyless-connections design choice 16). */
+  connectionSetup: "/api/admin/connection-setup",
+  /** POST: create a ConnectionDraft; answers the `ConnectionDraftCreated` (keyless-connections design choice 5). */
+  connectionDrafts: "/api/admin/connection-drafts",
 } as const);
 
 /**
@@ -179,6 +188,11 @@ export interface CloudIdentityStatus {
   state: "none" | "connected" | "expired";
   /** The name of the Cloud_Identity as the provider reports it; absent for `none`. */
   identityName?: string;
+  /**
+   * Set only for a Quick_Connect Cloud_Connection in the No_Reader state, so that the AccountPanel
+   * shows the reason beside the Cloud_Sign_In control (keyless-connections design choice 8).
+   */
+  noReader?: true;
 }
 
 /** What the Rackwalk_Client learns of its Session at start and at each reload (Req 1.15, 2.5, 3.9). */
@@ -206,6 +220,18 @@ export const CLOUD_IDENTITIES_MESSAGE_TYPE = "cloud-identities";
 /** The `type` of the CloudSignInResultMessage. */
 export const CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE = "cloud-sign-in-result";
 
+/** The `type` of the CloudSignInProgressMessage. */
+export const CLOUD_SIGN_IN_PROGRESS_MESSAGE_TYPE = "cloud-sign-in-progress";
+
+/**
+ * What a Cloud_Sign_In is for: the Cloud_Identity of a saved Cloud_Connection, or a ConnectionDraft
+ * that an Administrator is creating (keyless-connections design choice 5). Exactly one of the two
+ * identifiers is present.
+ */
+export type CloudSignInTarget =
+  | { connectionId: ConnectionId; draftId?: never }
+  | { draftId: string; connectionId?: never };
+
 /**
  * Sent on the State_Sync socket when a Cloud_Identity of the Session is connected, disconnected, or
  * marked as expired (Req 3.9).
@@ -219,12 +245,38 @@ export interface CloudIdentitiesMessage {
  * Sent on the State_Sync socket when a Cloud_Sign_In of the Session ends; `reason` is the reason
  * that the provider gives for a failed or cancelled one (Req 3.11).
  */
-export interface CloudSignInResultMessage {
+export type CloudSignInResultMessage = CloudSignInTarget & {
   type: typeof CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE;
-  connectionId: ConnectionId;
   outcome: "connected" | "failed";
   reason?: string;
-}
+  /**
+   * The admin consent address of the Rackwalk_Entra_App for a failed Azure Cloud_Sign_In whose
+   * tenant requires admin consent (keyless-connections design choice 13).
+   */
+  adminConsentUrl?: string;
+  /**
+   * The label of the account and role, or tenant and subscription, that a ConnectionDraft's
+   * Cloud_Sign_In chose (keyless-connections design choice 5).
+   */
+  selectionLabel?: string;
+};
+
+/**
+ * Sent on the State_Sync socket while a Cloud_Sign_In waits at the provider (keyless-connections
+ * design choice 2): in the `approve` stage with the user code that the provider page shows and the
+ * time at which the approval expires, and in the `choose` stage with the choices that the
+ * Rackwalk_Client shows in the opener and the pending identifier to post the choice with.
+ */
+export type CloudSignInProgressMessage = CloudSignInTarget & {
+  type: typeof CLOUD_SIGN_IN_PROGRESS_MESSAGE_TYPE;
+} & (
+    | { stage: "approve"; userCode: string; expiresAt: number }
+    | {
+        stage: "choose";
+        pendingId: string;
+        choices: { id: string; label: string }[];
+      }
+  );
 
 // ---------------------------------------------------------------------------------------------
 // Compile-time checks
@@ -251,6 +303,8 @@ type SessionInfoIsJson = ExpectTrue<IsJson<SessionInfo>>;
 type IdentitiesMessageIsJson = ExpectTrue<IsJson<CloudIdentitiesMessage>>;
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
 type SignInResultMessageIsJson = ExpectTrue<IsJson<CloudSignInResultMessage>>;
+// biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.
+type SignInProgressMessageIsJson = ExpectTrue<IsJson<CloudSignInProgressMessage>>;
 // The status holds scalars at every field apart from `signIn`, which holds the descriptor or null,
 // so it cannot carry credentials or a Secret_Reference (Req 3.4).
 // biome-ignore lint/correctness/noUnusedVariables: compile-time check, read by tsc only.

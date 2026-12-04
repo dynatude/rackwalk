@@ -20,6 +20,7 @@
 // socket whose upgrade the access gate found a Session for.
 import {
   type CloudIdentitiesMessage,
+  type CloudSignInProgressMessage,
   type CloudSignInResultMessage,
   type OperationUpdateMessage,
   SESSION_ENDED_CLOSE_CODE,
@@ -46,11 +47,13 @@ export interface SessionSocket extends HubClient {
 
 /**
  * A session message that `send` pushes to the sockets of a Session: the Cloud_Identity status, a
- * Cloud_Sign_In result, or a change of one of the Session's Operations (vm-operations Req 5.22).
+ * Cloud_Sign_In result or progress (keyless-connections design choice 2), or a change of one of the
+ * Session's Operations (vm-operations Req 5.22).
  */
 export type SessionMessage =
   | CloudIdentitiesMessage
   | CloudSignInResultMessage
+  | CloudSignInProgressMessage
   | OperationUpdateMessage;
 
 export interface SessionClientsOptions {

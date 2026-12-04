@@ -1,0 +1,5870 @@
+{
+  "property": "For any sequence of opens, lookups, updates, takes, Session ends, and elapsed times, the pending Cloud_Sign_In store answers as F: a 10-minute life, at most 1,000 with the oldest dropped first, and a lookup only from the starting Session (criterion 3.6).",
+  "seed": 20261211,
+  "cases": [
+    {
+      "input": [
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 5
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 4,
+          "state": "begun"
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": false,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 3,
+          "state": "choose"
+        },
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "advance",
+          "ms": 91940
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 5,
+          "state": "choose"
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 5
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        }
+      ],
+      "output": [
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": false,
+          "size": 2
+        },
+        {
+          "result": {
+            "ref": 0,
+            "session": 0,
+            "connectionId": "aws-prod",
+            "flowState": null,
+            "createdAt": 91940
+          },
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 6
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 1
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 6
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 2
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "end-session",
+          "session": 0
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": {
+            "ref": 0,
+            "session": 1,
+            "connectionId": "aws-prod",
+            "flowState": null,
+            "createdAt": 0
+          },
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": {
+            "ref": 2,
+            "session": 2,
+            "connectionId": "azure-dev",
+            "flowState": null,
+            "createdAt": 0
+          },
+          "size": 2
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 2
+        },
+        {
+          "op": "advance",
+          "ms": 600073
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 2
+        },
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 2
+        },
+        {
+          "op": "advance",
+          "ms": 600070
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 3
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 4
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 4
+        },
+        {
+          "op": "advance",
+          "ms": 599786
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 3,
+          "state": "device"
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "open-many",
+          "session": 2,
+          "count": 999
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 999
+        },
+        {
+          "result": null,
+          "size": 1000
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 1
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 2,
+          "state": "device"
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 2
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 0,
+          "state": "choose"
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "end-session",
+          "session": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": true,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 91477
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 5
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 2
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 4
+        },
+        {
+          "op": "advance",
+          "ms": 600415
+        },
+        {
+          "op": "advance",
+          "ms": 601000
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 5
+        },
+        {
+          "op": "open-many",
+          "session": 1,
+          "count": 1010
+        },
+        {
+          "op": "end-session",
+          "session": 2
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "end-session",
+          "session": 2
+        },
+        {
+          "op": "advance",
+          "ms": 600108
+        },
+        {
+          "op": "advance",
+          "ms": 92914
+        },
+        {
+          "op": "open-many",
+          "session": 0,
+          "count": 994
+        },
+        {
+          "op": "open-many",
+          "session": 1,
+          "count": 999
+        },
+        {
+          "op": "open-many",
+          "session": 2,
+          "count": 1001
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 4,
+          "state": "choose"
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 1,
+          "state": "begun"
+        },
+        {
+          "op": "advance",
+          "ms": 599533
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 994
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": false,
+          "size": 1000
+        },
+        {
+          "result": true,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 466
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 6
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 3,
+          "state": "begun"
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "end-session",
+          "session": 2
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 5
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 2
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 6,
+          "state": "begun"
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 4
+        },
+        {
+          "result": false,
+          "size": 4
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 599005
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 55463
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 94209
+        },
+        {
+          "op": "advance",
+          "ms": 82899
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 3,
+          "state": "choose"
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 3,
+          "state": "choose"
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 0,
+          "state": "choose"
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": false,
+          "size": 2
+        },
+        {
+          "result": true,
+          "size": 2
+        },
+        {
+          "result": false,
+          "size": 2
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 0
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 0
+        },
+        {
+          "op": "advance",
+          "ms": 599009
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 3
+        },
+        {
+          "op": "end-session",
+          "session": 0
+        },
+        {
+          "op": "advance",
+          "ms": 600142
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "end-session",
+          "session": 0
+        },
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "advance",
+          "ms": 600361
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 1
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 6
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 4
+        },
+        {
+          "op": "advance",
+          "ms": 599211
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 4
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 98417
+        },
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "open-many",
+          "session": 1,
+          "count": 1007
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "advance",
+          "ms": 82605
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 600291
+        },
+        {
+          "op": "advance",
+          "ms": 3543
+        },
+        {
+          "op": "advance",
+          "ms": 101543
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 3,
+          "state": "begun"
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": true,
+          "size": 2
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 65261
+        },
+        {
+          "op": "end-session",
+          "session": 2
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 4
+        },
+        {
+          "op": "advance",
+          "ms": 65119
+        },
+        {
+          "op": "open-many",
+          "session": 2,
+          "count": 992
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": {
+            "ref": 1,
+            "session": 0,
+            "connectionId": "azure-dev",
+            "flowState": null,
+            "createdAt": 65261
+          },
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 993
+        },
+        {
+          "result": null,
+          "size": 993
+        },
+        {
+          "result": null,
+          "size": 994
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 41606
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 2
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "open-many",
+          "session": 1,
+          "count": 991
+        },
+        {
+          "op": "advance",
+          "ms": 119996
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "end-session",
+          "session": 2
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 2,
+          "state": "device"
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 1,
+          "state": "device"
+        },
+        {
+          "op": "open-many",
+          "session": 0,
+          "count": 1003
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 992
+        },
+        {
+          "result": null,
+          "size": 992
+        },
+        {
+          "result": null,
+          "size": 993
+        },
+        {
+          "result": null,
+          "size": 992
+        },
+        {
+          "result": true,
+          "size": 992
+        },
+        {
+          "result": true,
+          "size": 992
+        },
+        {
+          "result": null,
+          "size": 1000
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 5
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 0,
+          "state": "device"
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 2056
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": {
+            "ref": 0,
+            "session": 0,
+            "connectionId": "azure-dev",
+            "flowState": null,
+            "createdAt": 0
+          },
+          "size": 1
+        },
+        {
+          "result": true,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 600396
+        },
+        {
+          "op": "advance",
+          "ms": 600564
+        },
+        {
+          "op": "advance",
+          "ms": 95226
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 1
+        },
+        {
+          "op": "advance",
+          "ms": 599772
+        },
+        {
+          "op": "end-session",
+          "session": 2
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 3
+        },
+        {
+          "op": "advance",
+          "ms": 4636
+        },
+        {
+          "op": "advance",
+          "ms": 600232
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 599001
+        },
+        {
+          "op": "end-session",
+          "session": 0
+        },
+        {
+          "op": "end-session",
+          "session": 2
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 4
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 0
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 6,
+          "state": "begun"
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": false,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 117997
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 600387
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 3
+        },
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 3
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "end-session",
+          "session": 0
+        },
+        {
+          "op": "advance",
+          "ms": 599446
+        },
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 6
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 42843
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 3
+        },
+        {
+          "op": "advance",
+          "ms": 600274
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 5,
+          "state": "begun"
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 3,
+          "state": "choose"
+        },
+        {
+          "op": "advance",
+          "ms": 72496
+        },
+        {
+          "op": "advance",
+          "ms": 599347
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": {
+            "ref": 0,
+            "session": 1,
+            "connectionId": "aws-prod",
+            "flowState": null,
+            "createdAt": 599446
+          },
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "end-session",
+          "session": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 0,
+          "state": "device"
+        },
+        {
+          "op": "open-many",
+          "session": 1,
+          "count": 1006
+        },
+        {
+          "op": "end-session",
+          "session": 0
+        },
+        {
+          "op": "advance",
+          "ms": 599113
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 4
+        },
+        {
+          "result": null,
+          "size": 5
+        },
+        {
+          "result": true,
+          "size": 5
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 886
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open-many",
+          "session": 2,
+          "count": 1002
+        },
+        {
+          "op": "advance",
+          "ms": 83699
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "open-many",
+          "session": 1,
+          "count": 999
+        },
+        {
+          "op": "advance",
+          "ms": 43528
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 6,
+          "state": "device"
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 3
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 5,
+          "state": "device"
+        },
+        {
+          "op": "advance",
+          "ms": 600255
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 6,
+          "state": "choose"
+        },
+        {
+          "op": "advance",
+          "ms": 599556
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 3,
+          "state": "device"
+        },
+        {
+          "op": "advance",
+          "ms": 599250
+        }
+      ],
+      "output": [
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 5
+        },
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 5
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 1
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 4
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 1
+        },
+        {
+          "op": "advance",
+          "ms": 102641
+        },
+        {
+          "op": "open-many",
+          "session": 0,
+          "count": 1003
+        },
+        {
+          "op": "advance",
+          "ms": 40441
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 3,
+          "state": "choose"
+        },
+        {
+          "op": "advance",
+          "ms": 80410
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": {
+            "ref": 1,
+            "session": 2,
+            "connectionId": "azure-dev",
+            "flowState": null,
+            "createdAt": 0
+          },
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": true,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 599629
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 1
+        },
+        {
+          "op": "advance",
+          "ms": 599587
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 5,
+          "state": "device"
+        },
+        {
+          "op": "advance",
+          "ms": 600623
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 1,
+          "state": "choose"
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": false,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 600017
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 2
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 599407
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 0
+        },
+        {
+          "op": "advance",
+          "ms": 70327
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 2
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 1
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 0
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "end-session",
+          "session": 2
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "advance",
+          "ms": 7636
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": {
+            "ref": 0,
+            "session": 0,
+            "connectionId": "aws-prod",
+            "flowState": null,
+            "createdAt": 599407
+          },
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 3
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 0
+        },
+        {
+          "op": "end-session",
+          "session": 0
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 3,
+          "state": "begun"
+        },
+        {
+          "op": "end-session",
+          "session": 2
+        },
+        {
+          "op": "advance",
+          "ms": 34508
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 1
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 4,
+          "state": "device"
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "advance",
+          "ms": 599694
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": false,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 599005
+        },
+        {
+          "op": "open-many",
+          "session": 2,
+          "count": 997
+        },
+        {
+          "op": "advance",
+          "ms": 13287
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 2,
+          "state": "device"
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 997
+        },
+        {
+          "result": null,
+          "size": 997
+        },
+        {
+          "result": false,
+          "size": 997
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open-many",
+          "session": 1,
+          "count": 996
+        },
+        {
+          "op": "advance",
+          "ms": 600411
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 5,
+          "state": "begun"
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 3,
+          "state": "begun"
+        },
+        {
+          "op": "advance",
+          "ms": 112938
+        },
+        {
+          "op": "end-session",
+          "session": 2
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "end-session",
+          "session": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 996
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": false,
+          "size": 2
+        },
+        {
+          "result": false,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 0
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 2,
+          "state": "device"
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 1
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "advance",
+          "ms": 599002
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 5,
+          "state": "device"
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 4
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "open-many",
+          "session": 1,
+          "count": 990
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": true,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 993
+        },
+        {
+          "result": null,
+          "size": 994
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "end-session",
+          "session": 0
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open-many",
+          "session": 2,
+          "count": 993
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "open-many",
+          "session": 1,
+          "count": 998
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 3,
+          "state": "begun"
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 993
+        },
+        {
+          "result": null,
+          "size": 994
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": true,
+          "size": 1000
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 2,
+          "state": "device"
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 0
+        },
+        {
+          "op": "advance",
+          "ms": 116433
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 6
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 1,
+          "state": "device"
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 1
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 6,
+          "state": "device"
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 6,
+          "state": "device"
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": true,
+          "size": 1
+        },
+        {
+          "result": {
+            "ref": 0,
+            "session": 1,
+            "connectionId": "azure-dev",
+            "flowState": {
+              "step": "device"
+            },
+            "createdAt": 0
+          },
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": false,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": true,
+          "size": 2
+        },
+        {
+          "result": true,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 4
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 6
+        },
+        {
+          "op": "open-many",
+          "session": 0,
+          "count": 1007
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1000
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 4,
+          "state": "choose"
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 2
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 6
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 2
+        },
+        {
+          "op": "end-session",
+          "session": 0
+        }
+      ],
+      "output": [
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": {
+            "ref": 0,
+            "session": 0,
+            "connectionId": "aws-prod",
+            "flowState": null,
+            "createdAt": 0
+          },
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "open-many",
+          "session": 2,
+          "count": 999
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 2,
+          "state": "begun"
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 5,
+          "state": "begun"
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 6
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 2,
+          "state": "device"
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 1
+        },
+        {
+          "op": "advance",
+          "ms": 117603
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 2
+        },
+        {
+          "op": "advance",
+          "ms": 48330
+        },
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 3
+        }
+      ],
+      "output": [
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": false,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": false,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 5865
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 2
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 1
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 5
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 4,
+          "state": "device"
+        },
+        {
+          "op": "advance",
+          "ms": 39263
+        },
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": {
+            "ref": 0,
+            "session": 1,
+            "connectionId": "azure-dev",
+            "flowState": null,
+            "createdAt": 0
+          },
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": false,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 2245
+        },
+        {
+          "op": "open-many",
+          "session": 0,
+          "count": 1000
+        },
+        {
+          "op": "advance",
+          "ms": 600929
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 6
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 3
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 1,
+          "state": "device"
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": {
+            "ref": 0,
+            "session": 1,
+            "connectionId": "azure-dev",
+            "flowState": null,
+            "createdAt": 0
+          },
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 0,
+          "state": "begun"
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        }
+      ],
+      "output": [
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 1,
+          "state": "device"
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": true,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 0
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "advance",
+          "ms": 60924
+        },
+        {
+          "op": "end-session",
+          "session": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 70882
+        },
+        {
+          "op": "advance",
+          "ms": 600915
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 2,
+          "state": "choose"
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 1
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 1
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 3
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 2
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 5
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 4
+        },
+        {
+          "op": "advance",
+          "ms": 600331
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": {
+            "ref": 0,
+            "session": 2,
+            "connectionId": "aws-prod",
+            "flowState": null,
+            "createdAt": 0
+          },
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 112896
+        },
+        {
+          "op": "open-many",
+          "session": 2,
+          "count": 993
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 3
+        },
+        {
+          "op": "end-session",
+          "session": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 993
+        },
+        {
+          "result": null,
+          "size": 993
+        },
+        {
+          "result": null,
+          "size": 993
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 3
+        },
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "advance",
+          "ms": 37827
+        },
+        {
+          "op": "open-many",
+          "session": 1,
+          "count": 994
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 994
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "open-many",
+          "session": 0,
+          "count": 991
+        },
+        {
+          "op": "advance",
+          "ms": 599146
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 4,
+          "state": "choose"
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 994
+        },
+        {
+          "result": null,
+          "size": 853
+        },
+        {
+          "result": true,
+          "size": 853
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 3
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 2
+        },
+        {
+          "op": "open-many",
+          "session": 0,
+          "count": 1008
+        },
+        {
+          "op": "advance",
+          "ms": 8905
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 0
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 1
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 104848
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 0,
+          "state": "choose"
+        },
+        {
+          "op": "advance",
+          "ms": 600663
+        },
+        {
+          "op": "end-session",
+          "session": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": false,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 49256
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 5
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "advance",
+          "ms": 51661
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 4
+        },
+        {
+          "result": null,
+          "size": 4
+        },
+        {
+          "result": null,
+          "size": 5
+        },
+        {
+          "result": null,
+          "size": 5
+        },
+        {
+          "result": null,
+          "size": 6
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 6
+        },
+        {
+          "op": "advance",
+          "ms": 599243
+        },
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 2
+        },
+        {
+          "op": "advance",
+          "ms": 64834
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 3
+        },
+        {
+          "op": "end-session",
+          "session": 2
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": {
+            "ref": 1,
+            "session": 0,
+            "connectionId": "azure-dev",
+            "flowState": null,
+            "createdAt": 0
+          },
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 599378
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 0,
+          "state": "begun"
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 3
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "advance",
+          "ms": 600960
+        },
+        {
+          "op": "advance",
+          "ms": 85152
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 3
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 0
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 4
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 0
+        },
+        {
+          "op": "end-session",
+          "session": 0
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 6
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 1,
+          "state": "choose"
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 3,
+          "state": "begun"
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 599015
+        },
+        {
+          "op": "advance",
+          "ms": 600983
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "end-session",
+          "session": 1
+        }
+      ],
+      "output": [
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": true,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 4
+        },
+        {
+          "result": null,
+          "size": 4
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "end-session",
+          "session": 0
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 599863
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 4,
+          "state": "choose"
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 2
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 2
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 3,
+          "state": "choose"
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": true,
+          "size": 1
+        },
+        {
+          "result": {
+            "ref": 0,
+            "session": 2,
+            "connectionId": "aws-prod",
+            "flowState": {
+              "step": "choose"
+            },
+            "createdAt": 0
+          },
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 4
+        },
+        {
+          "result": false,
+          "size": 4
+        },
+        {
+          "result": null,
+          "size": 5
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "open-many",
+          "session": 1,
+          "count": 992
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 993
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 5,
+          "state": "choose"
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 3
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 600485
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "open-many",
+          "session": 0,
+          "count": 1007
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 1000
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 75715
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 6,
+          "state": "choose"
+        },
+        {
+          "op": "advance",
+          "ms": 599007
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 1,
+          "state": "device"
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "end-session",
+          "session": 2
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "advance",
+          "ms": 599007
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 5
+        },
+        {
+          "op": "advance",
+          "ms": 599882
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 0
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 0,
+          "state": "device"
+        },
+        {
+          "op": "advance",
+          "ms": 114651
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 0,
+          "state": "begun"
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 4
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 0,
+          "state": "device"
+        },
+        {
+          "op": "advance",
+          "ms": 95682
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 0
+        },
+        {
+          "op": "open-many",
+          "session": 2,
+          "count": 1003
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": false,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1000
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 87473
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 4,
+          "state": "device"
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 3,
+          "state": "device"
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "open-many",
+          "session": 2,
+          "count": 1002
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": true,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 2
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 0,
+          "state": "begun"
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 3,
+          "state": "device"
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 0
+        },
+        {
+          "op": "advance",
+          "ms": 3103
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 68729
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 0,
+          "state": "begun"
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "open-many",
+          "session": 2,
+          "count": 993
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": false,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 995
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 4,
+          "state": "choose"
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 45419
+        },
+        {
+          "op": "advance",
+          "ms": 7
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 2
+        },
+        {
+          "op": "advance",
+          "ms": 600997
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": false,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "advance",
+          "ms": 33502
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 4
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 94077
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 5,
+          "state": "begun"
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "advance",
+          "ms": 599023
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 1
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 599714
+        },
+        {
+          "op": "advance",
+          "ms": 600424
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": {
+            "ref": 0,
+            "session": 1,
+            "connectionId": "azure-dev",
+            "flowState": null,
+            "createdAt": 0
+          },
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 4
+        },
+        {
+          "result": null,
+          "size": 4
+        },
+        {
+          "result": null,
+          "size": 5
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "end-session",
+          "session": 1
+        },
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 2
+        },
+        {
+          "op": "advance",
+          "ms": 600051
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "advance",
+          "ms": 101584
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 6,
+          "state": "choose"
+        },
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 0
+        },
+        {
+          "op": "take",
+          "session": 0,
+          "ref": 3
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 600638
+        },
+        {
+          "op": "take",
+          "session": 2,
+          "ref": 2
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "find",
+          "session": 1,
+          "ref": 0
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "advance",
+          "ms": 600002
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 0,
+          "state": "begun"
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": false,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open-many",
+          "session": 1,
+          "count": 1007
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1000
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 600261
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 0
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 4
+        },
+        {
+          "result": null,
+          "size": 4
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 1
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 5,
+          "state": "device"
+        },
+        {
+          "op": "update",
+          "session": 2,
+          "ref": 3,
+          "state": "device"
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 3
+        },
+        {
+          "op": "find",
+          "session": 0,
+          "ref": 6
+        },
+        {
+          "op": "find",
+          "session": 2,
+          "ref": 5
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": false,
+          "size": 1
+        },
+        {
+          "result": false,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 1
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "end-session",
+          "session": 0
+        },
+        {
+          "op": "advance",
+          "ms": 600242
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 1
+        },
+        {
+          "op": "update",
+          "session": 0,
+          "ref": 2,
+          "state": "choose"
+        },
+        {
+          "op": "update",
+          "session": 1,
+          "ref": 1,
+          "state": "device"
+        },
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 1368
+        },
+        {
+          "op": "open",
+          "session": 1,
+          "connection": 0
+        },
+        {
+          "op": "advance",
+          "ms": 99568
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 0
+        },
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": true,
+          "size": 2
+        },
+        {
+          "result": false,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 3
+        },
+        {
+          "result": null,
+          "size": 4
+        },
+        {
+          "result": null,
+          "size": 4
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "op": "open",
+          "session": 0,
+          "connection": 0
+        },
+        {
+          "op": "open",
+          "session": 2,
+          "connection": 1
+        },
+        {
+          "op": "open-many",
+          "session": 2,
+          "count": 1003
+        },
+        {
+          "op": "advance",
+          "ms": 9055
+        },
+        {
+          "op": "take",
+          "session": 1,
+          "ref": 4
+        },
+        {
+          "op": "advance",
+          "ms": 599355
+        }
+      ],
+      "output": [
+        {
+          "result": null,
+          "size": 1
+        },
+        {
+          "result": null,
+          "size": 2
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 1000
+        },
+        {
+          "result": null,
+          "size": 0
+        }
+      ]
+    }
+  ]
+}

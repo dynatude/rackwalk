@@ -4,9 +4,13 @@ import type { CloudConnection, ConnectionId } from "@rackwalk/contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ARM_SCOPE,
+  CLIENT_ASSERTION_TYPE,
   FakeAuthorizationServer,
+  METRICS_SCOPE,
 } from "../../../test/support/fake-authorization-server.js";
+import { selfSignedCertificate } from "../../../test/support/self-signed-certificate.js";
 import type { CloudSignInContext, CloudSignInFlow } from "../../auth/cloud-identity/flow.js";
+import type { ResolvedEntraApp } from "../../config/load-config.js";
 import { SecretValue } from "../../config/secrets.js";
 import { AZURE_CLOUD_SIGN_IN } from "./registration.js";
 import {
@@ -35,6 +39,7 @@ function context(
   credentials: Record<string, SecretValue> = {},
 ): CloudSignInContext {
   return {
+    purpose: "connect",
     connection: CONNECTION,
     settings: { options: { tenantId: TENANT, clientId: CLIENT, ...options }, credentials },
     user: { issuer: "https://login.example.com", subject: "8d1f", displayName: "Ana Ruiz" },
@@ -176,5 +181,213 @@ describe("azureIdentityName", () => {
     expect(azureIdentityName({ upn: "ana@x.test" })).toBe("ana@x.test");
     expect(azureIdentityName({ oid: "1234" })).toBe("1234");
     expect(azureIdentityName({})).toBeUndefined();
+  });
+});
+
+// keyless-connections tasks.md, task 11.2; design choices 5, 9, and 13; Req 2.7, 2.13, 2.19 to
+// 2.21, 3.1, 3.7.
+describe("createAzureCloudSignInFlow through the Rackwalk_Entra_App", () => {
+  const APP = "6f1c2d3e-0000-4000-8000-00000000e1a0";
+  const SUBSCRIPTION = "6f1c2d3e-0000-4000-8000-0000000000a1";
+  const OTHER_SUBSCRIPTION = "6f1c2d3e-0000-4000-8000-0000000000a2";
+  const APP_SECRET = "entra-app-secret";
+  const secretApp: ResolvedEntraApp = {
+    clientId: APP,
+    credential: { kind: "client-secret", secret: new SecretValue(APP_SECRET) },
+  };
+
+  function appFlow(entraApp: ResolvedEntraApp = secretApp): CloudSignInFlow {
+    return createAzureCloudSignInFlow({
+      authorityHost: fake.azureAuthorityHost,
+      armEndpoint: fake.armEndpoint,
+      entraApp,
+      now: () => NOW,
+    });
+  }
+
+  /** A context without `clientId`, for `purpose`, with the draft values given. */
+  function appContext(
+    purpose: CloudSignInContext["purpose"],
+    options: Record<string, string> = {},
+    draft: { tenantId?: string; subscriptionId?: string } = {},
+  ): CloudSignInContext {
+    return {
+      purpose,
+      ...(purpose === "connect"
+        ? {}
+        : {
+            draft: {
+              draftId: "draft-1",
+              connectionId: CONNECTION.id,
+              connectionKind: purpose === "setup-azure" ? "quick-connect" : "always-on",
+              ...draft,
+            },
+          }),
+      connection: CONNECTION,
+      settings: { options, credentials: {} },
+      user: { issuer: "https://login.example.com", subject: "8d1f", displayName: "Ana Ruiz" },
+      groups: [],
+      pendingId: "pending-1",
+      callbackUrl: CALLBACK,
+    };
+  }
+
+  async function run(appSignIn: CloudSignInFlow, ctx: CloudSignInContext) {
+    const begun = await appSignIn.begin(ctx);
+    if (begun.kind !== "redirect")
+      throw new Error(`expected redirect, got ${JSON.stringify(begun)}`);
+    const back = await fake.signIn(begun.url);
+    return { begun, step: await appSignIn.callback(ctx, begun.flowState, back.searchParams) };
+  }
+
+  beforeEach(() => {
+    fake.config.azure.subscriptions = [
+      { subscriptionId: SUBSCRIPTION, displayName: "Production" },
+      { subscriptionId: OTHER_SUBSCRIPTION, displayName: "Staging" },
+    ];
+  });
+
+  it("signs in at the saved tenant with the app's client and secret, without clientId", async () => {
+    const { begun, step } = await run(appFlow(), appContext("connect", { tenantId: TENANT }));
+    if (begun.kind !== "redirect") throw new Error("expected redirect");
+    const url = new URL(begun.url);
+    expect(url.pathname).toBe(`/azure/${TENANT}/oauth2/v2.0/authorize`);
+    expect(url.searchParams.get("client_id")).toBe(APP);
+    expect(url.searchParams.get("redirect_uri")).toBe(CALLBACK);
+    expect(step.kind).toBe("connected");
+    expect(fake.requestsTo("azure-token")[0]?.body).toMatchObject({
+      client_id: APP,
+      client_secret: APP_SECRET,
+    });
+    expect(JSON.stringify(step)).not.toContain(APP_SECRET);
+  });
+
+  it("authenticates with a client assertion where the app holds a certificate", async () => {
+    const certificate = selfSignedCertificate(NOW, "rsa");
+    const app: ResolvedEntraApp = {
+      clientId: APP,
+      credential: {
+        kind: "certificate",
+        pem: new SecretValue(`${certificate.certificatePem}\n${certificate.privateKeyPem}`),
+      },
+    };
+    const { step } = await run(appFlow(app), appContext("connect", { tenantId: TENANT }));
+    expect(step.kind).toBe("connected");
+    const body = fake.requestsTo("azure-token")[0]?.body;
+    expect(body).toMatchObject({ client_assertion_type: CLIENT_ASSERTION_TYPE });
+    expect(body).not.toHaveProperty("client_secret");
+    const [, claims] = String(body?.client_assertion).split(".");
+    expect(JSON.parse(Buffer.from(claims ?? "", "base64url").toString("utf8"))).toMatchObject({
+      iss: APP,
+      sub: APP,
+      aud: `${fake.azureAuthorityHost}/${TENANT}/oauth2/v2.0/token`,
+    });
+  });
+
+  it("runs setup-azure at the organizations authority and offers the subscriptions", async () => {
+    const appSignIn = appFlow();
+    const ctx = appContext("setup-azure");
+    const { begun, step } = await run(appSignIn, ctx);
+    if (begun.kind !== "redirect") throw new Error("expected redirect");
+    expect(new URL(begun.url).pathname).toBe("/azure/organizations/oauth2/v2.0/authorize");
+    if (step.kind !== "choose") throw new Error(`expected choose, got ${JSON.stringify(step)}`);
+    expect(step.choices).toEqual([
+      { id: SUBSCRIPTION, label: `Production (${SUBSCRIPTION})` },
+      { id: OTHER_SUBSCRIPTION, label: `Staging (${OTHER_SUBSCRIPTION})` },
+    ]);
+
+    const chosen = await appSignIn.choose?.(ctx, step.flowState, SUBSCRIPTION);
+    if (chosen?.kind !== "connected")
+      throw new Error(`expected connected, got ${JSON.stringify(chosen)}`);
+    // The tenant is the token's `tid`, the fake's tenant at `organizations`.
+    expect(chosen.selection).toEqual({
+      tenantId: TENANT,
+      subscriptionId: SUBSCRIPTION,
+      qualifies: true,
+    });
+    expect((chosen.credentials as AzureCloudCredentials).reveal().tenantId).toBe(TENANT);
+    expect(fake.requestsTo("arm-permissions").at(-1)?.path).toBe(
+      `/arm/subscriptions/${SUBSCRIPTION}/providers/Microsoft.Authorization/permissions`,
+    );
+  });
+
+  it("marks a setup-azure selection that excludes a read as not qualifying", async () => {
+    fake.config.azure.permissions[SUBSCRIPTION] = [
+      { actions: ["*/read"], notActions: ["Microsoft.Compute/virtualMachines/read"] },
+    ];
+    const appSignIn = appFlow();
+    const ctx = appContext("setup-azure");
+    const { step } = await run(appSignIn, ctx);
+    if (step.kind !== "choose") throw new Error("expected choose");
+    const chosen = await appSignIn.choose?.(ctx, step.flowState, SUBSCRIPTION);
+    expect(chosen).toMatchObject({ kind: "connected", selection: { qualifies: false } });
+    expect((await appSignIn.choose?.(ctx, step.flowState, "not-listed"))?.kind).toBe("failed");
+  });
+
+  it("runs verify-azure at the draft's tenant and fails with ARM's error code", async () => {
+    const draft = { tenantId: TENANT, subscriptionId: SUBSCRIPTION };
+    const passed = await run(appFlow(), appContext("verify-azure", {}, draft));
+    expect(passed.step.kind).toBe("connected");
+    expect(fake.requestsTo("arm-get-subscription").at(-1)).toMatchObject({
+      path: `/arm/subscriptions/${SUBSCRIPTION}`,
+      query: { "api-version": "2022-12-01" },
+      status: 200,
+    });
+
+    fake.config.azure.subscriptionAccess[SUBSCRIPTION] = 403;
+    const refused = await run(appFlow(), appContext("verify-azure", {}, draft));
+    expect(refused.step).toMatchObject({ kind: "failed", errorCode: "AuthorizationFailed" });
+  });
+
+  it("fails with the admin consent link where the tenant requires admin consent", async () => {
+    fake.config.azure.requireAdminConsent = true;
+    const { step } = await run(appFlow(), appContext("connect", { tenantId: TENANT }));
+    expect(step).toEqual({
+      kind: "failed",
+      reason: expect.stringContaining("AADSTS65001"),
+      adminConsentUrl: `https://login.microsoftonline.com/${TENANT}/adminconsent?client_id=${APP}`,
+    });
+  });
+
+  it("gives no consent link without the Rackwalk_Entra_App", async () => {
+    fake.config.azure.requireAdminConsent = true;
+    const { step } = await signIn();
+    expect(step).toEqual({ kind: "failed", reason: expect.stringContaining("AADSTS65001") });
+  });
+
+  it("issues a metrics token through tokenFor and hands back the rotated refresh token", async () => {
+    const appSignIn = appFlow();
+    const { step } = await run(appSignIn, appContext("connect", { tenantId: TENANT }));
+    if (step.kind !== "connected") throw new Error("expected connected");
+    const before = (step.credentials as AzureCloudCredentials).reveal();
+
+    const issued = await appSignIn.tokenFor?.(step.credentials, METRICS_SCOPE);
+    if (issued?.outcome !== "ok") throw new Error(`expected ok, got ${JSON.stringify(issued)}`);
+    const request = fake.requestsTo("azure-token").at(-1);
+    expect(request?.path).toBe(`/azure/${TENANT}/oauth2/v2.0/token`);
+    expect(request?.body).toMatchObject({
+      grant_type: "refresh_token",
+      client_secret: APP_SECRET,
+      scope: expect.stringContaining(METRICS_SCOPE),
+    });
+    expect(request?.status).toBe(200);
+    expect(issued.token).not.toBe(before.accessToken.token);
+    if (issued.renewal === undefined) throw new Error("expected a rotated refresh token");
+    const rotated = (issued.renewal.credentials as AzureCloudCredentials).reveal();
+    expect(rotated.renewal?.refreshToken).not.toBe(before.renewal?.refreshToken);
+    expect(rotated.accessToken).toEqual(before.accessToken);
+    expect(issued.renewal?.expiresAt).toBe(before.accessToken.expiresAt);
+  });
+
+  it("answers Entra ID's refusal of a metrics token through tokenFor", async () => {
+    const appSignIn = appFlow();
+    const { step } = await run(appSignIn, appContext("connect", { tenantId: TENANT }));
+    if (step.kind !== "connected") throw new Error("expected connected");
+    fake.config.azure.issueMetricsToken = false;
+    expect(await appSignIn.tokenFor?.(step.credentials, METRICS_SCOPE)).toEqual({
+      outcome: "failed",
+      reason: expect.stringContaining("AADSTS500011"),
+      error: "invalid_resource",
+    });
   });
 });

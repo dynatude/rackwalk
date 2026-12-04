@@ -1,0 +1,70 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Rackwalk Reader_Template: creates the read-only role RackwalkReader, which only the Rackwalk_AWS_Role can assume, and only with the deployment's ExternalId.",
+  "Parameters": {
+    "ExternalId": {
+      "Type": "String",
+      "Description": "The ExternalId of the Rackwalk deployment, as Cloud_Connection management shows it.",
+      "MinLength": 2,
+      "MaxLength": 1224,
+      "AllowedPattern": "[\\w+=,.@:\\/-]*"
+    },
+    "RackwalkPrincipal": {
+      "Type": "String",
+      "Description": "The ARN of the Rackwalk_AWS_Role, the AWS role under which the Rackwalk backend runs.",
+      "AllowedPattern": "arn:aws[a-z-]*:iam::\\d{12}:role/[\\w+=,.@\\/-]+"
+    }
+  },
+  "Resources": {
+    "RackwalkReader": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "Description": "Read-only role through which Rackwalk reads this account.",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": { "AWS": { "Ref": "RackwalkPrincipal" } },
+              "Action": "sts:AssumeRole",
+              "Condition": { "StringEquals": { "sts:ExternalId": { "Ref": "ExternalId" } } }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "RackwalkRead",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ec2:DescribeRegions",
+                    "ec2:DescribeInstances",
+                    "ec2:DescribeInstanceStatus",
+                    "ec2:DescribeInstanceTypes",
+                    "resource-explorer-2:ListIndexes",
+                    "resource-explorer-2:Search",
+                    "ec2:DescribeNetworkInterfaces",
+                    "ec2:DescribeSubnets",
+                    "ec2:DescribeVpcs",
+                    "ec2:DescribeSecurityGroups",
+                    "cloudwatch:GetMetricData"
+                  ],
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "RoleArn": {
+      "Description": "The ARN of RackwalkReader, to enter as the role ARN of the Cloud_Connection.",
+      "Value": { "Fn::GetAtt": ["RackwalkReader", "Arn"] }
+    }
+  }
+}

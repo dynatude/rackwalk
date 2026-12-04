@@ -19,6 +19,11 @@
 //    the `audit.output`, and `server.tls` with a `server.publicUrl` that uses `https`; the last
 //    two unless the caller passes the test option `plainHttpForTests`, which no
 //    Backend_Configuration can set;
+// 5a. where the schema accepts the file, the forms of the `connectionKinds` section
+//    (keyless-connections design choice 4): `aws.rackwalkRoleArn` is an IAM role ARN and
+//    `aws.readerTemplateUrl` an S3 URL that names its Region; the schema itself refuses a
+//    Rackwalk_Entra_App that names both or neither of `certificate` and `clientSecret`, and a
+//    section that is absent, or has no `storedKeys`, allows stored keys (Req 3.5);
 // 6. where the schema accepts the file, the Extension_Registry's checks: Extension settings
 //    (Req 9.25, 9.26), the configured numbers of Rack_Slots (Req 9.2, 9.7), the simulation counts
 //    (Req 1.28), the declarations themselves, and an enabled Extension that the build lacks.
@@ -114,6 +119,17 @@ export const CONFIG_FAULT_TYPES = [
    * holds (administration design choice 3, Req 1.17).
    */
   "id-collision",
+  /**
+   * A value of the `connectionKinds` section that the schema accepts as text but that is not of
+   * the required form: a `rackwalkRoleArn` that is no IAM role ARN, or a `readerTemplateUrl` that
+   * is no S3 URL naming its Region (keyless-connections design choice 4).
+   */
+  "connection-kinds-invalid",
+  /**
+   * The Secret_Reference of the Rackwalk_Entra_App's certificate or client secret cannot be read
+   * at startup (keyless-connections design choice 4). Names the reference, never a value.
+   */
+  "entra-app-credential-unreadable",
 ] as const;
 
 export type ConfigFaultType = (typeof CONFIG_FAULT_TYPES)[number];
@@ -390,6 +406,15 @@ const ROOT_CREDENTIALS: readonly { readonly path: readonly string[]; readonly na
   { path: ["server", "tls", "privateKey"], name: "the TLS private key" },
   // The key under which saved credentials are encrypted (administration design choice 1).
   { path: ["storage", "credentialKey"], name: "the credential key of saved Cloud_Connections" },
+  // The credential of the Rackwalk_Entra_App (keyless-connections design choice 4).
+  {
+    path: ["connectionKinds", "azure", "entraApp", "certificate"],
+    name: "the certificate of the Rackwalk_Entra_App",
+  },
+  {
+    path: ["connectionKinds", "azure", "entraApp", "clientSecret"],
+    name: "the client secret of the Rackwalk_Entra_App",
+  },
 ];
 
 /**
@@ -833,6 +858,97 @@ function accessSectionFaults(parsed: BackendConfig, options: ValidateConfigOptio
 }
 
 // ---------------------------------------------------------------------------------------------
+// The connectionKinds section (keyless-connections design choice 4)
+// ---------------------------------------------------------------------------------------------
+
+/** The ARN of an IAM role, in any AWS partition. */
+export const IAM_ROLE_ARN = /^arn:aws[a-z-]*:iam::\d{12}:role\/.+$/;
+
+/** An AWS Region code, such as `us-east-1` or `us-gov-west-1`. */
+const AWS_REGION = "[a-z]{2}(?:-[a-z]+)+-\\d+";
+
+/** An S3 bucket name: 3 to 63 lowercase letters, digits, dots, and hyphens. */
+const S3_BUCKET = "[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]";
+
+/** The host of a virtual-hosted-style S3 URL: `<bucket>.s3.<region>.amazonaws.com`. */
+const S3_VIRTUAL_HOST = new RegExp(`^${S3_BUCKET}\\.s3\\.(${AWS_REGION})\\.amazonaws\\.com$`);
+
+/** The host of a path-style S3 URL: `s3.<region>.amazonaws.com`. */
+const S3_PATH_HOST = new RegExp(`^s3\\.(${AWS_REGION})\\.amazonaws\\.com$`);
+
+/** The path of a path-style S3 URL: `/<bucket>/<key>`. */
+const S3_BUCKET_AND_KEY = new RegExp(`^/${S3_BUCKET}/.+$`);
+
+/**
+ * The Region of a Reader_Template URL, or undefined where the URL is not one of the two S3 URL
+ * forms that name their Region: `https://<bucket>.s3.<region>.amazonaws.com/<key>` and
+ * `https://s3.<region>.amazonaws.com/<bucket>/<key>` (keyless-connections tasks.md, Overview).
+ * The quick-create link of design choice 10 opens the CloudFormation console in this Region.
+ * Pure; never throws.
+ */
+export function readerTemplateRegion(url: string): string | undefined {
+  if (!URL.canParse(url)) {
+    return undefined;
+  }
+  const parsed = new URL(url);
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    parsed.port !== ""
+  ) {
+    return undefined;
+  }
+  const virtual = S3_VIRTUAL_HOST.exec(parsed.hostname);
+  if (virtual !== null) {
+    return parsed.pathname.length > 1 ? virtual[1] : undefined;
+  }
+  const pathStyle = S3_PATH_HOST.exec(parsed.hostname);
+  if (pathStyle !== null) {
+    return S3_BUCKET_AND_KEY.test(parsed.pathname) ? pathStyle[1] : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Check 5a: the forms of the `connectionKinds` section that the schema leaves to the ConfigLoader
+ * (keyless-connections design choice 4; Req 2.14). Each fault names the setting and holds no value
+ * of it. The Rackwalk_Entra_App's choice of one credential is the schema's check, and an absent
+ * section or `storedKeys` allows stored keys (Req 3.5), so neither needs a check here.
+ */
+function connectionKindsFaults(parsed: BackendConfig): ConfigFault[] {
+  const aws = parsed.connectionKinds?.aws;
+  if (aws === undefined) {
+    return [];
+  }
+  const faults: ConfigFault[] = [];
+  if (!IAM_ROLE_ARN.test(aws.rackwalkRoleArn)) {
+    const path = ["connectionKinds", "aws", "rackwalkRoleArn"];
+    faults.push({
+      type: "connection-kinds-invalid",
+      setting: pathText(path),
+      path,
+      message:
+        `The setting ${pathText(path)} must be the ARN of an IAM role, in the form ` +
+        "arn:aws:iam::<12-digit account ID>:role/<role name>",
+    });
+  }
+  if (readerTemplateRegion(aws.readerTemplateUrl) === undefined) {
+    const path = ["connectionKinds", "aws", "readerTemplateUrl"];
+    faults.push({
+      type: "connection-kinds-invalid",
+      setting: pathText(path),
+      path,
+      message:
+        `The setting ${pathText(path)} must be an S3 URL that names its Region, in the form ` +
+        "https://<bucket>.s3.<region>.amazonaws.com/<key> or " +
+        "https://s3.<region>.amazonaws.com/<bucket>/<key>",
+    });
+  }
+  return faults;
+}
+
+// ---------------------------------------------------------------------------------------------
 // The checks
 // ---------------------------------------------------------------------------------------------
 
@@ -863,6 +979,7 @@ export function validateConfig(
   }
 
   faults.push(...accessSectionFaults(parsed.data, options));
+  faults.push(...connectionKindsFaults(parsed.data));
 
   // An undefined `modules` takes the registry's default, the list of `modules.ts`.
   const registry = buildExtensionRegistry(parsed.data, modules);

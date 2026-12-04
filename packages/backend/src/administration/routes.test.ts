@@ -375,6 +375,18 @@ describe("admin routes access", () => {
       params: { connectionId: "conn-1" },
     },
     {
+      method: "GET",
+      pattern: ADMIN_ROUTES.connectionSetup,
+      action: "manage-cloud-connections",
+      params: {},
+    },
+    {
+      method: "POST",
+      pattern: ADMIN_ROUTES.connectionDrafts,
+      action: "manage-cloud-connections",
+      params: {},
+    },
+    {
       method: "POST",
       pattern: ADMIN_ROUTES.layoutUpload,
       action: "manage-layout-definitions",

@@ -193,8 +193,9 @@ async function openSocket(run: Run, user: SignedInUser): Promise<Received> {
     const message = JSON.parse(textOf(data)) as StateSyncServerMessage;
     if (isOperationUpdateMessage(message)) received.updates.push(message.operation);
     else if (isOpenDataHallsAck(message)) received.acks.push(message.dataHalls);
-    else if (isCloudSignInResultMessage(message)) received.signIns.push(message.connectionId);
-    else if (!("type" in message)) {
+    else if (isCloudSignInResultMessage(message)) {
+      if (message.connectionId !== undefined) received.signIns.push(message.connectionId);
+    } else if (!("type" in message)) {
       for (const part of message.parts) {
         if (part.kind === "hall") received.changes.push(...part.changes);
       }

@@ -235,7 +235,7 @@ The following choices were made without user input while revising the VM placeme
 - **Change_Event**: A provider notification that one Host, VM, Extension entity, Component, or Link changed, carrying the key of what changed, the new values (including a VM's Hosting_Association), and a provider timestamp or sequence number.
 - **Refresh_Interval**: The period between full state refreshes from a Cloud_Adapter. Configurable from 5 to 300 seconds. Default 30 seconds.
 - **Staleness_Threshold**: Three times the Refresh_Interval.
-- **Stale_Indicator**: A visual marker showing that displayed data is older than the Staleness_Threshold, together with the time of the last successful refresh.
+- **Stale_Indicator**: A visual marker showing that displayed data is older than the Staleness_Threshold, together with the time of the last successful refresh. The Stale_Indicator also shows while the Cloud_Connection_Status of a Quick_Connect Cloud_Connection reports No_Reader, with the reason "Nobody who can read this account is connected" and a control that starts the Cloud_Sign_In (keyless-connections criterion 2.12).
 - **Unavailable_Banner**: The banner, shown on each Data_Hall of a Cloud_Connection that is marked Unavailable, that names the Cloud_Connection.
 - **Disconnected_Banner**: The banner that tells the User that the Rackwalk_Client has lost the connection to the Rackwalk_Backend.
 - **Audit_Log**: The append-only record of sign-ins, Cloud_Identity events, authorization errors, and changes to Rackwalk's configuration, which the Rackwalk_Backend writes to an audit output. Operations are not in it: the provider records them.

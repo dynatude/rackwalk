@@ -49,6 +49,50 @@ function status(extra: Partial<CloudConnectionStatus> = {}): CloudConnectionStat
   };
 }
 
+describe("bannerModel in the No_Reader state", () => {
+  it("shows the Stale_Indicator with the no-reader reason at once, and no Unavailable_Banner", () => {
+    const model = bannerModel(list, new Map([[A, status({ noReader: true })]]), NOW);
+    expect(model).toEqual({
+      staleIndicators: [
+        {
+          connectionId: A,
+          connectionName: "Lab",
+          dataHalls: ["conn-a:r1", "conn-a:r2"],
+          lastRefresh: { kind: "at", time: NOW - 1_000 },
+          reason: "no-reader",
+        },
+      ],
+      refreshNotices: [],
+      unavailableBanners: [],
+    });
+  });
+
+  it("shows the reason in place of the notice before the first refresh", () => {
+    const model = bannerModel(
+      list,
+      new Map([[A, status({ noReader: true, lastSuccessfulRefresh: null })]]),
+      NOW,
+    );
+    expect(model.staleIndicators).toEqual([
+      expect.objectContaining({
+        lastRefresh: { kind: "awaiting-first-refresh" },
+        reason: "no-reader",
+      }),
+    ]);
+    expect(model.refreshNotices).toEqual([]);
+    expect(model.unavailableBanners).toEqual([]);
+  });
+
+  it("gives no reason to a Stale_Indicator without noReader", () => {
+    const model = bannerModel(
+      list,
+      new Map([[A, status({ lastSuccessfulRefresh: NOW - 90_001 })]]),
+      NOW,
+    );
+    expect(model.staleIndicators[0]).not.toHaveProperty("reason");
+  });
+});
+
 describe("bannerModel", () => {
   it("shows nothing for a fresh, available Cloud_Connection", () => {
     expect(bannerModel(list, new Map([[A, status()]]), NOW)).toEqual({

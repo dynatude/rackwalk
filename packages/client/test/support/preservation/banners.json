@@ -1,0 +1,6885 @@
+{
+  "property": "For any Cloud_Connection_Status set without noReader and any estimated server time, bannerModel equals F's (criterion 3.9).",
+  "seed": 20261214,
+  "cases": [
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "Lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 300
+            }
+          }
+        ],
+        "serverOffset": -4
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Lab",
+            "dataHalls": [
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:us-east-1",
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:westeurope"
+            ],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Lab",
+            "dataHalls": [
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:us-east-1",
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:westeurope"
+            ],
+            "text": "The cloud connection Lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 0,
+            "name": "lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288145619,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288057954,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288074882,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": -13
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "Azure prod",
+            "dataHalls": ["aws-prod:us-east-1", "aws-prod:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288145619
+            }
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288074882
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "Azure prod",
+            "dataHalls": ["aws-prod:us-east-1", "aws-prod:westeurope"],
+            "text": "The cloud connection Azure prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288349116,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288317702,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288252052,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288264816,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288026448,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288350199,
+              "activityIntervalSeconds": 60
+            }
+          }
+        ],
+        "serverOffset": 538077
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "AWS prod",
+            "dataHalls": ["aws-prod:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288026448
+            }
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "AWS prod",
+            "dataHalls": ["c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:eu-west-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288349116
+            }
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "Lab",
+            "dataHalls": ["lab:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288252052
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "AWS prod",
+            "dataHalls": ["c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:eu-west-1"],
+            "text": "The cloud connection AWS prod is unavailable."
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "Lab",
+            "dataHalls": ["lab:us-east-1"],
+            "text": "The cloud connection Lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "Lab",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288069505,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288174417,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 0
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Lab",
+            "dataHalls": ["c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:eu-west-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288069505
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Lab",
+            "dataHalls": ["c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:eu-west-1"],
+            "text": "The cloud connection Lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288339431,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288372279,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288313700,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288404990,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288148628,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288332375,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": -7
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288339431
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288313700
+            },
+            "readRequestsFailing": true
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288404990
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "text": "The cloud connection aws-prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "r1"
+          },
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "r1"
+          },
+          {
+            "connection": 2,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288065476,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288400010,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": -12
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "AWS prod",
+            "dataHalls": ["aws-prod:r1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288065476
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288085134,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288006407,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288311801,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288393583,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288366436,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          }
+        ],
+        "serverOffset": 961651
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288366436
+            }
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288006407
+            }
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288311801
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "lab",
+            "connectionName": "Lab",
+            "dataHalls": ["lab:r1"],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "lab",
+            "connectionName": "Lab",
+            "dataHalls": ["lab:r1"],
+            "text": "The cloud connection Lab is unavailable."
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "text": "The cloud connection aws-prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288203437,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288069720,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288302741,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          }
+        ],
+        "serverOffset": 307564
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Azure prod",
+            "dataHalls": [
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:eu-west-1",
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:us-east-1"
+            ],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288203437
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "r1"
+          },
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 1,
+            "name": "lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 2,
+            "name": "lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288065180,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288000014,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 454477
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "AWS prod",
+            "dataHalls": ["azure-dev:eu-west-1", "azure-dev:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288000014
+            }
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288065180
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "text": "The cloud connection c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 2,
+            "name": "lab",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288102257,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288322959,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 374560
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288102257
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "Lab",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288262839,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied"
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288356895,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 60
+            }
+          }
+        ],
+        "serverOffset": 6
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288356895
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288180314,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288297584,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288399996,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288400002,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied"
+            }
+          }
+        ],
+        "serverOffset": 620769
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288400002
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "Azure prod",
+            "dataHalls": ["aws-prod:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288180314
+            },
+            "readRequestsFailing": true
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288399996
+            },
+            "readRequestsFailing": true
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "lab",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288233856,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied"
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288400011,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288000018,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288216206,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288367645,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288054464,
+              "activityIntervalSeconds": 60
+            }
+          }
+        ],
+        "serverOffset": 794213
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288367645
+            }
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288216206
+            }
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": ["lab:eu-west-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288233856
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "text": "The cloud connection c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa is unavailable."
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": ["lab:eu-west-1"],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "Azure prod",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288350751,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied"
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288399987,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288046313,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288285417,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 60
+            }
+          }
+        ],
+        "serverOffset": 732317
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "Azure prod",
+            "dataHalls": ["lab:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288046313
+            }
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288399987
+            }
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288350751
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "text": "The cloud connection c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288399991,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288334226,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 84542
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288399991
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "Azure prod",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288399982,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288000015,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288316064,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288037003,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          }
+        ],
+        "serverOffset": -614
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "Azure prod",
+            "dataHalls": ["lab:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288316064
+            }
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288037003
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288399982
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "lab",
+            "connectionName": "Azure prod",
+            "dataHalls": ["lab:westeurope"],
+            "text": "The cloud connection Azure prod is unavailable."
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "text": "The cloud connection aws-prod is unavailable."
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [],
+        "serverOffset": 13
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "lab",
+            "region": "r1"
+          },
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": 986345
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [],
+        "serverOffset": -9987
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 1,
+            "name": "Lab",
+            "region": "r1"
+          },
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 2,
+            "name": "Azure prod",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288204392,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288190929,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288110100,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288149920,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288026178,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288174881,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288151700,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 544608
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Lab",
+            "dataHalls": ["azure-dev:r1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288190929
+            }
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "Lab",
+            "dataHalls": ["lab:eu-west-1", "lab:r1", "lab:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288174881
+            }
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288149920
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Lab",
+            "dataHalls": ["azure-dev:r1"],
+            "text": "The cloud connection Lab is unavailable."
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "Lab",
+            "dataHalls": ["lab:eu-west-1", "lab:r1", "lab:us-east-1"],
+            "text": "The cloud connection Lab is unavailable."
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "text": "The cloud connection aws-prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288071835,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 502491
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288071835
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": true
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": false
+          }
+        ],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": 887709
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "Azure prod",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288394967,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288062221,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288156645,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288183181,
+              "activityIntervalSeconds": 60
+            }
+          }
+        ],
+        "serverOffset": 621984
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "Azure prod",
+            "dataHalls": ["lab:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288394967
+            }
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288156645
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288361049,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied"
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288399986,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288333286,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 129972
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288399986
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288361049
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "text": "The cloud connection aws-prod is unavailable."
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "text": "The cloud connection c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288008161,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": -9992
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288008161
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "r1"
+          },
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288013109,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288126118,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288328690,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288247386,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288027217,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 300
+            }
+          }
+        ],
+        "serverOffset": 629494
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "Lab",
+            "dataHalls": ["lab:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288027217
+            }
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288013109
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "text": "The cloud connection c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": -10
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "lab",
+            "region": "r1"
+          },
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 1,
+            "name": "Lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 0,
+            "name": "lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 2,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 0,
+            "name": "lab",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288358948,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288327499,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied"
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288226773,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 868572
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "Azure prod",
+            "dataHalls": ["lab:eu-west-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288358948
+            }
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288327499
+            }
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "lab",
+            "dataHalls": ["aws-prod:r1", "aws-prod:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288226773
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "AWS prod",
+            "dataHalls": ["azure-dev:us-east-1", "azure-dev:westeurope"],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": false
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "text": "The cloud connection c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 1,
+            "name": "lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 2,
+            "name": "lab",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288079172,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288115218,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          }
+        ],
+        "serverOffset": 509641
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "lab",
+            "dataHalls": ["azure-dev:eu-west-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288115218
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": ["lab:us-east-1", "lab:westeurope"],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": false
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "lab",
+            "dataHalls": ["azure-dev:eu-west-1"],
+            "text": "The cloud connection lab is unavailable."
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": ["lab:us-east-1", "lab:westeurope"],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288074388,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288219568,
+              "activityIntervalSeconds": 300
+            }
+          }
+        ],
+        "serverOffset": 678903
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288074388
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "text": "The cloud connection aws-prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288138060,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288339841,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288134788,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288269293,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288315069,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288098136,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 32147
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288138060
+            }
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288134788
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "AWS prod",
+            "dataHalls": ["azure-dev:r1"],
+            "text": "The cloud connection AWS prod is unavailable."
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "text": "The cloud connection c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "lab",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288335362,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288076792,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 300
+            }
+          }
+        ],
+        "serverOffset": 629785
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288335362
+            }
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "lab",
+            "dataHalls": ["azure-dev:eu-west-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288076792
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "lab",
+            "dataHalls": ["azure-dev:eu-west-1"],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288102791,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288104640,
+              "activityIntervalSeconds": 60
+            }
+          }
+        ],
+        "serverOffset": 683391
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288102791
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [],
+        "serverOffset": 339346
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "lab",
+            "region": "r1"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": 488627
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288247468,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288168953,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288368413,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288265520,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 347645
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Azure prod",
+            "dataHalls": [
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:eu-west-1",
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:westeurope"
+            ],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288247468
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "lab",
+            "dataHalls": ["azure-dev:eu-west-1", "azure-dev:westeurope"],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": true
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "lab",
+            "dataHalls": ["azure-dev:eu-west-1", "azure-dev:westeurope"],
+            "text": "The cloud connection lab is unavailable."
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "lab",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288044129,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288309678,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288056025,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288262561,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          }
+        ],
+        "serverOffset": 118134
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288056025
+            }
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288044129
+            }
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": ["lab:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288262561
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "text": "The cloud connection c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa is unavailable."
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": ["lab:us-east-1"],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "AWS prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "r1"
+          },
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "r1"
+          },
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "r1"
+          },
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": 491818
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": 608845
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288100692,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied"
+            }
+          }
+        ],
+        "serverOffset": 647809
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288100692
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "text": "The cloud connection aws-prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "Lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "Lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288102150,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 18
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Lab",
+            "dataHalls": ["azure-dev:eu-west-1", "azure-dev:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288102150
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 2,
+            "name": "Azure prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288137104,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288090333,
+              "activityIntervalSeconds": 60
+            }
+          }
+        ],
+        "serverOffset": 12
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288218477,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288253295,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288370437,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 999991
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288253295
+            }
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288218477
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "r1"
+          },
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": 912423
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 0,
+            "name": "lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "lab",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": 634266
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [],
+        "serverOffset": 619733
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "r1"
+          },
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288403899,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288172183,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 470362
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Azure prod",
+            "dataHalls": [
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:r1",
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:us-east-1",
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:westeurope"
+            ],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288403899
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "Lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "r1"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288132780,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied"
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288211822,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 469329
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288211822
+            }
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288132780
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Lab",
+            "dataHalls": [
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:r1",
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:westeurope"
+            ],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": false
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Lab",
+            "dataHalls": [
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:r1",
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:westeurope"
+            ],
+            "text": "The cloud connection Lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "r1"
+          },
+          {
+            "connection": 1,
+            "name": "Lab",
+            "region": "r1"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 0,
+            "name": "lab",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288132005,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          }
+        ],
+        "serverOffset": 267946
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288132005
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288178505,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288399992,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288301320,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288039180,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288033129,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 2
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288178505
+            }
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288039180
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "text": "The cloud connection aws-prod is unavailable."
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "text": "The cloud connection c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "AWS prod",
+            "region": "r1"
+          },
+          {
+            "connection": 1,
+            "name": "Lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 2,
+            "name": "Azure prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288168833,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288067012,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288363014,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288202430,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288051638,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 283375
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "AWS prod",
+            "dataHalls": ["lab:r1", "lab:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288168833
+            }
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Azure prod",
+            "dataHalls": ["azure-dev:eu-west-1", "azure-dev:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288202430
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Azure prod",
+            "dataHalls": ["azure-dev:eu-west-1", "azure-dev:westeurope"],
+            "text": "The cloud connection Azure prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": 678053
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288184433,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288207198,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288172294,
+              "activityIntervalSeconds": 60
+            }
+          }
+        ],
+        "serverOffset": -9988
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288184433
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "Lab",
+            "dataHalls": ["aws-prod:eu-west-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288207198
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "Lab",
+            "dataHalls": ["aws-prod:eu-west-1"],
+            "text": "The cloud connection Lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288119853,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288262373,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 517008
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288119853
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 0,
+            "name": "lab",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288194561,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 135687
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288194561
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "Lab",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": 17
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "r1"
+          },
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288400012,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288086935,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          }
+        ],
+        "serverOffset": 837887
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "Lab",
+            "dataHalls": ["lab:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288086935
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "lab",
+            "dataHalls": ["azure-dev:r1", "azure-dev:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288400012
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "lab",
+            "connectionName": "Lab",
+            "dataHalls": ["lab:us-east-1"],
+            "text": "The cloud connection Lab is unavailable."
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "lab",
+            "dataHalls": ["azure-dev:r1", "azure-dev:us-east-1"],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288027528,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288271898,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288070023,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288240636,
+              "activityIntervalSeconds": 300
+            }
+          }
+        ],
+        "serverOffset": 950589
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288027528
+            }
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288070023
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288045454,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288399990,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288394558,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 112076
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "Azure prod",
+            "dataHalls": ["aws-prod:r1", "aws-prod:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288045454
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "Azure prod",
+            "dataHalls": ["aws-prod:r1", "aws-prod:westeurope"],
+            "text": "The cloud connection Azure prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "r1"
+          },
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": 852342
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 0,
+            "name": "lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 2,
+            "name": "lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288377612,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288371659,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied"
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288159604,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288255590,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288084831,
+              "activityIntervalSeconds": 60
+            }
+          }
+        ],
+        "serverOffset": 186794
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288255590
+            }
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "lab",
+            "dataHalls": ["aws-prod:r1", "aws-prod:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288159604
+            }
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": ["lab:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288371659
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Azure prod",
+            "dataHalls": ["azure-dev:eu-west-1"],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": false
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": ["lab:westeurope"],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": -1
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 2,
+            "name": "Azure prod",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288366434,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288158472,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288388967,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 207128
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "AWS prod",
+            "dataHalls": ["azure-dev:eu-west-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288158472
+            }
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288366434
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "AWS prod",
+            "dataHalls": ["azure-dev:eu-west-1"],
+            "text": "The cloud connection AWS prod is unavailable."
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "text": "The cloud connection aws-prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "r1"
+          },
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "r1"
+          },
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "r1"
+          },
+          {
+            "connection": 3,
+            "name": "Lab",
+            "region": "r1"
+          },
+          {
+            "connection": 1,
+            "name": "lab",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288279001,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          }
+        ],
+        "serverOffset": -2
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Lab",
+            "dataHalls": ["c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:r1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288279001
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Lab",
+            "dataHalls": ["c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:r1"],
+            "text": "The cloud connection Lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288399998,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288379718,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288052917,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288399984,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 538698
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "Lab",
+            "dataHalls": ["aws-prod:r1", "aws-prod:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288399998
+            }
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288379718
+            }
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": ["lab:eu-west-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288399984
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "text": "The cloud connection c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "Lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 2,
+            "name": "lab",
+            "region": "r1"
+          },
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288080106,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288271496,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 879684
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "Lab",
+            "dataHalls": ["aws-prod:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288080106
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "Lab",
+            "dataHalls": ["aws-prod:us-east-1"],
+            "text": "The cloud connection Lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "AWS prod",
+            "region": "r1"
+          },
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "r1"
+          },
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 3,
+            "name": "Lab",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288119232,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied"
+            }
+          }
+        ],
+        "serverOffset": 194898
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288119232
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288036318,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288402086,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288267440,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288066974,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 497001
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288036318
+            }
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288402086
+            }
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "lab",
+            "dataHalls": ["c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:eu-west-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288066974
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 2,
+            "name": "AWS prod",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288400012,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288178196,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288049643,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288187888,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288144065,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied"
+            }
+          }
+        ],
+        "serverOffset": 947854
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "AWS prod",
+            "dataHalls": ["lab:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288400012
+            }
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288144065
+            }
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288049643
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "text": "The cloud connection aws-prod is unavailable."
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288126708,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288269281,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288018068,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288026049,
+              "activityIntervalSeconds": 60
+            }
+          }
+        ],
+        "serverOffset": 471550
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288126708
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288018068
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288399992,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288391923,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288243184,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          }
+        ],
+        "serverOffset": 296796
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "AWS prod",
+            "dataHalls": ["azure-dev:r1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288243184
+            }
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288399992
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "AWS prod",
+            "dataHalls": ["azure-dev:r1"],
+            "text": "The cloud connection AWS prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288281815,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288325155,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288130726,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288168125,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          }
+        ],
+        "serverOffset": 112312
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "AWS prod",
+            "dataHalls": ["aws-prod:eu-west-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288325155
+            }
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288130726
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288281815
+            },
+            "readRequestsFailing": true
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288168125
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "text": "The cloud connection c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa is unavailable."
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "Lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "Lab",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288000004,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288069143,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": -7
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Azure prod",
+            "dataHalls": ["azure-dev:eu-west-1", "azure-dev:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288000004
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 878024
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "Azure prod",
+            "dataHalls": ["aws-prod:westeurope"],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "lab",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288045410,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 925940
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288045410
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288383586,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288351077,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 13
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288012394,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288396418,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288339617,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288247012,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288134324,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied"
+            }
+          }
+        ],
+        "serverOffset": 8
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": false
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288396418
+            },
+            "readRequestsFailing": true
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288339617
+            },
+            "readRequestsFailing": true
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288134324
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "text": "The cloud connection aws-prod is unavailable."
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "text": "The cloud connection c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa is unavailable."
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "r1"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288141009,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288307900,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288366215,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288020078,
+              "activityIntervalSeconds": 300
+            }
+          }
+        ],
+        "serverOffset": -3
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288141009
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Azure prod",
+            "dataHalls": [
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:r1",
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:us-east-1"
+            ],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288307900
+            },
+            "readRequestsFailing": true
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Azure prod",
+            "dataHalls": [
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:r1",
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:us-east-1"
+            ],
+            "text": "The cloud connection Azure prod is unavailable."
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "r1"
+          },
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 2,
+            "name": "Azure prod",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288270514,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied"
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288056397,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288141152,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 19
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "lab",
+            "dataHalls": ["c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:eu-west-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288056397
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "Azure prod",
+            "dataHalls": ["aws-prod:eu-west-1", "aws-prod:r1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288141152
+            },
+            "readRequestsFailing": true
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Azure prod",
+            "dataHalls": ["azure-dev:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288270514
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Azure prod",
+            "dataHalls": ["azure-dev:us-east-1"],
+            "text": "The cloud connection Azure prod is unavailable."
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "lab",
+            "dataHalls": ["c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:eu-west-1"],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "r1"
+          },
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288236889,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288220940,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288251231,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288149026,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 518369
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Azure prod",
+            "dataHalls": ["azure-dev:r1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288220940
+            }
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288149026
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Azure prod",
+            "dataHalls": ["azure-dev:r1"],
+            "text": "The cloud connection Azure prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "r1"
+          },
+          {
+            "connection": 1,
+            "name": "lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 0,
+            "name": "lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288148862,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288102300,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288235693,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288399315,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          }
+        ],
+        "serverOffset": 18
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "Lab",
+            "dataHalls": ["lab:r1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288102300
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "lab",
+            "dataHalls": ["azure-dev:eu-west-1", "azure-dev:westeurope"],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "Lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "r1"
+          },
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288293349,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288000003,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 446265
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Azure prod",
+            "dataHalls": ["c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:r1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288000003
+            }
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "Lab",
+            "dataHalls": ["lab:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288293349
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "Azure prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 2,
+            "name": "Azure prod",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288224699,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288177381,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 426149
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "Azure prod",
+            "dataHalls": ["lab:us-east-1", "lab:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288224699
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "Lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "r1"
+          },
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "r1"
+          },
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 2,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288072047,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288182037,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 10
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [
+          {
+            "connectionId": "lab",
+            "connectionName": "AWS prod",
+            "dataHalls": ["lab:eu-west-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288072047
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "lab",
+            "connectionName": "AWS prod",
+            "dataHalls": ["lab:eu-west-1"],
+            "text": "The cloud connection AWS prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288020990,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288395840,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 60
+            }
+          }
+        ],
+        "serverOffset": 7
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288020990
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288395840
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288063073,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288256123,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288027646,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288140368,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          }
+        ],
+        "serverOffset": 912705
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288063073
+            }
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288256123
+            }
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "lab",
+            "dataHalls": ["c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288140368
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "text": "The cloud connection aws-prod is unavailable."
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "lab",
+            "dataHalls": ["c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:us-east-1"],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288346118,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288292394,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288338983,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288123912,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288308546,
+              "activityIntervalSeconds": 60
+            }
+          }
+        ],
+        "serverOffset": 953206
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288346118
+            }
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288123912
+            }
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288338983
+            }
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288292394
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "text": "The cloud connection c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288368459,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288236465,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288269059,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          }
+        ],
+        "serverOffset": 27092
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Azure prod",
+            "dataHalls": [
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:eu-west-1",
+              "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:westeurope"
+            ],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288269059
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Azure prod",
+            "dataHalls": ["azure-dev:r1"],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": false
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "Lab",
+            "dataHalls": ["lab:eu-west-1"],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": false
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Azure prod",
+            "dataHalls": ["azure-dev:r1"],
+            "text": "The cloud connection Azure prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "AWS prod",
+            "region": "r1"
+          },
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "AWS prod",
+            "region": "r1"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": 3
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "Lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "Lab",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288245777,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288388304,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288114325,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied",
+              "lastActivityRead": 1796288097514,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": 757843
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Lab",
+            "dataHalls": ["azure-dev:eu-west-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288114325
+            }
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288245777
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Lab",
+            "dataHalls": ["azure-dev:eu-west-1"],
+            "text": "The cloud connection Lab is unavailable."
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "text": "The cloud connection aws-prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288192323,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          }
+        ],
+        "serverOffset": 533535
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288192323
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "text": "The cloud connection aws-prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "Lab",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 3,
+            "name": "Lab",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": -10
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "AWS prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 3,
+            "name": "lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 0,
+            "name": "AWS prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 2,
+            "name": "AWS prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288025213,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288226133,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288113178,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 0
+            }
+          }
+        ],
+        "serverOffset": -1
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "AWS prod",
+            "dataHalls": ["aws-prod:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288025213
+            }
+          },
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "lab",
+            "dataHalls": ["c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288113178
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "lab",
+            "connectionName": "AWS prod",
+            "dataHalls": ["lab:us-east-1"],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "AWS prod",
+            "dataHalls": ["aws-prod:us-east-1"],
+            "text": "The cloud connection AWS prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "Lab",
+            "region": "r1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288195238,
+              "refreshInterval": 30000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288400009,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read"
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288170115,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288391258,
+              "activityIntervalSeconds": 300
+            }
+          }
+        ],
+        "serverOffset": 828058
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "Lab",
+            "dataHalls": ["lab:r1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288170115
+            }
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288195238
+            }
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288400009
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "text": "The cloud connection azure-dev is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "lab",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 2,
+            "name": "Azure prod",
+            "region": "westeurope"
+          }
+        ],
+        "statuses": [],
+        "serverOffset": 5
+      },
+      "output": {
+        "staleIndicators": [],
+        "refreshNotices": [],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": 1796288318236,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288259016,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 918237
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288259016
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": false
+          }
+        ],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 2,
+            "name": "lab",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 2,
+            "name": "Azure prod",
+            "region": "eu-west-1"
+          },
+          {
+            "connection": 0,
+            "name": "Lab",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288305194,
+              "refreshInterval": 300000,
+              "readRequestsFailing": false,
+              "unavailable": false,
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288164224,
+              "refreshInterval": 30000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288241632,
+              "activityIntervalSeconds": 60
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288154283,
+              "refreshInterval": 60000,
+              "readRequestsFailing": false,
+              "unavailable": true,
+              "unavailableError": "The provider rejected the authentication of the Cloud_Connection: denied"
+            }
+          }
+        ],
+        "serverOffset": 172067
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Azure prod",
+            "dataHalls": ["azure-dev:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288164224
+            }
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": ["lab:eu-west-1", "lab:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288154283
+            }
+          }
+        ],
+        "refreshNotices": [],
+        "unavailableBanners": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Azure prod",
+            "dataHalls": ["azure-dev:westeurope"],
+            "text": "The cloud connection Azure prod is unavailable."
+          },
+          {
+            "connectionId": "lab",
+            "connectionName": "lab",
+            "dataHalls": ["lab:eu-west-1", "lab:westeurope"],
+            "text": "The cloud connection lab is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 1,
+            "name": "Azure prod",
+            "region": "r1"
+          },
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 1,
+            "name": "AWS prod",
+            "region": "eu-west-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288259176,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": null,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": 1796288400000,
+              "refreshInterval": 60000,
+              "readRequestsFailing": true,
+              "unavailable": true,
+              "unavailableError": "The credentials of the Cloud_Connection could not be read",
+              "lastActivityRead": 1796288301840,
+              "activityIntervalSeconds": 60
+            }
+          }
+        ],
+        "serverOffset": 258312
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Azure prod",
+            "dataHalls": ["azure-dev:eu-west-1", "azure-dev:r1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288400000
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "Azure prod",
+            "dataHalls": ["aws-prod:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288259176
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "Azure prod",
+            "dataHalls": ["aws-prod:westeurope"],
+            "text": "The cloud connection Azure prod is unavailable."
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "Azure prod",
+            "dataHalls": ["azure-dev:eu-west-1", "azure-dev:r1"],
+            "text": "The cloud connection Azure prod is unavailable."
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "halls": [
+          {
+            "connection": 3,
+            "name": "Azure prod",
+            "region": "westeurope"
+          },
+          {
+            "connection": 2,
+            "name": "AWS prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 0,
+            "name": "Azure prod",
+            "region": "us-east-1"
+          },
+          {
+            "connection": 0,
+            "name": "lab",
+            "region": "us-east-1"
+          }
+        ],
+        "statuses": [
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288390870,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288278074,
+              "activityIntervalSeconds": 300
+            }
+          },
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 2,
+            "status": {
+              "lastSuccessfulRefresh": 1796288154210,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          },
+          {
+            "connection": 3,
+            "status": {
+              "lastSuccessfulRefresh": 1796288018057,
+              "refreshInterval": 300000,
+              "readRequestsFailing": true,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": 255657
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "lab",
+            "connectionName": "AWS prod",
+            "dataHalls": ["lab:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288154210
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "connectionName": "Azure prod",
+            "dataHalls": ["c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa:westeurope"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288018057
+            },
+            "readRequestsFailing": true
+          },
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": false
+          },
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "lab",
+            "dataHalls": ["aws-prod:us-east-1"],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288390870
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": []
+      }
+    },
+    {
+      "input": {
+        "halls": [],
+        "statuses": [
+          {
+            "connection": 1,
+            "status": {
+              "lastSuccessfulRefresh": null,
+              "refreshInterval": 5000,
+              "readRequestsFailing": true,
+              "unavailable": false,
+              "lastActivityRead": 1796288053598,
+              "activityIntervalSeconds": 0
+            }
+          },
+          {
+            "connection": 0,
+            "status": {
+              "lastSuccessfulRefresh": 1796288015659,
+              "refreshInterval": 5000,
+              "readRequestsFailing": false,
+              "unavailable": false
+            }
+          }
+        ],
+        "serverOffset": -8
+      },
+      "output": {
+        "staleIndicators": [
+          {
+            "connectionId": "aws-prod",
+            "connectionName": "aws-prod",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "at",
+              "time": 1796288015659
+            }
+          }
+        ],
+        "refreshNotices": [
+          {
+            "connectionId": "azure-dev",
+            "connectionName": "azure-dev",
+            "dataHalls": [],
+            "lastRefresh": {
+              "kind": "awaiting-first-refresh"
+            },
+            "readRequestsFailing": true
+          }
+        ],
+        "unavailableBanners": []
+      }
+    }
+  ]
+}

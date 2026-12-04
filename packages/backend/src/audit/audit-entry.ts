@@ -31,6 +31,12 @@
 // record the change type as the action and the affected Cloud_Connection, or the Data_Hall that the
 // applied definition names, as the target, so a failure names the same action and target as its
 // success event.
+//
+// keyless-connections (design choice 15; criterion 2.23) adds the start and stop of reading with a
+// Reading_Cloud_Identity (Succeeded, action `use-cloud-identity`, a stop with its fixed reason) and
+// the pass (Succeeded) and fail (Failed, the provider's error code as the reason) of an Azure
+// ownership check (action `manage-cloud-connections`). Each records the Cloud_Connection as the
+// target and the Cloud_Identity name.
 import type {
   Brand,
   ConnectionId,
@@ -71,8 +77,18 @@ export type AdminAuditEventType =
   | "topology-definition-applied"
   | "topology-definition-apply-failed";
 
+/**
+ * The event types of keyless-connections (design choice 15; criterion 2.23): the start and stop of
+ * reading with a Reading_Cloud_Identity, and the pass and fail of an Azure ownership check.
+ */
+export type KeylessAuditEventType =
+  | "cloud-connection-reader-started"
+  | "cloud-connection-reader-stopped"
+  | "azure-ownership-check"
+  | "azure-ownership-check-failed";
+
 /** Every event type. */
-export type AuditEventType = AccessAuditEventType | AdminAuditEventType;
+export type AuditEventType = AccessAuditEventType | AdminAuditEventType | KeylessAuditEventType;
 
 /** Every event type of access-and-audit. */
 export const ACCESS_AUDIT_EVENT_TYPES = Object.freeze([
@@ -102,10 +118,19 @@ export const ADMIN_AUDIT_EVENT_TYPES = Object.freeze([
   "topology-definition-apply-failed",
 ] as const satisfies readonly AdminAuditEventType[]);
 
+/** Every event type of keyless-connections. */
+export const KEYLESS_AUDIT_EVENT_TYPES = Object.freeze([
+  "cloud-connection-reader-started",
+  "cloud-connection-reader-stopped",
+  "azure-ownership-check",
+  "azure-ownership-check-failed",
+] as const satisfies readonly KeylessAuditEventType[]);
+
 /** Every event type. */
 export const AUDIT_EVENT_TYPES = Object.freeze([
   ...ACCESS_AUDIT_EVENT_TYPES,
   ...ADMIN_AUDIT_EVENT_TYPES,
+  ...KEYLESS_AUDIT_EVENT_TYPES,
 ] as const satisfies readonly AuditEventType[]);
 
 /**
@@ -191,6 +216,32 @@ export type SessionTimeoutCause = "idle-timeout" | "max-lifetime";
 /** Why a Session ended other than by sign-out or timeout (design choice 20). */
 export type SessionEndCause = "backend-stopped";
 
+/**
+ * Why reading with a Reading_Cloud_Identity stopped (keyless-connections design choice 15). A
+ * hand-over to another Cloud_Identity writes a stop and then a start.
+ */
+export type ReaderStopCause =
+  | "session-ended"
+  | "cloud-identity-disconnected"
+  | "cloud-identity-expired"
+  | "cloud-connection-deleted";
+
+/** The fields of a start or stop of reading: the owner's Session, the Cloud_Connection, the Cloud_Identity. */
+type ReaderEventBase = SessionEventBase & {
+  /** The Cloud_Connection that the Reading_Cloud_Identity reads. */
+  readonly connection: AuditConnection;
+  /** The name of the Reading_Cloud_Identity as the provider reports it. */
+  readonly cloudIdentity: string;
+};
+
+/** The fields of an Azure ownership check: the Administrator's Session, the draft, the Cloud_Identity. */
+type OwnershipCheckEventBase = SessionEventBase & {
+  /** The draft's Cloud_Connection identifier and name. */
+  readonly connection: AuditConnection;
+  /** The name of the Cloud_Identity that made the check, as the provider reports it. */
+  readonly cloudIdentity: string;
+};
+
 /** An administration change that an Administrator requested, before it takes effect (Req 4.1). */
 type AdminChangeEvent<
   T extends AdminAuditEventType,
@@ -274,7 +325,23 @@ export type AuditEvent =
   | AdminChangeEvent<"layout-definition-applied", AuditDataHallTarget>
   | AdminChangeFailedEvent<"layout-definition-apply-failed", AuditDataHallTarget>
   | AdminChangeEvent<"topology-definition-applied", AuditDataHallTarget>
-  | AdminChangeFailedEvent<"topology-definition-apply-failed", AuditDataHallTarget>;
+  | AdminChangeFailedEvent<"topology-definition-apply-failed", AuditDataHallTarget>
+  // keyless-connections (design choice 15; criterion 2.23).
+  /** A Reading_Cloud_Identity started reading a Cloud_Connection. */
+  | (ReaderEventBase & { readonly type: "cloud-connection-reader-started" })
+  /** A Reading_Cloud_Identity stopped reading a Cloud_Connection. */
+  | (ReaderEventBase & {
+      readonly type: "cloud-connection-reader-stopped";
+      readonly cause: ReaderStopCause;
+    })
+  /** An Azure ownership check of a draft passed. */
+  | (OwnershipCheckEventBase & { readonly type: "azure-ownership-check" })
+  /** An Azure ownership check of a draft failed. */
+  | (OwnershipCheckEventBase & {
+      readonly type: "azure-ownership-check-failed";
+      /** The error code that the provider returned. */
+      readonly errorCode: string;
+    });
 
 /** One record of the Audit_Log (Req 4.4), in the order in which the fields are written. */
 export interface AuditEntry {
@@ -323,6 +390,10 @@ export const AUDIT_OUTCOME_BY_EVENT: Readonly<Record<AuditEventType, AuditOutcom
     "layout-definition-apply-failed": "Failed",
     "topology-definition-applied": "Accepted",
     "topology-definition-apply-failed": "Failed",
+    "cloud-connection-reader-started": "Succeeded",
+    "cloud-connection-reader-stopped": "Succeeded",
+    "azure-ownership-check": "Succeeded",
+    "azure-ownership-check-failed": "Failed",
   },
 );
 
@@ -348,6 +419,10 @@ const ACTION_BY_EVENT: Readonly<Record<Exclude<AuditEventType, "authorization-er
     "layout-definition-apply-failed": "apply-layout-definition",
     "topology-definition-applied": "apply-topology-definition",
     "topology-definition-apply-failed": "apply-topology-definition",
+    "cloud-connection-reader-started": "use-cloud-identity",
+    "cloud-connection-reader-stopped": "use-cloud-identity",
+    "azure-ownership-check": "manage-cloud-connections",
+    "azure-ownership-check-failed": "manage-cloud-connections",
   } satisfies Record<
     Exclude<AuditEventType, "authorization-error">,
     "sign-in" | "sign-out" | "end-session" | AdminChangeAction | RackwalkAction
@@ -375,6 +450,14 @@ export const SESSION_TIMEOUT_REASON: Readonly<Record<SessionTimeoutCause, string
 /** The reason of each other cause of a Session end (design choice 20). */
 export const SESSION_END_REASON: Readonly<Record<SessionEndCause, string>> = Object.freeze({
   "backend-stopped": "The Rackwalk_Backend stopped.",
+});
+
+/** The reason of each cause of a stop of reading (keyless-connections design choice 15). */
+export const READER_STOP_REASON: Readonly<Record<ReaderStopCause, string>> = Object.freeze({
+  "session-ended": "The Session ended.",
+  "cloud-identity-disconnected": "The Cloud_Identity was disconnected.",
+  "cloud-identity-expired": "The Cloud_Identity expired.",
+  "cloud-connection-deleted": "The Cloud_Connection was deleted.",
 });
 
 /** The authorization error of a denied request: "The Role <Role> is not permitted to <action text>." */
@@ -489,6 +572,30 @@ export function buildAuditEntry(event: AuditEvent, id: AuditEntryId, now: number
         target: copyTarget(event.target),
         outcome,
         reason: event.reason,
+      };
+    case "cloud-connection-reader-started":
+    case "azure-ownership-check":
+      return {
+        ...sessionPart(head, event, timestamp, ACTION_BY_EVENT[event.type]),
+        target: connectionTarget(event.connection),
+        cloudIdentity: event.cloudIdentity,
+        outcome,
+      };
+    case "cloud-connection-reader-stopped":
+      return {
+        ...sessionPart(head, event, timestamp, ACTION_BY_EVENT[event.type]),
+        target: connectionTarget(event.connection),
+        cloudIdentity: event.cloudIdentity,
+        outcome,
+        reason: READER_STOP_REASON[event.cause],
+      };
+    case "azure-ownership-check-failed":
+      return {
+        ...sessionPart(head, event, timestamp, ACTION_BY_EVENT[event.type]),
+        target: connectionTarget(event.connection),
+        cloudIdentity: event.cloudIdentity,
+        outcome,
+        reason: event.errorCode,
       };
   }
 }

@@ -4,6 +4,7 @@
 import { CHANGE_EVENTS_FEATURE, type CloudConnection, type ConnectionId } from "@rackwalk/contract";
 import { describe, expect, it } from "vitest";
 import { fakeAdapterRuntime } from "../../test/support/fake-runtime.js";
+import { SecretValue } from "../config/secrets.js";
 import { buildExtensionRegistry, type ExtensionRegistry } from "../extensions/registry.js";
 import { AWS_ADAPTER_REGISTRATION } from "./aws/registration.js";
 import { AWS_CLOUD_SIGN_IN_FLOW } from "./aws/sign-in-flow.js";
@@ -12,6 +13,7 @@ import { AZURE_CLOUD_SIGN_IN_FLOW } from "./azure/sign-in-flow.js";
 import { createCloudAdapter, DEFAULT_ADAPTER_CONSTRUCTORS } from "./factory.js";
 import { ProductionAdapter } from "./production-adapter.js";
 import {
+  entraAppProductionAdapters,
   PRODUCTION_ADAPTER_CONSTRUCTORS,
   PRODUCTION_CLOUD_SIGN_IN_FLOWS,
 } from "./production-adapters.js";
@@ -79,6 +81,30 @@ describe("PRODUCTION_ADAPTER_CONSTRUCTORS", () => {
     expect(PRODUCTION_CLOUD_SIGN_IN_FLOWS.aws).toBe(AWS_CLOUD_SIGN_IN_FLOW);
     expect(PRODUCTION_CLOUD_SIGN_IN_FLOWS.azure).toBe(AZURE_CLOUD_SIGN_IN_FLOW);
     expect(PRODUCTION_CLOUD_SIGN_IN_FLOWS.azure?.descriptor).toBe(AZURE_CLOUD_SIGN_IN);
+  });
+
+  it("builds the azure constructor and flow of the Rackwalk_Entra_App (keyless-connections task 15)", () => {
+    const built = entraAppProductionAdapters({
+      clientId: "11111111-2222-3333-4444-555555555555",
+      credential: { kind: "client-secret", secret: new SecretValue("entra-secret") },
+    });
+    expect(Object.keys(built.constructors)).toEqual(["azure"]);
+    expect(Object.keys(built.cloudSignInFlows)).toEqual(["azure"]);
+    expect(built.constructors.azure).not.toBe(PRODUCTION_ADAPTER_CONSTRUCTORS.azure);
+    expect(built.cloudSignInFlows.azure).not.toBe(AZURE_CLOUD_SIGN_IN_FLOW);
+    expect(built.cloudSignInFlows.azure?.descriptor).toBe(AZURE_CLOUD_SIGN_IN);
+    // An Always_On Azure Cloud_Connection is created over the app's credentials.
+    const { runtime } = fakeAdapterRuntime();
+    const result = createCloudAdapter(
+      {
+        ...production("azure"),
+        credentials: {},
+        connectionKind: "always-on",
+        cloudSignIn: { options: { tenantId: "contoso", subscriptionId: "sub-1" }, credentials: {} },
+      },
+      { registry: computeRegistry(), runtime, constructors: built.constructors },
+    );
+    expect(result.ok).toBe(true);
   });
 
   it("refuses a Cloud_Connection of another adapter type", () => {

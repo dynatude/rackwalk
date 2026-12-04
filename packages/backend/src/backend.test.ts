@@ -279,6 +279,75 @@ describe("createBackend", () => {
     await backend.stop();
   });
 
+  describe("keyless-connections wiring (task 15)", () => {
+    const ENTRA_APP = {
+      azure: {
+        entraApp: {
+          clientId: "11111111-2222-3333-4444-555555555555",
+          clientSecret: { secretRef: { env: "RACKWALK_ENTRA_SECRET" } },
+        },
+      },
+    };
+
+    it("resolves the Rackwalk_Entra_App's credential at startup and hands it to entraAppAdapters", async () => {
+      const directory = temporaryDirectory();
+      const given: string[] = [];
+      const { backend } = await created(
+        { ...simulatedConfig(), connectionKinds: ENTRA_APP },
+        directory,
+        {
+          env: { ...TEST_ACCESS_ENV, RACKWALK_ENTRA_SECRET: "entra-secret-4711" },
+          entraAppAdapters: (app) => {
+            given.push(
+              `${app.clientId} ${app.credential.kind} ${
+                app.credential.kind === "client-secret" ? app.credential.secret.reveal() : ""
+              }`,
+            );
+            return { constructors: {}, cloudSignInFlows: {} };
+          },
+        },
+      );
+      expect(given).toEqual([
+        "11111111-2222-3333-4444-555555555555 client-secret entra-secret-4711",
+      ]);
+      await backend.stop();
+    });
+
+    it("aborts startup where the Rackwalk_Entra_App's credential cannot be read, naming the reference only", async () => {
+      const directory = temporaryDirectory();
+      const result = await createBackend(
+        { ...simulatedConfig(), connectionKinds: ENTRA_APP },
+        EXTENSION_MODULES,
+        fakeAdapterRuntime(START).time,
+        { baseDirectory: directory, env: {}, plainHttpForTests: true },
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.faults.map(({ type }) => type)).toEqual(["entra-app-credential-unreadable"]);
+      expect(startupFaultReport(result.faults)).toContain("RACKWALK_ENTRA_SECRET");
+    });
+
+    it("drops a Session's ConnectionDrafts when the Session ends", async () => {
+      const directory = temporaryDirectory();
+      const { backend, signIn, time } = await created(simulatedConfig(), directory);
+      await backend.start();
+      const admin = await signIn("Administrator");
+      const session = backend.sessions.lookup(admin.cookieValue, time.now());
+      if (session === undefined) throw new Error("expected the Administrator's Session");
+      const draft = backend.drafts.open(session.key, {
+        adapterType: "aws",
+        name: "Draft",
+        connectionId: "draft-connection" as ConnectionId,
+        connectionKind: "quick-connect",
+      });
+      expect(backend.drafts.find(session.key, draft.draftId)).toBeDefined();
+      await backend.sessions.end(session.key, "sign-out", time.now());
+      expect(backend.drafts.find(session.key, draft.draftId)).toBeUndefined();
+      expect(backend.drafts.size).toBe(0);
+      await backend.stop();
+    });
+  });
+
   describe("startup faults (Req 1.19)", () => {
     it("reports an adapter type that the build does not provide, and opens nothing", async () => {
       const directory = temporaryDirectory();

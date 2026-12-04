@@ -1,0 +1,6656 @@
+{
+  "property": "For any Backend_Configuration without connectionKinds, the load result, the startup abort for a plain-text credential, and the loaded Cloud_Connections equal F's (criterion 3.4).",
+  "seed": 20261205,
+  "cases": [
+    {
+      "input": {
+        "refreshIntervalSeconds": 120,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 120000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 999,
+        "cloudConnections": [
+          {
+            "id": "jr092qi--d-",
+            "name": "W eMy5",
+            "adapterType": "gcp"
+          },
+          {
+            "id": "h2-8b6-",
+            "name": "F 9- R",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 2429,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 2,
+              "faultRate": 5000
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          },
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 0, "adapterType"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "W eMy5",
+                "id": "jr092qi--d-"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"W eMy5\": adapterType must be one of simulated, aws, azure"
+          },
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 1, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "F 9- R",
+                "id": "h2-8b6-"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"F 9- R\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 999,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "cloudConnections": [
+          {
+            "id": "vconstructor",
+            "name": "C9- 4ys8h70",
+            "adapterType": "aws",
+            "credentials": {
+              "roleArn": {
+                "secretRef": {
+                  "env": "O__M__5"
+                }
+              }
+            },
+            "activityIntervalSeconds": 0
+          },
+          {
+            "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "name": "c2",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "S__Z3F8YZ"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "F69M0K89__R"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "H2_5B____"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "43d0b860-9f31-4a1e-8000-001800000008",
+                "clientId": "00000008-986d-463a-995c-910bc749adaa"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "CBD__A_BBDM3__"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "d4--",
+            "name": "WCs 8",
+            "adapterType": "gcp"
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 2, "adapterType"],
+            "connections": [
+              {
+                "position": 3,
+                "name": "WCs 8",
+                "id": "d4--"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"WCs 8\": adapterType must be one of simulated, aws, azure"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 1,
+        "cloudConnections": [
+          {
+            "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "name": "I8Tf9J94   q",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 2086,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 1
+            }
+          },
+          {
+            "id": "aws-demo",
+            "name": "x     --lcYz",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "U1G2C85"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-west-1",
+                "issuerUrl": "https://lgq9q0g8h.awsapps.com/start",
+                "accountId": "512848591736"
+              }
+            },
+            "activityIntervalSeconds": 7
+          },
+          {
+            "id": "jb--s",
+            "name": "jc-s Wg",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 5431,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 0,
+              "faultRate": 2
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          },
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 1, "activityIntervalSeconds"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "x     --lcYz",
+                "id": "aws-demo"
+              }
+            ],
+            "setting": "Activity_Interval",
+            "range": {
+              "min": 300,
+              "max": 3600
+            },
+            "message": "The setting activityIntervalSeconds of the Cloud_Connection \"x     --lcYz\": Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": [
+          {
+            "id": "l7vd88----6",
+            "name": "A q6",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 0,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 2,
+              "faultRate": 5000
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 0, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "A q6",
+                "id": "l7vd88----6"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"A q6\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "cloudConnections": [
+          {
+            "id": "b-x3j--07--",
+            "name": "Lw L  Y",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "OK_Y_6___Q3_KK7"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "Q_33__"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "E0K3CN86"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "A_9_O_1ND"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "83800a1e-d1a1-499d-8d38-fbd0e30524c9",
+                "clientId": "1d91a5b3-be48-4a72-a65a-cf93b548b15e"
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "b-x3j--07--",
+            "name": "Lw L  Y",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "OK_Y_6___Q3_KK7"
+              },
+              "clientId": {
+                "env": "Q_33__"
+              },
+              "clientSecret": {
+                "env": "E0K3CN86"
+              },
+              "subscriptionId": {
+                "env": "A_9_O_1ND"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "83800a1e-d1a1-499d-8d38-fbd0e30524c9",
+                "clientId": "1d91a5b3-be48-4a72-a65a-cf93b548b15e"
+              },
+              "credentials": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 300,
+        "cloudConnections": [
+          {
+            "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "name": "yA",
+            "adapterType": "gcp"
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 0, "adapterType"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "yA",
+                "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"yA\": adapterType must be one of simulated, aws, azure"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": [
+          {
+            "id": "kp-----6-",
+            "name": "iXc",
+            "adapterType": "aws",
+            "credentials": {
+              "roleArn": {
+                "secretRef": {
+                  "env": "C6CY1_"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-central-1",
+                "issuerUrl": "https://t3my.awsapps.com/start",
+                "accountId": "367493737233"
+              }
+            }
+          },
+          {
+            "id": "k-6-uy70",
+            "name": "R19nvSw5",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 1064,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 3,
+              "faultRate": 0
+            }
+          },
+          {
+            "id": "aws-demo",
+            "name": "B-    d 1- 6",
+            "adapterType": "aws",
+            "credentials": {
+              "roleArn": {
+                "secretRef": {
+                  "env": "L2_3__HE___0R_4"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "us-west-2",
+                "issuerUrl": "https://n32na.awsapps.com/start",
+                "accountId": "673138357264"
+              }
+            },
+            "activityIntervalSeconds": 60
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 2, "activityIntervalSeconds"],
+            "connections": [
+              {
+                "position": 3,
+                "name": "B-    d 1- 6",
+                "id": "aws-demo"
+              }
+            ],
+            "setting": "Activity_Interval",
+            "range": {
+              "min": 300,
+              "max": 3600
+            },
+            "message": "The setting activityIntervalSeconds of the Cloud_Connection \"B-    d 1- 6\": Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": [
+          {
+            "id": "y1--96-6i",
+            "name": "wQ2W4J92-q6",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 3178,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 2,
+              "faultRate": 5000
+            }
+          },
+          {
+            "id": "ulu-2-85",
+            "name": "Z8xx -Xh U N",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 239,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 2,
+              "faultRate": 5000
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 0, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "wQ2W4J92-q6",
+                "id": "y1--96-6i"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"wQ2W4J92-q6\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          },
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 1, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "Z8xx -Xh U N",
+                "id": "ulu-2-85"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"Z8xx -Xh U N\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 1,
+        "cloudConnections": [
+          {
+            "id": "er-p-",
+            "name": "Rk",
+            "adapterType": "gcp"
+          },
+          {
+            "id": "y-12-w29mb0",
+            "name": "iILW",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "K_5O___3O2_AQC"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "us-east-1",
+                "issuerUrl": "https://i344.awsapps.com/start",
+                "accountId": "394772759915"
+              }
+            },
+            "activityIntervalSeconds": 0
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          },
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 0, "adapterType"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "Rk",
+                "id": "er-p-"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"Rk\": adapterType must be one of simulated, aws, azure"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": [
+          {
+            "id": "d-w--5",
+            "name": "h87G2isTg3",
+            "adapterType": "aws",
+            "credentials": {
+              "roleArn": {
+                "secretRef": {
+                  "env": "B2H_2ZJ6DNY3__9"
+                }
+              }
+            },
+            "activityIntervalSeconds": 300
+          },
+          {
+            "id": "gia1--g",
+            "name": "Z36",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "W030QU5___6_44"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "WZPR7B4TSUK95"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "X_0J517B2K3KZO0"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "AKW0T_28_"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "b368b374-f9f3-42d7-99aa-c6263e48b944",
+                "clientId": "ca777bc5-d104-4276-b667-a0b10be1f39f"
+              },
+              "credentials": {
+                "clientSecret": "8zYlZ3qNLP2L"
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "plain-text-credential",
+            "connections": [
+              {
+                "position": 2,
+                "name": "Z36",
+                "id": "gia1--g"
+              }
+            ],
+            "setting": "cloudSignIn.credentials.clientSecret",
+            "path": ["cloudConnections", 1, "cloudSignIn", "credentials", "clientSecret"],
+            "message": "The Cloud_Connection \"Z36\" gives the Cloud_Sign_In credential \"clientSecret\" (cloudSignIn.credentials.clientSecret) as plain text; give it as a Secret_Reference, { \"secretRef\": { \"env\": \"NAME\" } } or { \"secretRef\": { \"store\": \"entry\" } }"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 300,
+        "cloudConnections": [
+          {
+            "id": "z8g-ss5-o",
+            "name": "Hc0-4",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "MP1R1_KGQ"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "LL_____I_Q"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "BGFLNX_"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "22c31ada-c696-4b8b-8a49-662c1579c4b4",
+                "clientId": "01d0ceab-f02e-4d41-995e-e66b2830b66e"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "store": "rackwalk/reader"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 300000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "z8g-ss5-o",
+            "name": "Hc0-4",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "MP1R1_KGQ"
+              },
+              "clientId": {
+                "env": "LL_____I_Q"
+              },
+              "clientSecret": {
+                "store": "rackwalk/reader"
+              },
+              "subscriptionId": {
+                "env": "BGFLNX_"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "22c31ada-c696-4b8b-8a49-662c1579c4b4",
+                "clientId": "01d0ceab-f02e-4d41-995e-e66b2830b66e"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "store": "rackwalk/reader"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": [
+          {
+            "id": "tbind",
+            "name": "B 7 99FZ j",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 430,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 0
+            }
+          },
+          {
+            "id": "aapply",
+            "name": "R5-3pbk-G6",
+            "adapterType": "simulated",
+            "simulated": {
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 2
+            }
+          },
+          {
+            "id": "xyid--u1--",
+            "name": "kw8 9",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "W6368_A_AZ0U"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "C53R_F__L1X9_"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "XELUXPC"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "C103"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "0000001c-5e96-41ee-9bba-f3700000000c",
+                "clientId": "00000007-ffea-4fff-8000-000000000007"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "C7_8A_N82_9_Y"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "tbind",
+            "name": "B 7 99FZ j",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 0,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 430
+            }
+          },
+          {
+            "id": "aapply",
+            "name": "R5-3pbk-G6",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 2,
+              "extensionCounts": {},
+              "activityInterval": 60000
+            }
+          },
+          {
+            "id": "xyid--u1--",
+            "name": "kw8 9",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "W6368_A_AZ0U"
+              },
+              "clientId": {
+                "env": "C53R_F__L1X9_"
+              },
+              "clientSecret": {
+                "env": "XELUXPC"
+              },
+              "subscriptionId": {
+                "env": "C103"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "0000001c-5e96-41ee-9bba-f3700000000c",
+                "clientId": "00000007-ffea-4fff-8000-000000000007"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "env": "C7_8A_N82_9_Y"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": [
+          {
+            "id": "lab",
+            "name": "K V-8rj",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "Z4W7"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "R_WP_I"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "P_WMIQ"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "ae3beb4d-0017-4000-a064-3eb205836787",
+                "clientId": "5375f977-d066-4735-b239-a81f0000000e"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "store": "rackwalk/reader"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "p---",
+            "name": "B5-FZD u6D5",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 9990,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 1,
+              "faultRate": 5000
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 1, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "B5-FZD u6D5",
+                "id": "p---"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"B5-FZD u6D5\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 1,
+        "cloudConnections": [
+          {
+            "id": "vxe3201",
+            "name": "S  t",
+            "adapterType": "gcp"
+          },
+          {
+            "id": "d---70nks-bs-",
+            "name": "k-K",
+            "adapterType": "aws",
+            "credentials": {
+              "roleArn": {
+                "secretRef": {
+                  "env": "D____V31S051"
+                }
+              }
+            },
+            "activityIntervalSeconds": 60
+          },
+          {
+            "id": "w300fkghn-5",
+            "name": "a --ZTQc9Lm",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "E49____WEP3X80"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "VD3__"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "S1___G_NARG"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "EH7YL8W_Q____"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "3536dadf-07ee-4e00-97ee-560e1417bd30",
+                "clientId": "795c7103-1114-4469-973f-c1c3315c4911"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "Z526"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          },
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 0, "adapterType"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "S  t",
+                "id": "vxe3201"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"S  t\": adapterType must be one of simulated, aws, azure"
+          },
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 1, "activityIntervalSeconds"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "k-K",
+                "id": "d---70nks-bs-"
+              }
+            ],
+            "setting": "Activity_Interval",
+            "range": {
+              "min": 300,
+              "max": 3600
+            },
+            "message": "The setting activityIntervalSeconds of the Cloud_Connection \"k-K\": Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": [
+          {
+            "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "name": "P1OHu7",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 9990,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 0,
+              "faultRate": 0
+            }
+          },
+          {
+            "id": "wdbd3a",
+            "name": "wx-pro6",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "Q7TIH8_K"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "M12D"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "U_14"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "cd41d398-a9d4-4a5c-8000-001600000013",
+                "clientId": "0000000f-2466-4cbf-be40-abf7b8b40622"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "T__0"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "name": "P1OHu7",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 0,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 9990,
+              "faultRate": 0
+            }
+          },
+          {
+            "id": "wdbd3a",
+            "name": "wx-pro6",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "store": "rackwalk/reader"
+              },
+              "clientId": {
+                "env": "Q7TIH8_K"
+              },
+              "clientSecret": {
+                "env": "M12D"
+              },
+              "subscriptionId": {
+                "env": "U_14"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "cd41d398-a9d4-4a5c-8000-001600000013",
+                "clientId": "0000000f-2466-4cbf-be40-abf7b8b40622"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "env": "T__0"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": [
+          {
+            "id": "x8-6h-17q--w",
+            "name": "BT4-----j",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "Y8__H1_W3"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "Q____"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-central-1",
+                "issuerUrl": "https://hgyu5c41.awsapps.com/start",
+                "accountId": "599490553660"
+              }
+            },
+            "activityIntervalSeconds": 0
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 60000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "x8-6h-17q--w",
+            "name": "BT4-----j",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "env": "Y8__H1_W3"
+              },
+              "secretAccessKey": {
+                "env": "Q____"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-central-1",
+                "issuerUrl": "https://hgyu5c41.awsapps.com/start",
+                "accountId": "599490553660"
+              },
+              "credentials": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 300,
+        "cloudConnections": [
+          {
+            "id": "t--99uqy3-",
+            "name": "q M2",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 9331,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 0
+            }
+          },
+          {
+            "id": "aws-demo",
+            "name": "S f 76g0",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 5508,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 3,
+              "faultRate": 2
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 300000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "t--99uqy3-",
+            "name": "q M2",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 0,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 9331
+            }
+          },
+          {
+            "id": "aws-demo",
+            "name": "S f 76g0",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 3,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 5508,
+              "faultRate": 2
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 60000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 999,
+        "cloudConnections": [
+          {
+            "id": "m3p307--s9d",
+            "name": "AD- -vd1P-K8",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "CT_4Q__"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "A_40R_4BYH6"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "AG3XU6_P1_W6_"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "44cb8a12-0011-4000-8be9-bea100000008",
+                "clientId": "517b7ae3-0005-4000-933b-08d00000001d"
+              }
+            }
+          },
+          {
+            "id": "ay4-4gw",
+            "name": "lub 9C",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "P881"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "CM7H"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "C6___"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "I_71"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "0000001a-000e-4000-9d43-ccef7ef055d2",
+                "clientId": "8d6a3c7f-dd12-497e-a472-c820e1431767"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "YV796"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "b-49e4t",
+            "name": "awFIK-7",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 12,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 3
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": [
+          {
+            "id": "nj62c38",
+            "name": "L-  7Q -e  x",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "H_13A4"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "W_M06T1_F90"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "MK2"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "2375642b-f21a-457f-af54-1fc3ee1be39b",
+                "clientId": "b71bd74e-ea03-490a-93f9-88f085e7c48e"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "V0_230_2FA45ZX2"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "ox8",
+            "name": "ab",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "P9__0H3_8PK"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "I4OP7__17O_2_"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "H__"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "FTCGQ_"
+                }
+              }
+            }
+          },
+          {
+            "id": "yb-7",
+            "name": "WB",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "E9_W_W9_"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "YJ_O_66Y9MK_"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "F3_8__K9_A"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "L5_T__"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "fd29ade5-f2c0-4b7f-aea7-65e21dd0fd05",
+                "clientId": "b01736cf-7b4b-42d8-939b-7a48517b8b88"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "D_S"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 60000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "nj62c38",
+            "name": "L-  7Q -e  x",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "H_13A4"
+              },
+              "clientId": {
+                "env": "W_M06T1_F90"
+              },
+              "clientSecret": {
+                "env": "MK2"
+              },
+              "subscriptionId": {
+                "store": "rackwalk/reader"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "2375642b-f21a-457f-af54-1fc3ee1be39b",
+                "clientId": "b71bd74e-ea03-490a-93f9-88f085e7c48e"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "env": "V0_230_2FA45ZX2"
+                }
+              }
+            }
+          },
+          {
+            "id": "ox8",
+            "name": "ab",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "P9__0H3_8PK"
+              },
+              "clientId": {
+                "env": "I4OP7__17O_2_"
+              },
+              "clientSecret": {
+                "env": "H__"
+              },
+              "subscriptionId": {
+                "env": "FTCGQ_"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0
+          },
+          {
+            "id": "yb-7",
+            "name": "WB",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "E9_W_W9_"
+              },
+              "clientId": {
+                "env": "YJ_O_66Y9MK_"
+              },
+              "clientSecret": {
+                "env": "F3_8__K9_A"
+              },
+              "subscriptionId": {
+                "env": "L5_T__"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "fd29ade5-f2c0-4b7f-aea7-65e21dd0fd05",
+                "clientId": "b01736cf-7b4b-42d8-939b-7a48517b8b88"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "env": "D_S"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 5,
+        "cloudConnections": [
+          {
+            "id": "lab",
+            "name": "Np0 0-4-I8J",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 3185,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 3,
+              "faultRate": 2
+            }
+          },
+          {
+            "id": "i0u1-g6",
+            "name": "UH25S -74wz",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "M38G8___3_2V"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "B_S__C_"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "87102b55-9ebb-4692-bab6-7e6c21ccc09c",
+                "clientId": "a376c460-a1eb-43dd-8a6e-54893a2390b2"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "RW__9V"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "dx6k",
+            "name": "l   00-v",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": "F3uP3215B3",
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "MFKD31A_VD__"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-central-1",
+                "issuerUrl": "https://sm0302ys.awsapps.com/start",
+                "accountId": "885591500020"
+              }
+            },
+            "activityIntervalSeconds": 60
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "plain-text-credential",
+            "connections": [
+              {
+                "position": 3,
+                "name": "l   00-v",
+                "id": "dx6k"
+              }
+            ],
+            "setting": "accessKeyId",
+            "path": ["cloudConnections", 2, "credentials", "accessKeyId"],
+            "message": "The Cloud_Connection \"l   00-v\" gives the credential \"accessKeyId\" as plain text; give it as a Secret_Reference, { \"secretRef\": { \"env\": \"NAME\" } } or { \"secretRef\": { \"store\": \"entry\" } }"
+          },
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 2, "activityIntervalSeconds"],
+            "connections": [
+              {
+                "position": 3,
+                "name": "l   00-v",
+                "id": "dx6k"
+              }
+            ],
+            "setting": "Activity_Interval",
+            "range": {
+              "min": 300,
+              "max": 3600
+            },
+            "message": "The setting activityIntervalSeconds of the Cloud_Connection \"l   00-v\": Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 999,
+        "cloudConnections": [
+          {
+            "id": "f-n-",
+            "name": "M1-- Nc K709",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "PQ__ZY"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "N5_Y__6A_D5S__"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "KXG82"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "K_E1OD_4KEQ"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "d76ce7ac-83aa-438d-bdbf-d800f355941b",
+                "clientId": "70edeca0-6831-4e2c-93c6-2c322a197d8e"
+              }
+            }
+          },
+          {
+            "id": "r--c8-1-f",
+            "name": "C-qwN -21zaI",
+            "adapterType": "simulated",
+            "simulated": {
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 3,
+              "faultRate": 0
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": [
+          {
+            "id": "d54-",
+            "name": "m9",
+            "adapterType": "gcp"
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 0, "adapterType"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "m9",
+                "id": "d54-"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"m9\": adapterType must be one of simulated, aws, azure"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 300,
+        "cloudConnections": [
+          {
+            "id": "l-44862-8",
+            "name": "P6-0",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "RF___NHFS"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "W__1337_87"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-west-1",
+                "issuerUrl": "https://i8k63sa70r.awsapps.com/start",
+                "accountId": "236939426337"
+              }
+            },
+            "activityIntervalSeconds": 300
+          },
+          {
+            "id": "aws-demo",
+            "name": "lv-k",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 9602,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 2,
+              "faultRate": 0
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 300000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "l-44862-8",
+            "name": "P6-0",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "env": "RF___NHFS"
+              },
+              "secretAccessKey": {
+                "env": "W__1337_87"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 300000,
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-west-1",
+                "issuerUrl": "https://i8k63sa70r.awsapps.com/start",
+                "accountId": "236939426337"
+              },
+              "credentials": {}
+            }
+          },
+          {
+            "id": "aws-demo",
+            "name": "lv-k",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 2,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 9602,
+              "faultRate": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 999,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": [
+          {
+            "id": "i47--0-d-",
+            "name": "e3T0Fz-5v",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "AF9BA"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "CM___86L_B_F3_"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "us-east-1",
+                "issuerUrl": "https://j3pl.awsapps.com/start",
+                "accountId": "499066753210"
+              }
+            },
+            "activityIntervalSeconds": 300
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 60000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "i47--0-d-",
+            "name": "e3T0Fz-5v",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "env": "AF9BA"
+              },
+              "secretAccessKey": {
+                "env": "CM___86L_B_F3_"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 300000,
+            "cloudSignIn": {
+              "options": {
+                "region": "us-east-1",
+                "issuerUrl": "https://j3pl.awsapps.com/start",
+                "accountId": "499066753210"
+              },
+              "credentials": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 1,
+        "cloudConnections": [
+          {
+            "id": "lab",
+            "name": "xref-- -B0",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "Z9LP89__37_A_"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "K7_"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-central-1",
+                "issuerUrl": "https://dlvzyj.awsapps.com/start",
+                "accountId": "261505577649"
+              }
+            },
+            "activityIntervalSeconds": 300
+          },
+          {
+            "id": "a-p",
+            "name": "lZ5InK7",
+            "adapterType": "gcp"
+          },
+          {
+            "id": "lab",
+            "name": "Z 3g1",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "E____21_YE_4S"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "EN87L920_"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-west-1",
+                "issuerUrl": "https://acallz2zcalt.awsapps.com/start",
+                "accountId": "631785021017"
+              }
+            },
+            "activityIntervalSeconds": 0
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "duplicate-connection-identifier",
+            "connections": [
+              {
+                "position": 1,
+                "name": "xref-- -B0",
+                "id": "lab"
+              },
+              {
+                "position": 3,
+                "name": "Z 3g1",
+                "id": "lab"
+              }
+            ],
+            "id": "lab",
+            "path": ["cloudConnections", 2, "id"],
+            "message": "The Cloud_Connection \"xref-- -B0\" and the Cloud_Connection \"Z 3g1\" have the same identifier \"lab\"; every Cloud_Connection needs an identifier of its own"
+          },
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          },
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 1, "adapterType"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "lZ5InK7",
+                "id": "a-p"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"lZ5InK7\": adapterType must be one of simulated, aws, azure"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 120,
+        "cloudConnections": [
+          {
+            "id": "m9n5-e-r61a5",
+            "name": "M hx-n- -H7v",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "R_1TE3__9L"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "V5_"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "CM__"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "9deef0ad-f81c-435f-92a2-25dcc54e4487",
+                "clientId": "790a48ec-f082-4908-a0c2-528be3a76b2b"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "N4_35W54K7B_J"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 120000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "m9n5-e-r61a5",
+            "name": "M hx-n- -H7v",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "R_1TE3__9L"
+              },
+              "clientId": {
+                "env": "V5_"
+              },
+              "clientSecret": {
+                "env": "CM__"
+              },
+              "subscriptionId": {
+                "store": "rackwalk/reader"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "9deef0ad-f81c-435f-92a2-25dcc54e4487",
+                "clientId": "790a48ec-f082-4908-a0c2-528be3a76b2b"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "env": "N4_35W54K7B_J"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 5,
+        "cloudConnections": [
+          {
+            "id": "b--4166v3w9",
+            "name": "g1",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 8934,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 2,
+              "faultRate": 0
+            }
+          },
+          {
+            "id": "c-v",
+            "name": "z22",
+            "adapterType": "simulated",
+            "simulated": {
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 3,
+              "faultRate": 5000
+            }
+          },
+          {
+            "id": "i7-y9nb2p-",
+            "name": "Q- m-8k2t",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 7002,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 3,
+              "faultRate": 2
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 1, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "z22",
+                "id": "c-v"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"z22\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 120,
+        "cloudConnections": [
+          {
+            "id": "lab",
+            "name": "T-6G",
+            "adapterType": "gcp"
+          },
+          {
+            "id": "fs6q-4-nlb",
+            "name": "b 8h",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 2843,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 0
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 0, "adapterType"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "T-6G",
+                "id": "lab"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"T-6G\": adapterType must be one of simulated, aws, azure"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 999,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": [
+          {
+            "id": "t--w-9-h",
+            "name": "j--K 3-4G-1",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "O2ZJ2_7Y6XDBV_"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "MA_3R0UM_5P"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "us-east-1",
+                "issuerUrl": "https://xcoh3vsk3.awsapps.com/start",
+                "accountId": "504299156523"
+              }
+            },
+            "activityIntervalSeconds": 300
+          },
+          {
+            "id": "lab",
+            "name": "j68 -3",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "A18H52"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "F_B_H"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "N_1_H__"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "3e91e1c0-729a-4e5c-aad1-172e9fda0a6e",
+                "clientId": "0042faf6-2774-4943-a046-d0f0cd1fac82"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "AX___B85T9_"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 60000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "t--w-9-h",
+            "name": "j--K 3-4G-1",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "env": "O2ZJ2_7Y6XDBV_"
+              },
+              "secretAccessKey": {
+                "env": "MA_3R0UM_5P"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 300000,
+            "cloudSignIn": {
+              "options": {
+                "region": "us-east-1",
+                "issuerUrl": "https://xcoh3vsk3.awsapps.com/start",
+                "accountId": "504299156523"
+              },
+              "credentials": {}
+            }
+          },
+          {
+            "id": "lab",
+            "name": "j68 -3",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "store": "rackwalk/reader"
+              },
+              "clientId": {
+                "env": "A18H52"
+              },
+              "clientSecret": {
+                "env": "F_B_H"
+              },
+              "subscriptionId": {
+                "env": "N_1_H__"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "3e91e1c0-729a-4e5c-aad1-172e9fda0a6e",
+                "clientId": "0042faf6-2774-4943-a046-d0f0cd1fac82"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "env": "AX___B85T9_"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": [
+          {
+            "id": "pn-6t0-qy2m-",
+            "name": "tCd22 X",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "NT__C7XJN_HX_A"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "A_D"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "GF_7_R__0_I"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "SW67FE5_9_IX"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "d470b5d8-54fb-44ed-adf9-79f0bdbc0779",
+                "clientId": "30cf7dd2-5c11-4958-bfb1-aeeb0b700814"
+              }
+            }
+          },
+          {
+            "id": "m-y---0-",
+            "name": "B Hg 8--3N",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "IGQ5L_Z_2U7__P"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "AE1__K"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "W__20"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "X524___5K__9L_"
+                }
+              }
+            }
+          },
+          {
+            "id": "v--m4--1",
+            "name": "pf  X37e 41",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 4305,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 1,
+              "faultRate": 0
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 60000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "pn-6t0-qy2m-",
+            "name": "tCd22 X",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "NT__C7XJN_HX_A"
+              },
+              "clientId": {
+                "env": "A_D"
+              },
+              "clientSecret": {
+                "env": "GF_7_R__0_I"
+              },
+              "subscriptionId": {
+                "env": "SW67FE5_9_IX"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "d470b5d8-54fb-44ed-adf9-79f0bdbc0779",
+                "clientId": "30cf7dd2-5c11-4958-bfb1-aeeb0b700814"
+              },
+              "credentials": {}
+            }
+          },
+          {
+            "id": "m-y---0-",
+            "name": "B Hg 8--3N",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "IGQ5L_Z_2U7__P"
+              },
+              "clientId": {
+                "env": "AE1__K"
+              },
+              "clientSecret": {
+                "env": "W__20"
+              },
+              "subscriptionId": {
+                "env": "X524___5K__9L_"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0
+          },
+          {
+            "id": "v--m4--1",
+            "name": "pf  X37e 41",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 1,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 4305,
+              "faultRate": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "cloudConnections": [
+          {
+            "id": "i-d5--0--wf7r",
+            "name": "P- b--u9",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "W_3__"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "CMXEC_C7N6"
+                }
+              }
+            }
+          },
+          {
+            "id": "e6fiy-x-4--",
+            "name": "jdVi 4dj-v",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 7949,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 3,
+              "faultRate": 0
+            }
+          },
+          {
+            "id": "z-5--",
+            "name": "p -P  Bv5-c",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 6116,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 1,
+              "faultRate": 5000
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 2, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 3,
+                "name": "p -P  Bv5-c",
+                "id": "z-5--"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"p -P  Bv5-c\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 60000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": [
+          {
+            "id": "i-2ko-1",
+            "name": "cP",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "L0______Y0H_L4A"
+                }
+              }
+            },
+            "activityIntervalSeconds": 60
+          },
+          {
+            "id": "l8e-0--",
+            "name": "yT3K",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "V930_6P_J2_"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "G__X27Z__"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-west-1",
+                "issuerUrl": "https://m7lye.awsapps.com/start",
+                "accountId": "713587048068"
+              }
+            },
+            "activityIntervalSeconds": 300
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 0, "activityIntervalSeconds"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "cP",
+                "id": "i-2ko-1"
+              }
+            ],
+            "setting": "Activity_Interval",
+            "range": {
+              "min": 300,
+              "max": 3600
+            },
+            "message": "The setting activityIntervalSeconds of the Cloud_Connection \"cP\": Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 5,
+        "cloudConnections": [
+          {
+            "id": "vuo-2",
+            "name": "l-w0",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              }
+            },
+            "activityIntervalSeconds": 0
+          },
+          {
+            "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "name": "FGo1-2S zd",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "FTXZ8LQ_54W02_1"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "O_Y_3P_2D"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-west-1",
+                "issuerUrl": "https://d4uo10800kdz.awsapps.com/start",
+                "accountId": "030017525337"
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 5000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "vuo-2",
+            "name": "l-w0",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "store": "rackwalk/reader"
+              },
+              "secretAccessKey": {
+                "store": "rackwalk/reader"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0
+          },
+          {
+            "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "name": "FGo1-2S zd",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "env": "FTXZ8LQ_54W02_1"
+              },
+              "secretAccessKey": {
+                "env": "O_Y_3P_2D"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-west-1",
+                "issuerUrl": "https://d4uo10800kdz.awsapps.com/start",
+                "accountId": "030017525337"
+              },
+              "credentials": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 300,
+        "cloudConnections": [
+          {
+            "id": "y-7y-4-3-5g86",
+            "name": "d---b",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": "gvqb0A7JY5",
+              "clientId": {
+                "secretRef": {
+                  "env": "E_AWRI"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "C3_9_QVW_X9NEO9"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "XSQ_04___0"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "0000000f-df2b-4edf-9f2d-4fc54591f80d",
+                "clientId": "65c15406-000d-4000-a25f-b62d0000001e"
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "plain-text-credential",
+            "connections": [
+              {
+                "position": 1,
+                "name": "d---b",
+                "id": "y-7y-4-3-5g86"
+              }
+            ],
+            "setting": "tenantId",
+            "path": ["cloudConnections", 0, "credentials", "tenantId"],
+            "message": "The Cloud_Connection \"d---b\" gives the credential \"tenantId\" as plain text; give it as a Secret_Reference, { \"secretRef\": { \"env\": \"NAME\" } } or { \"secretRef\": { \"store\": \"entry\" } }"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 999,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 5,
+        "cloudConnections": [
+          {
+            "id": "f--3--",
+            "name": "C8",
+            "adapterType": "gcp"
+          },
+          {
+            "id": "i-v5--",
+            "name": "yDi2y-N",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "N__N_3"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "K_X4___C5"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              }
+            }
+          },
+          {
+            "id": "xx5q0ldh2",
+            "name": "f3",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 470,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 2,
+              "faultRate": 0
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 0, "adapterType"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "C8",
+                "id": "f--3--"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"C8\": adapterType must be one of simulated, aws, azure"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 1,
+        "cloudConnections": [
+          {
+            "id": "lab",
+            "name": "g-0 0V G",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "WVMXXEF__U_XUB_"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "K5LU7G2_LS_K2__"
+                }
+              }
+            },
+            "activityIntervalSeconds": 300
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "cloudConnections": [
+          {
+            "id": "s-62----1h-g",
+            "name": "H Z",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 5018,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 3
+            }
+          },
+          {
+            "id": "n-15i-j",
+            "name": "K3 B- 0gnfo",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 5784,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 1,
+              "faultRate": 0
+            }
+          },
+          {
+            "id": "i-0wwd1-",
+            "name": "g8",
+            "adapterType": "aws",
+            "credentials": {
+              "roleArn": {
+                "secretRef": {
+                  "env": "U9_NO__"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-central-1",
+                "issuerUrl": "https://ftzg65.awsapps.com/start",
+                "accountId": "931504541893"
+              }
+            },
+            "activityIntervalSeconds": 300
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "s-62----1h-g",
+            "name": "H Z",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 3,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 5018
+            }
+          },
+          {
+            "id": "n-15i-j",
+            "name": "K3 B- 0gnfo",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 1,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 5784,
+              "faultRate": 0
+            }
+          },
+          {
+            "id": "i-0wwd1-",
+            "name": "g8",
+            "adapterType": "aws",
+            "credentials": {
+              "roleArn": {
+                "env": "U9_NO__"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 300000,
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-central-1",
+                "issuerUrl": "https://ftzg65.awsapps.com/start",
+                "accountId": "931504541893"
+              },
+              "credentials": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 1,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 300,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 300000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "cloudConnections": [
+          {
+            "id": "r11-d-uf6t1-",
+            "name": "l-23",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "LK4_6_GT____L0N"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "G4__V53R7"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "D___T1_9__K7"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "U_YE__5M_F_L__1"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "r11-d-uf6t1-",
+            "name": "l-23",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "LK4_6_GT____L0N"
+              },
+              "clientId": {
+                "env": "G4__V53R7"
+              },
+              "clientSecret": {
+                "env": "D___T1_9__K7"
+              },
+              "subscriptionId": {
+                "env": "U_YE__5M_F_L__1"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "cloudConnections": [
+          {
+            "id": "wjm",
+            "name": "N -4p 0I",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "DGEWF_A_OC_"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "O11____59Q9Y_F3"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "L_YDT_"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "b288ad87-cad4-43a0-9034-3eacee1df878",
+                "clientId": "96b92baf-5df2-41d8-9e84-8bef9e6c5817"
+              }
+            }
+          },
+          {
+            "id": "n62669-1w-m",
+            "name": "F4P",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "B_RNE_Z175"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {}
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "CU__1KO"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "fa286a66-34aa-4efd-be87-065a4bb19408",
+                "clientId": "2634bdb3-df0f-430e-acbd-997635e1e80b"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "Y_22LM4O2I__O7D"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "r01kq5v--r3-",
+            "name": "j70bx W3z 4",
+            "adapterType": "gcp"
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 1, "credentials", "clientSecret"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "F4P",
+                "id": "n62669-1w-m"
+              }
+            ],
+            "message": "The setting credentials.clientSecret of the Cloud_Connection \"F4P\" is not a Secret_Reference. A credential must be a Secret_Reference, { \"secretRef\": { \"env\": \"NAME\" } } or { \"secretRef\": { \"store\": \"entry\" } }"
+          },
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 2, "adapterType"],
+            "connections": [
+              {
+                "position": 3,
+                "name": "j70bx W3z 4",
+                "id": "r01kq5v--r3-"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"j70bx W3z 4\": adapterType must be one of simulated, aws, azure"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 999,
+        "cloudConnections": [
+          {
+            "id": "xpro",
+            "name": "t-41",
+            "adapterType": "aws",
+            "credentials": {
+              "roleArn": {
+                "secretRef": {
+                  "env": "WO_3_91_86Z"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-central-1",
+                "issuerUrl": "https://iatsl.awsapps.com/start",
+                "accountId": "981934504779"
+              }
+            },
+            "activityIntervalSeconds": 0
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 60000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 1,
+        "cloudConnections": [
+          {
+            "id": "sb1g",
+            "name": "aT",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "Z6ZD7"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "B__0S88A20_3_"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "D025"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "L_SRQ_"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "445c4ae8-84f2-41bb-b6a8-5e59bb374759",
+                "clientId": "7f1b291f-e188-48af-bfe2-0a0b158e1b78"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "T___4K_70__"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "name": "o  I",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 9952,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 0,
+              "faultRate": 5000
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          },
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 1, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "o  I",
+                "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"o  I\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 300,
+        "cloudConnections": [
+          {
+            "id": "v1w2dns-uor9-",
+            "name": "A-2",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "W_S2MC__"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "OW0641"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-west-1",
+                "issuerUrl": "https://si8yedtg45.awsapps.com/start",
+                "accountId": "779836096778"
+              }
+            },
+            "activityIntervalSeconds": 60
+          },
+          {
+            "id": "aws-demo",
+            "name": "q-c439X-98N",
+            "adapterType": "simulated",
+            "simulated": {
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 0,
+              "faultRate": 0
+            }
+          },
+          {
+            "id": "n00e-n18i85",
+            "name": "k-5m5-d-Le2",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "Z__28V"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "Z__3E1J__H08_"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "P4U__EW_M_R_O8"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "M5L38A_4"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "ab592e79-0247-4908-b43d-efc06bcc7e29",
+                "clientId": "c185bd35-6afd-4ef3-9f39-c87d3d2d262d"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "A292_"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 0, "activityIntervalSeconds"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "A-2",
+                "id": "v1w2dns-uor9-"
+              }
+            ],
+            "setting": "Activity_Interval",
+            "range": {
+              "min": 300,
+              "max": 3600
+            },
+            "message": "The setting activityIntervalSeconds of the Cloud_Connection \"A-2\": Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 5,
+        "cloudConnections": [
+          {
+            "id": "oli",
+            "name": "TdX-VS-0",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "ZM0__JS0Q"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "L2_04__0_"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "us-east-1",
+                "issuerUrl": "https://hnph7x1sbuy.awsapps.com/start",
+                "accountId": "088061730955"
+              }
+            },
+            "activityIntervalSeconds": 7
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 0, "activityIntervalSeconds"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "TdX-VS-0",
+                "id": "oli"
+              }
+            ],
+            "setting": "Activity_Interval",
+            "range": {
+              "min": 300,
+              "max": 3600
+            },
+            "message": "The setting activityIntervalSeconds of the Cloud_Connection \"TdX-VS-0\": Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 1,
+        "cloudConnections": [
+          {
+            "id": "t--1",
+            "name": "W-V 6-7CCLz",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "JB5__269RC8"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "B13AWL_8Z"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "M7_9"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "B6_WU1UYD_097"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "b108b8c7-e851-4f66-955d-13a3abc5a005",
+                "clientId": "a6c0d538-b4af-48df-aeb3-125343c58a0d"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "QB_T_SAIQY9_C"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "c--vzp71-",
+            "name": "jj1W-u- 30",
+            "adapterType": "gcp"
+          },
+          {
+            "id": "fq-",
+            "name": "D-aQ6I",
+            "adapterType": "gcp"
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          },
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 1, "adapterType"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "jj1W-u- 30",
+                "id": "c--vzp71-"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"jj1W-u- 30\": adapterType must be one of simulated, aws, azure"
+          },
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 2, "adapterType"],
+            "connections": [
+              {
+                "position": 3,
+                "name": "D-aQ6I",
+                "id": "fq-"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"D-aQ6I\": adapterType must be one of simulated, aws, azure"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "cloudConnections": [
+          {
+            "id": "a0--5--n-",
+            "name": "c- 3- C96-8",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "N9___F5_5_XG"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "REAV"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "E8_28X_"
+                }
+              },
+              "subscriptionId": "sw78CmW6PBL4KX0"
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "plain-text-credential",
+            "connections": [
+              {
+                "position": 1,
+                "name": "c- 3- C96-8",
+                "id": "a0--5--n-"
+              }
+            ],
+            "setting": "subscriptionId",
+            "path": ["cloudConnections", 0, "credentials", "subscriptionId"],
+            "message": "The Cloud_Connection \"c- 3- C96-8\" gives the credential \"subscriptionId\" as plain text; give it as a Secret_Reference, { \"secretRef\": { \"env\": \"NAME\" } } or { \"secretRef\": { \"store\": \"entry\" } }"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": [
+          {
+            "id": "nw-im3d16b",
+            "name": "x0iY-D7  K",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "B_8S3H71_5E63_"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "J_A___63_"
+                }
+              }
+            },
+            "activityIntervalSeconds": 60
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 0, "activityIntervalSeconds"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "x0iY-D7  K",
+                "id": "nw-im3d16b"
+              }
+            ],
+            "setting": "Activity_Interval",
+            "range": {
+              "min": 300,
+              "max": 3600
+            },
+            "message": "The setting activityIntervalSeconds of the Cloud_Connection \"x0iY-D7  K\": Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": [
+          {
+            "id": "cot84z6x-1",
+            "name": "pD4- -  z7",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 7645,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 0,
+              "faultRate": 5000
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 0, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "pD4- -  z7",
+                "id": "cot84z6x-1"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"pD4- -  z7\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 60000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": [
+          {
+            "id": "g-u02-j-yt",
+            "name": "T-xP",
+            "adapterType": "simulated",
+            "simulated": {
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 2
+            }
+          },
+          {
+            "id": "j9y-2",
+            "name": "o2c9u",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "GED29W__XG"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "F9778_"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "QNRU1_45Q3R6"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "Q3_4"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "c136cec9-b496-4e55-837a-184001278a0e",
+                "clientId": "4cb15447-ee15-4e35-bdd2-911d3a69171e"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "X07QH0"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "g3c",
+            "name": "v96- 1  8zw",
+            "adapterType": "gcp"
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 2, "adapterType"],
+            "connections": [
+              {
+                "position": 3,
+                "name": "v96- 1  8zw",
+                "id": "g3c"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"v96- 1  8zw\": adapterType must be one of simulated, aws, azure"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 120,
+        "cloudConnections": [
+          {
+            "id": "m2k4-ny-34",
+            "name": "qb -1-u",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 9428,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 2,
+              "faultRate": 2
+            }
+          },
+          {
+            "id": "lab",
+            "name": "G-1M z-2s",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 4287,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 3,
+              "faultRate": 0
+            }
+          },
+          {
+            "id": "pix7--s6hw",
+            "name": "D7x",
+            "adapterType": "simulated",
+            "simulated": {
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 0,
+              "faultRate": 0
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 120000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "m2k4-ny-34",
+            "name": "qb -1-u",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 2,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 9428,
+              "faultRate": 2
+            }
+          },
+          {
+            "id": "lab",
+            "name": "G-1M z-2s",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 3,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 4287,
+              "faultRate": 0
+            }
+          },
+          {
+            "id": "pix7--s6hw",
+            "name": "D7x",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 0,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "faultRate": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 1,
+        "cloudConnections": [
+          {
+            "id": "e-e",
+            "name": "LpJA2--1",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "B_Z_V_34__L_FG1"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "YP4OS"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "BY1P2"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "A_QE0"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "00000004-174c-4b0d-bfff-fff200000016",
+                "clientId": "0000000e-0010-4000-bfff-fff800000016"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "EW0_K9"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": [
+          {
+            "id": "aws-demo",
+            "name": "rQ - 575Y",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "H_3_K7E"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "N____3__9"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "S2___J0___B__C"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "CL4"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "85a8e4f7-346c-4852-b816-df63be2e51b2",
+                "clientId": "91d28b45-04bd-4ce0-aada-997980e7b6e2"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "D2S88___Y770_"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "e1-6e08to",
+            "name": "Rq X",
+            "adapterType": "gcp"
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 1, "adapterType"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "Rq X",
+                "id": "e1-6e08to"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"Rq X\": adapterType must be one of simulated, aws, azure"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 999,
+        "cloudConnections": [
+          {
+            "id": "d-v-4s3g",
+            "name": "a--4-oe Q",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 8149,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 0,
+              "faultRate": 2
+            }
+          },
+          {
+            "id": "sg4858",
+            "name": "w-L 2",
+            "adapterType": "gcp"
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          },
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 1, "adapterType"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "w-L 2",
+                "id": "sg4858"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"w-L 2\": adapterType must be one of simulated, aws, azure"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 1,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": [
+          {
+            "id": "k-9-m4-",
+            "name": "c6",
+            "adapterType": "aws",
+            "credentials": {
+              "roleArn": {
+                "secretRef": {
+                  "env": "LQWVT_2V1_3"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "us-west-2",
+                "issuerUrl": "https://gg85jqoft8.awsapps.com/start",
+                "accountId": "556098584229"
+              }
+            },
+            "activityIntervalSeconds": 60
+          },
+          {
+            "id": "ljv45",
+            "name": "wutUe",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 3975,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 3,
+              "faultRate": 5000
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 0, "activityIntervalSeconds"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "c6",
+                "id": "k-9-m4-"
+              }
+            ],
+            "setting": "Activity_Interval",
+            "range": {
+              "min": 300,
+              "max": 3600
+            },
+            "message": "The setting activityIntervalSeconds of the Cloud_Connection \"c6\": Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds"
+          },
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 1, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "wutUe",
+                "id": "ljv45"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"wutUe\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 1,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 300,
+        "cloudConnections": [
+          {
+            "id": "lab",
+            "name": "Y  TC oy",
+            "adapterType": "aws",
+            "credentials": {
+              "roleArn": {
+                "secretRef": {
+                  "env": "E6_J8L4__"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "us-west-2",
+                "issuerUrl": "https://tt7d8s0f1.awsapps.com/start",
+                "accountId": "519766614313"
+              }
+            },
+            "activityIntervalSeconds": 60
+          },
+          {
+            "id": "z2ad--4-0-",
+            "name": "F-7PS",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "B4_JR_14_3"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "FR_CM__2_90V_"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "K_2_4_6_64__"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "V_QT6560"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "650ca768-10e5-4934-b291-72332124e978",
+                "clientId": "646e5fb9-8004-4e7b-867f-8a16492f55e9"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "C9_6VGF__"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 0, "activityIntervalSeconds"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "Y  TC oy",
+                "id": "lab"
+              }
+            ],
+            "setting": "Activity_Interval",
+            "range": {
+              "min": 300,
+              "max": 3600
+            },
+            "message": "The setting activityIntervalSeconds of the Cloud_Connection \"Y  TC oy\": Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 60000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": [
+          {
+            "id": "w--p-p3",
+            "name": "u-x",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 2040,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 0,
+              "faultRate": 0
+            }
+          },
+          {
+            "id": "o5o6938c",
+            "name": "E C9",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "P_3AA24"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "X_0C69__30__M"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "F49_47_W59T_4"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "K____I__CWR__"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "ce670f71-fa87-4fda-8920-a4f9dc7fd43d",
+                "clientId": "94846b22-9b2e-4e6a-8c6b-5c9c777bcb1d"
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 60000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "w--p-p3",
+            "name": "u-x",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 0,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 2040,
+              "faultRate": 0
+            }
+          },
+          {
+            "id": "o5o6938c",
+            "name": "E C9",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "P_3AA24"
+              },
+              "clientId": {
+                "env": "X_0C69__30__M"
+              },
+              "clientSecret": {
+                "env": "F49_47_W59T_4"
+              },
+              "subscriptionId": {
+                "env": "K____I__CWR__"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "ce670f71-fa87-4fda-8920-a4f9dc7fd43d",
+                "clientId": "94846b22-9b2e-4e6a-8c6b-5c9c777bcb1d"
+              },
+              "credentials": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 120,
+        "cloudConnections": [
+          {
+            "id": "hx--2ff5s8y",
+            "name": "sR 2",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 6143,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 1,
+              "faultRate": 0
+            }
+          },
+          {
+            "id": "cd-4-m",
+            "name": "R2oT",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 9097,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 2,
+              "faultRate": 5000
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 1, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "R2oT",
+                "id": "cd-4-m"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"R2oT\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 1,
+        "cloudConnections": [
+          {
+            "id": "ca--81-3-34",
+            "name": "Dle-Jcow",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "VJW"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "V_7X1_"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "E___5"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "X42YFY_3O_5_FS"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "1c4dffe6-000e-4000-b46b-c31c00000012",
+                "clientId": "fe150720-aaf7-4c1c-9c7a-f558a288661e"
+              },
+              "credentials": {
+                "clientSecret": "paZZmmr2d7kQ"
+              }
+            }
+          },
+          {
+            "id": "ncs-4u86--l8-",
+            "name": "S-3f-d",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "D35Y0_9__OL4"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "KL2_484N"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "us-west-2",
+                "issuerUrl": "https://z8846a.awsapps.com/start",
+                "accountId": "989635931134"
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "plain-text-credential",
+            "connections": [
+              {
+                "position": 1,
+                "name": "Dle-Jcow",
+                "id": "ca--81-3-34"
+              }
+            ],
+            "setting": "cloudSignIn.credentials.clientSecret",
+            "path": ["cloudConnections", 0, "cloudSignIn", "credentials", "clientSecret"],
+            "message": "The Cloud_Connection \"Dle-Jcow\" gives the Cloud_Sign_In credential \"clientSecret\" (cloudSignIn.credentials.clientSecret) as plain text; give it as a Secret_Reference, { \"secretRef\": { \"env\": \"NAME\" } } or { \"secretRef\": { \"store\": \"entry\" } }"
+          },
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 999,
+        "cloudConnections": [
+          {
+            "id": "lk-l-h-9",
+            "name": "v26- 8 kd",
+            "adapterType": "simulated",
+            "simulated": {
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 2,
+              "faultRate": 0
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": [
+          {
+            "id": "lab",
+            "name": "c0x",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "F_7128A"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "U_____"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-west-1",
+                "issuerUrl": "https://a8el3.awsapps.com/start",
+                "accountId": "837801179759"
+              }
+            },
+            "activityIntervalSeconds": 0
+          },
+          {
+            "id": "xs44-w-uji-zy",
+            "name": "pfgj zw  -Jx",
+            "adapterType": "gcp"
+          },
+          {
+            "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "name": "Q-    t-c",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 5093,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 3,
+              "faultRate": 0
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 1, "adapterType"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "pfgj zw  -Jx",
+                "id": "xs44-w-uji-zy"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"pfgj zw  -Jx\": adapterType must be one of simulated, aws, azure"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 5,
+        "cloudConnections": [
+          {
+            "id": "t2--",
+            "name": "HxCO-yll",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "X0O4_0_KO_A"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "I_S___M_L__N__"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "L068A_I___"
+                }
+              },
+              "subscriptionId": "x1W6kJ9y0Jya"
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "ea729888-62fa-4623-8d75-bfdb38868861",
+                "clientId": "72aa3bde-c43b-46f8-9404-aa5b9e1b23ab"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "Z____T_2_R1FE_"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "x-f----05-2-9",
+            "name": "J qMlc -u1I",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "H_Y6_BAXQ"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "A_GI96F"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "QA_P9796"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "YHA__62"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "da6c95ea-c7ee-466f-ba42-8aabd6467c77",
+                "clientId": "0ad955d3-279e-4130-8b07-b6defe4298a3"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "Z_ZK5J"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "plain-text-credential",
+            "connections": [
+              {
+                "position": 1,
+                "name": "HxCO-yll",
+                "id": "t2--"
+              }
+            ],
+            "setting": "subscriptionId",
+            "path": ["cloudConnections", 0, "credentials", "subscriptionId"],
+            "message": "The Cloud_Connection \"HxCO-yll\" gives the credential \"subscriptionId\" as plain text; give it as a Secret_Reference, { \"secretRef\": { \"env\": \"NAME\" } } or { \"secretRef\": { \"store\": \"entry\" } }"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": [
+          {
+            "id": "dncyg-",
+            "name": "N1Jk- K",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "W_45O"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "B5I0__"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "7c2682ff-3082-48af-8da5-95119590e62d",
+                "clientId": "0f68498e-c561-4ec6-8de8-ce14c1b70fce"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "K___G386S_Q__79"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "a-q3-0-6--y0",
+            "name": "Q 0I  VN",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "D_S6T_"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "NNB18JX_8_"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {}
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "U59"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "c6b48e42-e13d-4236-9ceb-69c7c2a35cb7",
+                "clientId": "9bb7cd81-6dff-44eb-beeb-ddc2bd14cb76"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "V_1U3"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 1, "credentials", "clientSecret"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "Q 0I  VN",
+                "id": "a-q3-0-6--y0"
+              }
+            ],
+            "message": "The setting credentials.clientSecret of the Cloud_Connection \"Q 0I  VN\" is not a Secret_Reference. A credential must be a Secret_Reference, { \"secretRef\": { \"env\": \"NAME\" } } or { \"secretRef\": { \"store\": \"entry\" } }"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "cloudConnections": [
+          {
+            "id": "jr-462l34-z",
+            "name": "uW",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "D_W_S22Y____"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "N2__1__QE5"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "Y84043"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "M84"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "52b41552-9715-4baf-a97e-2181f3e9ed9e",
+                "clientId": "20000f84-c899-44db-8b56-de23a36f4c96"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "H8__M__"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "jr-462l34-z",
+            "name": "uW",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "D_W_S22Y____"
+              },
+              "clientId": {
+                "env": "N2__1__QE5"
+              },
+              "clientSecret": {
+                "env": "Y84043"
+              },
+              "subscriptionId": {
+                "env": "M84"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "52b41552-9715-4baf-a97e-2181f3e9ed9e",
+                "clientId": "20000f84-c899-44db-8b56-de23a36f4c96"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "env": "H8__M__"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 300,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 300000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 999,
+        "cloudConnections": [
+          {
+            "id": "q4v-q--9-kl0g",
+            "name": "d-G",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 3616,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 0,
+              "faultRate": 5000
+            }
+          },
+          {
+            "id": "s-r8fef-t--t",
+            "name": "j5--K",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 1166,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 3,
+              "faultRate": 2
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          },
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 0, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "d-G",
+                "id": "q4v-q--9-kl0g"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"d-G\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 120,
+        "cloudConnections": [
+          {
+            "id": "lab",
+            "name": "cqQ-Zf",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "D9__69N__DW"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "CFC_"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "us-east-1",
+                "issuerUrl": "https://q5jkmh6m4.awsapps.com/start",
+                "accountId": "643444441201"
+              }
+            },
+            "activityIntervalSeconds": 0
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 120000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "lab",
+            "name": "cqQ-Zf",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "env": "D9__69N__DW"
+              },
+              "secretAccessKey": {
+                "env": "CFC_"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "region": "us-east-1",
+                "issuerUrl": "https://q5jkmh6m4.awsapps.com/start",
+                "accountId": "643444441201"
+              },
+              "credentials": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 60,
+        "cloudConnections": [
+          {
+            "id": "a5-1eq-",
+            "name": "i  -gw",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 6427,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 3
+            }
+          },
+          {
+            "id": "aws-demo",
+            "name": "U-m X 4F6-Oh",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "CU_A__48"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "F30ID_X39M_"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "Y39S_VV7__"
+                }
+              },
+              "subscriptionId": "pOd0YJ473f9hbrn75H0"
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "27f4b038-bf97-43f3-aeb5-0a3a5bd91c3c",
+                "clientId": "7d20ed37-9733-488d-8898-a37e4b89eacd"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "O_1L047"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "plain-text-credential",
+            "connections": [
+              {
+                "position": 2,
+                "name": "U-m X 4F6-Oh",
+                "id": "aws-demo"
+              }
+            ],
+            "setting": "subscriptionId",
+            "path": ["cloudConnections", 1, "credentials", "subscriptionId"],
+            "message": "The Cloud_Connection \"U-m X 4F6-Oh\" gives the credential \"subscriptionId\" as plain text; give it as a Secret_Reference, { \"secretRef\": { \"env\": \"NAME\" } } or { \"secretRef\": { \"store\": \"entry\" } }"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 999,
+        "cloudConnections": [
+          {
+            "id": "i27-1c-w2",
+            "name": "M g7n",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "SZ6_7P_7X1UL02"
+                }
+              },
+              "clientId": {
+                "secretRef": {}
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "TJ3"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "M3P_O_7"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "45b444ef-6971-4511-bfbe-aed04b610336",
+                "clientId": "87017fc0-a97e-40e8-b5ee-3e44ffffffff"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "KX4_A_9_99_6_T_"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          },
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 0, "credentials", "clientId"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "M g7n",
+                "id": "i27-1c-w2"
+              }
+            ],
+            "message": "The setting credentials.clientId of the Cloud_Connection \"M g7n\" is not a Secret_Reference. A credential must be a Secret_Reference, { \"secretRef\": { \"env\": \"NAME\" } } or { \"secretRef\": { \"store\": \"entry\" } }"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 120,
+        "cloudConnections": [
+          {
+            "id": "a-ps7",
+            "name": "hRjRp-d",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "HG__NUK6_2"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "E_F_B6_D"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "J_44_"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "R5IS_V8_"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "a3f5a966-4ad9-4b30-9022-2ce2a577e74d",
+                "clientId": "80364ca0-3e7f-4884-8000-00130000000e"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "D3__1XZAGP_2_2_"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "name": "BD-70 9d",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "W__E_46090"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "R___7_"
+                }
+              },
+              "clientSecret": "4wyMc76t9BAPs7",
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "B6_4_M0"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "ba642d61-9ea5-4ac8-b080-da7800000007",
+                "clientId": "00000006-b79d-42d4-93a5-340276fc10fb"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "X7ZG__E8F"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "v-w-y5u5jf60",
+            "name": "i Gq7",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "Q908_"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "B_____45M6V93__"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-west-1",
+                "issuerUrl": "https://f0vsa5hknxa7.awsapps.com/start",
+                "accountId": "479889388178"
+              }
+            },
+            "activityIntervalSeconds": 300
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "plain-text-credential",
+            "connections": [
+              {
+                "position": 2,
+                "name": "BD-70 9d",
+                "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa"
+              }
+            ],
+            "setting": "clientSecret",
+            "path": ["cloudConnections", 1, "credentials", "clientSecret"],
+            "message": "The Cloud_Connection \"BD-70 9d\" gives the credential \"clientSecret\" as plain text; give it as a Secret_Reference, { \"secretRef\": { \"env\": \"NAME\" } } or { \"secretRef\": { \"store\": \"entry\" } }"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 120,
+        "cloudConnections": [
+          {
+            "id": "j0a",
+            "name": "b5l--Y",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 8442,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 2,
+              "faultRate": 5000
+            }
+          },
+          {
+            "id": "gj-5791e-o2",
+            "name": "HZi",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 2472,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 2,
+              "faultRate": 5000
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 0, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "b5l--Y",
+                "id": "j0a"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"b5l--Y\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          },
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 1, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "HZi",
+                "id": "gj-5791e-o2"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"HZi\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 300,
+        "cloudConnections": []
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 300000,
+        "operationTimeout": 300000,
+        "cloudConnections": []
+      }
+    },
+    {
+      "input": {
+        "cloudConnections": [
+          {
+            "id": "w-66m",
+            "name": "WB X1X162 Wx",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "E___E___1276"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "TP7950"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "QF_D__"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "NJ68U__O"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "ffffffe6-899b-4c46-9b86-2158e00230d7",
+                "clientId": "5ccd3dc7-661e-4849-9e83-8e02e30ae75f"
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "w-66m",
+            "name": "WB X1X162 Wx",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "E___E___1276"
+              },
+              "clientId": {
+                "env": "TP7950"
+              },
+              "clientSecret": {
+                "env": "QF_D__"
+              },
+              "subscriptionId": {
+                "env": "NJ68U__O"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "ffffffe6-899b-4c46-9b86-2158e00230d7",
+                "clientId": "5ccd3dc7-661e-4849-9e83-8e02e30ae75f"
+              },
+              "credentials": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 300,
+        "cloudConnections": [
+          {
+            "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa",
+            "name": "m -B",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 96,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 1,
+              "vmsPerAvailabilityZone": 0,
+              "faultRate": 5000
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 0, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "m -B",
+                "id": "c11dfe5b-6ef4-4d46-bc2f-8b0324f20efa"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"m -B\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 300,
+        "cloudConnections": [
+          {
+            "id": "mp-2j",
+            "name": "P- Q TiG-F2",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "L7___"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "M4E__N"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "G__D_5M"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              }
+            }
+          },
+          {
+            "id": "z62-3t5h-f5",
+            "name": "Vm -pT3",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "J43LH9SH1__7"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "N94_3_7E__3689"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "F267H872Q_57K4_"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "F_7Z_5"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "da4a8f3f-9090-4e69-8444-b3fc4263b063",
+                "clientId": "1085a1bf-9a22-4a61-b6f6-9020b01deb78"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "V9A_08"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "n0--",
+            "name": "bfE B",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 5801,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 3,
+              "faultRate": 0
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 300000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "mp-2j",
+            "name": "P- Q TiG-F2",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "L7___"
+              },
+              "clientId": {
+                "env": "M4E__N"
+              },
+              "clientSecret": {
+                "env": "G__D_5M"
+              },
+              "subscriptionId": {
+                "store": "rackwalk/reader"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0
+          },
+          {
+            "id": "z62-3t5h-f5",
+            "name": "Vm -pT3",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "J43LH9SH1__7"
+              },
+              "clientId": {
+                "env": "N94_3_7E__3689"
+              },
+              "clientSecret": {
+                "env": "F267H872Q_57K4_"
+              },
+              "subscriptionId": {
+                "env": "F_7Z_5"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "da4a8f3f-9090-4e69-8444-b3fc4263b063",
+                "clientId": "1085a1bf-9a22-4a61-b6f6-9020b01deb78"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "env": "V9A_08"
+                }
+              }
+            }
+          },
+          {
+            "id": "n0--",
+            "name": "bfE B",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 3,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "seed": 5801,
+              "faultRate": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 30,
+        "cloudConnections": [
+          {
+            "id": "dd7i0-3yv5-r",
+            "name": "V6KU4",
+            "adapterType": "aws",
+            "credentials": {
+              "roleArn": {
+                "secretRef": {
+                  "env": "ZD9_4"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-west-1",
+                "issuerUrl": "https://q5j6f3dl8.awsapps.com/start",
+                "accountId": "648239164677"
+              }
+            },
+            "activityIntervalSeconds": 0
+          },
+          {
+            "id": "u1-1",
+            "name": "h   -7",
+            "adapterType": "aws",
+            "credentials": {
+              "roleArn": {
+                "secretRef": {
+                  "env": "F_78_PW0O1"
+                }
+              }
+            },
+            "activityIntervalSeconds": 60
+          },
+          {
+            "id": "i-a59uz---7bt",
+            "name": "p8 4--349 3",
+            "adapterType": "aws",
+            "credentials": {
+              "roleArn": {
+                "secretRef": {
+                  "env": "F_3____U7I30__"
+                }
+              }
+            },
+            "activityIntervalSeconds": 0
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 1, "activityIntervalSeconds"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "h   -7",
+                "id": "u1-1"
+              }
+            ],
+            "setting": "Activity_Interval",
+            "range": {
+              "min": 300,
+              "max": 3600
+            },
+            "message": "The setting activityIntervalSeconds of the Cloud_Connection \"h   -7\": Activity_Interval must be 0 or a whole number from 300 to 3,600 seconds"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 1,
+        "cloudConnections": [
+          {
+            "id": "t-2c--k",
+            "name": "b08Y",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "UJ4_6_9R"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "F_1__YR0_43"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "AW_65Z___"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "32f381b2-353f-48bd-a993-b39650a605d1",
+                "clientId": "3ee4a13e-1ea8-4f8e-a1f9-740a6a277bfc"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "S_4JI"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "c-hq-z-91-6e",
+            "name": "m7-ZW",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 2126,
+              "regionCount": 2,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 0,
+              "faultRate": 5000
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          },
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 1, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "m7-ZW",
+                "id": "c-hq-z-91-6e"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"m7-ZW\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "cloudConnections": [
+          {
+            "id": "ml-8-j-u-",
+            "name": "h3",
+            "adapterType": "simulated",
+            "simulated": {
+              "seed": 0,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 0,
+              "faultRate": 5000
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 0, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "h3",
+                "id": "ml-8-j-u-"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"h3\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "cloudConnections": [
+          {
+            "id": "x--7-07gc8-",
+            "name": "Z xhl2",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "Y_83V__5"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "J_MW_"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {
+                  "env": "WL207V7C"
+                }
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "env": "V73__7O2__2_UP4"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "00000010-7e3b-4e4b-bfff-fff300000011",
+                "clientId": "44557291-0007-4000-bfff-fffafd7379e7"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "store": "rackwalk/reader"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "w-h0v",
+            "name": "t41s0",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "secretRef": {
+                  "env": "EW576BNX_63L_H"
+                }
+              },
+              "secretAccessKey": {
+                "secretRef": {
+                  "env": "C5_PLXP8MQ__B_"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-central-1",
+                "issuerUrl": "https://idu.awsapps.com/start",
+                "accountId": "415857740854"
+              }
+            },
+            "activityIntervalSeconds": 300
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 30000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "x--7-07gc8-",
+            "name": "Z xhl2",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "env": "Y_83V__5"
+              },
+              "clientId": {
+                "env": "J_MW_"
+              },
+              "clientSecret": {
+                "env": "WL207V7C"
+              },
+              "subscriptionId": {
+                "env": "V73__7O2__2_UP4"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 0,
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "00000010-7e3b-4e4b-bfff-fff300000011",
+                "clientId": "44557291-0007-4000-bfff-fffafd7379e7"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "store": "rackwalk/reader"
+                }
+              }
+            }
+          },
+          {
+            "id": "w-h0v",
+            "name": "t41s0",
+            "adapterType": "aws",
+            "credentials": {
+              "accessKeyId": {
+                "env": "EW576BNX_63L_H"
+              },
+              "secretAccessKey": {
+                "env": "C5_PLXP8MQ__B_"
+              }
+            },
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "activityInterval": 300000,
+            "cloudSignIn": {
+              "options": {
+                "region": "eu-central-1",
+                "issuerUrl": "https://idu.awsapps.com/start",
+                "accountId": "415857740854"
+              },
+              "credentials": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 1,
+        "cloudConnections": [
+          {
+            "id": "an4",
+            "name": "v  -Y-4WN",
+            "adapterType": "gcp"
+          },
+          {
+            "id": "b7----7-g0-",
+            "name": "ah 5- --w",
+            "adapterType": "simulated",
+            "simulated": {
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 2,
+              "hostsPerAvailabilityZone": 2,
+              "vmsPerAvailabilityZone": 1,
+              "faultRate": 5000
+            }
+          },
+          {
+            "id": "f-6-",
+            "name": "e I iv8Q-T z",
+            "adapterType": "azure",
+            "credentials": {
+              "tenantId": {
+                "secretRef": {
+                  "env": "B__30A2_7__U"
+                }
+              },
+              "clientId": {
+                "secretRef": {
+                  "env": "H_2_6"
+                }
+              },
+              "clientSecret": {
+                "secretRef": {}
+              },
+              "subscriptionId": {
+                "secretRef": {
+                  "store": "rackwalk/reader"
+                }
+              }
+            },
+            "cloudSignIn": {
+              "options": {
+                "tenantId": "70680d14-76ea-4c8c-b832-60b82f7dd379",
+                "clientId": "98668980-ef67-479e-805e-78546b7c4688"
+              },
+              "credentials": {
+                "clientSecret": {
+                  "secretRef": {
+                    "env": "A__W0I54"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": false,
+        "faults": [
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["refreshIntervalSeconds"],
+            "setting": "Refresh_Interval",
+            "range": {
+              "min": 5,
+              "max": 300
+            },
+            "message": "The setting refreshIntervalSeconds: Refresh_Interval must be a whole number from 5 to 300 seconds"
+          },
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 0, "adapterType"],
+            "connections": [
+              {
+                "position": 1,
+                "name": "v  -Y-4WN",
+                "id": "an4"
+              }
+            ],
+            "message": "The setting adapterType of the Cloud_Connection \"v  -Y-4WN\": adapterType must be one of simulated, aws, azure"
+          },
+          {
+            "type": "config-setting-out-of-range",
+            "path": ["cloudConnections", 1, "simulated", "faultRate"],
+            "connections": [
+              {
+                "position": 2,
+                "name": "ah 5- --w",
+                "id": "b7----7-g0-"
+              }
+            ],
+            "setting": "Fault_Rate",
+            "range": {
+              "min": 0,
+              "max": 1000
+            },
+            "message": "The setting simulated.faultRate of the Cloud_Connection \"ah 5- --w\": Fault_Rate must be a number from 0 to 1,000 per minute"
+          },
+          {
+            "type": "config-invalid",
+            "path": ["cloudConnections", 2, "credentials", "clientSecret"],
+            "connections": [
+              {
+                "position": 3,
+                "name": "e I iv8Q-T z",
+                "id": "f-6-"
+              }
+            ],
+            "message": "The setting credentials.clientSecret of the Cloud_Connection \"e I iv8Q-T z\" is not a Secret_Reference. A credential must be a Secret_Reference, { \"secretRef\": { \"env\": \"NAME\" } } or { \"secretRef\": { \"store\": \"entry\" } }"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "refreshIntervalSeconds": 120,
+        "cloudConnections": [
+          {
+            "id": "lab",
+            "name": "znop K 4",
+            "adapterType": "simulated",
+            "simulated": {
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 3,
+              "faultRate": 0
+            }
+          }
+        ]
+      },
+      "output": {
+        "ok": true,
+        "refreshInterval": 120000,
+        "operationTimeout": 300000,
+        "cloudConnections": [
+          {
+            "id": "lab",
+            "name": "znop K 4",
+            "adapterType": "simulated",
+            "credentials": {},
+            "capabilityRemovals": [],
+            "excludedResourceTypes": [],
+            "simSettings": {
+              "hideHosts": false,
+              "regionCount": 1,
+              "availabilityZonesPerRegion": 1,
+              "hostsPerAvailabilityZone": 0,
+              "vmsPerAvailabilityZone": 3,
+              "extensionCounts": {},
+              "activityInterval": 60000,
+              "faultRate": 0
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

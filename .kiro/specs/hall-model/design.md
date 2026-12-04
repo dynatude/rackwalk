@@ -483,6 +483,7 @@ interface CloudConnection {
   id: ConnectionId; name: string; adapterType: "simulated" | "aws" | "azure";
   endpoint?: string; credentials: Record<string, SecretReference>;
   simSettings?: SimSettings; excludedResourceTypes: string[];   // Req 9.31 (empty by default)
+  connectionKind?: "quick-connect" | "always-on" | "stored-key"; // keyless-connections design choice 3: saved AWS and Azure only
 }
 type SecretReference = { env: string } | { store: string };     // never a plain value (Req 1.18)
 
@@ -492,8 +493,11 @@ interface CloudConnectionStatus {                                // Req 8.7
   readRequestsFailing: boolean;
   unavailable: boolean;
   unavailableError?: string;                                     // secret-free
+  noReader?: true;                                               // keyless-connections design choice 8: Quick_Connect in No_Reader only
 }
 ```
+
+A Quick_Connect Cloud_Connection (keyless-connections criteria 2.11 to 2.13) holds no read credentials and reads only under a Reading_Cloud_Identity. While no Session holds a Qualifying_Cloud_Identity for it, `InventoryService.tick` answers the outcome `{ outcome: "no-reader" }` without a provider request or an authentication attempt (Requirement 1, criterion 15), and the RefreshScheduler handles it as it handles `unavailable`: it sets the status with `noReader: true`, schedules no retry, and counts no failing read. `noReader` is absent from every other status, so the status of every Cloud_Connection that is not Quick_Connect is unchanged. `connectionKind` is absent from Backend_Configuration and Simulated_Adapter Cloud_Connections; a saved AWS or Azure Cloud_Connection stored without it reads as `stored-key`.
 
 ### Wire contract (served to clients)
 

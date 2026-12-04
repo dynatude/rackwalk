@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   CLOUD_IDENTITIES_MESSAGE_TYPE,
+  CLOUD_SIGN_IN_PROGRESS_MESSAGE_TYPE,
   CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
   type CloudIdentitiesMessage,
+  type CloudSignInProgressMessage,
   type CloudSignInResultMessage,
 } from "./access.js";
 import { COMPUTE_KINDS, hostKeyOf, isVm } from "./inventory.js";
@@ -27,6 +29,7 @@ import {
   HALL_DATA_ROUTES,
   hostKeyIn,
   isCloudIdentitiesMessage,
+  isCloudSignInProgressMessage,
   isCloudSignInResultMessage,
   isOpenDataHallsAck,
   isOperationUpdateMessage,
@@ -239,6 +242,36 @@ describe("server message type guards", () => {
     outcome: "failed",
     reason: "The User cancelled the sign-in.",
   };
+  const draftConnected: CloudSignInResultMessage = {
+    type: CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
+    draftId: "draft-1",
+    outcome: "connected",
+    selectionLabel: "ReadOnly in AWS account 123456789012",
+  };
+  const consentFailed: CloudSignInResultMessage = {
+    type: CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE,
+    connectionId,
+    outcome: "failed",
+    reason: "The tenant requires admin consent.",
+    adminConsentUrl: "https://login.microsoftonline.com/tenant-1/adminconsent?client_id=app-1",
+  };
+  const approve: CloudSignInProgressMessage = {
+    type: CLOUD_SIGN_IN_PROGRESS_MESSAGE_TYPE,
+    connectionId,
+    stage: "approve",
+    userCode: "ABCD-EFGH",
+    expiresAt: 1_600_000,
+  };
+  const choose: CloudSignInProgressMessage = {
+    type: CLOUD_SIGN_IN_PROGRESS_MESSAGE_TYPE,
+    draftId: "draft-1",
+    stage: "choose",
+    pendingId: "pending-1",
+    choices: [
+      { id: "123456789012", label: "Production (123456789012)" },
+      { id: "210987654321", label: "Staging (210987654321)" },
+    ],
+  };
   const operationUpdate: OperationUpdateMessage = {
     type: OPERATION_UPDATE_MESSAGE_TYPE,
     operation: {
@@ -267,8 +300,47 @@ describe("server message type guards", () => {
   it("isCloudSignInResultMessage accepts its messages and rejects the other server messages", () => {
     expect(isCloudSignInResultMessage(connected)).toBe(true);
     expect(isCloudSignInResultMessage(failed)).toBe(true);
-    for (const other of [update, ack, identities]) {
+    expect(isCloudSignInResultMessage(draftConnected)).toBe(true);
+    expect(isCloudSignInResultMessage(consentFailed)).toBe(true);
+    for (const other of [update, ack, identities, approve, choose]) {
       expect(isCloudSignInResultMessage(other)).toBe(false);
+    }
+  });
+
+  it("isCloudSignInResultMessage keeps the draft target and the new fields through a JSON round trip", () => {
+    for (const message of [draftConnected, consentFailed]) {
+      const received = JSON.parse(JSON.stringify(message)) as StateSyncServerMessage;
+      expect(isCloudSignInResultMessage(received)).toBe(true);
+      expect(received).toEqual(message);
+    }
+    expect("connectionId" in draftConnected).toBe(false);
+    expect("draftId" in consentFailed).toBe(false);
+    // @ts-expect-error: a result names a Cloud_Connection or a ConnectionDraft, never both.
+    const both: CloudSignInResultMessage = { ...consentFailed, draftId: "draft-1" };
+    expect(both.type).toBe(CLOUD_SIGN_IN_RESULT_MESSAGE_TYPE);
+  });
+
+  it("isCloudSignInProgressMessage accepts both stages and rejects the other server messages", () => {
+    expect(isCloudSignInProgressMessage(approve)).toBe(true);
+    expect(isCloudSignInProgressMessage(choose)).toBe(true);
+    expect(
+      isCloudSignInProgressMessage(JSON.parse(JSON.stringify(choose)) as StateSyncServerMessage),
+    ).toBe(true);
+    for (const other of [
+      update,
+      ack,
+      identities,
+      connected,
+      failed,
+      draftConnected,
+      operationUpdate,
+    ]) {
+      expect(isCloudSignInProgressMessage(other)).toBe(false);
+    }
+    for (const message of [approve, choose]) {
+      expect(isCloudIdentitiesMessage(message)).toBe(false);
+      expect(isOpenDataHallsAck(message)).toBe(false);
+      expect(isOperationUpdateMessage(message)).toBe(false);
     }
   });
 
